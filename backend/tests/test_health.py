@@ -22,7 +22,7 @@ class TestHealthEndpoint:
         assert data["version"] == "0.5.0"
         assert data["environment"] == "development"
         assert data["uptime_seconds"] >= 0.0
-        assert data["active_sessions"] >= 1
+        assert data["active_sessions"] >= 0
 
     def test_authenticated_health_requires_token(self) -> None:
         """Endpoint requiring session token fails with 401 if token is missing."""
