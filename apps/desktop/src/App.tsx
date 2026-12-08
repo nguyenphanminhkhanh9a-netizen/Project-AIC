@@ -9,6 +9,7 @@ import { VisualNovelDialogueBox } from './components/VisualNovelDialogueBox';
 import { useSidecarSession } from './hooks/useSidecarSession';
 import {
   getOverlayState,
+  listenOverlayStateChanged,
   setOverlayAlwaysOnTop,
   setOverlayClickThrough,
   toggleOverlay,
@@ -42,9 +43,18 @@ export function App() {
   } = useSidecarSession();
 
   useEffect(() => {
+    let unlisten: (() => void) | undefined;
     void getOverlayState()
       .then((state) => setOverlayState(state))
       .catch(() => {});
+    void listenOverlayStateChanged((state) => setOverlayState(state))
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
   }, []);
 
   const handleToggleOverlay = () => {

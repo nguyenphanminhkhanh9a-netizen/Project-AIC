@@ -6,6 +6,7 @@ import {
   focusMainWindow,
   getOverlayState,
   hideOverlay,
+  listenOverlayStateChanged,
   setOverlayAlwaysOnTop,
 } from './lib/tauriBridge';
 
@@ -18,9 +19,18 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
 
   useEffect(() => {
+    let unlisten: (() => void) | undefined;
     void getOverlayState()
       .then((state) => setAlwaysOnTop(state.alwaysOnTop))
       .catch(() => {});
+    void listenOverlayStateChanged((state) => setAlwaysOnTop(state.alwaysOnTop))
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
   }, []);
 
   const characterName = character?.display_name ?? 'Nakano Miku';

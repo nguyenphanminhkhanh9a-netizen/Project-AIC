@@ -2,8 +2,9 @@ pub mod sidecar;
 
 use serde::{Deserialize, Serialize};
 use sidecar::{SidecarConnectionInfo, SidecarManager, SidecarStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewWindow, WindowEvent};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +81,7 @@ fn show_overlay(
         .map_err(|err| format!("Không thể hiển thị Overlay: {}", err))?;
     // Do NOT call overlay.set_focus() — avoid stealing focus from user's active app.
     guard.visible = true;
+    let _ = app.emit("overlay-state-changed", &*guard);
     Ok(guard.clone())
 }
 
@@ -96,6 +98,7 @@ fn hide_overlay(
         .hide()
         .map_err(|err| format!("Không thể ẩn Overlay: {}", err))?;
     guard.visible = false;
+    let _ = app.emit("overlay-state-changed", &*guard);
     Ok(guard.clone())
 }
 
@@ -120,6 +123,7 @@ fn toggle_overlay(
             .map_err(|err| format!("Không thể hiển thị Overlay: {}", err))?;
         guard.visible = true;
     }
+    let _ = app.emit("overlay-state-changed", &*guard);
     Ok(guard.clone())
 }
 
@@ -154,6 +158,7 @@ fn set_overlay_always_on_top(
     overlay
         .set_always_on_top(enabled)
         .map_err(|err| format!("Không thể cập nhật Always on Top: {}", err))?;
+    let _ = app.emit("overlay-state-changed", &*guard);
     Ok(guard.clone())
 }
 
@@ -171,6 +176,7 @@ fn set_overlay_click_through(
     overlay
         .set_ignore_cursor_events(enabled)
         .map_err(|err| format!("Không thể cập nhật xuyên chuột: {}", err))?;
+    let _ = app.emit("overlay-state-changed", &*guard);
     Ok(guard.clone())
 }
 
@@ -178,9 +184,12 @@ fn set_overlay_click_through(
 pub fn run() {
     let sidecar_manager = Arc::new(SidecarManager::new());
     let overlay_state = Arc::new(Mutex::new(OverlayState::default()));
+    let app_exiting = Arc::new(AtomicBool::new(false));
     let setup_manager = Arc::clone(&sidecar_manager);
     let event_manager = Arc::clone(&sidecar_manager);
     let window_overlay_state = Arc::clone(&overlay_state);
+    let window_app_exiting = Arc::clone(&app_exiting);
+    let exit_app_flag = Arc::clone(&app_exiting);
 
     let app = tauri::Builder::default()
         .manage(sidecar_manager)
@@ -194,19 +203,23 @@ pub fn run() {
         .on_window_event(move |window, event| {
             if window.label() == "overlay" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
-                    // Closing overlay only hides it; never stops or respawns the single backend.
-                    api.prevent_close();
-                    let _ = window.hide();
-                    if let Ok(mut guard) = window_overlay_state.lock() {
-                        guard.visible = false;
+                    if !window_app_exiting.load(Ordering::SeqCst) {
+                        // Closing overlay by user only hides it; never stops or respawns the single backend.
+                        api.prevent_close();
+                        let _ = window.hide();
+                        if let Ok(mut guard) = window_overlay_state.lock() {
+                            guard.visible = false;
+                            let _ = window.app_handle().emit("overlay-state-changed", &*guard);
+                        }
                     }
                 }
                 return;
             }
 
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                window_app_exiting.store(true, Ordering::SeqCst);
                 if let Some(overlay) = window.app_handle().get_webview_window("overlay") {
-                    let _ = overlay.close();
+                    let _ = overlay.destroy();
                 }
                 if let Some(manager) = window.try_state::<Arc<SidecarManager>>() {
                     manager.shutdown();
@@ -230,6 +243,7 @@ pub fn run() {
 
     app.run(move |_app_handle, event| {
         if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+            exit_app_flag.store(true, Ordering::SeqCst);
             event_manager.shutdown();
         }
     });

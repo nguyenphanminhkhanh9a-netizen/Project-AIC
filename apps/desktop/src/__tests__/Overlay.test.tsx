@@ -149,6 +149,11 @@ describe('CharacterOverlay (Minimal Transparent Spec)', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 
     fireEvent.contextMenu(root, { clientX: 80, clientY: 120 });
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    fireEvent.contextMenu(root, { clientX: 80, clientY: 120 });
     await user.click(screen.getByRole('menuitem', { name: 'Mở Cửa sổ Chính' }));
     expect(onFocusMainWindow).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { OverlayState, SidecarConnectionInfo, SidecarStatus } from './types';
 
 declare global {
@@ -94,4 +95,15 @@ export async function setOverlayClickThrough(enabled: boolean): Promise<OverlayS
     return { ...DEFAULT_OVERLAY_STATE, clickThrough: enabled };
   }
   return invoke<OverlayState>('set_overlay_click_through', { enabled });
+}
+
+export async function listenOverlayStateChanged(
+  handler: (state: OverlayState) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<OverlayState>('overlay-state-changed', (event) => {
+    handler(event.payload);
+  });
 }
