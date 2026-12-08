@@ -72,6 +72,7 @@ struct SidecarInner {
 }
 
 pub struct SidecarManager {
+    lifecycle_lock: Mutex<()>,
     inner: Mutex<SidecarInner>,
 }
 
@@ -84,6 +85,7 @@ impl Default for SidecarManager {
 impl SidecarManager {
     pub fn new() -> Self {
         Self {
+            lifecycle_lock: Mutex::new(()),
             inner: Mutex::new(SidecarInner {
                 state: SidecarLifecycleState::Stopped,
                 child: None,
@@ -95,7 +97,15 @@ impl SidecarManager {
     }
 
     pub fn start(&self) -> Result<SidecarConnectionInfo, String> {
-        self.shutdown();
+        let _lifecycle = self
+            .lifecycle_lock
+            .lock()
+            .map_err(|_| "Sidecar lifecycle lock poisoned".to_string())?;
+        self.start_locked()
+    }
+
+    fn start_locked(&self) -> Result<SidecarConnectionInfo, String> {
+        self.shutdown_locked();
 
         let backend_dir = resolve_backend_dir().map_err(|err| {
             self.record_failure(err.clone());
@@ -305,11 +315,22 @@ impl SidecarManager {
     }
 
     pub fn restart(&self) -> Result<SidecarConnectionInfo, String> {
-        self.shutdown();
-        self.start()
+        let _lifecycle = self
+            .lifecycle_lock
+            .lock()
+            .map_err(|_| "Sidecar lifecycle lock poisoned".to_string())?;
+        self.shutdown_locked();
+        self.start_locked()
     }
 
     pub fn shutdown(&self) {
+        let Ok(_lifecycle) = self.lifecycle_lock.lock() else {
+            return;
+        };
+        self.shutdown_locked();
+    }
+
+    fn shutdown_locked(&self) {
         let Ok(mut guard) = self.inner.lock() else {
             return;
         };
@@ -653,5 +674,8 @@ mod tests {
         let status_stopped = manager.get_status();
         assert_eq!(status_stopped.state, SidecarLifecycleState::Stopped);
         assert!(probe_health_loopback("127.0.0.1", conn.port, Duration::from_millis(300)).is_err());
+
+        // Serialized idempotent shutdown must not deadlock or panic.
+        manager.shutdown();
     }
 }

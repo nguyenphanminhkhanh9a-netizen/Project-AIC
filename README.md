@@ -1,78 +1,120 @@
-# Project AIC — Design Pack v0.5
+# Project AIC — Desktop AI Companion (v0.5 / Milestone M0)
 
-**Baseline:** Windows Desktop · Tauri 2 · React + TypeScript · Python/FastAPI local sidecar · Main Window + Character Overlay  
-**AI runtime:** Cloud-first · BYOK (`byok_direct`) mặc định · AI Access Strategy extensible · Local inference tùy chọn  
-**Development:** Google Antigravity `/teamwork` + Git/GitHub Branch/PR/CI workflow  
-**Phiên bản:** 0.5  
-**Ngày cập nhật:** 04/11/2026
-
-## 1. Danh mục 6 thành phần
-
-| # | Tệp | Vai trò |
-|---:|---|---|
-| 1 | `README.md` | Hướng dẫn đọc, sử dụng và quản lý version. |
-| 2 | `docs/AIC_SRS_v0.5.md` | Yêu cầu sản phẩm, BYOK mặc định, Gateway-ready access strategy, memory và proactive companion. |
-| 3 | `docs/AIC_ARCHITECTURE_v0.5.md` | Kiến trúc desktop, AI Access Router, provider adapters, credential boundaries, memory/privacy và ADR. |
-| 4 | `docs/AGENT_GITHUB_WORKFLOW_v0.5.md` | Quy trình Teamwork + Git/GitHub, branch, PR, CI, review, merge safeguards và thay đổi AI access mode. |
-| 5 | `prompts/MASTER_PROMPT_M0_v0.5.md` | Prompt điều phối agent khảo sát và triển khai M0. |
-| 6 | `Project_AIC_Design_v0.5.docx` | Word tổng hợp SRS, Architecture và GitHub Workflow. |
-
-## 2. Quyết định đã chốt trong v0.5
-
-- **Desktop:** Windows 11, Tauri 2 + React/TypeScript; Python/FastAPI local sidecar.
-- **Display:** Main Window + Character Overlay; cùng một backend/session/state.
-- **AI inference:** Cloud-first. Người dùng cuối không cần GPU mạnh; local provider là tùy chọn.
-- **AI access default:** BYOK (`byok_direct`). Người dùng tự nhập API key và thanh toán trực tiếp cho provider.
-- **Extensibility:** AI Access Router/Strategy Registry tách access path khỏi model/provider protocol. Kiến trúc định danh `byok_direct`, `managed_gateway` (future, disabled) và `local` modes. Có thể định tuyến theo capability mà không sửa Conversation Orchestrator.
-- **Gateway status:** Chưa triển khai. Chỉ xem xét khi Owner có quyết định sản phẩm/kinh doanh, ADR, threat model, account/auth, billing/usage, quota, abuse, privacy/retention và vận hành server. BYOK có thể tiếp tục chạy song song.
-- **Credential separation:** BYOK provider keys dùng OS credential vault. Future Gateway account/session token là credential type riêng, không nhận hoặc lưu BYOK keys.
-- **Cost/data routing:** Không âm thầm đổi provider, model hoặc access mode. Hiển thị provider/model, mode, nơi dữ liệu được gửi và bên chịu billing.
-- **Memory:** Tự động xử lý nền; user xem/sửa/xóa/export/tắt-bật được. Credentials và dữ liệu nhạy cảm bị loại.
-- **Personality:** Core Personality giữ nguyên; Adaptive Relationship Profile phát triển theo tương tác.
-- **Proactive:** Có policy controls, quiet hours, cooldown, daily cap, snooze.
-- **Development:** Antigravity Teamwork điều phối agent; Git/GitHub quản lý branch/PR/CI. Agent không làm trực tiếp trên default branch.
-
-## 3. Đọc và sử dụng
-
-1. `docs/AIC_SRS_v0.5.md` — sản phẩm cần làm gì và tiêu chí nghiệm thu.
-2. `docs/AIC_ARCHITECTURE_v0.5.md` — module, data flow, AI Access Strategy, credential/privacy boundaries và ADR.
-3. `docs/AGENT_GITHUB_WORKFLOW_v0.5.md` — phân vai, workspace isolation, GitHub CLI, PR, CI và merge policy.
-4. `prompts/MASTER_PROMPT_M0_v0.5.md` — prompt giao Antigravity Teamwork khảo sát và lập kế hoạch M0.
-5. `Project_AIC_Design_v0.5.docx` — bản tổng hợp để đọc/lưu trữ.
-
-## 4. BYOK hiện tại và Gateway tương lai
-
-BYOK là cách dùng chính thức trong baseline hiện tại. Người dùng đăng ký trực tiếp với provider, tự tạo key, nhập vào Settings và trả chi phí trực tiếp cho provider. Local backend gọi provider qua HTTPS; key lưu trong OS credential vault.
-
-AIC không hard-code giả định BYOK vào Orchestrator. Mọi request đi qua AI Access Router và capability-level contract. Nhờ vậy, trong tương lai có thể thêm AIC Managed Gateway hoặc local inference route. Đây là **khả năng mở rộng kiến trúc**, không phải Gateway đã hoạt động hay có thể bật tức thì bằng một config flag. Gateway cần server/account/auth, server-side secrets, metering, quota/billing, abuse prevention, privacy/retention, operations và review riêng.
-
-Không bao giờ gửi BYOK provider key tới AIC Gateway. Gateway session token (nếu có trong tương lai) là secret riêng và có lifecycle riêng.
-
-## 5. M0 làm gì liên quan đến AI access?
-
-- Tạo `AIAccessMode`, `AIAccessRouter`/`AccessStrategyRegistry`, `AIAccessStrategy` và capability-level request/response contract.
-- Tách `ProviderAdapter` khỏi access strategy.
-- Có mock/fake strategy tests cho default BYOK, disabled Gateway, local opt-in, route per capability, unsupported route và no silent fallback.
-- Orchestrator không truy cập trực tiếp CredentialStore, provider SDK hoặc Gateway client.
-- Không gọi AI API thật, không yêu cầu API key, không lưu credentials, không xây Gateway server/login/billing trong M0.
-
-M1 triển khai BYOK direct route và OS credential storage. Gateway chỉ có thể là milestone tương lai riêng sau khi được Owner duyệt.
-
-## 6. Hướng dẫn bắt đầu
-
-1. Giải nén pack và chép SRS, Architecture, Agent Workflow vào repository của Project AIC trong `docs/`; prompt đặt trong `prompts/`. Không ghi đè thay đổi hiện có của repository.
-2. Mở đúng repository trong Antigravity.
-3. Kiểm tra `git status --short`, `gh --version`, `gh auth status`, `gh repo view`. Không hiển thị hoặc trích xuất token.
-4. Khởi động `/teamwork` bằng `MASTER_PROMPT_M0_v0.5.md`.
-5. Phase đầu chỉ khảo sát read-only, kiểm tra repo/GitHub và trình bày kế hoạch; chưa sửa code, tạo branch, push hoặc PR.
-6. Kiểm tra plan và file ownership; chỉ cho triển khai sau khi Owner duyệt.
-
-## 7. Quản lý version
-
-- v0.5 là baseline mới nhất; v0.4 và các bản trước được giữ nguyên làm lịch sử.
-- Khi thay đổi quyết định, cập nhật SRS, Architecture/ADR, Agent Workflow và prompt liên quan.
-- Không tự bật Gateway, tạo billing service hoặc thay đổi access mode production khi chưa có Owner approval.
+**Baseline:** Windows 11 Desktop · Tauri 2 + React/TypeScript · Python/FastAPI Managed Sidecar · Main Window + Minimal Character Overlay  
+**AI Runtime:** Cloud-first · BYOK (`byok_direct`) mặc định · AI Access Strategy extensible (`managed_gateway` disabled in M0) · Local inference tùy chọn  
+**Default Companion:** Nakano Miku (`miku_nakano`), Japanese-first (`ja-JP`) output with bilingual (`ja-JP` / `vi-VN`) subtitles in Main Window and Vietnamese-only transparent subtitle in Character Overlay.
 
 ---
 
-**Nguồn yêu cầu chuẩn:** SRS v0.5 + Architecture v0.5 + Agent GitHub Workflow v0.5.
+## 1. Cấu trúc Repository & Tài liệu chuẩn v0.5
+
+| Đường dẫn | Vai trò |
+|---|---|
+| `apps/desktop/` | Tauri 2 + React + TypeScript + Vite desktop shell (Main Window & Minimal Character Overlay) |
+| `apps/desktop/src-tauri/` | Rust managed sidecar lifecycle, single-backend guard, IPC & dual-window controls |
+| `backend/` | Python/FastAPI local loopback (`127.0.0.1`) sidecar, SQLite, Domain/ADR-014, Asset Pipeline & `SessionHub` |
+| `docs/AIC_SRS_v0.5.md` | Đặc tả yêu cầu sản phẩm v0.5 |
+| `docs/AIC_ARCHITECTURE_v0.5.md` | Kiến trúc hệ thống, AI Access Router (ADR-014), Credential & Privacy boundaries |
+| `docs/AGENT_GITHUB_WORKFLOW_v0.5.md` | Quy trình Git/GitHub, Branch, PR, CI và kiểm duyệt |
+| `CODE_REVIEW_POLICY.md` | Chính sách 13 nguyên tắc review kỹ thuật và 6 trạng thái Review Gate |
+
+---
+
+## 2. Yêu cầu môi trường trên Windows 11
+
+1. **Python 3.12+** và **`uv`** (quản lý virtualenv & lockfile cho `backend/`).
+2. **Node.js 20+** và **`npm`** (quản lý frontend tại `apps/desktop/`).
+3. **Rust & Cargo** (`rustup`, toolchain `stable-x86_64-pc-windows-msvc`).
+4. **Visual Studio 2022 C++ Build Tools** (chọn workload *Desktop development with C++*, bắt buộc để `link.exe` biên dịch ứng dụng Tauri 2 trên Windows) và **Microsoft Edge WebView2 Runtime** (có sẵn trên Windows 11).
+
+---
+
+## 3. Hướng dẫn cài đặt & chạy trên Windows PowerShell
+
+### 3.1. Cài đặt dependencies
+```powershell
+# 1. Cài đặt Python backend dependencies (CPU & dev)
+cd backend
+uv sync --locked --extra dev --extra cpu
+cd ..
+
+# 2. Cài đặt Frontend dependencies
+cd apps/desktop
+npm ci
+cd ..\..
+```
+
+### 3.2. Chạy ứng dụng Desktop đầy đủ (Tauri tự bật Python sidecar)
+```powershell
+cd apps/desktop
+npm run tauri dev
+```
+- **Main Window:** Giao diện *Velvet Sakura Dark (Companion Stage)* mở tự động, Rust tự sinh `AIC_SESSION_TOKEN` trong RAM và khởi chạy `python -m app.cli --host 127.0.0.1 --port 0`.
+- **Character Overlay:** Bấm **`Mở Overlay`** trên thanh header của Main Window để mở/ẩn cửa sổ nhân vật trong suốt (chỉ hiển thị sprite + 1 dòng phụ đề Tiếng Việt). Dùng nút **`Ghim: BẬT/TẮT`** và **`Xuyên chuột: TẮT/BẬT`** (mặc định **TẮT**) ngay trên Main Window để không bao giờ bị kẹt click-through. Chuột phải vào nhân vật trên Overlay để mở menu nhanh (`Mở Cửa sổ Chính`, `Bật/Tắt Ghim trên cùng`, `Ẩn Overlay`).
+
+### 3.3. Chạy kiểm thử toàn bộ (Windows PowerShell)
+```powershell
+# Backend lint, typecheck & pytest
+cd backend
+uv run ruff check .
+uv run mypy app tests
+uv run pytest -q
+cd ..
+
+# Frontend typecheck, lint, unit/component tests & build
+cd apps/desktop
+npm run typecheck
+npm run lint
+npm test
+npm run build
+cd ..
+
+# Rust sidecar & Tauri checks (yêu cầu đã cài Visual Studio C++ Build Tools)
+cd apps/desktop/src-tauri
+cargo check
+cargo test
+cd ..\..\..
+```
+
+### 3.4. Chạy thử Python sidecar độc lập (debug)
+```powershell
+cd backend
+$env:AIC_SESSION_TOKEN = "dev-local-session-token-change-me"
+uv run python -m app.cli --host 127.0.0.1 --port 0
+```
+
+---
+
+## 4. Xử lý sự cố thường gặp (Troubleshooting)
+
+- **Lỗi `error: linker 'link.exe' not found` khi chạy `cargo check` / `npm run tauri dev`:**
+  Máy chưa cài Visual Studio C++ Build Tools. Cài `Microsoft.VisualStudio.2022.BuildTools` (workload *Desktop development with C++*), mở lại PowerShell mới và chạy lại.
+- **Sidecar báo lỗi không tìm thấy Python `.venv`:**
+  Chạy `cd backend; uv sync --locked --extra dev --extra cpu` để tạo `backend/.venv/Scripts/python.exe`.
+- **Kiểm tra không còn tiến trình Python mồ côi sau khi tắt app:**
+  Đóng Main Window sẽ tự tắt cả Overlay và dừng cây tiến trình Python sidecar. Có thể kiểm tra nhanh trong PowerShell:
+  ```powershell
+  Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Select-Object ProcessId, CommandLine
+  ```
+- **Overlay không kéo thả hoặc không chuột phải được:**
+  Kiểm tra công tắc `Xuyên chuột` trên thanh header của Main Window đang ở trạng thái **`Xuyên chuột: TẮT`**.
+
+---
+
+## 5. Trạng thái hoàn thành Milestone M0 — Foundation
+
+| Hạng mục M0 | Trạng thái | Ghi chú kiểm chứng |
+|---|---|---|
+| **0.1** Domain Contracts & ADR-014 AI Access Router | Hoàn thành | Đã test offline (`backend/tests/`), `managed_gateway` disabled đúng chuẩn M0. |
+| **0.2** FastAPI Health, Loopback & Auth Security | Hoàn thành | `127.0.0.1` loopback-only, `X-AIC-Session-Token` + CORS Tauri origins. |
+| **0.3** SQLite Foundation & Versioned Migrations | Hoàn thành | Runtime DB trong `data/` (đã gitignore), CRUD conversations/messages pass. |
+| **0.4** Character Pack Loader & Nakano Miku Core Pack | Hoàn thành | 5 core `.webp` sprites + `manifest.json`, path-traversal guard & fallback. |
+| **0.5A / 0.5B** Asset Pipeline, IS-Net ONNX CPU & DirectML | Hoàn thành | Pipeline sanitize + tách nền an toàn (SSRF/decompression bomb tests). |
+| **0.6** WebSocket `SessionHub`, `/config`, `/characters`, CLI | Hoàn thành | First-frame `auth` handshake, `visual.state` broadcast, `1001` drain. |
+| **0.7** Tauri 2 Shell, Sidecar Lifecycle & Main Window UI | Hoàn thành | Frontend & Backend chạy thật trên Win 11; Rust `cargo check`/`cargo test` verified trên CI `windows-latest` (máy local thiếu MSVC `link.exe`). |
+| **0.8** Minimal Character Overlay, Dual-Window Sync & README | Hoàn thành | 1 backend duy nhất, Overlay trong suốt (sprite + phụ đề VI), click-through mặc định TẮT; verify qua unit/component tests + CI `windows-latest`. |
+
+### Ngoài phạm vi M0 (Roadmap M1+)
+- **Milestone M1:** Hội thoại LLM BYOK thật, lưu API key vào Windows Credential Vault, Push-to-Talk STT/TTS thật, Nhật ký hội thoại thật.
+- **Milestone M2:** Memory extraction chạy nền tự động, Relationship Profile & Memory Dashboard thật.
+- **Tương lai (chỉ làm khi Owner duyệt riêng):** `managed_gateway` server/account/billing, Live2D, multi-character pack workflow.

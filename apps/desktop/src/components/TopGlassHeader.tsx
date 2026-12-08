@@ -1,5 +1,10 @@
 import React from 'react';
-import type { HealthResponse, PublicConfigResponse, SidecarLifecycleState } from '../lib/types';
+import type {
+  HealthResponse,
+  OverlayState,
+  PublicConfigResponse,
+  SidecarLifecycleState,
+} from '../lib/types';
 
 interface TopGlassHeaderProps {
   characterName: string;
@@ -9,7 +14,10 @@ interface TopGlassHeaderProps {
   health: HealthResponse | null;
   config: PublicConfigResponse | null;
   wsConnected: boolean;
-  onOpenOverlayClick: () => void;
+  overlayState: OverlayState;
+  onToggleOverlay: () => void;
+  onToggleAlwaysOnTop: () => void;
+  onToggleClickThrough: () => void;
 }
 
 function formatAccessMode(mode: string): string {
@@ -27,7 +35,10 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   health,
   config,
   wsConnected,
-  onOpenOverlayClick,
+  overlayState,
+  onToggleOverlay,
+  onToggleAlwaysOnTop,
+  onToggleClickThrough,
 }) => {
   const isOnline = sidecarState === 'ready' && health?.status === 'healthy';
   const pillClass = isOnline
@@ -70,17 +81,40 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
           {configLabel}
         </div>
 
-        <button
-          type="button"
-          className="overlay-btn"
-          onClick={onOpenOverlayClick}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 17v5" />
-            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-          </svg>
-          <span>Mở Overlay</span>
-        </button>
+        <div className="overlay-controls-group" aria-label="Điều khiển Character Overlay">
+          <button
+            type="button"
+            className={`overlay-toggle-chip ${overlayState.alwaysOnTop ? 'overlay-toggle-chip--active' : ''}`}
+            aria-pressed={overlayState.alwaysOnTop}
+            title="Giữ cửa sổ Character Overlay luôn nổi trên cùng"
+            onClick={onToggleAlwaysOnTop}
+          >
+            {overlayState.alwaysOnTop ? 'Ghim: BẬT' : 'Ghim: TẮT'}
+          </button>
+
+          <button
+            type="button"
+            className={`overlay-toggle-chip ${overlayState.clickThrough ? 'overlay-toggle-chip--active' : ''}`}
+            aria-pressed={overlayState.clickThrough}
+            title="Mặc định TẮT để kéo thả & chuột phải vào nhân vật; luôn tắt được từ đây"
+            onClick={onToggleClickThrough}
+          >
+            {overlayState.clickThrough ? 'Xuyên chuột: BẬT' : 'Xuyên chuột: TẮT'}
+          </button>
+
+          <button
+            type="button"
+            className="overlay-btn"
+            aria-pressed={overlayState.visible}
+            onClick={onToggleOverlay}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 17v5" />
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+            </svg>
+            <span>{overlayState.visible ? 'Ẩn Overlay' : 'Mở Overlay'}</span>
+          </button>
+        </div>
       </div>
     </header>
   );

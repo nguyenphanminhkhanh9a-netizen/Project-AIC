@@ -1,11 +1,18 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { SidecarConnectionInfo, SidecarStatus } from './types';
+import { listen } from '@tauri-apps/api/event';
+import type { OverlayState, SidecarConnectionInfo, SidecarStatus } from './types';
 
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
   }
 }
+
+const DEFAULT_OVERLAY_STATE: OverlayState = {
+  visible: false,
+  alwaysOnTop: true,
+  clickThrough: false,
+};
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && typeof window.__TAURI_INTERNALS__ !== 'undefined';
@@ -39,4 +46,64 @@ export async function restartSidecar(): Promise<SidecarConnectionInfo> {
     throw new Error('Không thể khởi động lại sidecar ngoài Tauri runtime.');
   }
   return invoke<SidecarConnectionInfo>('restart_sidecar');
+}
+
+export async function getOverlayState(): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE };
+  }
+  return invoke<OverlayState>('get_overlay_state');
+}
+
+export async function showOverlay(): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE, visible: true };
+  }
+  return invoke<OverlayState>('show_overlay');
+}
+
+export async function hideOverlay(): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE, visible: false };
+  }
+  return invoke<OverlayState>('hide_overlay');
+}
+
+export async function toggleOverlay(): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE, visible: true };
+  }
+  return invoke<OverlayState>('toggle_overlay');
+}
+
+export async function focusMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('focus_main_window');
+}
+
+export async function setOverlayAlwaysOnTop(enabled: boolean): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE, alwaysOnTop: enabled };
+  }
+  return invoke<OverlayState>('set_overlay_always_on_top', { enabled });
+}
+
+export async function setOverlayClickThrough(enabled: boolean): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE, clickThrough: enabled };
+  }
+  return invoke<OverlayState>('set_overlay_click_through', { enabled });
+}
+
+export async function listenOverlayStateChanged(
+  handler: (state: OverlayState) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<OverlayState>('overlay-state-changed', (event) => {
+    handler(event.payload);
+  });
 }

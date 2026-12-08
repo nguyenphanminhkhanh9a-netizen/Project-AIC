@@ -92,6 +92,27 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
       version: '0.5.0',
     });
 
+    vi.spyOn(tauriBridge, 'getOverlayState').mockResolvedValue({
+      visible: false,
+      alwaysOnTop: true,
+      clickThrough: false,
+    });
+    vi.spyOn(tauriBridge, 'toggleOverlay').mockResolvedValue({
+      visible: true,
+      alwaysOnTop: true,
+      clickThrough: false,
+    });
+    vi.spyOn(tauriBridge, 'setOverlayAlwaysOnTop').mockResolvedValue({
+      visible: true,
+      alwaysOnTop: false,
+      clickThrough: false,
+    });
+    vi.spyOn(tauriBridge, 'setOverlayClickThrough').mockResolvedValue({
+      visible: true,
+      alwaysOnTop: false,
+      clickThrough: true,
+    });
+
     vi.stubGlobal('WebSocket', FakeSessionWebSocket as unknown as typeof WebSocket);
     URL.createObjectURL = vi.fn(() => 'blob:mock-miku-sprite');
     URL.revokeObjectURL = vi.fn();
@@ -210,8 +231,21 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
       expect(screen.getByText('Vui vẻ · happy')).toBeInTheDocument();
     });
 
+    expect(screen.getByRole('button', { name: /Xuyên chuột: TẮT/i })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Mở Overlay/i }));
-    expect(screen.getByText(/Milestone M0 — Task 0\.8/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Ẩn Overlay/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Ghim: BẬT/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Ghim: TẮT/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Xuyên chuột: TẮT/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Xuyên chuột: BẬT/i })).toBeInTheDocument();
+    });
 
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
     expect(screen.getByText('miku_nakano')).toBeInTheDocument();
