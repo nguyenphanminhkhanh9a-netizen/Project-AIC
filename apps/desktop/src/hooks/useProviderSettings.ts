@@ -178,6 +178,12 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
 
         const tested = await client.testProviderProfile(saved.profile_id);
         upsertLocalProfile(tested.profile);
+        if (tested.probe.available_models && tested.probe.available_models.length > 0) {
+          setSupportedModels((prev) => ({
+            ...prev,
+            gemini: tested.probe.available_models,
+          }));
+        }
         setFeedback({
           kind: tested.probe.ok ? 'success' : 'error',
           message: tested.probe.message,
@@ -185,6 +191,90 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Lưu hoặc kiểm tra kết nối thất bại.';
+        setFeedback({ kind: 'error', message: msg });
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [client, upsertLocalProfile],
+  );
+
+  const saveModelOnly = useCallback(
+    async ({
+      profileId,
+      modelId,
+      disclosureAccepted,
+    }: {
+      profileId: string;
+      modelId: string;
+      disclosureAccepted: boolean;
+    }): Promise<boolean> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return false;
+      }
+      const cleanModel = modelId.trim();
+      if (!cleanModel) {
+        setFeedback({ kind: 'error', message: 'Tên model không được để trống.' });
+        return false;
+      }
+      setIsSubmitting(true);
+      setFeedback(null);
+      try {
+        const saved = await client.upsertProviderProfile({
+          profile_id: profileId,
+          capability: 'llm',
+          provider: 'gemini',
+          model_id: cleanModel,
+          access_mode: 'byok_direct',
+          disclosure_accepted: disclosureAccepted,
+        });
+        upsertLocalProfile(saved);
+        setFeedback({
+          kind: 'success',
+          message: `Đã lưu model mặc định '${saved.model_id}' (giữ nguyên API key trong Windows Vault).`,
+        });
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể lưu model mặc định.';
+        setFeedback({ kind: 'error', message: msg });
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [client, upsertLocalProfile],
+  );
+
+  const refreshAvailableModels = useCallback(
+    async (profileId: string): Promise<boolean> => {
+      if (!client) {
+        return false;
+      }
+      setIsSubmitting(true);
+      setFeedback(null);
+      try {
+        const tested = await client.testProviderProfile(profileId);
+        upsertLocalProfile(tested.profile);
+        if (tested.probe.available_models && tested.probe.available_models.length > 0) {
+          setSupportedModels((prev) => ({
+            ...prev,
+            gemini: tested.probe.available_models,
+          }));
+          setFeedback({
+            kind: 'success',
+            message: `Đã nạp ${tested.probe.available_models.length} model khả dụng từ Google Gemini API.`,
+          });
+        } else {
+          setFeedback({
+            kind: tested.probe.ok ? 'success' : 'error',
+            message: tested.probe.message,
+          });
+        }
+        return tested.probe.ok;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể làm mới danh sách model.';
         setFeedback({ kind: 'error', message: msg });
         return false;
       } finally {
@@ -342,6 +432,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     saveAndTestProfile,
     saveAndTestTtsLocal,
     saveAndTestTtsCloud,
+    saveModelOnly,
+    refreshAvailableModels,
     deleteCredential,
   };
 }

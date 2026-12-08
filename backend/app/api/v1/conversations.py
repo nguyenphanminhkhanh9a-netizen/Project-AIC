@@ -153,6 +153,7 @@ def _map_turn_error_status(error_code: str) -> int:
         "unsupported_provider": status.HTTP_400_BAD_REQUEST,
         "invalid_base_url": status.HTTP_400_BAD_REQUEST,
         "invalid_api_key": status.HTTP_401_UNAUTHORIZED,
+        "model_not_found": status.HTTP_404_NOT_FOUND,
         "quota_exceeded": status.HTTP_429_TOO_MANY_REQUESTS,
         "credential_vault_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
         "network_error": status.HTTP_502_BAD_GATEWAY,

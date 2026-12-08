@@ -259,6 +259,38 @@ class TestSSRFGuardAndGeminiProbe:
         assert result.error_code == "network_error"
         assert TEST_FAKE_GEMINI_KEY not in result.message
 
+    async def test_probe_filters_generate_content_models_and_caps_at_50(self) -> None:
+        raw_models = [
+            {
+                "name": "models/text-embedding-004",
+                "supportedGenerationMethods": ["embedContent"],
+            },
+            {
+                "name": "models/aqa",
+                "supportedGenerationMethods": ["generateAnswer"],
+            },
+        ]
+        for idx in range(55):
+            raw_models.append(
+                {
+                    "name": f"models/gemini-2.5-test-{idx:02d}",
+                    "supportedGenerationMethods": ["generateContent", "countTokens"],
+                }
+            )
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"models": raw_models})
+
+        result = await probe_gemini_connection(
+            TEST_FAKE_GEMINI_KEY,
+            transport=httpx.MockTransport(handler),
+        )
+        assert result.ok is True
+        assert "text-embedding-004" not in result.available_models
+        assert "aqa" not in result.available_models
+        assert len(result.available_models) == 50
+        assert result.available_models[0] == "gemini-2.5-test-00"
+
 
 class TestProvidersRestAPI:
     """Integration tests for /api/v1/providers/* using isolated DB and InMemoryCredentialStore."""
@@ -416,6 +448,52 @@ class TestProvidersRestAPI:
 
         raw_db_bytes = Path(db.db_path).read_bytes()
         assert TEST_FAKE_GEMINI_KEY.encode("utf-8") not in raw_db_bytes
+
+    def test_accepts_custom_model_id_and_allows_model_switch_without_reentering_key(
+        self, tmp_path: Path
+    ) -> None:
+        client, _, _ = self._build_test_client(tmp_path, probe_status=200)
+        headers = {"X-AIC-Session-Token": settings.session_token}
+        with client:
+            bad_model = client.post(
+                "/api/v1/providers/profiles",
+                headers=headers,
+                json={
+                    "model_id": "bad/model?inject",
+                    "disclosure_accepted": True,
+                    "api_key": TEST_FAKE_GEMINI_KEY,
+                },
+            )
+            assert bad_model.status_code == 400
+            assert bad_model.json()["detail"]["error"] == "invalid_model_id"
+
+            initial = client.post(
+                "/api/v1/providers/profiles",
+                headers=headers,
+                json={
+                    "profile_id": "llm_gemini_default",
+                    "model_id": "gemini-2.5-flash",
+                    "disclosure_accepted": True,
+                    "api_key": TEST_FAKE_GEMINI_KEY,
+                },
+            )
+            assert initial.status_code == 200
+            assert initial.json()["has_credential"] is True
+
+            switched = client.post(
+                "/api/v1/providers/profiles",
+                headers=headers,
+                json={
+                    "profile_id": "llm_gemini_default",
+                    "model_id": "gemini-2.0-flash-exp",
+                },
+            )
+            assert switched.status_code == 200
+            body = switched.json()
+            assert body["model_id"] == "gemini-2.0-flash-exp"
+            assert body["has_credential"] is True
+            assert body["disclosure_accepted"] is True
+            assert TEST_FAKE_GEMINI_KEY not in switched.text
 
 
 class TestApiKeyLogRedaction:

@@ -25,6 +25,8 @@ function SettingsHarness({ connection }: { connection: SidecarConnectionInfo }) 
       isSubmitting={settings.isSubmitting}
       feedback={settings.feedback}
       onSaveAndTest={settings.saveAndTestProfile}
+      onSaveModelOnly={settings.saveModelOnly}
+      onRefreshModels={settings.refreshAvailableModels}
       onDeleteCredential={settings.deleteCredential}
       onBackToStage={() => {}}
     />
@@ -248,5 +250,120 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     await waitFor(() => {
       expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('Chưa cấu hình');
     });
+  });
+
+  it('populates dynamic available_models and switches model without re-entering API key', async () => {
+    const postPayloads: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/providers/profiles') && init?.method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              profiles: [
+                {
+                  profile_id: 'llm_gemini_default',
+                  capability: 'llm',
+                  provider: 'gemini',
+                  model_id: 'gemini-2.5-flash',
+                  access_mode: 'byok_direct',
+                  credential_ref: 'project-aic:byok:gemini:llm_gemini_default',
+                  base_url: 'https://generativelanguage.googleapis.com',
+                  status: 'configured',
+                  has_credential: true,
+                  disclosure_accepted: true,
+                  created_at: '2026-12-08T00:00:00Z',
+                  updated_at: '2026-12-08T00:00:00Z',
+                },
+              ],
+              access_modes: [],
+              supported_models: { gemini: ['gemini-2.5-flash'] },
+              vault_available: true,
+              vault_error: null,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/v1/providers/profiles/llm_gemini_default/test')) {
+          return new Response(
+            JSON.stringify({
+              profile: {
+                profile_id: 'llm_gemini_default',
+                capability: 'llm',
+                provider: 'gemini',
+                model_id: 'gemini-2.5-flash',
+                access_mode: 'byok_direct',
+                credential_ref: 'project-aic:byok:gemini:llm_gemini_default',
+                base_url: 'https://generativelanguage.googleapis.com',
+                status: 'configured',
+                has_credential: true,
+                disclosure_accepted: true,
+                created_at: '2026-12-08T00:00:00Z',
+                updated_at: '2026-12-08T00:00:00Z',
+              },
+              probe: {
+                ok: true,
+                status: 'configured',
+                error_code: null,
+                message: 'OK',
+                checked_at: '2026-12-08T00:00:01Z',
+                available_models: ['gemini-2.5-flash', 'gemini-2.0-flash'],
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/v1/providers/profiles') && init?.method === 'POST') {
+          const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+          postPayloads.push(parsed);
+          return new Response(
+            JSON.stringify({
+              profile_id: 'llm_gemini_default',
+              capability: 'llm',
+              provider: 'gemini',
+              model_id: parsed.model_id,
+              access_mode: 'byok_direct',
+              credential_ref: 'project-aic:byok:gemini:llm_gemini_default',
+              base_url: 'https://generativelanguage.googleapis.com',
+              status: 'configured',
+              has_credential: true,
+              disclosure_accepted: true,
+              created_at: '2026-12-08T00:00:00Z',
+              updated_at: '2026-12-08T00:00:02Z',
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<SettingsHarness connection={connection} />);
+
+    const refreshBtn = await screen.findByRole('button', { name: 'Làm mới danh sách model' });
+    await user.click(refreshBtn);
+
+    await waitFor(() => {
+      const options = Array.from(document.querySelectorAll('#gemini-models-list option')).map((o) =>
+        o.getAttribute('value'),
+      );
+      expect(options).toContain('gemini-2.0-flash');
+    });
+
+    const modelInput = screen.getByLabelText('Mô hình mặc định') as HTMLInputElement;
+    await user.clear(modelInput);
+    await user.type(modelInput, 'gemini-2.0-flash');
+
+    const saveModelBtn = screen.getByRole('button', { name: 'Lưu Model' });
+    await user.click(saveModelBtn);
+
+    await waitFor(() => {
+      expect(postPayloads[0]?.model_id).toBe('gemini-2.0-flash');
+      expect(postPayloads[0]?.api_key).toBeUndefined();
+    });
+    expect(localSetSpy).not.toHaveBeenCalled();
+    expect(sessionSetSpy).not.toHaveBeenCalled();
   });
 });
