@@ -12,11 +12,14 @@ Coordinates:
 
 from __future__ import annotations
 
+import base64
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from app.core.audio_store import EphemeralAudioStore
 from app.core.session_hub import SessionHub
 from app.domain.asset_resolver import CharacterAssetResolver
 from app.domain.contracts import (
@@ -38,6 +41,8 @@ from app.storage.repositories import (
     ConversationRepository,
     MessageRecord,
     MessageRepository,
+    ProviderProfileRecord,
+    ProviderProfileRepository,
 )
 
 _SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -63,10 +68,13 @@ class TurnExecutionOutcome:
     visual_state: VisualState
     user_message_id: str
     assistant_message_id: str
+    audio_id: str | None = None
+    llm_latency_ms: int = 0
+    tts_latency_ms: int | None = None
 
 
 class ConversationOrchestrator:
-    """Orchestrates single-turn text conversation and multi-window synchronization."""
+    """Orchestrates single-turn text/voice conversation and multi-window synchronization."""
 
     def __init__(
         self,
@@ -76,6 +84,7 @@ class ConversationOrchestrator:
         session_hub: SessionHub,
         characters_dir: Path,
         prompt_composer: PromptComposer | None = None,
+        audio_store: EphemeralAudioStore | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -84,6 +93,7 @@ class ConversationOrchestrator:
         self._prompt_composer = (
             prompt_composer if prompt_composer is not None else PromptComposer()
         )
+        self._audio_store = audio_store
 
     def _resolve_pack_dir(self, character_id: str) -> Path:
         if not _SAFE_ID_RE.match(character_id):
@@ -190,6 +200,7 @@ class ConversationOrchestrator:
             },
         )
 
+        llm_start = time.monotonic()
         try:
             exec_result = await self._ai_router.execute(exec_request)
         except Exception as exc:
@@ -204,6 +215,8 @@ class ConversationOrchestrator:
                 ),
             )
             raise OrchestratorTurnError("ai_router_error", error_msg) from exc
+
+        llm_latency_ms = max(0, int((time.monotonic() - llm_start) * 1000))
 
         if not exec_result.success:
             err_code = str(exec_result.data.get("error_code", "llm_execution_failed"))
@@ -257,6 +270,7 @@ class ConversationOrchestrator:
         async with self._db_manager.get_connection() as conn:
             msg_repo = MessageRepository(conn)
             conv_repo = ConversationRepository(conn)
+            profile_repo = ProviderProfileRepository(conn)
             await msg_repo.create(
                 MessageRecord(
                     id=assistant_message_id,
@@ -274,6 +288,12 @@ class ConversationOrchestrator:
                 )
             )
             await conv_repo.update_status(conversation_id, "active")
+            tts_profiles = await profile_repo.list_by_capability(AICapability.TTS.value)
+
+        active_tts_profile: ProviderProfileRecord | None = next(
+            (p for p in tts_profiles if (p.extra_config_json or {}).get("tts_enabled", True)),
+            None,
+        )
 
         await self._session_hub.broadcast(
             conversation_id,
@@ -289,6 +309,7 @@ class ConversationOrchestrator:
                     "subtitle_translations": turn.subtitle_translations,
                     "emotion": turn.emotion.model_dump(mode="json"),
                     "asset_id": visual_state.asset_id,
+                    "llm_latency_ms": llm_latency_ms,
                 },
             ),
         )
@@ -318,6 +339,96 @@ class ConversationOrchestrator:
             ),
         )
 
+        audio_id: str | None = None
+        tts_latency_ms: int | None = None
+        if active_tts_profile is not None and self._audio_store is not None:
+            tts_start = time.monotonic()
+            tts_voice = str(
+                (active_tts_profile.extra_config_json or {}).get(
+                    "voice_profile_id", turn.tts.voice_profile_id
+                )
+            )
+            # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
+            tts_request = AIExecutionRequest(
+                capability=AICapability.TTS,
+                action="synthesize",
+                locale=turn.output_language,
+                payload={
+                    "text": turn.text,
+                    "voice_profile_id": tts_voice,
+                },
+            )
+            try:
+                tts_result = await self._ai_router.execute(tts_request)
+                tts_latency_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+                if tts_result.success:
+                    raw_b64 = tts_result.data.get("audio_bytes_b64")
+                    mime_type = str(tts_result.data.get("mime_type", "audio/wav"))
+                    if isinstance(raw_b64, str) and raw_b64:
+                        audio_bytes = base64.b64decode(raw_b64)
+                        audio_id = self._audio_store.put(audio_bytes, mime_type=mime_type)
+                        await self._session_hub.broadcast(
+                            conversation_id,
+                            EventEnvelope.create(
+                                event_type=EventType.TTS_AUDIO_CHUNK,
+                                conversation_id=conversation_id,
+                                turn_id=resolved_turn_id,
+                                payload={
+                                    "turn_id": resolved_turn_id,
+                                    "audio_id": audio_id,
+                                    "mime_type": mime_type,
+                                    "tts_latency_ms": tts_latency_ms,
+                                    "chunk_index": 0,
+                                    "is_final": True,
+                                },
+                            ),
+                        )
+                        await self._session_hub.broadcast(
+                            conversation_id,
+                            EventEnvelope.create(
+                                event_type=EventType.TTS_AUDIO_COMPLETED,
+                                conversation_id=conversation_id,
+                                turn_id=resolved_turn_id,
+                                payload={
+                                    "turn_id": resolved_turn_id,
+                                    "audio_id": audio_id,
+                                    "tts_latency_ms": tts_latency_ms,
+                                },
+                            ),
+                        )
+                else:
+                    tts_err_msg = (
+                        tts_result.error_message or "Không thể tạo giọng nói TTS ở lượt này."
+                    )
+                    await self._session_hub.broadcast(
+                        conversation_id,
+                        EventEnvelope.create(
+                            event_type=EventType.ERROR,
+                            conversation_id=conversation_id,
+                            turn_id=resolved_turn_id,
+                            payload={
+                                "code": "tts_unavailable",
+                                "non_fatal": True,
+                                "message": tts_err_msg,
+                            },
+                        ),
+                    )
+            except (RuntimeError, ValueError, OSError) as exc:
+                tts_latency_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+                await self._session_hub.broadcast(
+                    conversation_id,
+                    EventEnvelope.create(
+                        event_type=EventType.ERROR,
+                        conversation_id=conversation_id,
+                        turn_id=resolved_turn_id,
+                        payload={
+                            "code": "tts_unavailable",
+                            "non_fatal": True,
+                            "message": str(exc) or "TTS gặp sự cố tạm thời.",
+                        },
+                    ),
+                )
+
         await self._session_hub.broadcast(
             conversation_id,
             EventEnvelope.create(
@@ -328,6 +439,9 @@ class ConversationOrchestrator:
                     "turn_id": resolved_turn_id,
                     "character_id": character_id,
                     "status": "completed",
+                    "llm_latency_ms": llm_latency_ms,
+                    "tts_latency_ms": tts_latency_ms,
+                    "audio_id": audio_id,
                 },
             ),
         )
@@ -340,4 +454,7 @@ class ConversationOrchestrator:
             visual_state=visual_state,
             user_message_id=user_message_id,
             assistant_message_id=assistant_message_id,
+            audio_id=audio_id,
+            llm_latency_ms=llm_latency_ms,
+            tts_latency_ms=tts_latency_ms,
         )

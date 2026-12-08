@@ -115,6 +115,39 @@ uv run python -m app.cli --host 127.0.0.1 --port 0
 | **0.8** Minimal Character Overlay, Dual-Window Sync & README | Hoàn thành | 1 backend duy nhất, Overlay trong suốt (sprite + phụ đề VI), click-through mặc định TẮT; verify qua unit/component tests + CI `windows-latest`. |
 
 ### Ngoài phạm vi M0 (Roadmap M1+)
-- **Milestone M1:** Hội thoại LLM BYOK thật, lưu API key vào Windows Credential Vault, Push-to-Talk STT/TTS thật, Nhật ký hội thoại thật.
-- **Milestone M2:** Memory extraction chạy nền tự động, Relationship Profile & Memory Dashboard thật.
+- **Milestone M1:** Đã hoàn thành bên dưới (BYOK Vault, Gemini LLM, Persona Miku, TTS tiếng Nhật Local/Cloud).
+- **Milestone M2:** Push-to-Talk STT thật, Memory extraction chạy nền tự động, Relationship Profile & Memory Dashboard thật.
 - **Tương lai (chỉ làm khi Owner duyệt riêng):** `managed_gateway` server/account/billing, Live2D, multi-character pack workflow.
+
+---
+
+## 6. Cấu hình & Vận hành Milestone M1 trên Windows 11 (Gemini BYOK + GPT-SoVITS Local TTS)
+
+### A. Cấu hình Google Gemini (LLM · BYOK Direct)
+1. Lấy API Key chính thức tại [Google AI Studio](https://aistudio.google.com/apikey).
+2. Mở ứng dụng, vào tab **Cài đặt**, chọn chế độ **`BYOK Direct (Tự dùng API Key)`**, tick xác nhận khung minh bạch dữ liệu & chi phí (ADR-012), dán API key và bấm **`Lưu & Kiểm tra kết nối`**.
+3. Khóa được lưu an toàn vào **Windows Credential Manager (`WinVaultKeyring`)** (tuyệt đối không lưu ra SQLite, `.env`, hay `localStorage`).
+
+### B. Cấu hình Giọng nói Tiếng Nhật (TTS · `ja-JP`)
+M1 hỗ trợ phối trộn độc lập **LLM = BYOK Direct** với một trong hai ổ cắm TTS:
+- **Lựa chọn 1 — Local GPU (`GPT-SoVITS` trên loopback, miễn phí & riêng tư):**
+  1. Khởi chạy server `GPT-SoVITS` cục bộ trên Windows tại `http://127.0.0.1:9880` (ví dụ `python api_v2.py -a 127.0.0.1 -p 9880`).
+  2. Trong tab **Cài đặt → Cấu hình Giọng nói (TTS)**, bật **`Bật giọng nói tiếng Nhật (TTS)`**, chọn **`Local GPU (GPT-SoVITS)`**.
+  3. Nhập đường dẫn file `.wav` mẫu trên máy cá nhân (`ref_audio_path`) và câu thoại mẫu tiếng Nhật (`prompt_text`), rồi bấm **`Lưu & Kiểm tra kết nối Local TTS`**.
+- **Lựa chọn 2 — Cloud TTS (BYOK, dành cho máy không có GPU):**
+  1. Chọn **`Cloud TTS (BYOK)`**, chọn nhà cung cấp (`OpenAI TTS` / `Fish Audio` / `Google Gemini TTS`), tick xác nhận minh bạch, nhập API Key TTS và bấm **`Lưu & Kiểm tra Cloud TTS`**.
+
+### C. Nguyên tắc Phát Âm thanh & Ngôn ngữ (ADR-003 / ADR-008)
+- **Single-Owner Audio Playback:** Chỉ **Cửa sổ Chính (Main Window)** tải audio từ `GET /api/v1/audio/{audio_id}` và phát ra loa; **Character Overlay** tuyệt đối không phát âm thanh để tránh dội 2 tiếng.
+- **Japanese-First Speech:** Chỉ lời thoại tiếng Nhật (`ja-JP`) được đưa vào TTS; phụ đề Tiếng Việt (`vi-VN`) chỉ hiển thị trên UI/Overlay.
+- Nếu server TTS chưa bật, lượt chat chữ vẫn hoàn tất bình thường và chỉ hiện cảnh báo nhẹ (NFR-05).
+
+---
+
+## 7. Trạng thái hoàn thành Milestone M1 — Companion Core (BYOK + Persona + TTS)
+
+| Hạng mục M1 | Trạng thái | Ghi chú kiểm chứng |
+|---|---|---|
+| **1.1** BYOK OS Credential Vault & Settings UI | Hoàn thành | `OSKeyringCredentialStore` fail-closed (`WinVaultKeyring`), SQLite V2 `provider_profiles`, SSRF guard, `/api/v1/providers/*`, log redaction. |
+| **1.2** Gemini LLM Adapter, Persona Miku & Live Chat | Hoàn thành | `GeminiLLMProvider` (`x-goog-api-key`), `ByokDirectStrategy`, `PromptComposer` (`persona.yaml`), `ConversationOrchestrator`, WS `user.text.submit`, REST `/conversations`, Journal UI + Overlay VI sync. |
+| **1.3** Japanese TTS (`GPT-SoVITS` + `Cloud TTS`) & Single-Owner Audio | Hoàn thành | Loopback-locked `LocalGPTSoVitsTTSProvider`, `CloudTTSProvider`, `LocalAccessStrategy`, `EphemeralAudioStore`, `GET /api/v1/audio/{audio_id}`, Main-only playback + speaking waveform. |

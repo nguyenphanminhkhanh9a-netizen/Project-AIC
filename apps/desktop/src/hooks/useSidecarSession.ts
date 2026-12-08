@@ -146,6 +146,10 @@ function mapStoredMessageToHistoryEntry(
   };
 }
 
+export interface UseSidecarSessionOptions {
+  enableAudioPlayback?: boolean;
+}
+
 export interface UseSidecarSessionResult {
   connection: SidecarConnectionInfo | null;
   conversationId: string;
@@ -159,6 +163,8 @@ export interface UseSidecarSessionResult {
   dialogueJa: string;
   dialogueVi: string;
   isThinking: boolean;
+  isSpeakingAudio: boolean;
+  isMuted: boolean;
   missingKeyError: string | null;
   spriteUrl: string | null;
   history: DialogueHistoryEntry[];
@@ -167,12 +173,17 @@ export interface UseSidecarSessionResult {
   selectEmotion: (emotion: EmotionKey) => void;
   sendMessage: (text: string) => void;
   startNewConversation: () => Promise<void>;
+  toggleMute: () => void;
+  stopAudio: () => void;
   clearMissingKeyError: () => void;
   notifyPlaceholder: (message: string) => void;
   retryConnect: () => Promise<void>;
 }
 
-export function useSidecarSession(): UseSidecarSessionResult {
+export function useSidecarSession(
+  options: UseSidecarSessionOptions = {},
+): UseSidecarSessionResult {
+  const enableAudioPlayback = options.enableAudioPlayback ?? false;
   const [connection, setConnection] = useState<SidecarConnectionInfo | null>(null);
   const [conversationId, setConversationId] = useState<string>(DEFAULT_CONVERSATION_ID);
   const [sidecarStatus, setSidecarStatus] = useState<SidecarStatus>({
@@ -192,6 +203,8 @@ export function useSidecarSession(): UseSidecarSessionResult {
   const [dialogueJa, setDialogueJa] = useState<string>(MOOD_PRESETS.shy.dialogueJa);
   const [dialogueVi, setDialogueVi] = useState<string>(MOOD_PRESETS.shy.dialogueVi);
   const [isThinking, setIsThinking] = useState(false);
+  const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
   const [missingKeyError, setMissingKeyError] = useState<string | null>(null);
   const [spriteUrl, setSpriteUrl] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -211,7 +224,85 @@ export function useSidecarSession(): UseSidecarSessionResult {
   const wsRef = useRef<SidecarWsClient | null>(null);
   const apiRef = useRef<SidecarApiClient | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const audioRequestIdRef = useRef<number>(0);
+  const isMutedRef = useRef<boolean>(false);
+  const enableAudioPlaybackRef = useRef<boolean>(enableAudioPlayback);
   const toastTimerRef = useRef<number | null>(null);
+
+  enableAudioPlaybackRef.current = enableAudioPlayback;
+  isMutedRef.current = isMuted;
+
+  const stopAudio = useCallback(() => {
+    audioRequestIdRef.current += 1;
+    if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setIsSpeakingAudio(false);
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      isMutedRef.current = next;
+      if (next) {
+        stopAudio();
+      }
+      return next;
+    });
+  }, [stopAudio]);
+
+  const playEphemeralAudio = useCallback(
+    (audioId: string) => {
+      if (!enableAudioPlaybackRef.current || isMutedRef.current || !apiRef.current) {
+        return;
+      }
+      stopAudio();
+      const requestId = ++audioRequestIdRef.current;
+      void apiRef.current
+        .fetchAudioBlob(audioId)
+        .then((blob) => {
+          if (
+            requestId !== audioRequestIdRef.current ||
+            !enableAudioPlaybackRef.current ||
+            isMutedRef.current
+          ) {
+            return;
+          }
+          if (audioUrlRef.current) {
+            URL.revokeObjectURL(audioUrlRef.current);
+          }
+          const nextAudioUrl = URL.createObjectURL(blob);
+          audioUrlRef.current = nextAudioUrl;
+          const audio = new Audio(nextAudioUrl);
+          audioRef.current = audio;
+          audio.onended = () => {
+            stopAudio();
+          };
+          audio.onerror = () => {
+            stopAudio();
+          };
+          setIsSpeakingAudio(true);
+          void audio.play().catch(() => {
+            stopAudio();
+          });
+        })
+        .catch(() => {
+          if (requestId === audioRequestIdRef.current) {
+            stopAudio();
+          }
+        });
+    },
+    [stopAudio],
+  );
 
   const notifyPlaceholder = useCallback((message: string) => {
     setToastMessage(message);
@@ -302,7 +393,16 @@ export function useSidecarSession(): UseSidecarSessionResult {
         onTurnCompleted: () => {
           setIsThinking(false);
         },
-        onErrorEvent: (code, message) => {
+        onTtsAudioChunk: (payload) => {
+          if (payload.audio_id) {
+            playEphemeralAudio(payload.audio_id);
+          }
+        },
+        onErrorEvent: (code, message, nonFatal) => {
+          if (nonFatal || code === 'tts_unavailable') {
+            notifyPlaceholder(`TTS: ${message}`);
+            return;
+          }
           setIsThinking(false);
           if (
             code === 'missing_credential' ||
@@ -318,7 +418,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
       wsRef.current = wsClient;
       wsClient.connect();
     },
-    [notifyPlaceholder],
+    [notifyPlaceholder, playEphemeralAudio],
   );
 
   const hydrateFromConnection = useCallback(
@@ -435,6 +535,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
     void initializeSession();
     return () => {
       wsRef.current?.disconnect();
+      stopAudio();
       if (spriteUrlRef.current) {
         URL.revokeObjectURL(spriteUrlRef.current);
       }
@@ -442,7 +543,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
         window.clearTimeout(toastTimerRef.current);
       }
     };
-  }, [initializeSession]);
+  }, [initializeSession, stopAudio]);
 
   // Fetch authenticated sprite image whenever active character, emotion, or asset_id changes.
   useEffect(() => {
@@ -515,6 +616,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
       if (!cleanText) {
         return;
       }
+      stopAudio();
       setMissingKeyError(null);
       const charId = character?.character_id ?? 'miku_nakano';
 
@@ -582,10 +684,11 @@ export function useSidecarSession(): UseSidecarSessionResult {
         }
       }
     },
-    [character, conversationId, notifyPlaceholder],
+    [character, conversationId, notifyPlaceholder, stopAudio],
   );
 
   const startNewConversation = useCallback(async () => {
+    stopAudio();
     const charId = character?.character_id ?? 'miku_nakano';
     const charName = character?.display_name ?? 'Nakano Miku';
     let nextConvId = crypto.randomUUID();
@@ -609,7 +712,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
       connectSessionWs(connection, nextConvId, charName);
     }
     notifyPlaceholder('Đã bắt đầu cuộc hội thoại mới.');
-  }, [character, connectSessionWs, connection, notifyPlaceholder]);
+  }, [character, connectSessionWs, connection, notifyPlaceholder, stopAudio]);
 
   const clearMissingKeyError = useCallback(() => {
     setMissingKeyError(null);
@@ -630,6 +733,8 @@ export function useSidecarSession(): UseSidecarSessionResult {
     dialogueJa,
     dialogueVi,
     isThinking,
+    isSpeakingAudio,
+    isMuted,
     missingKeyError,
     spriteUrl,
     history,
@@ -638,6 +743,8 @@ export function useSidecarSession(): UseSidecarSessionResult {
     selectEmotion,
     sendMessage,
     startNewConversation,
+    toggleMute,
+    stopAudio,
     clearMissingKeyError,
     notifyPlaceholder,
     retryConnect,

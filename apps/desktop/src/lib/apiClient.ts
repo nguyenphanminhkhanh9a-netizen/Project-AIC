@@ -223,4 +223,18 @@ export class SidecarApiClient {
       asset_id: string;
     };
   }
+
+  async fetchAudioBlob(audioId: string): Promise<Blob> {
+    const encodedId = encodeURIComponent(audioId);
+    const res = await fetch(`${this.baseUrl}/api/v1/audio/${encodedId}`, {
+      method: 'GET',
+      headers: {
+        'X-AIC-Session-Token': this.sessionToken,
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`Audio fetch failed with status ${res.status}`);
+    }
+    return res.blob();
+  }
 }

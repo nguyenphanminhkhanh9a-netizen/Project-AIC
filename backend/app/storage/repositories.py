@@ -415,6 +415,7 @@ class ProviderProfileRecord:
     base_url: str = "https://generativelanguage.googleapis.com"
     status: str = "missing"
     disclosure_accepted: bool = False
+    extra_config_json: dict[str, Any] = field(default_factory=dict)
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
@@ -427,6 +428,14 @@ class ProviderProfileRepository:
 
     @staticmethod
     def _row_to_record(row: aiosqlite.Row) -> ProviderProfileRecord:
+        try:
+            raw_extra = row["extra_config_json"]
+            extra = json.loads(raw_extra) if isinstance(raw_extra, str) else {}
+            if not isinstance(extra, dict):
+                extra = {}
+        except (KeyError, IndexError, json.JSONDecodeError, TypeError):
+            extra = {}
+
         return ProviderProfileRecord(
             profile_id=row["profile_id"],
             capability=row["capability"],
@@ -437,6 +446,7 @@ class ProviderProfileRepository:
             base_url=row["base_url"],
             status=row["status"],
             disclosure_accepted=bool(row["disclosure_accepted"]),
+            extra_config_json=extra,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
@@ -460,10 +470,11 @@ class ProviderProfileRepository:
                 base_url,
                 status,
                 disclosure_accepted,
+                extra_config_json,
                 created_at,
                 updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(profile_id) DO UPDATE SET
                 capability = excluded.capability,
                 provider = excluded.provider,
@@ -473,6 +484,7 @@ class ProviderProfileRepository:
                 base_url = excluded.base_url,
                 status = excluded.status,
                 disclosure_accepted = excluded.disclosure_accepted,
+                extra_config_json = excluded.extra_config_json,
                 updated_at = excluded.updated_at;
             """,
             (
@@ -485,6 +497,7 @@ class ProviderProfileRepository:
                 profile.base_url,
                 profile.status,
                 1 if profile.disclosure_accepted else 0,
+                json.dumps(profile.extra_config_json),
                 created_at,
                 updated_at,
             ),
@@ -501,7 +514,7 @@ class ProviderProfileRepository:
             SELECT
                 profile_id, capability, provider, model_id, access_mode,
                 credential_ref, base_url, status, disclosure_accepted,
-                created_at, updated_at
+                extra_config_json, created_at, updated_at
             FROM provider_profiles
             WHERE profile_id = ?;
             """,
@@ -517,7 +530,7 @@ class ProviderProfileRepository:
             SELECT
                 profile_id, capability, provider, model_id, access_mode,
                 credential_ref, base_url, status, disclosure_accepted,
-                created_at, updated_at
+                extra_config_json, created_at, updated_at
             FROM provider_profiles
             ORDER BY capability ASC, profile_id ASC;
             """
@@ -532,7 +545,7 @@ class ProviderProfileRepository:
             SELECT
                 profile_id, capability, provider, model_id, access_mode,
                 credential_ref, base_url, status, disclosure_accepted,
-                created_at, updated_at
+                extra_config_json, created_at, updated_at
             FROM provider_profiles
             WHERE capability = ?
             ORDER BY profile_id ASC;

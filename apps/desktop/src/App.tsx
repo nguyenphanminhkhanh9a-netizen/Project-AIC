@@ -40,6 +40,8 @@ export function App() {
     dialogueJa,
     dialogueVi,
     isThinking,
+    isSpeakingAudio,
+    isMuted,
     missingKeyError,
     spriteUrl,
     history,
@@ -48,10 +50,11 @@ export function App() {
     selectEmotion,
     sendMessage,
     startNewConversation,
+    toggleMute,
     clearMissingKeyError,
     notifyPlaceholder,
     retryConnect,
-  } = useSidecarSession();
+  } = useSidecarSession({ enableAudioPlayback: true });
 
   const providerSettings = useProviderSettings(connection);
 
@@ -158,6 +161,7 @@ export function App() {
           <ProviderSettingsPanel
             profiles={providerSettings.profiles}
             accessModes={providerSettings.accessModes}
+            ttsAccessModes={providerSettings.ttsAccessModes}
             supportedModels={providerSettings.supportedModels}
             config={config}
             vaultAvailable={providerSettings.vaultAvailable}
@@ -166,6 +170,8 @@ export function App() {
             isSubmitting={providerSettings.isSubmitting}
             feedback={providerSettings.feedback}
             onSaveAndTest={providerSettings.saveAndTestProfile}
+            onSaveAndTestTtsLocal={providerSettings.saveAndTestTtsLocal}
+            onSaveAndTestTtsCloud={providerSettings.saveAndTestTtsCloud}
             onDeleteCredential={providerSettings.deleteCredential}
             onBackToStage={() => {
               clearMissingKeyError();
@@ -193,9 +199,12 @@ export function App() {
             dialogueJa={dialogueJa}
             dialogueVi={dialogueVi}
             isThinking={isThinking}
+            isSpeakingAudio={isSpeakingAudio}
+            isMuted={isMuted}
             missingKeyError={missingKeyError}
             history={history}
             onSendMessage={sendMessage}
+            onToggleMute={toggleMute}
             onOpenSettings={() => {
               clearMissingKeyError();
               setActiveTab('settings');

@@ -292,7 +292,7 @@ async def submit_conversation_turn(
 ) -> SubmitTurnResponse:
     """Execute one user text turn through `ConversationOrchestrator` and broadcast WS events."""
     hub = get_session_hub(request.app)
-    orchestrator = build_orchestrator_from_state(request.app.state, hub)
+    orchestrator = await build_orchestrator_from_state(request.app.state, hub)
 
     try:
         outcome = await orchestrator.handle_user_text(

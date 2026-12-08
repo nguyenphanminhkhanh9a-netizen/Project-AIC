@@ -18,6 +18,20 @@ export interface SaveAndTestParams {
   disclosureAccepted: boolean;
 }
 
+export interface SaveTtsLocalParams {
+  ttsEnabled: boolean;
+  baseUrl: string;
+  refAudioPath: string;
+  promptText: string;
+}
+
+export interface SaveTtsCloudParams {
+  ttsEnabled: boolean;
+  provider: 'openai_tts' | 'fish_audio' | 'gemini_tts';
+  apiKey: string;
+  disclosureAccepted: boolean;
+}
+
 const DEFAULT_ACCESS_MODES: AccessModeDescriptor[] = [
   {
     mode: 'byok_direct',
@@ -40,9 +54,44 @@ const DEFAULT_ACCESS_MODES: AccessModeDescriptor[] = [
   },
 ];
 
+const DEFAULT_TTS_ACCESS_MODES: AccessModeDescriptor[] = [
+  {
+    mode: 'local',
+    label: 'Local GPU (GPT-SoVITS)',
+    status: 'available',
+    description:
+      'Chạy GPT-SoVITS trên GPU máy bạn qua loopback (127.0.0.1), không gửi audio ra ngoài.',
+  },
+  {
+    mode: 'byok_direct',
+    label: 'Cloud TTS (BYOK)',
+    status: 'available',
+    description:
+      'Gọi Cloud TTS trực tiếp bằng API key riêng lưu trong Windows Credential Vault.',
+  },
+  {
+    mode: 'managed_gateway',
+    label: 'Managed Gateway (Gói đám mây)',
+    status: 'disabled',
+    description: 'Tương lai · Chưa mở ở Milestone M0/M1 (ADR-014).',
+  },
+];
+
+const CLOUD_TTS_MODELS: Record<string, { modelId: string; baseUrl: string }> = {
+  openai_tts: { modelId: 'gpt-4o-mini-tts', baseUrl: 'https://api.openai.com' },
+  fish_audio: { modelId: 'speech-1.5', baseUrl: 'https://api.fish.audio' },
+  gemini_tts: {
+    modelId: 'gemini-2.5-flash-preview-tts',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+  },
+};
+
 export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [profiles, setProfiles] = useState<ProviderProfilePublic[]>([]);
   const [accessModes, setAccessModes] = useState<AccessModeDescriptor[]>(DEFAULT_ACCESS_MODES);
+  const [ttsAccessModes, setTtsAccessModes] = useState<AccessModeDescriptor[]>(
+    DEFAULT_TTS_ACCESS_MODES,
+  );
   const [supportedModels, setSupportedModels] = useState<Record<string, string[]>>({
     gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
   });
@@ -66,6 +115,10 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       const data = await client.getProviderProfiles();
       setProfiles(data.profiles);
       setAccessModes(data.access_modes.length > 0 ? data.access_modes : DEFAULT_ACCESS_MODES);
+      const nextTtsModes = data.capability_access_modes?.tts;
+      setTtsAccessModes(
+        nextTtsModes && nextTtsModes.length > 0 ? nextTtsModes : DEFAULT_TTS_ACCESS_MODES,
+      );
       if (data.supported_models && Object.keys(data.supported_models).length > 0) {
         setSupportedModels(data.supported_models);
       }
@@ -167,9 +220,118 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client, upsertLocalProfile],
   );
 
+  const saveAndTestTtsLocal = useCallback(
+    async ({
+      ttsEnabled,
+      baseUrl,
+      refAudioPath,
+      promptText,
+    }: SaveTtsLocalParams): Promise<boolean> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return false;
+      }
+      setIsSubmitting(true);
+      setFeedback(null);
+      try {
+        const saved = await client.upsertProviderProfile({
+          profile_id: 'tts_local_default',
+          capability: 'tts',
+          provider: 'gpt_sovits',
+          model_id: 'gpt-sovits-v2',
+          access_mode: 'local',
+          base_url: baseUrl.trim() || 'http://127.0.0.1:9880',
+          disclosure_accepted: true,
+          extra_config: {
+            tts_enabled: ttsEnabled,
+            ref_audio_path: refAudioPath.trim(),
+            prompt_text: promptText.trim(),
+          },
+        });
+        upsertLocalProfile(saved);
+        if (!ttsEnabled) {
+          setFeedback({ kind: 'info', message: 'Đã tắt giọng nói TTS.' });
+          return true;
+        }
+        const tested = await client.testProviderProfile(saved.profile_id);
+        upsertLocalProfile(tested.profile);
+        setFeedback({
+          kind: tested.probe.ok ? 'success' : 'error',
+          message: tested.probe.message,
+        });
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Kiểm tra Local TTS thất bại.';
+        setFeedback({ kind: 'error', message: msg });
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [client, upsertLocalProfile],
+  );
+
+  const saveAndTestTtsCloud = useCallback(
+    async ({
+      ttsEnabled,
+      provider,
+      apiKey,
+      disclosureAccepted,
+    }: SaveTtsCloudParams): Promise<boolean> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return false;
+      }
+      const trimmedKey = apiKey.trim();
+      if (trimmedKey.length > 0 && !disclosureAccepted) {
+        setFeedback({
+          kind: 'error',
+          message: 'Vui lòng tick xác nhận minh bạch dữ liệu trước khi lưu Cloud TTS API key.',
+        });
+        return false;
+      }
+      const defaults = CLOUD_TTS_MODELS[provider] ?? CLOUD_TTS_MODELS.openai_tts;
+      setIsSubmitting(true);
+      setFeedback(null);
+      try {
+        const saved = await client.upsertProviderProfile({
+          profile_id: 'tts_byok_default',
+          capability: 'tts',
+          provider,
+          model_id: defaults.modelId,
+          access_mode: 'byok_direct',
+          base_url: defaults.baseUrl,
+          disclosure_accepted: disclosureAccepted,
+          extra_config: { tts_enabled: ttsEnabled },
+          ...(trimmedKey.length > 0 ? { api_key: trimmedKey } : {}),
+        });
+        upsertLocalProfile(saved);
+        if (!ttsEnabled) {
+          setFeedback({ kind: 'info', message: 'Đã lưu cấu hình Cloud TTS (đang tắt phát giọng nói).' });
+          return true;
+        }
+        const tested = await client.testProviderProfile(saved.profile_id);
+        upsertLocalProfile(tested.profile);
+        setFeedback({
+          kind: tested.probe.ok ? 'success' : 'error',
+          message: tested.probe.message,
+        });
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Lưu hoặc kiểm tra Cloud TTS thất bại.';
+        setFeedback({ kind: 'error', message: msg });
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [client, upsertLocalProfile],
+  );
+
   return {
     profiles,
     accessModes,
+    ttsAccessModes,
     supportedModels,
     vaultAvailable,
     vaultError,
@@ -178,6 +340,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     feedback,
     refresh,
     saveAndTestProfile,
+    saveAndTestTtsLocal,
+    saveAndTestTtsCloud,
     deleteCredential,
   };
 }

@@ -6,9 +6,12 @@ interface VisualNovelDialogueBoxProps {
   dialogueJa: string;
   dialogueVi: string;
   isThinking: boolean;
+  isSpeakingAudio?: boolean;
+  isMuted?: boolean;
   missingKeyError: string | null;
   history: DialogueHistoryEntry[];
   onSendMessage: (text: string) => void;
+  onToggleMute?: () => void;
   onOpenSettings: () => void;
   onPlaceholderAction: (message: string) => void;
 }
@@ -20,9 +23,12 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
   dialogueJa,
   dialogueVi,
   isThinking,
+  isSpeakingAudio = false,
+  isMuted = false,
   missingKeyError,
   history,
   onSendMessage,
+  onToggleMute,
   onOpenSettings,
   onPlaceholderAction,
 }) => {
@@ -49,7 +55,11 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
         <div className="vn-header">
           <div className="speaker-group">
             <span className="speaker-badge">中野 三玖 · {characterDisplayName}</span>
-            <div className="waveform" aria-hidden="true">
+            <div
+              className={`waveform ${isSpeakingAudio ? 'waveform--speaking' : ''}`}
+              data-testid="speaking-waveform"
+              aria-hidden="true"
+            >
               {WAVE_HEIGHTS.map((height, idx) => (
                 <span key={idx} className="wave-bar" style={{ height: `${height}px` }} />
               ))}
@@ -61,14 +71,26 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            className="history-toggle"
-            aria-expanded={historyOpen}
-            onClick={() => setHistoryOpen((prev) => !prev)}
-          >
-            Xem lịch sử hội thoại {historyOpen ? '▴' : '▾'}
-          </button>
+          <div className="vn-header-actions">
+            {onToggleMute && (
+              <button
+                type="button"
+                className="history-toggle"
+                aria-pressed={isMuted}
+                onClick={onToggleMute}
+              >
+                {isMuted ? 'Âm thanh: TẮT' : 'Âm thanh: BẬT'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="history-toggle"
+              aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen((prev) => !prev)}
+            >
+              Xem lịch sử hội thoại {historyOpen ? '▴' : '▾'}
+            </button>
+          </div>
         </div>
 
         <p className="vn-text-ja">{dialogueJa}</p>
