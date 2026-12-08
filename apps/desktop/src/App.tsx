@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CompanionStage } from './components/CompanionStage';
 import { DockPlaceholderPanel } from './components/DockPlaceholderPanel';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
@@ -7,10 +7,22 @@ import { SidecarStatusBanner } from './components/SidecarStatusBanner';
 import { TopGlassHeader } from './components/TopGlassHeader';
 import { VisualNovelDialogueBox } from './components/VisualNovelDialogueBox';
 import { useSidecarSession } from './hooks/useSidecarSession';
-import type { DockTabId } from './lib/types';
+import {
+  getOverlayState,
+  setOverlayAlwaysOnTop,
+  setOverlayClickThrough,
+  toggleOverlay,
+} from './lib/tauriBridge';
+import type { DockTabId, OverlayState } from './lib/types';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<DockTabId>('stage');
+  const [overlayState, setOverlayState] = useState<OverlayState>({
+    visible: false,
+    alwaysOnTop: true,
+    clickThrough: false,
+  });
+
   const {
     connection,
     sidecarStatus,
@@ -29,6 +41,55 @@ export function App() {
     retryConnect,
   } = useSidecarSession();
 
+  useEffect(() => {
+    void getOverlayState()
+      .then((state) => setOverlayState(state))
+      .catch(() => {});
+  }, []);
+
+  const handleToggleOverlay = () => {
+    void toggleOverlay()
+      .then((nextState) => {
+        setOverlayState(nextState);
+        notifyPlaceholder(
+          nextState.visible
+            ? 'Đã mở Character Overlay (cùng chung 1 Python sidecar & SessionHub).'
+            : 'Đã ẩn Character Overlay (backend vẫn giữ nguyên).',
+        );
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Không thể chuyển trạng thái Overlay.';
+        notifyPlaceholder(msg);
+      });
+  };
+
+  const handleToggleAlwaysOnTop = () => {
+    const nextEnabled = !overlayState.alwaysOnTop;
+    void setOverlayAlwaysOnTop(nextEnabled)
+      .then((nextState) => setOverlayState(nextState))
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Không thể cập nhật Ghim trên cùng.';
+        notifyPlaceholder(msg);
+      });
+  };
+
+  const handleToggleClickThrough = () => {
+    const nextEnabled = !overlayState.clickThrough;
+    void setOverlayClickThrough(nextEnabled)
+      .then((nextState) => {
+        setOverlayState(nextState);
+        notifyPlaceholder(
+          nextState.clickThrough
+            ? 'Đã BẬT xuyên chuột Overlay. Có thể tắt lại bất cứ lúc nào từ Cửa sổ Chính.'
+            : 'Đã TẮT xuyên chuột Overlay — có thể kéo thả & chuột phải vào nhân vật.',
+        );
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Không thể cập nhật xuyên chuột.';
+        notifyPlaceholder(msg);
+      });
+  };
+
   const characterName = character?.display_name ?? 'Nakano Miku';
 
   return (
@@ -41,11 +102,10 @@ export function App() {
         health={health}
         config={config}
         wsConnected={wsConnected}
-        onOpenOverlayClick={() =>
-          notifyPlaceholder(
-            'Character Overlay (cửa sổ nhân vật tách rời) sẽ được triển khai ở Milestone M0 — Task 0.8.',
-          )
-        }
+        overlayState={overlayState}
+        onToggleOverlay={handleToggleOverlay}
+        onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
+        onToggleClickThrough={handleToggleClickThrough}
       />
 
       <SidecarStatusBanner

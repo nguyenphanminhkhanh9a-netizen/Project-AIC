@@ -714,3 +714,135 @@ input {
     right: 24px;
   }
 }
+
+/* Main Window Overlay Controls */
+.overlay-controls-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.overlay-toggle-chip {
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-pink-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.overlay-toggle-chip--active {
+  border-color: var(--accent-pink);
+  background: var(--accent-pink-soft);
+  color: var(--accent-pink-light);
+  font-weight: 600;
+}
+
+/* ============================================================================
+ * Minimal Character Overlay (100% Transparent · Sprite + 1 VI Subtitle Only)
+ * ============================================================================ */
+
+html.overlay-mode,
+body.overlay-mode,
+body.overlay-mode #root {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+.overlay-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 12px 16px 18px;
+  user-select: none;
+  overflow: hidden;
+}
+
+.overlay-sprite-stage {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: grab;
+}
+
+.overlay-sprite-stage:active {
+  cursor: grabbing;
+}
+
+.overlay-sprite-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 12px 28px rgba(15, 5, 26, 0.55));
+  transition: opacity 0.2s ease, transform 0.22s ease;
+}
+
+.overlay-sprite-minimal-fallback {
+  font-family: var(--font-jp);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--overlay-subtitle-color);
+  -webkit-text-stroke: 3px var(--overlay-subtitle-outline);
+  paint-order: stroke fill;
+  text-shadow: var(--overlay-subtitle-shadow);
+  margin-bottom: 16px;
+}
+
+.overlay-subtitle {
+  margin: 8px 0 0;
+  max-width: 100%;
+  text-align: center;
+  font-family: var(--font-sans);
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--overlay-subtitle-color);
+  -webkit-text-stroke: 3.5px var(--overlay-subtitle-outline);
+  paint-order: stroke fill;
+  text-shadow: var(--overlay-subtitle-shadow);
+  pointer-events: none;
+}
+
+.overlay-context-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 196px;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: var(--glass-dialogue-bg);
+  border: 1px solid var(--border-pink-medium);
+  backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-dock);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.overlay-context-item {
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.overlay-context-item:hover {
+  background: var(--accent-pink-soft);
+  color: var(--accent-pink-light);
+}

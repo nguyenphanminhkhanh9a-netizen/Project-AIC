@@ -117,3 +117,9 @@ export interface DialogueHistoryEntry {
   textVi: string;
   emotionLabel: string;
 }
+
+export interface OverlayState {
+  visible: boolean;
+  alwaysOnTop: boolean;
+  clickThrough: boolean;
+}

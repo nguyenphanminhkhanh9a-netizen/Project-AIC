@@ -49,6 +49,11 @@
   --text-on-accent: #ffffff;
   --text-watermark: rgba(255, 143, 184, 0.06);
 
+  /* Character Overlay Subtitle Tokens (extensible per character) */
+  --overlay-subtitle-color: #ffe8f0;
+  --overlay-subtitle-outline: #140a1e;
+  --overlay-subtitle-shadow: 0 3px 10px rgba(15, 5, 26, 0.92);
+
   /* Typography */
   --font-sans: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-jp: 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo', sans-serif;
