@@ -518,3 +518,24 @@ class TestProvidersTtsRestAPI:
             assert probe_cloud.status_code == 200
             assert probe_cloud.json()["probe"]["ok"] is True
             assert FAKE_TTS_KEY not in probe_cloud.text
+
+            # Verify switching back to Local TTS (tts_enabled=True) disables tts_enabled on Cloud TTS (M-1)
+            switch_local = client.post(
+                "/api/v1/providers/profiles",
+                headers=headers,
+                json={
+                    "profile_id": "tts_local_default",
+                    "capability": "tts",
+                    "provider": "gpt_sovits",
+                    "model_id": "gpt-sovits-v2",
+                    "access_mode": "local",
+                    "base_url": DEFAULT_GPT_SOVITS_BASE_URL,
+                    "disclosure_accepted": True,
+                    "extra_config": {"tts_enabled": True},
+                },
+            )
+            assert switch_local.status_code == 200
+            after_switch = client.get("/api/v1/providers/profiles", headers=headers).json()["profiles"]
+            by_id = {p["profile_id"]: p for p in after_switch}
+            assert by_id["tts_local_default"]["extra_config"]["tts_enabled"] is True
+            assert by_id["tts_byok_default"]["extra_config"]["tts_enabled"] is False

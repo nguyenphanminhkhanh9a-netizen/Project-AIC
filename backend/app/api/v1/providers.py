@@ -465,6 +465,17 @@ async def upsert_provider_profile(
                 extra_config_json=sanitized_extra,
             )
         )
+        # Ensure at most one TTS profile is active (tts_enabled=True) at a time (M-1 fix)
+        if payload.capability == AICapability.TTS and sanitized_extra.get("tts_enabled", True):
+            sibling_tts = await repo.list_by_capability(AICapability.TTS.value)
+            for sibling in sibling_tts:
+                if sibling.profile_id == saved.profile_id:
+                    continue
+                sibling_extra = dict(sibling.extra_config_json or {})
+                if sibling_extra.get("tts_enabled", True):
+                    sibling_extra["tts_enabled"] = False
+                    sibling.extra_config_json = sibling_extra
+                    await repo.upsert(sibling)
 
     return _to_public_profile(saved, has_credential=has_credential)
 

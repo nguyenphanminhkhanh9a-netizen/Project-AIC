@@ -226,6 +226,7 @@ export function useSidecarSession(
   const spriteUrlRef = useRef<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const audioRequestIdRef = useRef<number>(0);
   const isMutedRef = useRef<boolean>(false);
   const enableAudioPlaybackRef = useRef<boolean>(enableAudioPlayback);
   const toastTimerRef = useRef<number | null>(null);
@@ -234,6 +235,7 @@ export function useSidecarSession(
   isMutedRef.current = isMuted;
 
   const stopAudio = useCallback(() => {
+    audioRequestIdRef.current += 1;
     if (audioRef.current) {
       audioRef.current.onended = null;
       audioRef.current.onerror = null;
@@ -264,11 +266,19 @@ export function useSidecarSession(
         return;
       }
       stopAudio();
+      const requestId = ++audioRequestIdRef.current;
       void apiRef.current
         .fetchAudioBlob(audioId)
         .then((blob) => {
-          if (!enableAudioPlaybackRef.current || isMutedRef.current) {
+          if (
+            requestId !== audioRequestIdRef.current ||
+            !enableAudioPlaybackRef.current ||
+            isMutedRef.current
+          ) {
             return;
+          }
+          if (audioUrlRef.current) {
+            URL.revokeObjectURL(audioUrlRef.current);
           }
           const nextAudioUrl = URL.createObjectURL(blob);
           audioUrlRef.current = nextAudioUrl;
@@ -286,7 +296,9 @@ export function useSidecarSession(
           });
         })
         .catch(() => {
-          stopAudio();
+          if (requestId === audioRequestIdRef.current) {
+            stopAudio();
+          }
         });
     },
     [stopAudio],

@@ -64,7 +64,15 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
   const ttsLocalProfile = profiles.find((p) => p.profile_id === 'tts_local_default') ?? null;
   const ttsCloudProfile = profiles.find((p) => p.profile_id === 'tts_byok_default') ?? null;
-  const activeTtsProfile = ttsLocalProfile ?? ttsCloudProfile ?? null;
+  const activeTtsProfile =
+    profiles.find(
+      (p) =>
+        p.capability === 'tts' &&
+        Boolean((p.extra_config as { tts_enabled?: boolean } | undefined)?.tts_enabled),
+    ) ??
+    ttsLocalProfile ??
+    ttsCloudProfile ??
+    null;
 
   const geminiModels = supportedModels.gemini ?? ['gemini-2.5-flash', 'gemini-2.5-pro'];
 
@@ -113,6 +121,31 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       setDisclosureAccepted(activeProfile.disclosure_accepted);
     }
   }, [activeProfile]);
+
+  useEffect(() => {
+    if (activeTtsProfile) {
+      setTtsEnabled(
+        Boolean(
+          (activeTtsProfile.extra_config as { tts_enabled?: boolean } | undefined)?.tts_enabled,
+        ),
+      );
+      setTtsMode(activeTtsProfile.access_mode === 'byok_direct' ? 'byok_direct' : 'local');
+    }
+    if (ttsLocalProfile) {
+      setTtsLocalUrl(ttsLocalProfile.base_url);
+      const localExtra = ttsLocalProfile.extra_config as
+        | { ref_audio_path?: string; prompt_text?: string }
+        | undefined;
+      setTtsRefAudioPath(String(localExtra?.ref_audio_path ?? ''));
+      setTtsPromptText(String(localExtra?.prompt_text ?? ''));
+    }
+    if (ttsCloudProfile) {
+      setTtsCloudProvider(
+        ttsCloudProfile.provider as 'openai_tts' | 'fish_audio' | 'gemini_tts',
+      );
+      setTtsDisclosureAccepted(ttsCloudProfile.disclosure_accepted);
+    }
+  }, [activeTtsProfile, ttsLocalProfile, ttsCloudProfile]);
 
   const currentStatus: ProviderProfileStatus = activeProfile?.status ?? 'missing';
   const statusInfo = STATUS_LABELS[currentStatus];
