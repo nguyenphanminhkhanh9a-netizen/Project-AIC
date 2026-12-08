@@ -6,7 +6,8 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.core import config as app_config
@@ -160,3 +161,87 @@ async def list_characters(
     characters_dir = resolve_characters_dir()
     summaries = await asyncio.to_thread(_load_valid_character_summaries, characters_dir)
     return CharactersListResponse(characters=summaries, total=len(summaries))
+
+
+_ASSET_MEDIA_TYPES: dict[str, str] = {
+    "webp": "image/webp",
+    "png": "image/png",
+}
+
+
+def _resolve_character_asset_file(
+    characters_dir: Path,
+    character_id: str,
+    asset_id: str,
+) -> tuple[Path, str] | None:
+    """Resolve and validate a declared character asset file inside a valid pack."""
+    if not characters_dir.is_dir():
+        return None
+
+    try:
+        candidates = sorted(
+            (child for child in characters_dir.iterdir() if child.is_dir()),
+            key=lambda p: p.name,
+        )
+    except OSError as exc:
+        logger.warning("Failed to list characters directory: %s", exc)
+        return None
+
+    for pack_dir in candidates:
+        if not (pack_dir / "manifest.json").is_file():
+            continue
+        try:
+            manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+        except (OSError, ValueError, KeyError):
+            continue
+
+        if manifest.character_id != character_id:
+            continue
+
+        for asset in manifest.assets:
+            if asset.asset_id != asset_id:
+                continue
+            resolved_path = CharacterPackLoader.safe_resolve_path(pack_dir, asset.path)
+            if not CharacterPackLoader.validate_image_file(resolved_path):
+                return None
+            media_type = _ASSET_MEDIA_TYPES.get(asset.format.lower(), "application/octet-stream")
+            return resolved_path, media_type
+
+        return None
+
+    return None
+
+
+@router.get(
+    "/{character_id}/assets/{asset_id}",
+    summary="Fetch validated character asset image",
+    description=(
+        "Serves a validated image asset belonging to a discovered character pack "
+        "without exposing filesystem paths."
+    ),
+)
+async def get_character_asset(
+    character_id: str,
+    asset_id: str,
+    _token: str = Depends(verify_session_token),
+) -> FileResponse:
+    """Return a validated character asset image by character_id and asset_id."""
+    characters_dir = resolve_characters_dir()
+    resolved = await asyncio.to_thread(
+        _resolve_character_asset_file,
+        characters_dir,
+        character_id,
+        asset_id,
+    )
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Character or asset not found.",
+        )
+
+    asset_path, media_type = resolved
+    return FileResponse(
+        path=asset_path,
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=300"},
+    )

@@ -1,0 +1,68 @@
+/* Velvet Sakura Dark Design Tokens (Figma v2 · node-id=6-2)
+ * Centralized CSS variables so theme colors, glassmorphism, typography,
+ * and spacing can be updated without touching application logic.
+ */
+
+:root {
+  /* Core Surfaces */
+  --bg-void: #110d16;
+  --bg-surface: #1b1424;
+  --bg-elevated: #251b31;
+  --bg-canvas-gradient: linear-gradient(
+    140deg,
+    rgb(21, 14, 30) 0%,
+    rgb(29, 18, 38) 36%,
+    rgb(17, 11, 23) 72%
+  );
+
+  /* Glassmorphism Surfaces */
+  --glass-header-bg: rgba(21, 15, 30, 0.72);
+  --glass-dock-bg: rgba(30, 21, 40, 0.85);
+  --glass-hud-bg: rgba(30, 21, 40, 0.86);
+  --glass-dialogue-bg: rgba(26, 18, 36, 0.9);
+  --glass-input-bg: rgba(30, 21, 41, 0.92);
+
+  /* Borders & Accents */
+  --border-pink-subtle: #3c2847;
+  --border-pink-soft: rgba(255, 92, 147, 0.22);
+  --border-pink-medium: rgba(255, 92, 147, 0.35);
+  --border-pink-strong: rgba(255, 92, 147, 0.48);
+
+  --accent-pink: #ff5c93;
+  --accent-pink-light: #ff8fb8;
+  --accent-pink-soft: #3a1c33;
+  --accent-pink-gradient: linear-gradient(90deg, #ff4f8b 0%, #ff85b3 100%);
+  --accent-lavender: #c792ea;
+
+  /* Status */
+  --status-online: #4ade80;
+  --status-online-soft: #152e24;
+  --status-warn: #fbbf24;
+  --status-warn-soft: rgba(251, 191, 36, 0.14);
+  --status-error: #fb7185;
+  --status-error-soft: rgba(251, 113, 133, 0.14);
+
+  /* Text */
+  --text-primary: #fff5f8;
+  --text-secondary: #cbb6c6;
+  --text-muted: #8e778c;
+  --text-on-accent: #ffffff;
+  --text-watermark: rgba(255, 143, 184, 0.06);
+
+  /* Typography */
+  --font-sans: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-jp: 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo', sans-serif;
+
+  /* Radii & Shadows */
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+
+  --shadow-window: 0 20px 56px rgba(242, 64, 140, 0.16);
+  --shadow-dock: 0 12px 28px rgba(0, 0, 0, 0.35);
+  --shadow-dialogue: 0 12px 32px rgba(255, 92, 147, 0.2);
+  --shadow-accent: 0 4px 14px rgba(255, 92, 147, 0.35);
+  --blur-glass: blur(18px);
+}
