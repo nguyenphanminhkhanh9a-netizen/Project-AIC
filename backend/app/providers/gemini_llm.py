@@ -1,0 +1,297 @@
+"""Google Gemini LLM provider adapter implementing `LLMProvider` (M1 Task 1.2).
+
+Calls official Gemini REST API `POST {base_url}/v1beta/models/{model_id}:generateContent`
+via `httpx.AsyncClient` with `x-goog-api-key` header (never URL query params).
+Enforces structured JSON parsing, defensive emotion/intensity normalization,
+and bounded retries for transient network/5xx failures without ever leaking raw API keys.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import re
+from typing import Any, Literal
+
+import httpx
+
+from app.domain.contracts import (
+    DEFAULT_OUTPUT_LANGUAGE,
+    AssistantTurn,
+    EmotionState,
+    TTSConfig,
+)
+from app.providers.gemini import DEFAULT_GEMINI_BASE_URL
+
+ALLOWED_EMOTIONS: frozenset[str] = frozenset(
+    {"neutral", "happy", "shy", "pout", "comforting"}
+)
+
+LLMErrorCode = Literal[
+    "invalid_api_key",
+    "quota_exceeded",
+    "network_error",
+    "invalid_model_output",
+]
+
+_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_TRANSIENT_HTTP_STATUSES = frozenset({500, 502, 503, 504})
+
+
+class LLMProviderError(RuntimeError):
+    """Structured error raised by an LLM provider adapter (never contains secrets)."""
+
+    def __init__(self, error_code: LLMErrorCode, message: str) -> None:
+        self.error_code = error_code
+        self.message = message
+        super().__init__(message)
+
+
+def _strip_markdown_fences(raw_text: str) -> str:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = _FENCE_RE.sub("", cleaned).strip()
+    return cleaned
+
+
+def _normalize_emotion(raw_emotion: Any) -> str:
+    if not isinstance(raw_emotion, str):
+        return "neutral"
+    candidate = raw_emotion.strip().lower()
+    if candidate in ALLOWED_EMOTIONS:
+        return candidate
+    return "neutral"
+
+
+def _normalize_intensity(raw_intensity: Any) -> float:
+    if isinstance(raw_intensity, bool):
+        return 0.5
+    try:
+        value = float(raw_intensity)
+    except (TypeError, ValueError):
+        return 0.5
+    if math.isnan(value):  # NaN guard
+        return 0.5
+    return max(0.0, min(1.0, value))
+
+
+def _build_gemini_contents(
+    prompt: str,
+    context: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    contents: list[dict[str, Any]] = []
+    if context:
+        for item in context:
+            role_raw = str(item.get("role", "user")).strip().lower()
+            gemini_role = "model" if role_raw in ("assistant", "model") else "user"
+            text_val = item.get("text")
+            if isinstance(text_val, str) and text_val.strip():
+                contents.append(
+                    {
+                        "role": gemini_role,
+                        "parts": [{"text": text_val}],
+                    }
+                )
+    contents.append(
+        {
+            "role": "user",
+            "parts": [{"text": prompt}],
+        }
+    )
+    return contents
+
+
+def _parse_gemini_response_json(payload: Any) -> AssistantTurn:
+    if not isinstance(payload, dict):
+        raise LLMProviderError("invalid_model_output", "Phản hồi từ Gemini không đúng định dạng JSON.")
+
+    candidates = payload.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        raise LLMProviderError("invalid_model_output", "Gemini không trả về nội dung phản hồi.")
+
+    first = candidates[0]
+    if not isinstance(first, dict):
+        raise LLMProviderError("invalid_model_output", "Cấu trúc candidate từ Gemini không hợp lệ.")
+
+    content = first.get("content")
+    parts = content.get("parts") if isinstance(content, dict) else None
+    if not isinstance(parts, list) or not parts:
+        raise LLMProviderError("invalid_model_output", "Gemini trả về nội dung rỗng.")
+
+    raw_text = ""
+    for part in parts:
+        if isinstance(part, dict) and isinstance(part.get("text"), str):
+            raw_text += part["text"]
+
+    cleaned = _strip_markdown_fences(raw_text)
+    if not cleaned:
+        raise LLMProviderError("invalid_model_output", "Gemini trả về chuỗi JSON rỗng.")
+
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        raise LLMProviderError(
+            "invalid_model_output",
+            "Không thể phân tích JSON có cấu trúc từ phản hồi Gemini.",
+        ) from exc
+
+    if not isinstance(parsed, dict):
+        raise LLMProviderError("invalid_model_output", "JSON phản hồi từ Gemini phải là object.")
+
+    reply_ja = parsed.get("reply_ja")
+    if not isinstance(reply_ja, str) or not reply_ja.strip():
+        raise LLMProviderError("invalid_model_output", "Phản hồi Gemini thiếu trường reply_ja.")
+
+    raw_sub_vi = parsed.get("subtitle_vi")
+    subtitle_vi = (
+        raw_sub_vi.strip()
+        if isinstance(raw_sub_vi, str) and raw_sub_vi.strip()
+        else reply_ja.strip()
+    )
+
+    emotion_label = _normalize_emotion(parsed.get("emotion"))
+    intensity = _normalize_intensity(parsed.get("intensity"))
+
+    return AssistantTurn(
+        text=reply_ja.strip(),
+        output_language=DEFAULT_OUTPUT_LANGUAGE,
+        subtitle_translations={"vi-VN": subtitle_vi},
+        emotion=EmotionState(label=emotion_label, intensity=intensity),
+        scene="default",
+        animation="speaking",
+        effects=[],
+        tts=TTSConfig(enabled=False),
+    )
+
+
+class GeminiLLMProvider:
+    """Google Gemini REST API adapter conforming to `LLMProvider` Protocol."""
+
+    provider_id: str = "gemini"
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model_id: str = "gemini-2.5-flash",
+        base_url: str = DEFAULT_GEMINI_BASE_URL,
+        timeout_seconds: float = 30.0,
+        max_retries: int = 2,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        if not api_key or not api_key.strip():
+            raise LLMProviderError("invalid_api_key", "API key Google Gemini bị thiếu hoặc rỗng.")
+        self._api_key = api_key.strip()
+        self._model_id = model_id
+        self._base_url = base_url.strip().rstrip("/")
+        self._timeout_seconds = timeout_seconds
+        self._max_retries = max(0, max_retries)
+        self._transport = transport
+
+    async def generate_turn(
+        self,
+        prompt: str,
+        context: list[dict[str, Any]] | None = None,
+        system_instruction: str | None = None,
+    ) -> AssistantTurn:
+        """Call Gemini `:generateContent` and return a normalized `AssistantTurn`."""
+        if not prompt or not prompt.strip():
+            raise ValueError("Prompt must not be empty.")
+
+        target_url = f"{self._base_url}/v1beta/models/{self._model_id}:generateContent"
+        request_body: dict[str, Any] = {
+            "contents": _build_gemini_contents(prompt.strip(), context),
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "reply_ja": {"type": "STRING"},
+                        "subtitle_vi": {"type": "STRING"},
+                        "emotion": {
+                            "type": "STRING",
+                            "enum": sorted(ALLOWED_EMOTIONS),
+                        },
+                        "intensity": {"type": "NUMBER"},
+                    },
+                    "required": ["reply_ja", "subtitle_vi", "emotion", "intensity"],
+                },
+                "temperature": 0.7,
+            },
+        }
+        if system_instruction and system_instruction.strip():
+            request_body["systemInstruction"] = {
+                "parts": [{"text": system_instruction.strip()}],
+            }
+
+        response: httpx.Response | None = None
+        last_error: LLMProviderError | None = None
+
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(self._timeout_seconds),
+            follow_redirects=False,
+            transport=self._transport,
+        ) as client:
+            for attempt in range(self._max_retries + 1):
+                try:
+                    response = await client.post(
+                        target_url,
+                        headers={
+                            "x-goog-api-key": self._api_key,
+                            "Content-Type": "application/json",
+                            "Accept": "application/json",
+                        },
+                        json=request_body,
+                    )
+                except httpx.TimeoutException:
+                    last_error = LLMProviderError(
+                        "network_error",
+                        "Kết nối tới Google Gemini API bị quá thời gian chờ (timeout).",
+                    )
+                except httpx.RequestError:
+                    last_error = LLMProviderError(
+                        "network_error",
+                        "Không thể kết nối mạng tới Google Gemini API.",
+                    )
+                else:
+                    if response.status_code in _TRANSIENT_HTTP_STATUSES and attempt < self._max_retries:
+                        await asyncio.sleep(0.05 * (attempt + 1))
+                        continue
+                    last_error = None
+                    break
+
+                if attempt < self._max_retries:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+
+        if last_error is not None or response is None:
+            raise last_error or LLMProviderError(
+                "network_error",
+                "Không thể kết nối tới Google Gemini API.",
+            )
+
+        if response.status_code in (400, 401, 403):
+            raise LLMProviderError(
+                "invalid_api_key",
+                "Google Gemini API key không hợp lệ hoặc bị từ chối quyền truy cập.",
+            )
+        if response.status_code == 429:
+            raise LLMProviderError(
+                "quota_exceeded",
+                "Google Gemini API key đã vượt hạn mức (quota/rate limit).",
+            )
+        if response.status_code != 200:
+            raise LLMProviderError(
+                "network_error",
+                f"Google Gemini API trả về mã lỗi HTTP {response.status_code}.",
+            )
+
+        try:
+            response_json = response.json()
+        except ValueError as exc:
+            raise LLMProviderError(
+                "invalid_model_output",
+                "Phản hồi HTTP từ Google Gemini không phải JSON hợp lệ.",
+            ) from exc
+
+        return _parse_gemini_response_json(response_json)

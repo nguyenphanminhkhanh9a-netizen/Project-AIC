@@ -15,6 +15,7 @@ import type {
   PublicConfigResponse,
   SidecarConnectionInfo,
   SidecarStatus,
+  StoredMessage,
   VisualStatePayload,
 } from '../lib/types';
 import { SidecarWsClient } from '../lib/wsClient';
@@ -36,7 +37,8 @@ export const MOOD_PRESETS: Record<EmotionKey, MoodPreset> = {
     state: 'speaking',
     intensity: 0.75,
     dialogueJa: '「おかえりなさい… このピンクとダークの色合い、すごく落ち着くね。少しお話しよ？」',
-    dialogueVi: '“Chào mừng cậu về nhà… Tông hồng trên nền tối này nhìn êm mắt quá nhỉ. Mình trò chuyện một chút nhé?”',
+    dialogueVi:
+      '“Chào mừng cậu về nhà… Tông hồng trên nền tối này nhìn êm mắt quá nhỉ. Mình trò chuyện một chút nhé?”',
   },
   happy: {
     emotion: 'happy',
@@ -56,9 +58,32 @@ export const MOOD_PRESETS: Record<EmotionKey, MoodPreset> = {
     dialogueJa: '「むぅ… あまり放っておくと、本当に怒るからね？」',
     dialogueVi: '“Hứm… Cậu mà bỏ mặc mình lâu quá là mình giận thật đấy nhé?”',
   },
+  comforting: {
+    emotion: 'comforting',
+    labelVi: 'An ủi',
+    badgeText: 'An ủi · comforting',
+    state: 'speaking',
+    intensity: 0.7,
+    dialogueJa: '「大丈夫だよ。無理しないで、私のそばで少し休もうね。」',
+    dialogueVi: '“Không sao đâu mà. Đừng cố quá sức nhé, lại đây nghỉ một chút với mình nào.”',
+  },
 };
 
 const DEFAULT_CONVERSATION_ID = 'm0-main-stage-session';
+const VALID_EMOTIONS: ReadonlySet<string> = new Set([
+  'neutral',
+  'shy',
+  'happy',
+  'pout',
+  'comforting',
+]);
+
+function normalizeEmotionKey(raw: string | undefined): EmotionKey {
+  if (raw && VALID_EMOTIONS.has(raw)) {
+    return raw as EmotionKey;
+  }
+  return 'neutral';
+}
 
 export function resolveCharacterAssetForEmotion(
   character: CharacterSummary | null,
@@ -92,8 +117,38 @@ export function resolveCharacterAssetForEmotion(
   );
 }
 
+function mapStoredMessageToHistoryEntry(
+  msg: StoredMessage,
+  characterDisplayName: string,
+): DialogueHistoryEntry {
+  const isUser = msg.role === 'user';
+  const meta = msg.metadata_json ?? {};
+  const emotionKey = normalizeEmotionKey(
+    typeof meta.emotion === 'string' ? meta.emotion : 'neutral',
+  );
+  const subVi =
+    typeof meta.subtitle_vi === 'string' && meta.subtitle_vi.trim()
+      ? meta.subtitle_vi
+      : msg.text;
+  const formattedTime = new Date(msg.created_at).toLocaleTimeString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  return {
+    id: msg.id,
+    timestamp: formattedTime,
+    role: isUser ? 'user' : 'assistant',
+    speaker: isUser ? 'Bạn' : characterDisplayName,
+    textJa: msg.text,
+    textVi: isUser ? msg.text : subVi,
+    emotionLabel: isUser ? 'Bạn' : MOOD_PRESETS[emotionKey].labelVi,
+  };
+}
+
 export interface UseSidecarSessionResult {
   connection: SidecarConnectionInfo | null;
+  conversationId: string;
   sidecarStatus: SidecarStatus;
   health: HealthResponse | null;
   config: PublicConfigResponse | null;
@@ -101,17 +156,25 @@ export interface UseSidecarSessionResult {
   wsConnected: boolean;
   activeEmotion: EmotionKey;
   activePreset: MoodPreset;
+  dialogueJa: string;
+  dialogueVi: string;
+  isThinking: boolean;
+  missingKeyError: string | null;
   spriteUrl: string | null;
   history: DialogueHistoryEntry[];
   toastMessage: string | null;
   isLoading: boolean;
   selectEmotion: (emotion: EmotionKey) => void;
+  sendMessage: (text: string) => void;
+  startNewConversation: () => Promise<void>;
+  clearMissingKeyError: () => void;
   notifyPlaceholder: (message: string) => void;
   retryConnect: () => Promise<void>;
 }
 
 export function useSidecarSession(): UseSidecarSessionResult {
   const [connection, setConnection] = useState<SidecarConnectionInfo | null>(null);
+  const [conversationId, setConversationId] = useState<string>(DEFAULT_CONVERSATION_ID);
   const [sidecarStatus, setSidecarStatus] = useState<SidecarStatus>({
     state: 'starting',
     host: null,
@@ -125,6 +188,11 @@ export function useSidecarSession(): UseSidecarSessionResult {
   const [character, setCharacter] = useState<CharacterSummary | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [activeEmotion, setActiveEmotion] = useState<EmotionKey>('shy');
+  const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
+  const [dialogueJa, setDialogueJa] = useState<string>(MOOD_PRESETS.shy.dialogueJa);
+  const [dialogueVi, setDialogueVi] = useState<string>(MOOD_PRESETS.shy.dialogueVi);
+  const [isThinking, setIsThinking] = useState(false);
+  const [missingKeyError, setMissingKeyError] = useState<string | null>(null);
   const [spriteUrl, setSpriteUrl] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -132,6 +200,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
     {
       id: 'init-1',
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+      role: 'assistant',
       speaker: 'Nakano Miku',
       textJa: MOOD_PRESETS.shy.dialogueJa,
       textVi: MOOD_PRESETS.shy.dialogueVi,
@@ -154,57 +223,148 @@ export function useSidecarSession(): UseSidecarSessionResult {
     }, 3800);
   }, []);
 
-  const hydrateFromConnection = useCallback(
-    async (conn: SidecarConnectionInfo) => {
-      const api = new SidecarApiClient(conn);
-      apiRef.current = api;
-
-      const [healthRes, configRes, charactersRes] = await Promise.all([
-        api.getHealth(),
-        api.getPublicConfig(),
-        api.getCharacters(),
-      ]);
-
-      setHealth(healthRes);
-      setConfig(configRes);
-      const primaryCharacter = charactersRes.characters[0] ?? null;
-      setCharacter(primaryCharacter);
-
+  const connectSessionWs = useCallback(
+    (
+      conn: SidecarConnectionInfo,
+      targetConversationId: string,
+      characterDisplayName: string,
+    ) => {
       wsRef.current?.disconnect();
-      const wsClient = new SidecarWsClient(conn, DEFAULT_CONVERSATION_ID, {
+      const wsClient = new SidecarWsClient(conn, targetConversationId, {
         onConnectionChange: (connected) => {
           setWsConnected(connected);
         },
-        onVisualState: (payload) => {
-          const nextEmotion = (['neutral', 'shy', 'happy', 'pout'].includes(payload.emotion)
-            ? payload.emotion
-            : 'neutral') as EmotionKey;
+        onAssistantThinking: () => {
+          setIsThinking(true);
+          setMissingKeyError(null);
+        },
+        onAssistantResponse: (payload, envelope) => {
+          setIsThinking(false);
+          const nextEmotion = normalizeEmotionKey(payload.emotion?.label);
+          const subVi = payload.subtitle_translations?.['vi-VN'] ?? payload.text;
           setActiveEmotion(nextEmotion);
-          const preset = MOOD_PRESETS[nextEmotion];
+          if (payload.asset_id) {
+            setActiveAssetId(payload.asset_id);
+          }
+          setDialogueJa(payload.text);
+          setDialogueVi(subVi);
           setHistory((prev) => [
             {
-              id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+              id: envelope.turn_id ?? envelope.event_id,
               timestamp: new Date().toLocaleTimeString('vi-VN', {
                 hour: '2-digit',
                 minute: '2-digit',
                 second: '2-digit',
               }),
-              speaker: primaryCharacter?.display_name ?? 'Nakano Miku',
-              textJa: preset.dialogueJa,
-              textVi: preset.dialogueVi,
-              emotionLabel: preset.labelVi,
+              role: 'assistant',
+              speaker: characterDisplayName,
+              textJa: payload.text,
+              textVi: subVi,
+              emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
             },
-            ...prev.slice(0, 14),
+            ...prev.slice(0, 49),
           ]);
         },
-        onErrorEvent: (_code, message) => {
-          notifyPlaceholder(`WebSocket: ${message}`);
+        onSubtitleSegment: (payload) => {
+          if (payload.locale === 'vi-VN' && payload.text) {
+            setDialogueVi(payload.text);
+          }
+        },
+        onVisualState: (payload, envelope) => {
+          const nextEmotion = normalizeEmotionKey(payload.emotion);
+          setActiveEmotion(nextEmotion);
+          if (payload.asset_id) {
+            setActiveAssetId(payload.asset_id);
+          }
+          // Preserve M0 manual mood-button synchronization when turn_id is null
+          if (!envelope.turn_id) {
+            const preset = MOOD_PRESETS[nextEmotion];
+            setDialogueJa(preset.dialogueJa);
+            setDialogueVi(preset.dialogueVi);
+            setHistory((prev) => [
+              {
+                id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+                timestamp: new Date().toLocaleTimeString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                }),
+                role: 'assistant',
+                speaker: characterDisplayName,
+                textJa: preset.dialogueJa,
+                textVi: preset.dialogueVi,
+                emotionLabel: preset.labelVi,
+              },
+              ...prev.slice(0, 49),
+            ]);
+          }
+        },
+        onTurnCompleted: () => {
+          setIsThinking(false);
+        },
+        onErrorEvent: (code, message) => {
+          setIsThinking(false);
+          if (
+            code === 'missing_credential' ||
+            code === 'provider_not_configured' ||
+            code === 'invalid_api_key'
+          ) {
+            setMissingKeyError(message);
+          } else {
+            notifyPlaceholder(`WebSocket: ${message}`);
+          }
         },
       });
       wsRef.current = wsClient;
       wsClient.connect();
     },
     [notifyPlaceholder],
+  );
+
+  const hydrateFromConnection = useCallback(
+    async (conn: SidecarConnectionInfo, targetConversationId: string) => {
+      const api = new SidecarApiClient(conn);
+      apiRef.current = api;
+
+      const [healthRes, configRes, charactersRes, messagesRes] = await Promise.all([
+        api.getHealth(),
+        api.getPublicConfig(),
+        api.getCharacters(),
+        api.getConversationMessages(targetConversationId).catch(() => null),
+      ]);
+
+      setHealth(healthRes);
+      setConfig(configRes);
+      const primaryCharacter = charactersRes.characters[0] ?? null;
+      setCharacter(primaryCharacter);
+      const charDisplayName = primaryCharacter?.display_name ?? 'Nakano Miku';
+
+      if (messagesRes && messagesRes.messages.length > 0) {
+        const mapped = messagesRes.messages
+          .map((m) => mapStoredMessageToHistoryEntry(m, charDisplayName))
+          .reverse();
+        setHistory(mapped);
+        const latestAssistant = [...messagesRes.messages]
+          .reverse()
+          .find((m) => m.role === 'assistant');
+        if (latestAssistant) {
+          const meta = latestAssistant.metadata_json ?? {};
+          setDialogueJa(latestAssistant.text);
+          if (typeof meta.subtitle_vi === 'string' && meta.subtitle_vi.trim()) {
+            setDialogueVi(meta.subtitle_vi);
+          }
+          if (typeof meta.emotion === 'string') {
+            setActiveEmotion(normalizeEmotionKey(meta.emotion));
+          }
+          if (typeof meta.asset_id === 'string') {
+            setActiveAssetId(meta.asset_id);
+          }
+        }
+      }
+
+      connectSessionWs(conn, targetConversationId, charDisplayName);
+    },
+    [connectSessionWs],
   );
 
   const initializeSession = useCallback(async () => {
@@ -223,7 +383,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
         version: conn.version,
         errorMessage: null,
       }));
-      await hydrateFromConnection(conn);
+      await hydrateFromConnection(conn, DEFAULT_CONVERSATION_ID);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể kết nối Python sidecar.';
       const latestStatus = await getSidecarStatus().catch(() => null);
@@ -257,7 +417,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
         errorMessage: null,
         recentStderr: [],
       });
-      await hydrateFromConnection(conn);
+      await hydrateFromConnection(conn, conversationId);
       notifyPlaceholder('Đã khởi động lại Python sidecar thành công.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Khởi động lại sidecar thất bại.';
@@ -269,7 +429,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
     } finally {
       setIsLoading(false);
     }
-  }, [hydrateFromConnection, notifyPlaceholder]);
+  }, [conversationId, hydrateFromConnection, notifyPlaceholder]);
 
   useEffect(() => {
     void initializeSession();
@@ -284,14 +444,17 @@ export function useSidecarSession(): UseSidecarSessionResult {
     };
   }, [initializeSession]);
 
-  // Fetch authenticated sprite image whenever active character or emotion changes.
+  // Fetch authenticated sprite image whenever active character, emotion, or asset_id changes.
   useEffect(() => {
     let cancelled = false;
     const api = apiRef.current;
     if (!api || !character) {
       return;
     }
-    const asset = resolveCharacterAssetForEmotion(character, activeEmotion);
+    const exactById = activeAssetId
+      ? character.assets.find((a) => a.asset_id === activeAssetId && a.status === 'ready')
+      : null;
+    const asset = exactById ?? resolveCharacterAssetForEmotion(character, activeEmotion);
     if (!asset) {
       return;
     }
@@ -316,7 +479,7 @@ export function useSidecarSession(): UseSidecarSessionResult {
     return () => {
       cancelled = true;
     };
-  }, [character, activeEmotion]);
+  }, [character, activeEmotion, activeAssetId]);
 
   const selectEmotion = useCallback(
     (emotion: EmotionKey) => {
@@ -329,25 +492,105 @@ export function useSidecarSession(): UseSidecarSessionResult {
         emotion: preset.emotion,
         intensity: preset.intensity,
         scene: 'default',
-        asset_id: resolvedAsset?.asset_id ?? character?.default_asset_id ?? 'miku_core_idle_neutral',
+        asset_id:
+          resolvedAsset?.asset_id ?? character?.default_asset_id ?? 'miku_core_idle_neutral',
         effects: [],
         transition_ms: 250,
       };
 
       const sent = wsRef.current?.sendVisualState(payload) ?? false;
       if (!sent) {
-        // Fallback local preview only if WS is disconnected (e.g. offline shell inspection)
         setActiveEmotion(emotion);
+        setDialogueJa(preset.dialogueJa);
+        setDialogueVi(preset.dialogueVi);
         notifyPlaceholder('Chưa kết nối SessionHub WebSocket — đang hiển thị trạng thái cục bộ.');
       }
     },
     [character, notifyPlaceholder],
   );
 
+  const sendMessage = useCallback(
+    (text: string) => {
+      const cleanText = text.trim();
+      if (!cleanText) {
+        return;
+      }
+      setMissingKeyError(null);
+      const charId = character?.character_id ?? 'miku_nakano';
+
+      setHistory((prev) => [
+        {
+          id: `user-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }),
+          role: 'user',
+          speaker: 'Bạn',
+          textJa: cleanText,
+          textVi: cleanText,
+          emotionLabel: 'Bạn',
+        },
+        ...prev.slice(0, 49),
+      ]);
+
+      const sent = wsRef.current?.sendUserTextSubmit(cleanText, charId) ?? false;
+      if (!sent) {
+        if (apiRef.current) {
+          setIsThinking(true);
+          void apiRef.current
+            .submitConversationTurn(conversationId, cleanText, charId)
+            .catch((err: unknown) => {
+              const msg = err instanceof Error ? err.message : 'Không thể gửi tin nhắn.';
+              setMissingKeyError(msg);
+            })
+            .finally(() => {
+              setIsThinking(false);
+            });
+        } else {
+          notifyPlaceholder('Sidecar chưa sẵn sàng để gửi tin nhắn.');
+        }
+      }
+    },
+    [character, conversationId, notifyPlaceholder],
+  );
+
+  const startNewConversation = useCallback(async () => {
+    const charId = character?.character_id ?? 'miku_nakano';
+    const charName = character?.display_name ?? 'Nakano Miku';
+    let nextConvId = crypto.randomUUID();
+    if (apiRef.current) {
+      try {
+        const created = await apiRef.current.createConversation(charId, 'Cuộc trò chuyện mới');
+        nextConvId = created.id;
+      } catch {
+        // Fallback to generated UUID if offline
+      }
+    }
+    setConversationId(nextConvId);
+    setActiveEmotion('shy');
+    setActiveAssetId(null);
+    setDialogueJa(MOOD_PRESETS.shy.dialogueJa);
+    setDialogueVi(MOOD_PRESETS.shy.dialogueVi);
+    setIsThinking(false);
+    setMissingKeyError(null);
+    setHistory([]);
+    if (connection) {
+      connectSessionWs(connection, nextConvId, charName);
+    }
+    notifyPlaceholder('Đã bắt đầu cuộc hội thoại mới.');
+  }, [character, connectSessionWs, connection, notifyPlaceholder]);
+
+  const clearMissingKeyError = useCallback(() => {
+    setMissingKeyError(null);
+  }, []);
+
   const activePreset = useMemo(() => MOOD_PRESETS[activeEmotion], [activeEmotion]);
 
   return {
     connection,
+    conversationId,
     sidecarStatus,
     health,
     config,
@@ -355,11 +598,18 @@ export function useSidecarSession(): UseSidecarSessionResult {
     wsConnected,
     activeEmotion,
     activePreset,
+    dialogueJa,
+    dialogueVi,
+    isThinking,
+    missingKeyError,
     spriteUrl,
     history,
     toastMessage,
     isLoading,
     selectEmotion,
+    sendMessage,
+    startNewConversation,
+    clearMissingKeyError,
     notifyPlaceholder,
     retryConnect,
   };

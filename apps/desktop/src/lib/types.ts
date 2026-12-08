@@ -97,7 +97,7 @@ export interface EventEnvelope<TPayload = Record<string, unknown>> {
 
 export type DockTabId = 'stage' | 'journal' | 'memory' | 'character' | 'settings';
 
-export type EmotionKey = 'neutral' | 'shy' | 'happy' | 'pout';
+export type EmotionKey = 'neutral' | 'shy' | 'happy' | 'pout' | 'comforting';
 
 export interface MoodPreset {
   emotion: EmotionKey;
@@ -112,6 +112,7 @@ export interface MoodPreset {
 export interface DialogueHistoryEntry {
   id: string;
   timestamp: string;
+  role?: 'user' | 'assistant';
   speaker: string;
   textJa: string;
   textVi: string;
@@ -187,4 +188,65 @@ export interface ProviderProbeResult {
 export interface ProviderTestResponse {
   profile: ProviderProfilePublic;
   probe: ProviderProbeResult;
+}
+
+export interface ConversationSummary {
+  id: string;
+  character_id: string;
+  title: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationsListResponse {
+  conversations: ConversationSummary[];
+  total: number;
+}
+
+export interface StoredMessage {
+  id: string;
+  conversation_id: string;
+  role: 'user' | 'assistant' | string;
+  text: string;
+  locale: string;
+  metadata_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ConversationMessagesResponse {
+  conversation: ConversationSummary;
+  messages: StoredMessage[];
+  total: number;
+}
+
+export interface AssistantThinkingPayload {
+  character_id: string;
+  status: string;
+}
+
+export interface AssistantResponsePayload {
+  turn_id: string;
+  character_id: string;
+  text: string;
+  output_language: string;
+  subtitle_translations: Record<string, string>;
+  emotion: {
+    label: string;
+    intensity: number;
+  };
+  asset_id: string;
+}
+
+export interface SubtitleSegmentPayload {
+  turn_id: string;
+  locale: string;
+  text: string;
+  is_final: boolean;
+}
+
+export interface TurnCompletedPayload {
+  turn_id: string;
+  character_id: string;
+  status: string;
 }

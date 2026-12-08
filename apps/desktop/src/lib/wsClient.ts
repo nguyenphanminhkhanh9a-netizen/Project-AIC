@@ -1,12 +1,20 @@
 import type {
+  AssistantResponsePayload,
+  AssistantThinkingPayload,
   EventEnvelope,
   SidecarConnectionInfo,
+  SubtitleSegmentPayload,
+  TurnCompletedPayload,
   VisualStatePayload,
 } from './types';
 
 export interface SessionWsCallbacks {
   onReady?: (envelope: EventEnvelope) => void;
+  onAssistantThinking?: (payload: AssistantThinkingPayload, envelope: EventEnvelope) => void;
+  onAssistantResponse?: (payload: AssistantResponsePayload, envelope: EventEnvelope) => void;
+  onSubtitleSegment?: (payload: SubtitleSegmentPayload, envelope: EventEnvelope) => void;
   onVisualState?: (payload: VisualStatePayload, envelope: EventEnvelope) => void;
+  onTurnCompleted?: (payload: TurnCompletedPayload, envelope: EventEnvelope) => void;
   onPong?: (envelope: EventEnvelope) => void;
   onErrorEvent?: (code: string, message: string) => void;
   onConnectionChange?: (connected: boolean) => void;
@@ -64,9 +72,33 @@ export class SidecarWsClient {
           this.callbacks.onConnectionChange?.(true);
           this.callbacks.onReady?.(envelope);
           break;
+        case 'assistant.thinking':
+          this.callbacks.onAssistantThinking?.(
+            envelope.payload as unknown as AssistantThinkingPayload,
+            envelope,
+          );
+          break;
+        case 'assistant.response':
+          this.callbacks.onAssistantResponse?.(
+            envelope.payload as unknown as AssistantResponsePayload,
+            envelope,
+          );
+          break;
+        case 'subtitle.segment':
+          this.callbacks.onSubtitleSegment?.(
+            envelope.payload as unknown as SubtitleSegmentPayload,
+            envelope,
+          );
+          break;
         case 'visual.state':
           this.callbacks.onVisualState?.(
             envelope.payload as unknown as VisualStatePayload,
+            envelope,
+          );
+          break;
+        case 'turn.completed':
+          this.callbacks.onTurnCompleted?.(
+            envelope.payload as unknown as TurnCompletedPayload,
             envelope,
           );
           break;
@@ -108,6 +140,26 @@ export class SidecarWsClient {
       turn_id: null,
       type: 'visual.state',
       payload,
+    };
+    this.ws.send(JSON.stringify(envelope));
+    return true;
+  }
+
+  sendUserTextSubmit(text: string, characterId = 'miku_nakano'): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    const envelope: EventEnvelope<{ text: string; character_id: string }> = {
+      schema_version: '1.0',
+      event_id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      conversation_id: this.conversationId,
+      turn_id: crypto.randomUUID(),
+      type: 'user.text.submit',
+      payload: {
+        text,
+        character_id: characterId,
+      },
     };
     this.ws.send(JSON.stringify(envelope));
     return true;

@@ -1,0 +1,109 @@
+"""Persona-driven prompt & bounded history composer (ADR-004 / M1 Task 1.2).
+
+Loads character persona from `config/persona.yaml` inside the character pack
+instead of hardcoding character traits inside the orchestrator.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from app.storage.character_pack import CharacterPackLoader
+from app.storage.repositories import MessageRecord
+
+
+@dataclass(frozen=True)
+class CharacterPersona:
+    """Validated persona loaded from a character pack's `config/persona.yaml`."""
+
+    character_id: str
+    display_name: str
+    locale: str
+    system_prompt_intro: str
+    default_tone: str
+    favorite_topics: tuple[str, ...]
+
+
+class PromptComposer:
+    """Composes system instructions and bounded conversation context windows."""
+
+    def __init__(self, *, max_history_messages: int = 12) -> None:
+        self._max_history_messages = max(0, max_history_messages)
+
+    @staticmethod
+    def load_persona(pack_dir: Path) -> CharacterPersona:
+        """Load and validate `config/persona.yaml` safely within `pack_dir`."""
+        persona_path = CharacterPackLoader.safe_resolve_path(pack_dir, "config/persona.yaml")
+        if not persona_path.is_file():
+            raise FileNotFoundError(
+                f"Persona configuration not found at '{persona_path}'."
+            )
+        raw = yaml.safe_load(persona_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise TypeError("persona.yaml must parse to a YAML mapping.")
+
+        system_intro = str(raw.get("system_prompt_intro", "")).strip()
+        if not system_intro:
+            raise ValueError("persona.yaml must define a non-empty 'system_prompt_intro'.")
+
+        raw_fallbacks = raw.get("fallbacks")
+        fallbacks: dict[str, Any] = raw_fallbacks if isinstance(raw_fallbacks, dict) else {}
+        raw_topics = fallbacks.get("favorite_topics")
+        topics = (
+            tuple(str(item) for item in raw_topics if str(item).strip())
+            if isinstance(raw_topics, list)
+            else ()
+        )
+
+        return CharacterPersona(
+            character_id=str(raw.get("character_id", "")).strip() or pack_dir.name,
+            display_name=str(raw.get("display_name", "")).strip() or pack_dir.name,
+            locale=str(raw.get("locale", "ja-JP")).strip() or "ja-JP",
+            system_prompt_intro=system_intro,
+            default_tone=str(fallbacks.get("default_tone", "calm_gentle")),
+            favorite_topics=topics,
+        )
+
+    @staticmethod
+    def build_system_instruction(persona: CharacterPersona) -> str:
+        """Combine immutable character persona with structured bilingual JSON output rules."""
+        topics_line = (
+            f"Favorite topics: {', '.join(persona.favorite_topics)}."
+            if persona.favorite_topics
+            else ""
+        )
+        return (
+            f"{persona.system_prompt_intro}\n"
+            f"Default tone: {persona.default_tone}. {topics_line}\n\n"
+            "Response Output Contract (STRICT JSON ONLY):\n"
+            "- Always reply in character as Japanese-first (`ja-JP`) in `reply_ja`.\n"
+            "- Provide natural, expressive Vietnamese subtitle translation in `subtitle_vi`.\n"
+            "- Choose `emotion` strictly from: neutral, happy, shy, pout, comforting.\n"
+            "- Set `intensity` as a float between 0.0 and 1.0.\n"
+            "- Never output file paths, asset paths, or system metadata."
+        ).strip()
+
+    def build_context_window(
+        self,
+        messages: list[MessageRecord],
+    ) -> list[dict[str, Any]]:
+        """Format a bounded sliding window of recent messages for LLM context."""
+        if self._max_history_messages == 0 or not messages:
+            return []
+
+        recent = messages[-self._max_history_messages :]
+        context: list[dict[str, Any]] = []
+        for msg in recent:
+            if not msg.text or not msg.text.strip():
+                continue
+            context.append(
+                {
+                    "role": msg.role,
+                    "text": msg.text,
+                }
+            )
+        return context

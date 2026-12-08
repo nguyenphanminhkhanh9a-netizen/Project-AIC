@@ -668,8 +668,8 @@ class TestAdversarialReceiveLoop:
                 attacker_ws.send_json(bad_env)
                 assert attacker_ws.receive_json()["payload"]["code"] == "invalid_event"
 
-            # Unsupported event types in M0
-            for unsupported in ("server.pong", "session.ready", "user.text.submit"):
+            # Unsupported event types in M1 Task 1.2 (audio streaming is M2)
+            for unsupported in ("server.pong", "session.ready", "user.audio.chunk"):
                 attacker_ws.send_json({"type": unsupported, "payload": {}})
                 assert attacker_ws.receive_json()["payload"]["code"] == "unsupported_event_type"
 

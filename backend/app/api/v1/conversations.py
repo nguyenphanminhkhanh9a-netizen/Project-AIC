@@ -1,0 +1,321 @@
+"""Authenticated conversation & history REST endpoints (M1 Task 1.2).
+
+Provides:
+- `GET /api/v1/conversations`
+- `POST /api/v1/conversations`
+- `GET /api/v1/conversations/{conversation_id}/messages`
+- `POST /api/v1/conversations/{conversation_id}/turns`
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
+
+from app.api.v1.characters import resolve_characters_dir
+from app.api.v1.orchestrator_deps import build_orchestrator_from_state
+from app.core.security import verify_session_token
+from app.core.session_hub import get_session_hub
+from app.orchestrator.conversation_orchestrator import OrchestratorTurnError
+from app.storage.character_pack import CharacterPackLoader
+from app.storage.database import DatabaseManager, db_manager
+from app.storage.migrations import run_migrations
+from app.storage.repositories import (
+    CharacterRecord,
+    CharacterRepository,
+    ConversationRecord,
+    ConversationRepository,
+    MessageRecord,
+    MessageRepository,
+)
+
+router = APIRouter()
+
+
+class ConversationSummary(BaseModel):
+    """Public metadata for a persisted SQLite conversation."""
+
+    id: str
+    character_id: str
+    title: str | None = None
+    status: str
+    created_at: str
+    updated_at: str
+
+
+class ConversationsListResponse(BaseModel):
+    """Response payload for GET /api/v1/conversations."""
+
+    conversations: list[ConversationSummary]
+    total: int
+
+
+class CreateConversationRequest(BaseModel):
+    """Request payload for POST /api/v1/conversations."""
+
+    conversation_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+    )
+    character_id: str = Field(
+        default="miku_nakano",
+        pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$",
+    )
+    title: str | None = Field(default=None, max_length=200)
+
+
+class StoredMessagePublic(BaseModel):
+    """Public representation of a persisted message row."""
+
+    id: str
+    conversation_id: str
+    role: str
+    text: str
+    locale: str
+    metadata_json: dict[str, Any]
+    created_at: str
+
+
+class ConversationMessagesResponse(BaseModel):
+    """Response payload for GET /api/v1/conversations/{conversation_id}/messages."""
+
+    conversation: ConversationSummary
+    messages: list[StoredMessagePublic]
+    total: int
+
+
+class SubmitTurnRequest(BaseModel):
+    """Request payload for POST /api/v1/conversations/{conversation_id}/turns."""
+
+    text: str = Field(min_length=1, max_length=8000)
+    character_id: str = Field(
+        default="miku_nakano",
+        pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$",
+    )
+
+
+class SubmitTurnResponse(BaseModel):
+    """Response payload for POST /api/v1/conversations/{conversation_id}/turns."""
+
+    conversation_id: str
+    turn_id: str
+    character_id: str
+    user_message_id: str
+    assistant_message_id: str
+    text: str
+    output_language: str
+    subtitle_translations: dict[str, str]
+    emotion: str
+    intensity: float
+    asset_id: str
+
+
+def _get_db_manager(request: Request) -> DatabaseManager:
+    manager = getattr(request.app.state, "db_manager", None)
+    return manager if isinstance(manager, DatabaseManager) else db_manager
+
+
+def _to_summary(record: ConversationRecord) -> ConversationSummary:
+    return ConversationSummary(
+        id=record.id,
+        character_id=record.character_id,
+        title=record.title,
+        status=record.status,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+def _to_message_public(record: MessageRecord) -> StoredMessagePublic:
+    return StoredMessagePublic(
+        id=record.id,
+        conversation_id=record.conversation_id,
+        role=record.role,
+        text=record.text,
+        locale=record.locale,
+        metadata_json=dict(record.metadata_json),
+        created_at=record.created_at,
+    )
+
+
+def _map_turn_error_status(error_code: str) -> int:
+    mapping = {
+        "empty_message": status.HTTP_400_BAD_REQUEST,
+        "invalid_character_id": status.HTTP_400_BAD_REQUEST,
+        "character_not_found": status.HTTP_404_NOT_FOUND,
+        "provider_not_configured": status.HTTP_400_BAD_REQUEST,
+        "missing_credential": status.HTTP_400_BAD_REQUEST,
+        "invalid_access_mode": status.HTTP_400_BAD_REQUEST,
+        "unsupported_provider": status.HTTP_400_BAD_REQUEST,
+        "invalid_base_url": status.HTTP_400_BAD_REQUEST,
+        "invalid_api_key": status.HTTP_401_UNAUTHORIZED,
+        "quota_exceeded": status.HTTP_429_TOO_MANY_REQUESTS,
+        "credential_vault_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
+        "network_error": status.HTTP_502_BAD_GATEWAY,
+        "invalid_model_output": status.HTTP_502_BAD_GATEWAY,
+    }
+    return mapping.get(error_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@router.get(
+    "",
+    response_model=ConversationsListResponse,
+    summary="List saved conversations from SQLite",
+)
+async def list_conversations(
+    request: Request,
+    character_id: str | None = None,
+    _token: str = Depends(verify_session_token),
+) -> ConversationsListResponse:
+    """List persisted conversation sessions ordered by latest update."""
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ConversationRepository(conn)
+        records = await repo.list_conversations(character_id=character_id)
+
+    summaries = [_to_summary(r) for r in records]
+    return ConversationsListResponse(conversations=summaries, total=len(summaries))
+
+
+@router.post(
+    "",
+    response_model=ConversationSummary,
+    summary="Create a new conversation session",
+)
+async def create_conversation(
+    payload: CreateConversationRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> ConversationSummary:
+    """Create a new conversation row in SQLite (or return existing if ID matches)."""
+    db = _get_db_manager(request)
+    conv_id = payload.conversation_id.strip() if payload.conversation_id else str(uuid4())
+    chars_dir = resolve_characters_dir()
+    pack_dir = CharacterPackLoader.safe_resolve_path(chars_dir, payload.character_id)
+    if not pack_dir.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": "character_not_found",
+                "message": f"Không tìm thấy character pack '{payload.character_id}'.",
+            },
+        )
+    manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=False)
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        char_repo = CharacterRepository(conn)
+        conv_repo = ConversationRepository(conn)
+
+        if await char_repo.get(payload.character_id) is None:
+            await char_repo.create(
+                CharacterRecord(
+                    id=payload.character_id,
+                    display_name=manifest.display_name,
+                    pack_version=manifest.schema_version,
+                    config_path=f"{payload.character_id}/manifest.json",
+                )
+            )
+
+        existing = await conv_repo.get(conv_id)
+        if existing is not None:
+            return _to_summary(existing)
+
+        created = await conv_repo.create(
+            ConversationRecord(
+                id=conv_id,
+                character_id=payload.character_id,
+                title=payload.title,
+                status="active",
+            )
+        )
+    return _to_summary(created)
+
+
+@router.get(
+    "/{conversation_id}/messages",
+    response_model=ConversationMessagesResponse,
+    summary="Get chronological messages for a conversation",
+)
+async def get_conversation_messages(
+    conversation_id: str,
+    request: Request,
+    limit: int = 100,
+    offset: int = 0,
+    _token: str = Depends(verify_session_token),
+) -> ConversationMessagesResponse:
+    """Return persisted messages for `conversation_id` ordered chronologically."""
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        conv_repo = ConversationRepository(conn)
+        msg_repo = MessageRepository(conn)
+
+        conv = await conv_repo.get(conversation_id)
+        if conv is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "error": "conversation_not_found",
+                    "message": f"Không tìm thấy cuộc hội thoại '{conversation_id}'.",
+                },
+            )
+
+        messages = await msg_repo.list_by_conversation(
+            conversation_id,
+            limit=max(1, min(limit, 500)),
+            offset=max(0, offset),
+        )
+
+    return ConversationMessagesResponse(
+        conversation=_to_summary(conv),
+        messages=[_to_message_public(m) for m in messages],
+        total=len(messages),
+    )
+
+
+@router.post(
+    "/{conversation_id}/turns",
+    response_model=SubmitTurnResponse,
+    summary="Submit a text turn via REST fallback (runs ConversationOrchestrator)",
+)
+async def submit_conversation_turn(
+    conversation_id: str,
+    payload: SubmitTurnRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> SubmitTurnResponse:
+    """Execute one user text turn through `ConversationOrchestrator` and broadcast WS events."""
+    hub = get_session_hub(request.app)
+    orchestrator = build_orchestrator_from_state(request.app.state, hub)
+
+    try:
+        outcome = await orchestrator.handle_user_text(
+            conversation_id,
+            payload.text,
+            character_id=payload.character_id,
+        )
+    except OrchestratorTurnError as exc:
+        raise HTTPException(
+            status_code=_map_turn_error_status(exc.error_code),
+            detail={"error": exc.error_code, "message": exc.message},
+        ) from exc
+
+    return SubmitTurnResponse(
+        conversation_id=outcome.conversation_id,
+        turn_id=outcome.turn_id,
+        character_id=outcome.character_id,
+        user_message_id=outcome.user_message_id,
+        assistant_message_id=outcome.assistant_message_id,
+        text=outcome.assistant_turn.text,
+        output_language=outcome.assistant_turn.output_language,
+        subtitle_translations=outcome.assistant_turn.subtitle_translations,
+        emotion=outcome.assistant_turn.emotion.label,
+        intensity=outcome.assistant_turn.emotion.intensity,
+        asset_id=outcome.visual_state.asset_id,
+    )
