@@ -478,17 +478,46 @@ class TestAdversarialFirstFrameAuth:
                 ws.receive_json()
             assert exc_info.value.code == 1008
 
-    def test_unpaired_utf16_surrogate_first_frame_auth_token_rejected_without_crash(self) -> None:
+    @pytest.mark.parametrize("surrogate_escape", [r"\ud800", r"\udfff"])
+    def test_unpaired_utf16_surrogate_first_frame_auth_token_rejected_without_crash(
+        self, surrogate_escape: str
+    ) -> None:
         assert is_valid_session_token("\ud800") is False
+        assert is_valid_session_token("\udfff") is False
         assert is_valid_session_token(settings.session_token, expected_token="\ud800") is False
         with (
             TestClient(app) as client,
             client.websocket_connect("/api/v1/ws/conversations/conv-surrogate-ff") as ws,
         ):
-            ws.send_text('{"type": "auth", "token": "\\ud800"}')
+            ws.send_text(f'{{"type": "auth", "token": "{surrogate_escape}"}}')
             err = ws.receive_json()
             assert err["type"] == EventType.ERROR.value
-            assert err["payload"]["code"] == "invalid_session_token"
+            assert err["payload"]["code"] == "invalid_json"
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                ws.receive_json()
+            assert exc_info.value.code == 1008
+        with TestClient(app) as client:
+            assert client.get("/api/v1/health").json()["active_sessions"] == 0
+
+    @pytest.mark.parametrize(
+        "nested_auth_frame",
+        [
+            "[" * 15000 + "]" * 15000,
+            '{"type":"auth","token":"x","p":' + ("[" * 15000) + "1" + ("]" * 15000) + "}",
+        ],
+    )
+    def test_deeply_nested_json_first_frame_rejected_with_1008_without_crash(
+        self, nested_auth_frame: str
+    ) -> None:
+        assert len(nested_auth_frame.encode("utf-8")) < settings.max_ws_message_bytes
+        with (
+            TestClient(app) as client,
+            client.websocket_connect("/api/v1/ws/conversations/conv-nested-ff") as ws,
+        ):
+            ws.send_text(nested_auth_frame)
+            err = ws.receive_json()
+            assert err["type"] == EventType.ERROR.value
+            assert err["payload"]["code"] == "invalid_json"
             with pytest.raises(WebSocketDisconnect) as exc_info:
                 ws.receive_json()
             assert exc_info.value.code == 1008
@@ -763,6 +792,111 @@ class TestAdversarialReceiveLoop:
             sibling_ws.send_json({"type": "client.ping", "payload": {"clean": True}})
             sibling_msg = sibling_ws.receive_json()
             assert sibling_msg["type"] == "server.pong"
+
+    def test_deeply_nested_json_post_auth_returns_invalid_json_and_keeps_connection_alive(
+        self,
+    ) -> None:
+        deeply_nested = ("[" * 15000) + ("]" * 15000)
+        assert len(deeply_nested.encode("utf-8")) < settings.max_ws_message_bytes
+        with (
+            TestClient(app) as client,
+            client.websocket_connect(
+                "/api/v1/ws/conversations/conv-nested-loop",
+                headers={"X-AIC-Session-Token": settings.session_token},
+            ) as ws,
+        ):
+            ready = ws.receive_json()
+            assert ready["type"] == EventType.SESSION_READY.value
+
+            ws.send_text(deeply_nested)
+            err = ws.receive_json()
+            assert err["type"] == EventType.ERROR.value
+            assert err["payload"]["code"] == "invalid_json"
+
+            ws.send_json({"type": "client.ping", "payload": {"after_nested": True}})
+            pong = ws.receive_json()
+            assert pong["type"] == "server.pong"
+            assert pong["payload"]["echo"] == {"after_nested": True}
+
+    async def test_unpaired_utf16_surrogates_and_deep_nesting_over_real_tcp_dual_client(
+        self,
+    ) -> None:
+        test_app = create_app()
+        uv_config = uvicorn.Config(
+            app=test_app,
+            host="127.0.0.1",
+            port=0,
+            log_level="warning",
+            access_log=False,
+        )
+        handshake_buffer = io.StringIO()
+        server = SidecarServer(
+            uv_config,
+            app_version=settings.version,
+            fastapi_app=test_app,
+            ready_stream=handshake_buffer,
+        )
+        serve_task = asyncio.create_task(server.serve())
+        try:
+            while not server.started:
+                await asyncio.sleep(0.02)
+            bound_port = int(json.loads(handshake_buffer.getvalue().strip())["port"])
+            ws_uri = f"ws://127.0.0.1:{bound_port}/api/v1/ws/conversations/conv-surrogate-tcp"
+
+            async with (
+                websockets.connect(
+                    ws_uri,
+                    additional_headers={"X-AIC-Session-Token": settings.session_token},
+                ) as sibling_ws,
+                websockets.connect(ws_uri) as sender_ws,
+            ):
+                ready_1 = json.loads(await asyncio.wait_for(sibling_ws.recv(), timeout=3.0))
+                assert ready_1["type"] == EventType.SESSION_READY.value
+
+                await sender_ws.send(json.dumps({"type": "auth", "token": settings.session_token}))
+                ready_2 = json.loads(await asyncio.wait_for(sender_ws.recv(), timeout=3.0))
+                assert ready_2["type"] == EventType.SESSION_READY.value
+                assert ready_2["payload"]["active_windows"] == 2
+
+                bad_frames = [
+                    '{"type":"visual.state","payload":{"emotion":"\\ud800","intensity":0.5}}',
+                    '{"type":"client.ping","payload":{"msg":"\\ud800"}}',
+                    '{"type":"error","payload":{"code":"test","message":"\\udfff"}}',
+                    '{"type":"visual.state","payload":{"extra":["ok","\\udfff"],"\\ud800":"k"}}',
+                    ("[" * 15000) + ("]" * 15000),
+                ]
+                for frame in bad_frames:
+                    await sender_ws.send(frame)
+                    err = json.loads(await asyncio.wait_for(sender_ws.recv(), timeout=3.0))
+                    assert err["type"] == EventType.ERROR.value
+                    assert err["payload"]["code"] == "invalid_json"
+
+                # Valid paired UTF-16 surrogate escape (emoji) must still succeed
+                await sender_ws.send(
+                    '{"type":"client.ping","payload":{"emoji":"\\ud83d\\ude00"}}'
+                )
+                pong_emoji = json.loads(await asyncio.wait_for(sender_ws.recv(), timeout=3.0))
+                assert pong_emoji["type"] == "server.pong"
+                assert pong_emoji["payload"]["echo"] == {"emoji": "\U0001f600"}
+
+                # Sibling window was never dropped and receives clean broadcast afterward
+                await sender_ws.send(
+                    json.dumps(
+                        {
+                            "type": "visual.state",
+                            "payload": {"emotion": "calm", "intensity": 0.4},
+                        }
+                    )
+                )
+                vis_sender = json.loads(await asyncio.wait_for(sender_ws.recv(), timeout=3.0))
+                vis_sibling = json.loads(await asyncio.wait_for(sibling_ws.recv(), timeout=3.0))
+                assert vis_sender["type"] == EventType.VISUAL_STATE.value
+                assert vis_sibling["type"] == EventType.VISUAL_STATE.value
+                assert vis_sibling["payload"]["emotion"] == "calm"
+        finally:
+            server.should_exit = True
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait_for(serve_task, timeout=5.0)
 
 
 class TestAdversarialConcurrencyAndFanOut:

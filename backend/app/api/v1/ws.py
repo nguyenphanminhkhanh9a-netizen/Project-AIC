@@ -47,17 +47,55 @@ BROADCASTABLE_EVENT_TYPES = frozenset({EventType.VISUAL_STATE.value, EventType.E
 
 
 def _is_valid_conversation_id(conversation_id: str) -> bool:
-    """Reject empty, whitespace-only, overlong, or control-character IDs."""
+    """Reject empty, whitespace-only, overlong, surrogate, or control-character IDs."""
     if not conversation_id or not conversation_id.strip():
         return False
     if len(conversation_id) > MAX_CONVERSATION_ID_LENGTH:
         return False
-    return not any(ord(ch) < 32 or ord(ch) == 127 for ch in conversation_id)
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in conversation_id):
+        return False
+    try:
+        conversation_id.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _reject_non_finite_json(value: str) -> Any:
     """Reject non-RFC-8259 JSON constants (NaN, Infinity, -Infinity)."""
     raise ValueError(f"Non-standard JSON constant '{value}' is not allowed.")
+
+
+def _validate_no_surrogates(value: Any) -> None:
+    """Iteratively reject unpaired UTF-16 surrogates anywhere in decoded JSON."""
+    stack: list[Any] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            current.encode("utf-8")
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                if isinstance(key, str):
+                    key.encode("utf-8")
+                if isinstance(item, (str, dict, list)):
+                    stack.append(item)
+        elif isinstance(current, list):
+            for item in current:
+                if isinstance(item, (str, dict, list)):
+                    stack.append(item)
+
+
+def _decode_ws_json(raw_bytes: bytes) -> Any:
+    """Decode UTF-8 JSON while rejecting non-finite numbers, deep recursion, and surrogates."""
+    try:
+        parsed = json.loads(
+            raw_bytes.decode("utf-8"),
+            parse_constant=_reject_non_finite_json,
+        )
+    except RecursionError as exc:
+        raise ValueError("JSON nesting depth exceeds maximum recursion limit.") from exc
+    _validate_no_surrogates(parsed)
+    return parsed
 
 
 def _extract_raw_bytes(message: Mapping[str, Any]) -> bytes | None:
@@ -140,7 +178,19 @@ async def _authenticate_first_frame(
         )
         await _safe_close(websocket, 1008, "Invalid auth frame")
         return False
-    raw_bytes = text_data.encode("utf-8")
+
+    try:
+        raw_bytes = text_data.encode("utf-8")
+    except UnicodeEncodeError:
+        await _send_error_event(
+            hub,
+            websocket,
+            conversation_id,
+            "invalid_json",
+            "Malformed JSON in authentication handshake frame.",
+        )
+        await _safe_close(websocket, 1008, "Invalid auth JSON")
+        return False
 
     if len(raw_bytes) > max_bytes:
         await _send_error_event(
@@ -155,11 +205,8 @@ async def _authenticate_first_frame(
         return False
 
     try:
-        parsed = json.loads(
-            raw_bytes.decode("utf-8"),
-            parse_constant=_reject_non_finite_json,
-        )
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        parsed = _decode_ws_json(raw_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
         await _send_error_event(
             hub,
             websocket,
@@ -329,7 +376,17 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
             if message.get("type") == "websocket.disconnect":
                 break
 
-            raw_bytes = _extract_raw_bytes(message)
+            try:
+                raw_bytes = _extract_raw_bytes(message)
+            except UnicodeEncodeError:
+                await _send_error_event(
+                    hub,
+                    websocket,
+                    conversation_id,
+                    "invalid_json",
+                    "Malformed UTF-8 or JSON WebSocket frame.",
+                )
+                continue
             if raw_bytes is None:
                 continue
 
@@ -346,11 +403,8 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
                 continue
 
             try:
-                parsed = json.loads(
-                    raw_bytes.decode("utf-8"),
-                    parse_constant=_reject_non_finite_json,
-                )
-            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                parsed = _decode_ws_json(raw_bytes)
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
                 await _send_error_event(
                     hub,
                     websocket,
