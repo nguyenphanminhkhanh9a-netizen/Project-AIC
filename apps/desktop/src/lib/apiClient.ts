@@ -196,7 +196,13 @@ export class SidecarApiClient {
     conversationId: string,
     text: string,
     characterId = 'miku_nakano',
-  ): Promise<void> {
+  ): Promise<{
+    turn_id: string;
+    text: string;
+    subtitle_translations: Record<string, string>;
+    emotion: string;
+    asset_id: string;
+  }> {
     const encodedId = encodeURIComponent(conversationId);
     const res = await fetch(`${this.baseUrl}/api/v1/conversations/${encodedId}/turns`, {
       method: 'POST',
@@ -209,5 +215,12 @@ export class SidecarApiClient {
     if (!res.ok) {
       throw new Error(await this.extractErrorMessage(res, 'Không thể gửi tin nhắn'));
     }
+    return (await res.json()) as {
+      turn_id: string;
+      text: string;
+      subtitle_translations: Record<string, string>;
+      emotion: string;
+      asset_id: string;
+    };
   }
 }

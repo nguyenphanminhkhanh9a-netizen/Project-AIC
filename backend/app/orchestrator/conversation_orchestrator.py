@@ -149,7 +149,10 @@ class ConversationOrchestrator:
                     )
                 )
 
-            prior_messages = await msg_repo.list_by_conversation(conversation_id, limit=50)
+            prior_messages = await msg_repo.list_recent_by_conversation(
+                conversation_id,
+                limit=self._prompt_composer.max_history_messages,
+            )
             context_window = self._prompt_composer.build_context_window(prior_messages)
 
             await msg_repo.create(

@@ -562,6 +562,16 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
                         turn_id=envelope.turn_id,
                     )
                     continue
+                if len(raw_text.strip()) > 8000:
+                    await _send_error_event(
+                        hub,
+                        websocket,
+                        conversation_id,
+                        "message_too_long",
+                        "Tin nhắn vượt quá giới hạn 8000 ký tự.",
+                        turn_id=envelope.turn_id,
+                    )
+                    continue
                 raw_char = envelope.payload.get("character_id")
                 char_id = (
                     raw_char.strip()
@@ -580,7 +590,7 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
                 websocket,
                 conversation_id,
                 "unsupported_event_type",
-                f"Unsupported WebSocket event type '{event_type}' in M0.",
+                f"Unsupported WebSocket event type '{event_type}'.",
                 turn_id=envelope.turn_id,
             )
     finally:

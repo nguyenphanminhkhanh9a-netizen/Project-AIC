@@ -33,7 +33,12 @@ from app.providers.gemini_llm import GeminiLLMProvider, LLMProviderError
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import (
+    CharacterRecord,
+    CharacterRepository,
+    ConversationRecord,
+    ConversationRepository,
     MessageRecord,
+    MessageRepository,
     ProviderProfileRecord,
     ProviderProfileRepository,
 )
@@ -323,6 +328,61 @@ class TestByokStrategyAndOrchestrator:
 
         raw_bytes = Path(db.db_path).read_bytes()
         assert TEST_FAKE_KEY.encode("utf-8") not in raw_bytes
+
+    async def test_orchestrator_uses_most_recent_context_after_50_messages(
+        self, tmp_path: Path
+    ) -> None:
+        db = DatabaseManager(db_path=str(tmp_path / "orch_55.db"))
+        store = InMemoryCredentialStore()
+        await self._seed_profile_and_key(db, store)
+
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            await CharacterRepository(conn).create(
+                CharacterRecord(id="miku_nakano", display_name="Nakano Miku")
+            )
+            await ConversationRepository(conn).create(
+                ConversationRecord(id="conv-long", character_id="miku_nakano")
+            )
+            msg_repo = MessageRepository(conn)
+            for idx in range(55):
+                await msg_repo.create(
+                    MessageRecord(
+                        id=f"m-{idx:02d}",
+                        conversation_id="conv-long",
+                        role="user" if idx % 2 == 0 else "assistant",
+                        text=f"msg-{idx:02d}",
+                        created_at=f"2026-12-08T00:{idx // 60:02d}:{idx % 60:02d}+00:00",
+                    )
+                )
+
+        captured_contents: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            captured_contents.extend(body.get("contents", []))
+            return _gemini_ok_response()
+
+        router = AIAccessRouter()
+        router.register_strategy(
+            ByokDirectStrategy(
+                db_manager=db,
+                credential_store=store,
+                transport=httpx.MockTransport(handler),
+                resolve_dns=False,
+            )
+        )
+        orchestrator = ConversationOrchestrator(
+            db_manager=db,
+            ai_router=router,
+            session_hub=SessionHub(),
+            characters_dir=CHARACTERS_DIR,
+            prompt_composer=PromptComposer(max_history_messages=12),
+        )
+        await orchestrator.handle_user_text("conv-long", "msg-55")
+
+        sent_texts = [item["parts"][0]["text"] for item in captured_contents]
+        assert sent_texts == [f"msg-{idx:02d}" for idx in range(43, 56)]
 
 
 class TestWebSocketAndConversationsAPI:

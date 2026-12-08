@@ -539,11 +539,40 @@ export function useSidecarSession(): UseSidecarSessionResult {
       if (!sent) {
         if (apiRef.current) {
           setIsThinking(true);
+          const charDisplayName = character?.display_name ?? 'Nakano Miku';
           void apiRef.current
             .submitConversationTurn(conversationId, cleanText, charId)
+            .then((res) => {
+              const nextEmotion = normalizeEmotionKey(res.emotion);
+              const subVi = res.subtitle_translations?.['vi-VN'] ?? res.text;
+              setActiveEmotion(nextEmotion);
+              setActiveAssetId(res.asset_id);
+              setDialogueJa(res.text);
+              setDialogueVi(subVi);
+              setHistory((prev) => [
+                {
+                  id: res.turn_id,
+                  timestamp: new Date().toLocaleTimeString('vi-VN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  }),
+                  role: 'assistant',
+                  speaker: charDisplayName,
+                  textJa: res.text,
+                  textVi: subVi,
+                  emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
+                },
+                ...prev.slice(0, 49),
+              ]);
+            })
             .catch((err: unknown) => {
               const msg = err instanceof Error ? err.message : 'Không thể gửi tin nhắn.';
-              setMissingKeyError(msg);
+              if (/api key|vault|chưa cấu hình/i.test(msg)) {
+                setMissingKeyError(msg);
+              } else {
+                notifyPlaceholder(msg);
+              }
             })
             .finally(() => {
               setIsThinking(false);

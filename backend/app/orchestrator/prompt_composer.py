@@ -34,6 +34,11 @@ class PromptComposer:
     def __init__(self, *, max_history_messages: int = 12) -> None:
         self._max_history_messages = max(0, max_history_messages)
 
+    @property
+    def max_history_messages(self) -> int:
+        """Return configured sliding context window size."""
+        return self._max_history_messages
+
     @staticmethod
     def load_persona(pack_dir: Path) -> CharacterPersona:
         """Load and validate `config/persona.yaml` safely within `pack_dir`."""
