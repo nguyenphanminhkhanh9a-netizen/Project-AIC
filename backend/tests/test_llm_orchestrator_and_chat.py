@@ -145,6 +145,7 @@ class TestGeminiLLMProvider:
         [
             (401, "invalid_api_key"),
             (403, "invalid_api_key"),
+            (404, "model_not_found"),
             (429, "quota_exceeded"),
             (500, "network_error"),
         ],
@@ -159,6 +160,7 @@ class TestGeminiLLMProvider:
 
         provider = GeminiLLMProvider(
             api_key=TEST_FAKE_KEY,
+            model_id="gemini-2.5-flash-test",
             max_retries=0,
             transport=httpx.MockTransport(handler),
         )
@@ -166,6 +168,9 @@ class TestGeminiLLMProvider:
             await provider.generate_turn("Hello")
         assert exc_info.value.error_code == expected_code
         assert TEST_FAKE_KEY not in exc_info.value.message
+        if status_code == 404:
+            assert "gemini-2.5-flash-test" in exc_info.value.message
+            assert "HTTP 404" in exc_info.value.message
 
 
 class TestPromptComposerAndBoundary:

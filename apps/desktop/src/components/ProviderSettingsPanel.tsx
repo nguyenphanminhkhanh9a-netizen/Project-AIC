@@ -27,6 +27,12 @@ interface ProviderSettingsPanelProps {
   onSaveAndTest: (params: SaveAndTestParams) => Promise<boolean>;
   onSaveAndTestTtsLocal?: (params: SaveTtsLocalParams) => Promise<boolean>;
   onSaveAndTestTtsCloud?: (params: SaveTtsCloudParams) => Promise<boolean>;
+  onSaveModelOnly?: (params: {
+    profileId: string;
+    modelId: string;
+    disclosureAccepted: boolean;
+  }) => Promise<boolean>;
+  onRefreshModels?: (profileId: string) => Promise<boolean>;
   onDeleteCredential: (profileId: string) => Promise<boolean>;
   onBackToStage: () => void;
 }
@@ -54,6 +60,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onSaveAndTest,
   onSaveAndTestTtsLocal,
   onSaveAndTestTtsCloud,
+  onSaveModelOnly,
+  onRefreshModels,
   onDeleteCredential,
   onBackToStage,
 }) => {
@@ -278,19 +286,21 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
           </label>
 
           <label className="settings-field">
-            <span className="settings-field-label">Mô hình mặc định (Model)</span>
-            <select
-              className="settings-select"
+            <span className="settings-field-label">Mô hình mặc định (Model · chọn hoặc gõ tay)</span>
+            <input
+              type="text"
+              list="gemini-models-list"
+              className="settings-input"
               aria-label="Mô hình mặc định"
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-            >
+              placeholder="gemini-2.5-flash"
+            />
+            <datalist id="gemini-models-list">
               {geminiModels.map((model) => (
-                <option key={model} value={model}>
-                  {model === 'gemini-2.5-flash' ? `${model} (Khuyên dùng)` : model}
-                </option>
+                <option key={model} value={model} />
               ))}
-            </select>
+            </datalist>
           </label>
         </div>
 
@@ -356,6 +366,34 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
           <button type="submit" className="settings-primary-btn" disabled={!canSubmit}>
             {isSubmitting ? 'Đang kiểm tra...' : 'Lưu & Kiểm tra kết nối'}
           </button>
+          {hasCredential && onSaveModelOnly && (
+            <button
+              type="button"
+              className="overlay-btn"
+              disabled={!vaultAvailable || isSubmitting || !selectedModel.trim()}
+              onClick={() => {
+                void onSaveModelOnly({
+                  profileId,
+                  modelId: selectedModel,
+                  disclosureAccepted,
+                });
+              }}
+            >
+              Lưu Model
+            </button>
+          )}
+          {hasCredential && onRefreshModels && (
+            <button
+              type="button"
+              className="overlay-btn"
+              disabled={!vaultAvailable || isSubmitting}
+              onClick={() => {
+                void onRefreshModels(profileId);
+              }}
+            >
+              Làm mới danh sách model
+            </button>
+          )}
           <button
             type="button"
             className="settings-danger-btn"

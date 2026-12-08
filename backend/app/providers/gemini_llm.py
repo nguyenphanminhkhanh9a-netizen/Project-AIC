@@ -31,6 +31,7 @@ ALLOWED_EMOTIONS: frozenset[str] = frozenset(
 LLMErrorCode = Literal[
     "invalid_api_key",
     "quota_exceeded",
+    "model_not_found",
     "network_error",
     "invalid_model_output",
 ]
@@ -274,6 +275,11 @@ class GeminiLLMProvider:
             raise LLMProviderError(
                 "invalid_api_key",
                 "Google Gemini API key không hợp lệ hoặc bị từ chối quyền truy cập.",
+            )
+        if response.status_code == 404:
+            raise LLMProviderError(
+                "model_not_found",
+                f"Model '{self._model_id}' không tồn tại hoặc không hỗ trợ generateContent trên Google Gemini API (HTTP 404). Vui lòng mở tab Cài đặt và chọn một model khả dụng.",
             )
         if response.status_code == 429:
             raise LLMProviderError(

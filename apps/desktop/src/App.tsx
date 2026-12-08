@@ -172,6 +172,8 @@ export function App() {
             onSaveAndTest={providerSettings.saveAndTestProfile}
             onSaveAndTestTtsLocal={providerSettings.saveAndTestTtsLocal}
             onSaveAndTestTtsCloud={providerSettings.saveAndTestTtsCloud}
+            onSaveModelOnly={providerSettings.saveModelOnly}
+            onRefreshModels={providerSettings.refreshAvailableModels}
             onDeleteCredential={providerSettings.deleteCredential}
             onBackToStage={() => {
               clearMissingKeyError();

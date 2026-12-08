@@ -10,6 +10,7 @@ Enforces:
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 import httpx
@@ -48,6 +49,7 @@ from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepos
 
 router = APIRouter()
 
+_SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 ProfileStatusLiteral = Literal["missing", "configured", "connection_failed", "needs_reauth"]
 
 
@@ -328,14 +330,6 @@ async def upsert_provider_profile(
                     "message": f"Provider '{payload.provider}' chưa được hỗ trợ cho LLM.",
                 },
             )
-        if payload.model_id not in SUPPORTED_GEMINI_MODELS:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "unsupported_model",
-                    "message": f"Model '{payload.model_id}' không nằm trong danh sách hỗ trợ.",
-                },
-            )
     elif payload.capability == AICapability.TTS:
         if payload.access_mode == AIAccessMode.LOCAL and payload.provider != "gpt_sovits":
             raise HTTPException(
@@ -362,6 +356,16 @@ async def upsert_provider_profile(
             detail={
                 "error": "unsupported_capability",
                 "message": f"Capability '{payload.capability.value}' chưa được hỗ trợ.",
+            },
+        )
+
+    clean_model_id = payload.model_id.strip()
+    if not _SAFE_MODEL_ID_RE.match(clean_model_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "invalid_model_id",
+                "message": f"Model '{payload.model_id}' chứa ký tự không hợp lệ.",
             },
         )
 
@@ -451,17 +455,20 @@ async def upsert_provider_profile(
         else:
             next_status = "missing"
 
+        effective_disclosure = payload.disclosure_accepted or (
+            existing.disclosure_accepted if existing is not None else False
+        )
         saved = await repo.upsert(
             ProviderProfileRecord(
                 profile_id=payload.profile_id,
                 capability=payload.capability.value,
                 provider=payload.provider,
-                model_id=payload.model_id,
+                model_id=clean_model_id,
                 access_mode=payload.access_mode.value,
                 credential_ref=credential_ref,
                 base_url=normalized_base_url,
                 status=next_status,
-                disclosure_accepted=payload.disclosure_accepted,
+                disclosure_accepted=effective_disclosure,
                 extra_config_json=sanitized_extra,
             )
         )

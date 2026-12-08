@@ -146,13 +146,26 @@ async def probe_gemini_connection(
 
     if response.status_code == 200:
         models: list[str] = []
+        seen_models: set[str] = set()
         try:
             payload = response.json()
             raw_models = payload.get("models") if isinstance(payload, dict) else None
             if isinstance(raw_models, list):
-                for item in raw_models[:20]:
-                    if isinstance(item, dict) and isinstance(item.get("name"), str):
-                        models.append(item["name"].removeprefix("models/"))
+                for item in raw_models:
+                    if not isinstance(item, dict):
+                        continue
+                    raw_name = item.get("name")
+                    if not isinstance(raw_name, str) or not raw_name.strip():
+                        continue
+                    methods = item.get("supportedGenerationMethods")
+                    if isinstance(methods, list) and "generateContent" not in methods:
+                        continue
+                    clean_id = raw_name.strip().removeprefix("models/")
+                    if clean_id and clean_id not in seen_models:
+                        seen_models.add(clean_id)
+                        models.append(clean_id)
+                        if len(models) >= 50:
+                            break
         except ValueError:
             models = []
 
