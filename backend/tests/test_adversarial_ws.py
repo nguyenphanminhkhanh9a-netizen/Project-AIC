@@ -818,6 +818,213 @@ class TestAdversarialReceiveLoop:
             assert pong["type"] == "server.pong"
             assert pong["payload"]["echo"] == {"after_nested": True}
 
+    def test_json_nesting_depth_boundary_and_rejection_testclient(self) -> None:
+        """Depth <= 64 succeeds while 65..900 & 15000 return invalid_json without ASGI crash."""
+
+        def _nest_list(depth: int) -> str:
+            return ("[" * depth) + "1" + ("]" * depth)
+
+        def _nest_dict(depth: int) -> str:
+            return ('{"k":' * depth) + "1" + ("}" * depth)
+
+        with TestClient(app) as client:
+            with (
+                client.websocket_connect(
+                    "/api/v1/ws/conversations/conv-depth-tc",
+                    headers={"X-AIC-Session-Token": settings.session_token},
+                ) as sibling_ws,
+                client.websocket_connect(
+                    "/api/v1/ws/conversations/conv-depth-tc",
+                    headers={"X-AIC-Session-Token": settings.session_token},
+                ) as sender_ws,
+            ):
+                assert sibling_ws.receive_json()["type"] == EventType.SESSION_READY.value
+                assert sender_ws.receive_json()["type"] == EventType.SESSION_READY.value
+
+                # Payload depth 50 and 62 -> total root JSON depth 52 and 64 (<= MAX_WS_JSON_DEPTH)
+                for inner_depth in (50, 62):
+                    for mk in (_nest_list, _nest_dict):
+                        sender_ws.send_text(
+                            '{"type":"client.ping","payload":{"n":' + mk(inner_depth) + "}}"
+                        )
+                        pong = sender_ws.receive_json()
+                        assert pong["type"] == "server.pong"
+
+                        sender_ws.send_text(
+                            '{"type":"visual.state","payload":{"emotion":"happy","n":'
+                            + mk(inner_depth)
+                            + "}}"
+                        )
+                        vis_sender = sender_ws.receive_json()
+                        vis_sibling = sibling_ws.receive_json()
+                        assert vis_sender["type"] == EventType.VISUAL_STATE.value
+                        assert vis_sibling["type"] == EventType.VISUAL_STATE.value
+
+                # Payload depth 63 (total 65 > 64) and 99, 100, 300, 900 -> invalid_json
+                for bad_depth in (63, 99, 100, 300, 900):
+                    for mk in (_nest_list, _nest_dict):
+                        for msg_type in ("client.ping", "visual.state", "error"):
+                            sender_ws.send_text(
+                                '{"type":"'
+                                + msg_type
+                                + '","payload":{"n":'
+                                + mk(bad_depth)
+                                + "}}"
+                            )
+                            err = sender_ws.receive_json()
+                            assert err["type"] == EventType.ERROR.value
+                            assert err["payload"]["code"] == "invalid_json"
+
+                # Sender and sibling sockets stay alive and responsive
+                sender_ws.send_json({"type": "client.ping", "payload": {"still_alive": True}})
+                assert sender_ws.receive_json()["type"] == "server.pong"
+                sibling_ws.send_json({"type": "client.ping", "payload": {"sibling_alive": True}})
+                assert sibling_ws.receive_json()["type"] == "server.pong"
+
+            # First-frame auth with depth 99, 300, 900 -> error.invalid_json + close 1008
+            for bad_depth in (99, 300, 900):
+                with client.websocket_connect(
+                    "/api/v1/ws/conversations/conv-depth-ff"
+                ) as auth_ws:
+                    auth_ws.send_text(
+                        '{"type":"auth","token":"'
+                        + settings.session_token
+                        + '","extra":'
+                        + _nest_list(bad_depth)
+                        + "}"
+                    )
+                    err = auth_ws.receive_json()
+                    assert err["type"] == EventType.ERROR.value
+                    assert err["payload"]["code"] == "invalid_json"
+                    with pytest.raises(WebSocketDisconnect) as exc_info:
+                        auth_ws.receive_json()
+                    assert exc_info.value.code == 1008
+
+    async def test_json_nesting_depth_99_to_900_over_real_tcp_dual_client(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Real TCP SidecarServer rejects 99..900 depth with invalid_json & zero ASGI errors."""
+
+        def _nest_list(depth: int) -> str:
+            return ("[" * depth) + "1" + ("]" * depth)
+
+        def _nest_dict(depth: int) -> str:
+            return ('{"k":' * depth) + "1" + ("}" * depth)
+
+        caplog.set_level("ERROR", logger="uvicorn.error")
+        test_app = create_app()
+        uv_config = uvicorn.Config(
+            app=test_app,
+            host="127.0.0.1",
+            port=0,
+            log_level="warning",
+            access_log=False,
+        )
+        handshake_buffer = io.StringIO()
+        server = SidecarServer(
+            uv_config,
+            app_version=settings.version,
+            fastapi_app=test_app,
+            ready_stream=handshake_buffer,
+        )
+        serve_task = asyncio.create_task(server.serve())
+        try:
+            while not server.started:
+                await asyncio.sleep(0.02)
+            bound_port = int(json.loads(handshake_buffer.getvalue().strip())["port"])
+            ws_uri = f"ws://127.0.0.1:{bound_port}/api/v1/ws/conversations/conv-depth-tcp"
+
+            async with (
+                websockets.connect(
+                    ws_uri,
+                    additional_headers={"X-AIC-Session-Token": settings.session_token},
+                ) as sibling_ws,
+                websockets.connect(
+                    ws_uri,
+                    additional_headers={"X-AIC-Session-Token": settings.session_token},
+                ) as sender_ws,
+            ):
+                _ = json.loads(await asyncio.wait_for(sibling_ws.recv(), timeout=3.0))
+                _ = json.loads(await asyncio.wait_for(sender_ws.recv(), timeout=3.0))
+
+                # Depth 50 inside payload must succeed over real TCP
+                await sender_ws.send(
+                    '{"type":"client.ping","payload":{"n":' + _nest_dict(50) + "}}"
+                )
+                pong_50 = json.loads(await asyncio.wait_for(sender_ws.recv(), timeout=3.0))
+                assert pong_50["type"] == "server.pong"
+
+                await sender_ws.send(
+                    '{"type":"visual.state","payload":{"emotion":"happy","n":'
+                    + _nest_list(50)
+                    + "}}"
+                )
+                vis_50_s = json.loads(await asyncio.wait_for(sender_ws.recv(), timeout=3.0))
+                vis_50_sib = json.loads(await asyncio.wait_for(sibling_ws.recv(), timeout=3.0))
+                assert vis_50_s["type"] == EventType.VISUAL_STATE.value
+                assert vis_50_sib["type"] == EventType.VISUAL_STATE.value
+
+                # Depths 99, 100, 300, 900 across client.ping, visual.state, error must not crash
+                for bad_depth in (99, 100, 300, 900):
+                    for mk in (_nest_list, _nest_dict):
+                        for msg_type in ("client.ping", "visual.state", "error"):
+                            await sender_ws.send(
+                                '{"type":"'
+                                + msg_type
+                                + '","payload":{"n":'
+                                + mk(bad_depth)
+                                + "}}"
+                            )
+                            err = json.loads(
+                                await asyncio.wait_for(sender_ws.recv(), timeout=3.0)
+                            )
+                            assert err["type"] == EventType.ERROR.value
+                            assert err["payload"]["code"] == "invalid_json"
+
+                # Both sender and sibling remain healthy
+                await sender_ws.send(json.dumps({"type": "client.ping", "payload": {"ok": 1}}))
+                assert (
+                    json.loads(await asyncio.wait_for(sender_ws.recv(), timeout=3.0))["type"]
+                    == "server.pong"
+                )
+                await sender_ws.send(
+                    json.dumps(
+                        {
+                            "type": "visual.state",
+                            "payload": {"emotion": "calm", "intensity": 0.5},
+                        }
+                    )
+                )
+                _ = json.loads(await asyncio.wait_for(sender_ws.recv(), timeout=3.0))
+                sib_vis = json.loads(await asyncio.wait_for(sibling_ws.recv(), timeout=3.0))
+                assert sib_vis["payload"]["emotion"] == "calm"
+
+            # First-frame auth with depth 300 over real TCP -> error.invalid_json + close 1008
+            async with websockets.connect(ws_uri) as ff_ws:
+                await ff_ws.send(
+                    '{"type":"auth","token":"'
+                    + settings.session_token
+                    + '","extra":'
+                    + _nest_dict(300)
+                    + "}"
+                )
+                ff_err = json.loads(await asyncio.wait_for(ff_ws.recv(), timeout=3.0))
+                assert ff_err["type"] == EventType.ERROR.value
+                assert ff_err["payload"]["code"] == "invalid_json"
+                with pytest.raises(ConnectionClosed) as ff_close:
+                    await asyncio.wait_for(ff_ws.recv(), timeout=3.0)
+                assert ff_close.value.rcvd is not None
+                assert ff_close.value.rcvd.code == 1008
+        finally:
+            server.should_exit = True
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait_for(serve_task, timeout=5.0)
+
+        asgi_errors = [
+            rec for rec in caplog.records if rec.levelname in {"ERROR", "CRITICAL"}
+        ]
+        assert asgi_errors == []
+
     async def test_unpaired_utf16_surrogates_and_deep_nesting_over_real_tcp_dual_client(
         self,
     ) -> None:

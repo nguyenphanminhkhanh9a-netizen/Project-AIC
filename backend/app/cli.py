@@ -11,9 +11,12 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import logging
 import os
+import re
 import socket
 import sys
+import urllib.parse
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, TextIO
 
@@ -23,16 +26,117 @@ import uvicorn.config
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
+_HEADER_TOKEN_RE = re.compile(r"(?i)(\bx-aic-session-token\s*:\s*)([^\r\n]+)")
+_HEADER_REPR_TOKEN_RE = re.compile(
+    r"""(?i)(b?["']x-aic-session-token["']\s*[,:]\s*b?["'])([^"']*)(["'])"""
+)
+_JSON_DQ_TOKEN_RE = re.compile(r'(?i)("token"\s*:\s*")((?:[^"\\\r\n]|\\.)*)("|\r?$)')
+_JSON_SQ_TOKEN_RE = re.compile(r"(?i)('token'\s*:\s*')((?:[^'\\\r\n]|\\.)*)('|\r?$)")
+_JSON_ESC_TOKEN_RE = re.compile(r'(?i)(\\"token\\"\s*:\s*\\")((?:[^"\\\r\n]|\\.)*)(\\"|\r?$)')
+_QUERY_TOKEN_RE = re.compile(
+    r"(?i)((?:[?&]|(?<![A-Za-z0-9_]))(?:x-aic-session-token|session_token|access_token|token|auth)=)([^&\s\"']*)"
+)
 
-def build_uvicorn_log_config(log_level: str) -> dict[str, object]:
-    """Return a copy of Uvicorn logging config with all streams routed to stderr."""
+
+class _SessionTokenRedactionFilter(logging.Filter):
+    """Redact active session tokens and token-bearing protocol fields from logs."""
+
+    def __init__(self, session_token: str | None = None) -> None:
+        super().__init__()
+        self._explicit_token = session_token
+
+    def _active_token_variants(self) -> tuple[str, ...]:
+        token = self._explicit_token
+        if token is None:
+            cfg_mod = sys.modules.get("app.core.config")
+            cfg_settings = getattr(cfg_mod, "settings", None) if cfg_mod is not None else None
+            token = getattr(cfg_settings, "session_token", None)
+        if not isinstance(token, str) or len(token.strip()) < 6:
+            return ()
+
+        variants: list[str] = [token]
+        for candidate in (
+            urllib.parse.quote(token, safe=""),
+            urllib.parse.quote_plus(token),
+            json.dumps(token)[1:-1],
+        ):
+            if candidate and len(candidate) >= 6 and candidate not in variants:
+                variants.append(candidate)
+        return tuple(variants)
+
+    def redact_text(self, text: str) -> str:
+        """Return `text` with raw session tokens and auth credentials redacted."""
+        redacted = _HEADER_TOKEN_RE.sub(r"\1[REDACTED]", text)
+        redacted = _HEADER_REPR_TOKEN_RE.sub(r"\1[REDACTED]\3", redacted)
+        redacted = _JSON_DQ_TOKEN_RE.sub(r"\1[REDACTED]\3", redacted)
+        redacted = _JSON_SQ_TOKEN_RE.sub(r"\1[REDACTED]\3", redacted)
+        redacted = _JSON_ESC_TOKEN_RE.sub(r"\1[REDACTED]\3", redacted)
+        redacted = _QUERY_TOKEN_RE.sub(r"\1[REDACTED]", redacted)
+        for token_variant in self._active_token_variants():
+            if token_variant in redacted:
+                redacted = redacted.replace(token_variant, "[REDACTED]")
+        return redacted
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            record.name == "uvicorn.access"
+            and isinstance(record.args, tuple)
+            and len(record.args) == 5
+        ):
+            record.args = tuple(
+                self.redact_text(arg) if isinstance(arg, str) else arg for arg in record.args
+            )
+            if isinstance(record.msg, str):
+                record.msg = self.redact_text(record.msg)
+            color_msg = record.__dict__.get("color_message")
+            if isinstance(color_msg, str):
+                record.__dict__["color_message"] = self.redact_text(color_msg)
+            return True
+
+        try:
+            rendered = record.getMessage()
+        except (TypeError, ValueError):
+            rendered = str(record.msg)
+
+        redacted = self.redact_text(rendered)
+        raw_msg_redacted = (
+            self.redact_text(record.msg) if isinstance(record.msg, str) else None
+        )
+        if redacted != rendered or (
+            raw_msg_redacted is not None and raw_msg_redacted != record.msg
+        ):
+            record.msg = redacted
+            record.args = ()
+            if "color_message" in record.__dict__:
+                record.__dict__["color_message"] = redacted
+        if isinstance(record.exc_text, str):
+            record.exc_text = self.redact_text(record.exc_text)
+        return True
+
+
+def build_uvicorn_log_config(
+    log_level: str,
+    session_token: str | None = None,
+) -> dict[str, object]:
+    """Return Uvicorn logging config routed to stderr with session-token redaction."""
     log_config: dict[str, object] = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
+    log_config["filters"] = {
+        "redact_session_token": {
+            "()": _SessionTokenRedactionFilter,
+            "session_token": session_token,
+        }
+    }
     handlers = log_config.get("handlers")
     if isinstance(handlers, dict):
         for handler_name in ("default", "access"):
             handler = handlers.get(handler_name)
             if isinstance(handler, dict):
                 handler["stream"] = "ext://sys.stderr"
+                existing_filters = handler.get("filters")
+                filter_list = list(existing_filters) if isinstance(existing_filters, list) else []
+                if "redact_session_token" not in filter_list:
+                    filter_list.append("redact_session_token")
+                handler["filters"] = filter_list
 
     loggers = log_config.get("loggers")
     if isinstance(loggers, dict):
@@ -149,7 +253,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     app_config.settings.host = resolved_host
     app_config.settings.port = resolved_port
 
-    log_config = build_uvicorn_log_config(args.log_level)
+    log_config = build_uvicorn_log_config(
+        args.log_level,
+        session_token=app_config.settings.session_token,
+    )
     uv_config = uvicorn.Config(
         app=app,
         host=resolved_host,

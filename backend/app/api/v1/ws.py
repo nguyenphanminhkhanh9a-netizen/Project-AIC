@@ -43,6 +43,7 @@ FORBIDDEN_QUERY_AUTH_PARAMS = frozenset(
     }
 )
 MAX_CONVERSATION_ID_LENGTH = 256
+MAX_WS_JSON_DEPTH = 64
 BROADCASTABLE_EVENT_TYPES = frozenset({EventType.VISUAL_STATE.value, EventType.ERROR.value})
 
 
@@ -66,23 +67,33 @@ def _reject_non_finite_json(value: str) -> Any:
     raise ValueError(f"Non-standard JSON constant '{value}' is not allowed.")
 
 
-def _validate_no_surrogates(value: Any) -> None:
-    """Iteratively reject unpaired UTF-16 surrogates anywhere in decoded JSON."""
-    stack: list[Any] = [value]
+def _validate_no_surrogates(value: Any, *, max_depth: int = MAX_WS_JSON_DEPTH) -> None:
+    """Iteratively reject unpaired UTF-16 surrogates and excessive JSON nesting depth."""
+    stack: list[tuple[Any, int]] = [(value, 1)]
     while stack:
-        current = stack.pop()
+        current, depth = stack.pop()
+        if depth > max_depth:
+            raise ValueError(
+                f"JSON nesting depth exceeds maximum allowed depth of {max_depth}."
+            )
         if isinstance(current, str):
             current.encode("utf-8")
         elif isinstance(current, dict):
+            next_depth = depth + 1
             for key, item in current.items():
                 if isinstance(key, str):
                     key.encode("utf-8")
-                if isinstance(item, (str, dict, list)):
-                    stack.append(item)
+                if isinstance(item, str):
+                    item.encode("utf-8")
+                elif isinstance(item, (dict, list)):
+                    stack.append((item, next_depth))
         elif isinstance(current, list):
+            next_depth = depth + 1
             for item in current:
-                if isinstance(item, (str, dict, list)):
-                    stack.append(item)
+                if isinstance(item, str):
+                    item.encode("utf-8")
+                elif isinstance(item, (dict, list)):
+                    stack.append((item, next_depth))
 
 
 def _decode_ws_json(raw_bytes: bytes) -> Any:
