@@ -1,0 +1,498 @@
+"""Authenticated AI provider profile & BYOK credential management endpoints (M1 Task 1.1).
+
+Enforces:
+- `X-AIC-Session-Token` on every route.
+- Fail-closed OS Credential Vault storage (zero secrets in SQLite, responses, or logs).
+- SSRF validation on provider `base_url`.
+- ADR-014 access mode boundaries (`managed_gateway` disabled, `local` planned for Task 1.4,
+  no silent fallback on credential deletion or failure).
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
+
+from app.core.credential_store import (
+    CredentialStore,
+    CredentialVaultUnavailableError,
+    OSKeyringCredentialStore,
+    build_byok_credential_ref,
+)
+from app.core.security import verify_session_token
+from app.domain.contracts import AIAccessMode, AICapability
+from app.pipeline.security.ssrf_guard import SSRFSecurityError
+from app.providers.gemini import (
+    DEFAULT_GEMINI_BASE_URL,
+    SUPPORTED_GEMINI_MODELS,
+    ProbeResult,
+    probe_gemini_connection,
+    validate_provider_base_url,
+)
+from app.storage.database import DatabaseManager, db_manager
+from app.storage.migrations import run_migrations
+from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
+
+router = APIRouter()
+
+ProfileStatusLiteral = Literal["missing", "configured", "connection_failed", "needs_reauth"]
+
+
+class AccessModeDescriptor(BaseModel):
+    """Availability descriptor for an ADR-014 AI access mode."""
+
+    mode: AIAccessMode
+    label: str
+    status: Literal["available", "opt_in_planned", "disabled"]
+    description: str
+
+
+class ProviderProfilePublic(BaseModel):
+    """Non-secret provider profile metadata returned to frontend."""
+
+    profile_id: str
+    capability: AICapability
+    provider: str
+    model_id: str
+    access_mode: AIAccessMode
+    credential_ref: str
+    base_url: str
+    status: ProfileStatusLiteral
+    has_credential: bool
+    disclosure_accepted: bool
+    created_at: str
+    updated_at: str
+
+
+class ProviderProfilesResponse(BaseModel):
+    """Response payload for GET /api/v1/providers/profiles."""
+
+    profiles: list[ProviderProfilePublic]
+    access_modes: list[AccessModeDescriptor]
+    supported_models: dict[str, list[str]]
+    vault_available: bool
+    vault_error: str | None = None
+
+
+class UpsertProviderProfileRequest(BaseModel):
+    """Request payload for creating or updating a provider profile."""
+
+    profile_id: str = Field(
+        default="llm_gemini_default",
+        pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$",
+    )
+    capability: AICapability = AICapability.LLM
+    provider: str = Field(
+        default="gemini",
+        pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$",
+    )
+    model_id: str = Field(default="gemini-2.5-flash", min_length=1, max_length=128)
+    access_mode: AIAccessMode = AIAccessMode.BYOK_DIRECT
+    base_url: str = Field(default=DEFAULT_GEMINI_BASE_URL, min_length=1, max_length=512)
+    disclosure_accepted: bool = False
+    api_key: str | None = Field(default=None, repr=False)
+
+
+class ProviderTestResponse(BaseModel):
+    """Response payload for POST /api/v1/providers/profiles/{profile_id}/test."""
+
+    profile: ProviderProfilePublic
+    probe: ProbeResult
+
+
+ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
+    AccessModeDescriptor(
+        mode=AIAccessMode.BYOK_DIRECT,
+        label="BYOK Direct (Tự dùng API Key)",
+        status="available",
+        description=(
+            "Ứng dụng kết nối trực tiếp từ máy bạn tới nhà cung cấp AI bằng API key "
+            "lưu an toàn trong Windows Credential Vault."
+        ),
+    ),
+    AccessModeDescriptor(
+        mode=AIAccessMode.LOCAL,
+        label="Local GPU (Chạy trên máy)",
+        status="opt_in_planned",
+        description="Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.",
+    ),
+    AccessModeDescriptor(
+        mode=AIAccessMode.MANAGED_GATEWAY,
+        label="Managed Gateway (Gói đám mây)",
+        status="disabled",
+        description="Tương lai · Chưa mở ở Milestone M0/M1 (ADR-014).",
+    ),
+]
+
+
+def _get_db_manager(request: Request) -> DatabaseManager:
+    manager = getattr(request.app.state, "db_manager", None)
+    return manager if isinstance(manager, DatabaseManager) else db_manager
+
+
+def _get_credential_store(request: Request) -> CredentialStore:
+    store = getattr(request.app.state, "credential_store", None)
+    if store is not None:
+        return store  # type: ignore[no-any-return]
+    return OSKeyringCredentialStore()
+
+
+def _get_probe_transport(request: Request) -> httpx.AsyncBaseTransport | None:
+    return getattr(request.app.state, "gemini_probe_transport", None)
+
+
+def _should_resolve_dns(request: Request) -> bool:
+    flag = getattr(request.app.state, "resolve_provider_dns", True)
+    return bool(flag)
+
+
+def _to_public_profile(
+    record: ProviderProfileRecord,
+    *,
+    has_credential: bool,
+) -> ProviderProfilePublic:
+    return ProviderProfilePublic(
+        profile_id=record.profile_id,
+        capability=AICapability(record.capability),
+        provider=record.provider,
+        model_id=record.model_id,
+        access_mode=AIAccessMode(record.access_mode),
+        credential_ref=record.credential_ref,
+        base_url=record.base_url,
+        status=record.status,  # type: ignore[arg-type]
+        has_credential=has_credential,
+        disclosure_accepted=record.disclosure_accepted,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+def _enforce_supported_access_mode(access_mode: AIAccessMode) -> None:
+    if access_mode == AIAccessMode.MANAGED_GATEWAY:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "managed_gateway_disabled",
+                "message": "Managed Gateway (gói đám mây) chưa được mở theo ADR-014.",
+            },
+        )
+    if access_mode == AIAccessMode.LOCAL:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "local_mode_not_yet_available",
+                "message": "Chế độ Local GPU sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.",
+            },
+        )
+
+
+@router.get(
+    "/profiles",
+    response_model=ProviderProfilesResponse,
+    summary="List configured AI provider profiles (metadata only)",
+)
+async def list_provider_profiles(
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> ProviderProfilesResponse:
+    """Return non-secret provider profile metadata, access modes, and OS Vault health."""
+    db = _get_db_manager(request)
+    store = _get_credential_store(request)
+
+    vault_available = True
+    vault_error: str | None = None
+    if isinstance(store, OSKeyringCredentialStore):
+        try:
+            store.ensure_available()
+        except CredentialVaultUnavailableError as exc:
+            vault_available = False
+            vault_error = exc.detail
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        records = await repo.list_all()
+
+    public_profiles: list[ProviderProfilePublic] = []
+    for record in records:
+        has_cred = False
+        if vault_available:
+            try:
+                has_cred = store.exists(record.credential_ref)
+            except CredentialVaultUnavailableError as exc:
+                vault_available = False
+                vault_error = exc.detail
+                has_cred = False
+        public_profiles.append(_to_public_profile(record, has_credential=has_cred))
+
+    return ProviderProfilesResponse(
+        profiles=public_profiles,
+        access_modes=list(ACCESS_MODE_DESCRIPTORS),
+        supported_models={"gemini": list(SUPPORTED_GEMINI_MODELS)},
+        vault_available=vault_available,
+        vault_error=vault_error,
+    )
+
+
+@router.post(
+    "/profiles",
+    response_model=ProviderProfilePublic,
+    summary="Create or update a provider profile and optionally store its BYOK secret",
+)
+async def upsert_provider_profile(
+    payload: UpsertProviderProfileRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> ProviderProfilePublic:
+    """Persist non-secret metadata to SQLite and secret (if provided) to OS Credential Vault."""
+    _enforce_supported_access_mode(payload.access_mode)
+
+    if payload.provider != "gemini":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "unsupported_provider",
+                "message": f"Provider '{payload.provider}' chưa được hỗ trợ ở Task 1.1.",
+            },
+        )
+
+    if payload.model_id not in SUPPORTED_GEMINI_MODELS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "unsupported_model",
+                "message": f"Model '{payload.model_id}' không nằm trong danh sách hỗ trợ.",
+            },
+        )
+
+    try:
+        normalized_base_url = validate_provider_base_url(
+            payload.base_url,
+            payload.access_mode,
+            resolve_dns=_should_resolve_dns(request),
+        )
+    except SSRFSecurityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "invalid_base_url",
+                "message": str(exc),
+            },
+        ) from exc
+
+    credential_ref = build_byok_credential_ref(payload.provider, payload.profile_id)
+    store = _get_credential_store(request)
+    db = _get_db_manager(request)
+
+    raw_key = payload.api_key
+    has_credential = False
+
+    if raw_key is not None:
+        if not payload.disclosure_accepted:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "disclosure_not_accepted",
+                    "message": "Bạn cần xác nhận đồng ý với khung minh bạch dữ liệu & chi phí trước khi lưu API key.",
+                },
+            )
+        clean_key = raw_key.strip()
+        raw_key = None
+        if not clean_key:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "invalid_api_key",
+                    "message": "API key không được để trống.",
+                },
+            )
+        try:
+            store.set(credential_ref, clean_key)
+        except CredentialVaultUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error": exc.error_code,
+                    "message": exc.detail,
+                },
+            ) from exc
+        finally:
+            clean_key = ""
+        has_credential = True
+    else:
+        try:
+            has_credential = store.exists(credential_ref)
+        except CredentialVaultUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error": exc.error_code,
+                    "message": exc.detail,
+                },
+            ) from exc
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        existing = await repo.get(payload.profile_id)
+        if not has_credential:
+            next_status: ProfileStatusLiteral = "missing"
+        elif existing is not None and payload.api_key is None:
+            next_status = existing.status  # type: ignore[assignment]
+        else:
+            next_status = "missing"
+
+        saved = await repo.upsert(
+            ProviderProfileRecord(
+                profile_id=payload.profile_id,
+                capability=payload.capability.value,
+                provider=payload.provider,
+                model_id=payload.model_id,
+                access_mode=payload.access_mode.value,
+                credential_ref=credential_ref,
+                base_url=normalized_base_url,
+                status=next_status,
+                disclosure_accepted=payload.disclosure_accepted,
+            )
+        )
+
+    return _to_public_profile(saved, has_credential=has_credential)
+
+
+@router.post(
+    "/profiles/{profile_id}/test",
+    response_model=ProviderTestResponse,
+    summary="Probe provider connectivity using stored OS Vault credential",
+)
+async def test_provider_profile(
+    profile_id: str,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> ProviderTestResponse:
+    """Test stored credential against provider API and update persisted profile status."""
+    db = _get_db_manager(request)
+    store = _get_credential_store(request)
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        record = await repo.get(profile_id)
+
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": "profile_not_found",
+                "message": f"Không tìm thấy provider profile '{profile_id}'.",
+            },
+        )
+
+    access_mode = AIAccessMode(record.access_mode)
+    _enforce_supported_access_mode(access_mode)
+
+    try:
+        normalized_base_url = validate_provider_base_url(
+            record.base_url,
+            access_mode,
+            resolve_dns=_should_resolve_dns(request),
+        )
+    except SSRFSecurityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "invalid_base_url",
+                "message": str(exc),
+            },
+        ) from exc
+
+    try:
+        secret = store.get(record.credential_ref)
+    except CredentialVaultUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": exc.error_code,
+                "message": exc.detail,
+            },
+        ) from exc
+
+    if not secret or not secret.strip():
+        async with db.get_connection() as conn:
+            repo = ProviderProfileRepository(conn)
+            updated = await repo.update_status(profile_id, "missing")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "credential_missing",
+                "message": "Chưa có API key trong OS Credential Vault để kiểm tra kết nối.",
+            },
+        )
+
+    try:
+        probe = await probe_gemini_connection(
+            secret,
+            base_url=normalized_base_url,
+            transport=_get_probe_transport(request),
+        )
+    finally:
+        secret = ""
+
+    async with db.get_connection() as conn:
+        repo = ProviderProfileRepository(conn)
+        updated = await repo.update_status(profile_id, probe.status)
+
+    assert updated is not None
+    return ProviderTestResponse(
+        profile=_to_public_profile(updated, has_credential=True),
+        probe=probe,
+    )
+
+
+@router.delete(
+    "/profiles/{profile_id}/credential",
+    response_model=ProviderProfilePublic,
+    summary="Delete stored credential from OS Vault and mark profile missing",
+)
+async def delete_provider_credential(
+    profile_id: str,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> ProviderProfilePublic:
+    """Remove secret from OS Credential Vault immediately without fallback to other providers."""
+    db = _get_db_manager(request)
+    store = _get_credential_store(request)
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        record = await repo.get(profile_id)
+
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": "profile_not_found",
+                "message": f"Không tìm thấy provider profile '{profile_id}'.",
+            },
+        )
+
+    try:
+        store.delete(record.credential_ref)
+    except CredentialVaultUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": exc.error_code,
+                "message": exc.detail,
+            },
+        ) from exc
+
+    async with db.get_connection() as conn:
+        repo = ProviderProfileRepository(conn)
+        updated = await repo.update_status(profile_id, "missing")
+
+    assert updated is not None
+    return _to_public_profile(updated, has_credential=False)

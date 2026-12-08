@@ -14,7 +14,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import api_v1_router
 from app.core.config import settings
+from app.core.credential_store import OSKeyringCredentialStore
 from app.core.session_hub import SessionHub, get_session_hub
+from app.storage.database import db_manager
+from app.storage.migrations import run_migrations
 
 logger = logging.getLogger("project_aic.backend")
 
@@ -24,6 +27,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Application lifespan context manager for startup and graceful shutdown."""
     hub = get_session_hub(app)
     await hub.reopen()
+    active_db = getattr(app.state, "db_manager", db_manager)
+    async with active_db.get_connection() as conn:
+        await run_migrations(conn)
     # Startup lifecycle
     port_label = "ephemeral" if settings.port == 0 else str(settings.port)
     logger.info("Project AIC Sidecar starting on %s:%s", settings.host, port_label)
@@ -47,6 +53,10 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     application.state.session_hub = SessionHub()
+    application.state.db_manager = db_manager
+    application.state.credential_store = OSKeyringCredentialStore()
+    application.state.gemini_probe_transport = None
+    application.state.resolve_provider_dns = True
 
     # CORS configuration: Restricted strictly to local Tauri origins
     application.add_middleware(

@@ -3,9 +3,11 @@ import { CompanionStage } from './components/CompanionStage';
 import { DockPlaceholderPanel } from './components/DockPlaceholderPanel';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
 import { FloatingRightHud } from './components/FloatingRightHud';
+import { ProviderSettingsPanel } from './components/ProviderSettingsPanel';
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
 import { TopGlassHeader } from './components/TopGlassHeader';
 import { VisualNovelDialogueBox } from './components/VisualNovelDialogueBox';
+import { useProviderSettings } from './hooks/useProviderSettings';
 import { useSidecarSession } from './hooks/useSidecarSession';
 import {
   getOverlayState,
@@ -41,6 +43,8 @@ export function App() {
     notifyPlaceholder,
     retryConnect,
   } = useSidecarSession();
+
+  const providerSettings = useProviderSettings(connection);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -141,11 +145,25 @@ export function App() {
 
         <FloatingLeftDock activeTab={activeTab} onSelectTab={setActiveTab} />
 
-        {activeTab !== 'stage' ? (
+        {activeTab === 'settings' ? (
+          <ProviderSettingsPanel
+            profiles={providerSettings.profiles}
+            accessModes={providerSettings.accessModes}
+            supportedModels={providerSettings.supportedModels}
+            config={config}
+            vaultAvailable={providerSettings.vaultAvailable}
+            vaultError={providerSettings.vaultError}
+            isLoading={providerSettings.isLoading}
+            isSubmitting={providerSettings.isSubmitting}
+            feedback={providerSettings.feedback}
+            onSaveAndTest={providerSettings.saveAndTestProfile}
+            onDeleteCredential={providerSettings.deleteCredential}
+            onBackToStage={() => setActiveTab('stage')}
+          />
+        ) : activeTab !== 'stage' ? (
           <DockPlaceholderPanel
             tab={activeTab}
             character={character}
-            config={config}
             onBackToStage={() => setActiveTab('stage')}
           />
         ) : (

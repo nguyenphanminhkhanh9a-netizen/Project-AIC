@@ -122,27 +122,27 @@ class TestMigrations:
     async def test_run_migrations_creates_tables(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             version = await run_migrations(conn)
-            assert version == 1
-            assert await get_current_version(conn) == 1
+            assert version == 2
+            assert await get_current_version(conn) == 2
 
             cursor = await conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('characters', 'conversations', 'messages');"
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('characters', 'conversations', 'messages', 'provider_profiles');"
             )
             rows = await cursor.fetchall()
             table_names = {r[0] for r in rows}
-            assert table_names == {"characters", "conversations", "messages"}
+            assert table_names == {"characters", "conversations", "messages", "provider_profiles"}
 
     async def test_run_migrations_is_idempotent(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             v1 = await run_migrations(conn)
             v2 = await run_migrations(conn)
             v3 = await run_migrations(conn)
-            assert v1 == 1
-            assert v2 == 1
-            assert v3 == 1
+            assert v1 == 2
+            assert v2 == 2
+            assert v3 == 2
 
             versions = await get_applied_versions(conn)
-            assert versions == {1}
+            assert versions == {1, 2}
 
 
 class TestRepositoriesCRUD:

@@ -18,6 +18,8 @@ from app.storage.repositories import (
     ConversationRepository,
     MessageRecord,
     MessageRepository,
+    ProviderProfileRecord,
+    ProviderProfileRepository,
 )
 
 __all__ = [
@@ -29,6 +31,8 @@ __all__ = [
     "DatabaseManager",
     "MessageRecord",
     "MessageRepository",
+    "ProviderProfileRecord",
+    "ProviderProfileRepository",
     "db_manager",
     "ensure_migrations_table",
     "get_current_version",

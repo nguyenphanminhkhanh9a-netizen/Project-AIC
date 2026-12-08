@@ -123,3 +123,68 @@ export interface OverlayState {
   alwaysOnTop: boolean;
   clickThrough: boolean;
 }
+
+export type AIAccessMode = 'byok_direct' | 'local' | 'managed_gateway';
+
+export type AICapability = 'llm' | 'stt' | 'tts' | 'embedding';
+
+export type ProviderProfileStatus =
+  | 'missing'
+  | 'configured'
+  | 'connection_failed'
+  | 'needs_reauth';
+
+export interface AccessModeDescriptor {
+  mode: AIAccessMode;
+  label: string;
+  status: 'available' | 'opt_in_planned' | 'disabled';
+  description: string;
+}
+
+export interface ProviderProfilePublic {
+  profile_id: string;
+  capability: AICapability;
+  provider: string;
+  model_id: string;
+  access_mode: AIAccessMode;
+  credential_ref: string;
+  base_url: string;
+  status: ProviderProfileStatus;
+  has_credential: boolean;
+  disclosure_accepted: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProviderProfilesResponse {
+  profiles: ProviderProfilePublic[];
+  access_modes: AccessModeDescriptor[];
+  supported_models: Record<string, string[]>;
+  vault_available: boolean;
+  vault_error: string | null;
+}
+
+export interface UpsertProviderProfileRequest {
+  profile_id: string;
+  capability: AICapability;
+  provider: string;
+  model_id: string;
+  access_mode: AIAccessMode;
+  base_url?: string;
+  disclosure_accepted: boolean;
+  api_key?: string;
+}
+
+export interface ProviderProbeResult {
+  ok: boolean;
+  status: Exclude<ProviderProfileStatus, 'missing'>;
+  error_code: 'invalid_api_key' | 'quota_exceeded' | 'network_error' | null;
+  message: string;
+  checked_at: string;
+  available_models: string[];
+}
+
+export interface ProviderTestResponse {
+  profile: ProviderProfilePublic;
+  probe: ProviderProbeResult;
+}

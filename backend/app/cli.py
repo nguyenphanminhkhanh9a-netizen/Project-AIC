@@ -26,16 +26,26 @@ import uvicorn.config
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
-_HEADER_TOKEN_RE = re.compile(r"(?i)(\bx-aic-session-token\s*:\s*)([^\r\n]+)")
+_HEADER_TOKEN_RE = re.compile(
+    r"(?i)(\b(?:x-aic-session-token|x-goog-api-key)\s*:\s*)([^\r\n]+)"
+)
 _HEADER_REPR_TOKEN_RE = re.compile(
-    r"""(?i)(b?["']x-aic-session-token["']\s*[,:]\s*b?["'])([^"']*)(["'])"""
+    r"""(?i)(b?["'](?:x-aic-session-token|x-goog-api-key)["']\s*[,:]\s*b?["'])([^"']*)(["'])"""
 )
-_JSON_DQ_TOKEN_RE = re.compile(r'(?i)("token"\s*:\s*")((?:[^"\\\r\n]|\\.)*)("|\r?$)')
-_JSON_SQ_TOKEN_RE = re.compile(r"(?i)('token'\s*:\s*')((?:[^'\\\r\n]|\\.)*)('|\r?$)")
-_JSON_ESC_TOKEN_RE = re.compile(r'(?i)(\\"token\\"\s*:\s*\\")((?:[^"\\\r\n]|\\.)*)(\\"|\r?$)')
+_JSON_DQ_TOKEN_RE = re.compile(
+    r'(?i)("(?:token|api_key|apiKey)"\s*:\s*")((?:[^"\\\r\n]|\\.)*)("|\r?$)'
+)
+_JSON_SQ_TOKEN_RE = re.compile(
+    r"(?i)('(?:token|api_key|apiKey)'\s*:\s*')((?:[^'\\\r\n]|\\.)*)('|\r?$)"
+)
+_JSON_ESC_TOKEN_RE = re.compile(
+    r'(?i)(\\"(?:token|api_key|apiKey)\\"\s*:\s*\\")((?:[^"\\\r\n]|\\.)*)(\\"|\r?$)'
+)
 _QUERY_TOKEN_RE = re.compile(
-    r"(?i)((?:[?&]|(?<![A-Za-z0-9_]))(?:x-aic-session-token|session_token|access_token|token|auth)=)([^&\s\"']*)"
+    r"(?i)((?:[?&]|(?<![A-Za-z0-9_]))(?:x-aic-session-token|x-goog-api-key|session_token|access_token|api_key|token|auth|key)=)([^&\s\"']*)"
 )
+_GOOGLE_API_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b")
+_SK_API_KEY_RE = re.compile(r"\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}\b")
 
 
 class _SessionTokenRedactionFilter(logging.Filter):
@@ -72,6 +82,8 @@ class _SessionTokenRedactionFilter(logging.Filter):
         redacted = _JSON_SQ_TOKEN_RE.sub(r"\1[REDACTED]\3", redacted)
         redacted = _JSON_ESC_TOKEN_RE.sub(r"\1[REDACTED]\3", redacted)
         redacted = _QUERY_TOKEN_RE.sub(r"\1[REDACTED]", redacted)
+        redacted = _GOOGLE_API_KEY_RE.sub("[REDACTED_API_KEY]", redacted)
+        redacted = _SK_API_KEY_RE.sub("[REDACTED_API_KEY]", redacted)
         for token_variant in self._active_token_variants():
             if token_variant in redacted:
                 redacted = redacted.replace(token_variant, "[REDACTED]")

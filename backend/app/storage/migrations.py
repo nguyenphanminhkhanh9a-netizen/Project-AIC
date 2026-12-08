@@ -54,9 +54,36 @@ CREATE INDEX IF NOT EXISTS idx_messages_conversation_id ON messages (conversatio
 CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages (created_at);
 """
 
+MIGRATION_V2_SQL = """
+-- Non-secret AI provider profile metadata per capability (ADR-014 / M1 Task 1.1)
+-- Raw API keys and secrets are NEVER stored in SQLite; they live strictly in OS Credential Vault.
+CREATE TABLE IF NOT EXISTS provider_profiles (
+    profile_id TEXT PRIMARY KEY,
+    capability TEXT NOT NULL CHECK (capability IN ('llm', 'stt', 'tts', 'embedding')),
+    provider TEXT NOT NULL DEFAULT 'gemini',
+    model_id TEXT NOT NULL DEFAULT 'gemini-2.5-flash',
+    access_mode TEXT NOT NULL DEFAULT 'byok_direct'
+        CHECK (access_mode IN ('byok_direct', 'local', 'managed_gateway')),
+    credential_ref TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'missing'
+        CHECK (status IN ('missing', 'configured', 'connection_failed', 'needs_reauth')),
+    disclosure_accepted INTEGER NOT NULL DEFAULT 0
+        CHECK (disclosure_accepted IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_provider_profiles_capability
+    ON provider_profiles (capability);
+CREATE INDEX IF NOT EXISTS idx_provider_profiles_capability_provider
+    ON provider_profiles (capability, provider);
+"""
+
 
 MIGRATIONS: list[tuple[int, str, str]] = [
     (1, "001_initial_schema", MIGRATION_V1_SQL),
+    (2, "002_provider_profiles", MIGRATION_V2_SQL),
 ]
 
 
