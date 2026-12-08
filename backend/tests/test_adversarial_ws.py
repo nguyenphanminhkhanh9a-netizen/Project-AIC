@@ -478,6 +478,23 @@ class TestAdversarialFirstFrameAuth:
                 ws.receive_json()
             assert exc_info.value.code == 1008
 
+    def test_unpaired_utf16_surrogate_first_frame_auth_token_rejected_without_crash(self) -> None:
+        assert is_valid_session_token("\ud800") is False
+        assert is_valid_session_token(settings.session_token, expected_token="\ud800") is False
+        with (
+            TestClient(app) as client,
+            client.websocket_connect("/api/v1/ws/conversations/conv-surrogate-ff") as ws,
+        ):
+            ws.send_text('{"type": "auth", "token": "\\ud800"}')
+            err = ws.receive_json()
+            assert err["type"] == EventType.ERROR.value
+            assert err["payload"]["code"] == "invalid_session_token"
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                ws.receive_json()
+            assert exc_info.value.code == 1008
+        with TestClient(app) as client:
+            assert client.get("/api/v1/health").json()["active_sessions"] == 0
+
     def test_null_top_level_token_does_not_fall_back_to_payload_token(self) -> None:
         with (
             TestClient(app) as client,
@@ -951,6 +968,10 @@ class TestAdversarialSidecarLifecycle:
         env = dict(os.environ)
         env["AIC_SESSION_TOKEN"] = token
 
+        creationflags = 0
+        if sys.platform == "win32":
+            creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
+
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
@@ -963,7 +984,7 @@ class TestAdversarialSidecarLifecycle:
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
+            creationflags=creationflags,
         )
         ready_line = ""
         stdout_rest = ""
