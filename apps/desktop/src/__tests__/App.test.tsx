@@ -205,6 +205,37 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
             { status: 200 },
           );
         }
+        if (url.endsWith('/api/v1/providers/profiles')) {
+          return new Response(
+            JSON.stringify({
+              profiles: [],
+              access_modes: [
+                {
+                  mode: 'byok_direct',
+                  label: 'BYOK Direct (Tự dùng API Key)',
+                  status: 'available',
+                  description: 'Direct BYOK',
+                },
+                {
+                  mode: 'local',
+                  label: 'Local GPU (Chạy trên máy)',
+                  status: 'opt_in_planned',
+                  description: 'Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.',
+                },
+                {
+                  mode: 'managed_gateway',
+                  label: 'Managed Gateway (Gói đám mây)',
+                  status: 'disabled',
+                  description: 'Tương lai · Chưa mở.',
+                },
+              ],
+              supported_models: { gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'] },
+              vault_available: true,
+              vault_error: null,
+            }),
+            { status: 200 },
+          );
+        }
         return new Response(new Blob([new Uint8Array([1, 2, 3])]), { status: 200 });
       }),
     );

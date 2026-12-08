@@ -1,0 +1,252 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProviderSettingsPanel } from '../components/ProviderSettingsPanel';
+import { useProviderSettings } from '../hooks/useProviderSettings';
+import type { SidecarConnectionInfo } from '../lib/types';
+
+function SettingsHarness({ connection }: { connection: SidecarConnectionInfo }) {
+  const settings = useProviderSettings(connection);
+  return (
+    <ProviderSettingsPanel
+      profiles={settings.profiles}
+      accessModes={settings.accessModes}
+      supportedModels={settings.supportedModels}
+      config={{
+        version: '0.5.0',
+        environment: 'development',
+        default_output_language: 'ja-JP',
+        default_subtitle_languages: ['ja-JP', 'vi-VN'],
+        ai_access_mode: 'byok_direct',
+      }}
+      vaultAvailable={settings.vaultAvailable}
+      vaultError={settings.vaultError}
+      isLoading={settings.isLoading}
+      isSubmitting={settings.isSubmitting}
+      feedback={settings.feedback}
+      onSaveAndTest={settings.saveAndTestProfile}
+      onDeleteCredential={settings.deleteCredential}
+      onBackToStage={() => {}}
+    />
+  );
+}
+
+describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => {
+  const localSetSpy = vi.fn();
+  const sessionSetSpy = vi.fn();
+
+  const connection: SidecarConnectionInfo = {
+    host: '127.0.0.1',
+    port: 54321,
+    sessionToken: 'ram-only-token',
+    version: '0.5.0',
+  };
+
+  beforeEach(() => {
+    localSetSpy.mockReset();
+    sessionSetSpy.mockReset();
+
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn(() => null),
+      setItem: localSetSpy,
+      removeItem: vi.fn(),
+      clear: vi.fn(),
+      length: 0,
+      key: vi.fn(() => null),
+    });
+    vi.stubGlobal('sessionStorage', {
+      getItem: vi.fn(() => null),
+      setItem: sessionSetSpy,
+      removeItem: vi.fn(),
+      clear: vi.fn(),
+      length: 0,
+      key: vi.fn(() => null),
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders 3 access modes with Managed Gateway locked and Local planned for Task 1.4', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            profiles: [],
+            access_modes: [
+              {
+                mode: 'byok_direct',
+                label: 'BYOK Direct (Tự dùng API Key)',
+                status: 'available',
+                description: 'Kết nối trực tiếp bằng API key.',
+              },
+              {
+                mode: 'local',
+                label: 'Local GPU (Chạy trên máy)',
+                status: 'opt_in_planned',
+                description: 'Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.',
+              },
+              {
+                mode: 'managed_gateway',
+                label: 'Managed Gateway (Gói đám mây)',
+                status: 'disabled',
+                description: 'Tương lai · Chưa mở.',
+              },
+            ],
+            supported_models: { gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'] },
+            vault_available: true,
+            vault_error: null,
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    render(<SettingsHarness connection={connection} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('BYOK Direct (Tự dùng API Key)')).toBeInTheDocument();
+    });
+
+    const gatewayBtn = screen.getByRole('radio', { name: /Managed Gateway/i });
+    expect(gatewayBtn).toBeDisabled();
+    expect(screen.getByText('Tương lai · Chưa mở')).toBeInTheDocument();
+
+    const localBtn = screen.getByRole('radio', { name: /Local GPU/i });
+    expect(localBtn).toBeEnabled();
+    await userEvent.click(localBtn);
+    expect(
+      screen.getAllByText(/Sẽ mở cho Local TTS \(GPT-SoVITS\) ở Task 1\.4/i).length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it('requires disclosure checkbox, clears API key input after save+test, never uses WebStorage, and supports delete', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/providers/profiles') && init?.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            profiles: [],
+            access_modes: [],
+            supported_models: { gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'] },
+            vault_available: true,
+            vault_error: null,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/api/v1/providers/profiles') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            profile_id: 'llm_gemini_default',
+            capability: 'llm',
+            provider: 'gemini',
+            model_id: 'gemini-2.5-flash',
+            access_mode: 'byok_direct',
+            credential_ref: 'project-aic:byok:gemini:llm_gemini_default',
+            base_url: 'https://generativelanguage.googleapis.com',
+            status: 'missing',
+            has_credential: true,
+            disclosure_accepted: true,
+            created_at: '2026-12-08T00:00:00Z',
+            updated_at: '2026-12-08T00:00:00Z',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/api/v1/providers/profiles/llm_gemini_default/test')) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              profile_id: 'llm_gemini_default',
+              capability: 'llm',
+              provider: 'gemini',
+              model_id: 'gemini-2.5-flash',
+              access_mode: 'byok_direct',
+              credential_ref: 'project-aic:byok:gemini:llm_gemini_default',
+              base_url: 'https://generativelanguage.googleapis.com',
+              status: 'configured',
+              has_credential: true,
+              disclosure_accepted: true,
+              created_at: '2026-12-08T00:00:00Z',
+              updated_at: '2026-12-08T00:00:00Z',
+            },
+            probe: {
+              ok: true,
+              status: 'configured',
+              error_code: null,
+              message: 'Đã kết nối thành công tới Google Gemini API.',
+              checked_at: '2026-12-08T00:00:01Z',
+              available_models: ['gemini-2.5-flash'],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/api/v1/providers/profiles/llm_gemini_default/credential')) {
+        return new Response(
+          JSON.stringify({
+            profile_id: 'llm_gemini_default',
+            capability: 'llm',
+            provider: 'gemini',
+            model_id: 'gemini-2.5-flash',
+            access_mode: 'byok_direct',
+            credential_ref: 'project-aic:byok:gemini:llm_gemini_default',
+            base_url: 'https://generativelanguage.googleapis.com',
+            status: 'missing',
+            has_credential: false,
+            disclosure_accepted: true,
+            created_at: '2026-12-08T00:00:00Z',
+            updated_at: '2026-12-08T00:00:02Z',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(<SettingsHarness connection={connection} />);
+
+    const keyInput = screen.getByPlaceholderText(/Nhập API Key/i) as HTMLInputElement;
+    expect(keyInput.type).toBe('password');
+
+    const saveBtn = screen.getByRole('button', { name: 'Lưu & Kiểm tra kết nối' });
+    expect(saveBtn).toBeDisabled();
+
+    await user.type(keyInput, 'AIzaSyMockFrontendTestKey1234567890');
+    // Still disabled until disclosure checkbox is accepted
+    expect(saveBtn).toBeDisabled();
+
+    const disclosureCheckbox = screen.getByRole('checkbox');
+    await user.click(disclosureCheckbox);
+    expect(saveBtn).toBeEnabled();
+
+    await user.click(saveBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('Đã kết nối');
+    });
+
+    // API key input must be cleared immediately from React state
+    expect(keyInput.value).toBe('');
+    expect(screen.getByText('Đã kết nối thành công tới Google Gemini API.')).toBeInTheDocument();
+
+    // Never persisted to localStorage or sessionStorage
+    expect(localSetSpy).not.toHaveBeenCalled();
+    expect(sessionSetSpy).not.toHaveBeenCalled();
+
+    // Delete credential
+    const deleteBtn = screen.getByRole('button', { name: 'Xóa API Key' });
+    await user.click(deleteBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('Chưa cấu hình');
+    });
+  });
+});

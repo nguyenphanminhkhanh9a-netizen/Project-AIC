@@ -362,3 +362,169 @@ class MessageRepository:
         )
         await self.conn.commit()
         return cursor.rowcount > 0
+
+
+@dataclass
+class ProviderProfileRecord:
+    """Non-secret database representation of a capability AI provider profile."""
+
+    profile_id: str
+    capability: str
+    provider: str = "gemini"
+    model_id: str = "gemini-2.5-flash"
+    access_mode: str = "byok_direct"
+    credential_ref: str = ""
+    base_url: str = "https://generativelanguage.googleapis.com"
+    status: str = "missing"
+    disclosure_accepted: bool = False
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+class ProviderProfileRepository:
+    """CRUD repository for non-secret `provider_profiles` metadata table."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self.conn = conn
+
+    @staticmethod
+    def _row_to_record(row: aiosqlite.Row) -> ProviderProfileRecord:
+        return ProviderProfileRecord(
+            profile_id=row["profile_id"],
+            capability=row["capability"],
+            provider=row["provider"],
+            model_id=row["model_id"],
+            access_mode=row["access_mode"],
+            credential_ref=row["credential_ref"],
+            base_url=row["base_url"],
+            status=row["status"],
+            disclosure_accepted=bool(row["disclosure_accepted"]),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def upsert(self, profile: ProviderProfileRecord) -> ProviderProfileRecord:
+        """Insert or update a non-secret provider profile record."""
+        existing = await self.get(profile.profile_id)
+        now_iso = datetime.now(UTC).isoformat()
+        created_at = existing.created_at if existing is not None else profile.created_at
+        updated_at = now_iso if existing is not None else profile.updated_at
+
+        await self.conn.execute(
+            """
+            INSERT INTO provider_profiles (
+                profile_id,
+                capability,
+                provider,
+                model_id,
+                access_mode,
+                credential_ref,
+                base_url,
+                status,
+                disclosure_accepted,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(profile_id) DO UPDATE SET
+                capability = excluded.capability,
+                provider = excluded.provider,
+                model_id = excluded.model_id,
+                access_mode = excluded.access_mode,
+                credential_ref = excluded.credential_ref,
+                base_url = excluded.base_url,
+                status = excluded.status,
+                disclosure_accepted = excluded.disclosure_accepted,
+                updated_at = excluded.updated_at;
+            """,
+            (
+                profile.profile_id,
+                profile.capability,
+                profile.provider,
+                profile.model_id,
+                profile.access_mode,
+                profile.credential_ref,
+                profile.base_url,
+                profile.status,
+                1 if profile.disclosure_accepted else 0,
+                created_at,
+                updated_at,
+            ),
+        )
+        await self.conn.commit()
+        saved = await self.get(profile.profile_id)
+        assert saved is not None
+        return saved
+
+    async def get(self, profile_id: str) -> ProviderProfileRecord | None:
+        """Fetch a provider profile by `profile_id`."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                profile_id, capability, provider, model_id, access_mode,
+                credential_ref, base_url, status, disclosure_accepted,
+                created_at, updated_at
+            FROM provider_profiles
+            WHERE profile_id = ?;
+            """,
+            (profile_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_record(row) if row is not None else None
+
+    async def list_all(self) -> list[ProviderProfileRecord]:
+        """List all provider profiles ordered by capability then profile_id."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                profile_id, capability, provider, model_id, access_mode,
+                credential_ref, base_url, status, disclosure_accepted,
+                created_at, updated_at
+            FROM provider_profiles
+            ORDER BY capability ASC, profile_id ASC;
+            """
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+    async def list_by_capability(self, capability: str) -> list[ProviderProfileRecord]:
+        """List provider profiles filtered by capability."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                profile_id, capability, provider, model_id, access_mode,
+                credential_ref, base_url, status, disclosure_accepted,
+                created_at, updated_at
+            FROM provider_profiles
+            WHERE capability = ?
+            ORDER BY profile_id ASC;
+            """,
+            (capability,),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+    async def update_status(self, profile_id: str, status: str) -> ProviderProfileRecord | None:
+        """Update connection status and `updated_at` timestamp for `profile_id`."""
+        now_iso = datetime.now(UTC).isoformat()
+        cursor = await self.conn.execute(
+            """
+            UPDATE provider_profiles
+            SET status = ?, updated_at = ?
+            WHERE profile_id = ?;
+            """,
+            (status, now_iso, profile_id),
+        )
+        await self.conn.commit()
+        if cursor.rowcount == 0:
+            return None
+        return await self.get(profile_id)
+
+    async def delete(self, profile_id: str) -> bool:
+        """Delete a provider profile by `profile_id`."""
+        cursor = await self.conn.execute(
+            "DELETE FROM provider_profiles WHERE profile_id = ?;",
+            (profile_id,),
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0

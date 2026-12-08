@@ -1,0 +1,302 @@
+import React, { useEffect, useState } from 'react';
+import type { ProviderFeedback, SaveAndTestParams } from '../hooks/useProviderSettings';
+import type {
+  AccessModeDescriptor,
+  AIAccessMode,
+  ProviderProfilePublic,
+  ProviderProfileStatus,
+  PublicConfigResponse,
+} from '../lib/types';
+
+interface ProviderSettingsPanelProps {
+  profiles: ProviderProfilePublic[];
+  accessModes: AccessModeDescriptor[];
+  supportedModels: Record<string, string[]>;
+  config: PublicConfigResponse | null;
+  vaultAvailable: boolean;
+  vaultError: string | null;
+  isLoading: boolean;
+  isSubmitting: boolean;
+  feedback: ProviderFeedback | null;
+  onSaveAndTest: (params: SaveAndTestParams) => Promise<boolean>;
+  onDeleteCredential: (profileId: string) => Promise<boolean>;
+  onBackToStage: () => void;
+}
+
+const DEFAULT_PROFILE_ID = 'llm_gemini_default';
+
+const STATUS_LABELS: Record<ProviderProfileStatus, { label: string; tone: string }> = {
+  missing: { label: 'Chưa cấu hình', tone: 'status-pill-missing' },
+  configured: { label: 'Đã kết nối', tone: 'status-pill-configured' },
+  connection_failed: { label: 'Lỗi kết nối', tone: 'status-pill-error' },
+  needs_reauth: { label: 'Cần xác thực lại', tone: 'status-pill-warn' },
+};
+
+export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
+  profiles,
+  accessModes,
+  supportedModels,
+  config,
+  vaultAvailable,
+  vaultError,
+  isLoading,
+  isSubmitting,
+  feedback,
+  onSaveAndTest,
+  onDeleteCredential,
+  onBackToStage,
+}) => {
+  const activeProfile =
+    profiles.find((p) => p.profile_id === DEFAULT_PROFILE_ID) ??
+    profiles.find((p) => p.capability === 'llm') ??
+    null;
+
+  const geminiModels = supportedModels.gemini ?? ['gemini-2.5-flash', 'gemini-2.5-pro'];
+
+  const [selectedMode, setSelectedMode] = useState<AIAccessMode>('byok_direct');
+  const [selectedProvider, setSelectedProvider] = useState<string>('gemini');
+  const [selectedModel, setSelectedModel] = useState<string>(
+    activeProfile?.model_id ?? 'gemini-2.5-flash',
+  );
+  const [disclosureAccepted, setDisclosureAccepted] = useState<boolean>(
+    activeProfile?.disclosure_accepted ?? false,
+  );
+  const [apiKeyInput, setApiKeyInput] = useState<string>('');
+
+  useEffect(() => {
+    if (activeProfile) {
+      setSelectedModel(activeProfile.model_id);
+      setDisclosureAccepted(activeProfile.disclosure_accepted);
+    }
+  }, [activeProfile]);
+
+  const currentStatus: ProviderProfileStatus = activeProfile?.status ?? 'missing';
+  const statusInfo = STATUS_LABELS[currentStatus];
+  const hasCredential = activeProfile?.has_credential ?? false;
+  const profileId = activeProfile?.profile_id ?? DEFAULT_PROFILE_ID;
+
+  const canSubmit =
+    vaultAvailable &&
+    !isSubmitting &&
+    selectedMode === 'byok_direct' &&
+    (apiKeyInput.trim().length > 0 ? disclosureAccepted : hasCredential);
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    void onSaveAndTest({
+      profileId,
+      modelId: selectedModel,
+      apiKey: apiKeyInput,
+      disclosureAccepted,
+    }).then((ok) => {
+      if (ok) {
+        setApiKeyInput('');
+      }
+    });
+  };
+
+  const handleDelete = () => {
+    void onDeleteCredential(profileId).then((ok) => {
+      if (ok) {
+        setApiKeyInput('');
+      }
+    });
+  };
+
+  return (
+    <section className="dock-panel-overlay settings-byok-panel" aria-label="Cài đặt AI Provider">
+      <div className="settings-header-row">
+        <div>
+          <span className="panel-eyebrow">Milestone M1 · Task 1.1 · BYOK & Credential Vault</span>
+          <h2 className="panel-heading">Cài đặt AI Provider</h2>
+        </div>
+        <button type="button" className="overlay-btn" onClick={onBackToStage}>
+          Quay lại Sân khấu
+        </button>
+      </div>
+
+      {!vaultAvailable && (
+        <div className="settings-alert settings-alert-error" role="alert">
+          <strong>Windows Credential Vault không khả dụng:</strong>{' '}
+          {vaultError ?? 'Không thể truy cập kho lưu khóa hệ điều hành (từ chối lưu plaintext).'}
+        </div>
+      )}
+
+      <div className="settings-section">
+        <div className="settings-section-head">
+          <h3 className="settings-section-title">Chế độ kết nối AI (Access Mode · LLM)</h3>
+          <span className="capability-tag">LLM · BYOK Direct</span>
+        </div>
+        <div className="access-mode-grid" role="radiogroup" aria-label="Bộ chọn chế độ Access Mode">
+          {accessModes.map((descriptor) => {
+            const isSelected = selectedMode === descriptor.mode;
+            const isDisabled = descriptor.status === 'disabled';
+            const isPlanned = descriptor.status === 'opt_in_planned';
+            const badgeText =
+              descriptor.status === 'available'
+                ? 'Đang hoạt động'
+                : isPlanned
+                  ? 'Task 1.4 · Local TTS'
+                  : 'Tương lai · Chưa mở';
+
+            return (
+              <button
+                key={descriptor.mode}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                disabled={isDisabled}
+                className={`access-mode-card ${isSelected ? 'active' : ''} ${
+                  isDisabled ? 'locked' : ''
+                } ${isPlanned ? 'planned' : ''}`}
+                onClick={() => {
+                  if (!isDisabled) {
+                    setSelectedMode(descriptor.mode);
+                  }
+                }}
+              >
+                <div className="access-mode-top">
+                  <span className="access-mode-label">{descriptor.label}</span>
+                  <span className="access-mode-badge">{badgeText}</span>
+                </div>
+                <p className="access-mode-desc">{descriptor.description}</p>
+              </button>
+            );
+          })}
+        </div>
+
+        {selectedMode === 'local' && (
+          <div className="settings-alert settings-alert-info" role="status">
+            Local GPU (Chạy trên máy) đang ở trạng thái chuẩn bị: <strong>Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4</strong>. Vui lòng chọn <strong>BYOK Direct</strong> để cấu hình LLM ngay bây giờ.
+          </div>
+        )}
+      </div>
+
+      <form className="settings-section settings-byok-form" onSubmit={handleSubmit}>
+        <div className="settings-section-head">
+          <div>
+            <h3 className="settings-section-title">Cấu hình Google Gemini</h3>
+            <p className="settings-section-subtitle">
+              Khóa API được mã hóa bởi Windows Credential Manager, không lưu vào SQLite hay trình duyệt.
+            </p>
+          </div>
+          <div className="settings-badges-group">
+            <span className="capability-tag">LLM · BYOK Direct</span>
+            <span className={`status-pill ${statusInfo.tone}`} data-testid="provider-status-badge">
+              {isLoading ? 'Đang tải...' : statusInfo.label}
+            </span>
+          </div>
+        </div>
+
+        <div className="settings-fields-row">
+          <label className="settings-field">
+            <span className="settings-field-label">Nhà cung cấp (Provider)</span>
+            <select
+              className="settings-select"
+              value={selectedProvider}
+              onChange={(e) => setSelectedProvider(e.target.value)}
+            >
+              <option value="gemini">Google Gemini</option>
+            </select>
+          </label>
+
+          <label className="settings-field">
+            <span className="settings-field-label">Mô hình mặc định (Model)</span>
+            <select
+              className="settings-select"
+              aria-label="Mô hình mặc định"
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+            >
+              {geminiModels.map((model) => (
+                <option key={model} value={model}>
+                  {model === 'gemini-2.5-flash' ? `${model} (Khuyên dùng)` : model}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="disclosure-box">
+          <div className="disclosure-title">Minh bạch dữ liệu &amp; chi phí (ADR-012)</div>
+          <p className="disclosure-text">
+            Khi sử dụng BYOK Direct, ngữ cảnh hội thoại của bạn được gửi trực tiếp từ máy tính tới{' '}
+            <strong>Google Gemini API</strong> qua kết nối HTTPS. Bạn tự quản lý quota và chi phí
+            trên tài khoản Google AI Studio của mình.
+          </p>
+          <a
+            className="disclosure-link"
+            href="https://aistudio.google.com/apikey"
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            Lấy hoặc quản lý API Key tại Google AI Studio (aistudio.google.com/apikey) ↗
+          </a>
+          <label className="disclosure-checkbox-row">
+            <input
+              type="checkbox"
+              checked={disclosureAccepted}
+              onChange={(e) => setDisclosureAccepted(e.target.checked)}
+            />
+            <span>
+              Tôi đã đọc và đồng ý gửi ngữ cảnh hội thoại trực tiếp tới Google Gemini API bằng API
+              key cá nhân.
+            </span>
+          </label>
+        </div>
+
+        <label className="settings-field">
+          <span className="settings-field-label">
+            Google Gemini API Key{' '}
+            {hasCredential ? '(Đã lưu trong Windows Vault — nhập mới để thay thế)' : '(Bắt buộc)'}
+          </span>
+          <input
+            type="password"
+            className="settings-input"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={
+              hasCredential
+                ? '•••••••••••••••••••••••• (đã lưu an toàn trong Vault)'
+                : 'Nhập API Key (ví dụ: AIza...)'
+            }
+            value={apiKeyInput}
+            onChange={(e) => setApiKeyInput(e.target.value)}
+          />
+        </label>
+
+        {feedback && (
+          <div
+            className={`settings-alert settings-alert-${feedback.kind}`}
+            role="status"
+            aria-live="polite"
+          >
+            {feedback.message}
+          </div>
+        )}
+
+        <div className="settings-actions-row">
+          <button type="submit" className="settings-primary-btn" disabled={!canSubmit}>
+            {isSubmitting ? 'Đang kiểm tra...' : 'Lưu & Kiểm tra kết nối'}
+          </button>
+          <button
+            type="button"
+            className="settings-danger-btn"
+            disabled={!hasCredential || isSubmitting || !vaultAvailable}
+            onClick={handleDelete}
+          >
+            Xóa API Key
+          </button>
+        </div>
+      </form>
+
+      {config && (
+        <div className="settings-runtime-footer">
+          <span>Output: {config.default_output_language}</span>
+          <span>Phụ đề: {config.default_subtitle_languages.join(', ')}</span>
+          <span>Sidecar v{config.version}</span>
+        </div>
+      )}
+    </section>
+  );
+};

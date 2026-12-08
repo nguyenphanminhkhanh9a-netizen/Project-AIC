@@ -5,10 +5,12 @@ from fastapi import APIRouter
 from app.api.v1.characters import router as characters_router
 from app.api.v1.config import router as config_router
 from app.api.v1.health import router as health_router
+from app.api.v1.providers import router as providers_router
 from app.api.v1.ws import router as ws_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health_router, prefix="/health", tags=["health"])
 api_v1_router.include_router(config_router, prefix="/config", tags=["config"])
 api_v1_router.include_router(characters_router, prefix="/characters", tags=["characters"])
+api_v1_router.include_router(providers_router, prefix="/providers", tags=["providers"])
 api_v1_router.include_router(ws_router, prefix="/ws", tags=["websocket"])

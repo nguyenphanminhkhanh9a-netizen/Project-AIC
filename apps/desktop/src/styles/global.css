@@ -846,3 +846,321 @@ body.overlay-mode #root {
   background: var(--accent-pink-soft);
   color: var(--accent-pink-light);
 }
+
+/* M1 Task 1.1: Settings BYOK & 3-Mode Access Mode Selector */
+.settings-byok-panel {
+  gap: 18px;
+}
+
+.settings-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.settings-section {
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-pink-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.settings-section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.settings-section-subtitle {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.settings-badges-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.capability-tag {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-pink-soft);
+  border: 1px solid var(--border-pink-soft);
+  color: var(--accent-pink-light);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.status-pill {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.status-pill-missing {
+  background: var(--bg-elevated);
+  border-color: var(--border-pink-subtle);
+  color: var(--text-muted);
+}
+
+.status-pill-configured {
+  background: var(--status-online-soft);
+  border-color: rgba(74, 222, 128, 0.35);
+  color: var(--status-online);
+}
+
+.status-pill-warn {
+  background: var(--status-warn-soft);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: var(--status-warn);
+}
+
+.status-pill-error {
+  background: var(--status-error-soft);
+  border-color: rgba(251, 113, 133, 0.38);
+  color: var(--status-error);
+}
+
+.access-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.access-mode-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-pink-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.access-mode-card.active {
+  border-color: var(--accent-pink);
+  background: var(--accent-pink-soft);
+  box-shadow: 0 0 0 1px var(--border-pink-medium);
+}
+
+.access-mode-card.planned {
+  border-style: dashed;
+}
+
+.access-mode-card.locked {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.access-mode-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.access-mode-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.access-mode-badge {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(17, 13, 22, 0.55);
+  color: var(--text-secondary);
+}
+
+.access-mode-card.active .access-mode-badge {
+  background: var(--accent-pink);
+  color: var(--text-on-accent);
+}
+
+.access-mode-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.settings-fields-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.settings-select,
+.settings-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-pink-subtle);
+  background: var(--bg-void);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+.settings-select:focus,
+.settings-input:focus {
+  outline: none;
+  border-color: var(--accent-pink);
+}
+
+.disclosure-box {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(17, 13, 22, 0.68);
+  border: 1px solid var(--border-pink-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.disclosure-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-pink-light);
+}
+
+.disclosure-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.disclosure-link {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-lavender);
+  text-decoration: underline;
+  align-self: flex-start;
+}
+
+.disclosure-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.disclosure-checkbox-row input[type='checkbox'] {
+  margin-top: 2px;
+  accent-color: var(--accent-pink);
+}
+
+.settings-alert {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid transparent;
+}
+
+.settings-alert-success {
+  background: var(--status-online-soft);
+  border-color: rgba(74, 222, 128, 0.35);
+  color: var(--status-online);
+}
+
+.settings-alert-error {
+  background: var(--status-error-soft);
+  border-color: rgba(251, 113, 133, 0.38);
+  color: var(--status-error);
+}
+
+.settings-alert-info {
+  background: var(--accent-pink-soft);
+  border-color: var(--border-pink-medium);
+  color: var(--accent-pink-light);
+}
+
+.settings-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-primary-btn {
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  border: none;
+  background: var(--accent-pink-gradient);
+  color: var(--text-on-accent);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-accent);
+}
+
+.settings-primary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.settings-danger-btn {
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(251, 113, 133, 0.4);
+  background: var(--status-error-soft);
+  color: var(--status-error);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-danger-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.settings-runtime-footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
