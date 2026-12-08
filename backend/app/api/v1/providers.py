@@ -1,16 +1,16 @@
-"""Authenticated AI provider profile & BYOK credential management endpoints (M1 Task 1.1).
+"""Authenticated AI provider profile & BYOK/Local credential management endpoints (M1 Tasks 1.1 & 1.3).
 
 Enforces:
 - `X-AIC-Session-Token` on every route.
 - Fail-closed OS Credential Vault storage (zero secrets in SQLite, responses, or logs).
-- SSRF validation on provider `base_url`.
-- ADR-014 access mode boundaries (`managed_gateway` disabled, `local` planned for Task 1.4,
+- SSRF validation on cloud `base_url` and strict loopback validation on `local` TTS `base_url`.
+- ADR-014 access mode boundaries (`managed_gateway` disabled, independent LLM vs TTS routing,
   no silent fallback on credential deletion or failure).
 """
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -25,12 +25,22 @@ from app.core.credential_store import (
 from app.core.security import verify_session_token
 from app.domain.contracts import AIAccessMode, AICapability
 from app.pipeline.security.ssrf_guard import SSRFSecurityError
+from app.providers.cloud_tts import (
+    CLOUD_TTS_DEFAULT_BASE_URLS,
+    CLOUD_TTS_DEFAULT_MODELS,
+    probe_cloud_tts_connection,
+)
 from app.providers.gemini import (
     DEFAULT_GEMINI_BASE_URL,
     SUPPORTED_GEMINI_MODELS,
     ProbeResult,
     probe_gemini_connection,
     validate_provider_base_url,
+)
+from app.providers.gpt_sovits_tts import (
+    DEFAULT_GPT_SOVITS_BASE_URL,
+    probe_gpt_sovits_connection,
+    validate_local_loopback_url,
 )
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
@@ -63,6 +73,7 @@ class ProviderProfilePublic(BaseModel):
     status: ProfileStatusLiteral
     has_credential: bool
     disclosure_accepted: bool
+    extra_config: dict[str, Any] = Field(default_factory=dict)
     created_at: str
     updated_at: str
 
@@ -72,6 +83,7 @@ class ProviderProfilesResponse(BaseModel):
 
     profiles: list[ProviderProfilePublic]
     access_modes: list[AccessModeDescriptor]
+    capability_access_modes: dict[str, list[AccessModeDescriptor]] = Field(default_factory=dict)
     supported_models: dict[str, list[str]]
     vault_available: bool
     vault_error: str | None = None
@@ -93,6 +105,7 @@ class UpsertProviderProfileRequest(BaseModel):
     access_mode: AIAccessMode = AIAccessMode.BYOK_DIRECT
     base_url: str = Field(default=DEFAULT_GEMINI_BASE_URL, min_length=1, max_length=512)
     disclosure_accepted: bool = False
+    extra_config: dict[str, Any] = Field(default_factory=dict)
     api_key: str | None = Field(default=None, repr=False)
 
 
@@ -127,6 +140,31 @@ ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
     ),
 ]
 
+TTS_ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
+    AccessModeDescriptor(
+        mode=AIAccessMode.LOCAL,
+        label="Local GPU (GPT-SoVITS)",
+        status="available",
+        description=(
+            "Chạy GPT-SoVITS trên GPU máy bạn qua loopback (127.0.0.1), không gửi audio ra ngoài."
+        ),
+    ),
+    AccessModeDescriptor(
+        mode=AIAccessMode.BYOK_DIRECT,
+        label="Cloud TTS (BYOK)",
+        status="available",
+        description=(
+            "Gọi Cloud TTS trực tiếp bằng API key riêng lưu trong Windows Credential Vault."
+        ),
+    ),
+    AccessModeDescriptor(
+        mode=AIAccessMode.MANAGED_GATEWAY,
+        label="Managed Gateway (Gói đám mây)",
+        status="disabled",
+        description="Tương lai · Chưa mở ở Milestone M0/M1 (ADR-014).",
+    ),
+]
+
 
 def _get_db_manager(request: Request) -> DatabaseManager:
     manager = getattr(request.app.state, "db_manager", None)
@@ -144,9 +182,23 @@ def _get_probe_transport(request: Request) -> httpx.AsyncBaseTransport | None:
     return getattr(request.app.state, "gemini_probe_transport", None)
 
 
+def _get_tts_transport(request: Request) -> httpx.AsyncBaseTransport | None:
+    return getattr(request.app.state, "tts_transport", None)
+
+
 def _should_resolve_dns(request: Request) -> bool:
     flag = getattr(request.app.state, "resolve_provider_dns", True)
     return bool(flag)
+
+
+def _sanitize_extra_config(raw: dict[str, Any]) -> dict[str, Any]:
+    sanitized: dict[str, Any] = {}
+    for key, value in raw.items():
+        lowered = key.lower()
+        if "api_key" in lowered or "secret" in lowered or "token" in lowered:
+            continue
+        sanitized[key] = value
+    return sanitized
 
 
 def _to_public_profile(
@@ -165,12 +217,16 @@ def _to_public_profile(
         status=record.status,  # type: ignore[arg-type]
         has_credential=has_credential,
         disclosure_accepted=record.disclosure_accepted,
+        extra_config=dict(record.extra_config_json),
         created_at=record.created_at,
         updated_at=record.updated_at,
     )
 
 
-def _enforce_supported_access_mode(access_mode: AIAccessMode) -> None:
+def _enforce_supported_access_mode(
+    access_mode: AIAccessMode,
+    capability: AICapability = AICapability.LLM,
+) -> None:
     if access_mode == AIAccessMode.MANAGED_GATEWAY:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -179,12 +235,12 @@ def _enforce_supported_access_mode(access_mode: AIAccessMode) -> None:
                 "message": "Managed Gateway (gói đám mây) chưa được mở theo ADR-014.",
             },
         )
-    if access_mode == AIAccessMode.LOCAL:
+    if access_mode == AIAccessMode.LOCAL and capability != AICapability.TTS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "error": "local_mode_not_yet_available",
-                "message": "Chế độ Local GPU sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.",
+                "message": "Chế độ Local GPU hiện chỉ mở cho Local TTS (GPT-SoVITS).",
             },
         )
 
@@ -219,7 +275,7 @@ async def list_provider_profiles(
     public_profiles: list[ProviderProfilePublic] = []
     for record in records:
         has_cred = False
-        if vault_available:
+        if record.access_mode == AIAccessMode.BYOK_DIRECT.value and vault_available:
             try:
                 has_cred = store.exists(record.credential_ref)
             except CredentialVaultUnavailableError as exc:
@@ -228,10 +284,21 @@ async def list_provider_profiles(
                 has_cred = False
         public_profiles.append(_to_public_profile(record, has_credential=has_cred))
 
+    supported_models: dict[str, list[str]] = {
+        "gemini": list(SUPPORTED_GEMINI_MODELS),
+        "gpt_sovits": ["gpt-sovits-v2"],
+    }
+    for provider_id, default_model in CLOUD_TTS_DEFAULT_MODELS.items():
+        supported_models[provider_id] = [default_model]
+
     return ProviderProfilesResponse(
         profiles=public_profiles,
         access_modes=list(ACCESS_MODE_DESCRIPTORS),
-        supported_models={"gemini": list(SUPPORTED_GEMINI_MODELS)},
+        capability_access_modes={
+            "llm": list(ACCESS_MODE_DESCRIPTORS),
+            "tts": list(TTS_ACCESS_MODE_DESCRIPTORS),
+        },
+        supported_models=supported_models,
         vault_available=vault_available,
         vault_error=vault_error,
     )
@@ -248,32 +315,66 @@ async def upsert_provider_profile(
     _token: str = Depends(verify_session_token),
 ) -> ProviderProfilePublic:
     """Persist non-secret metadata to SQLite and secret (if provided) to OS Credential Vault."""
-    _enforce_supported_access_mode(payload.access_mode)
+    _enforce_supported_access_mode(payload.access_mode, payload.capability)
 
-    if payload.provider != "gemini":
+    sanitized_extra = _sanitize_extra_config(payload.extra_config)
+
+    if payload.capability == AICapability.LLM:
+        if payload.provider != "gemini":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "unsupported_provider",
+                    "message": f"Provider '{payload.provider}' chưa được hỗ trợ cho LLM.",
+                },
+            )
+        if payload.model_id not in SUPPORTED_GEMINI_MODELS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "unsupported_model",
+                    "message": f"Model '{payload.model_id}' không nằm trong danh sách hỗ trợ.",
+                },
+            )
+    elif payload.capability == AICapability.TTS:
+        if payload.access_mode == AIAccessMode.LOCAL and payload.provider != "gpt_sovits":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "unsupported_provider",
+                    "message": "Chế độ Local TTS chỉ hỗ trợ provider 'gpt_sovits'.",
+                },
+            )
+        if (
+            payload.access_mode == AIAccessMode.BYOK_DIRECT
+            and payload.provider not in CLOUD_TTS_DEFAULT_BASE_URLS
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "unsupported_provider",
+                    "message": f"Provider '{payload.provider}' chưa được hỗ trợ cho Cloud TTS.",
+                },
+            )
+    else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
-                "error": "unsupported_provider",
-                "message": f"Provider '{payload.provider}' chưa được hỗ trợ ở Task 1.1.",
-            },
-        )
-
-    if payload.model_id not in SUPPORTED_GEMINI_MODELS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "unsupported_model",
-                "message": f"Model '{payload.model_id}' không nằm trong danh sách hỗ trợ.",
+                "error": "unsupported_capability",
+                "message": f"Capability '{payload.capability.value}' chưa được hỗ trợ.",
             },
         )
 
     try:
-        normalized_base_url = validate_provider_base_url(
-            payload.base_url,
-            payload.access_mode,
-            resolve_dns=_should_resolve_dns(request),
-        )
+        if payload.access_mode == AIAccessMode.LOCAL:
+            raw_local_url = payload.base_url.strip() or DEFAULT_GPT_SOVITS_BASE_URL
+            normalized_base_url = validate_local_loopback_url(raw_local_url)
+        else:
+            normalized_base_url = validate_provider_base_url(
+                payload.base_url,
+                payload.access_mode,
+                resolve_dns=_should_resolve_dns(request),
+            )
     except SSRFSecurityError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -290,56 +391,61 @@ async def upsert_provider_profile(
     raw_key = payload.api_key
     has_credential = False
 
-    if raw_key is not None:
-        if not payload.disclosure_accepted:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "disclosure_not_accepted",
-                    "message": "Bạn cần xác nhận đồng ý với khung minh bạch dữ liệu & chi phí trước khi lưu API key.",
-                },
-            )
-        clean_key = raw_key.strip()
-        raw_key = None
-        if not clean_key:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "invalid_api_key",
-                    "message": "API key không được để trống.",
-                },
-            )
-        try:
-            store.set(credential_ref, clean_key)
-        except CredentialVaultUnavailableError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail={
-                    "error": exc.error_code,
-                    "message": exc.detail,
-                },
-            ) from exc
-        finally:
-            clean_key = ""
-        has_credential = True
-    else:
-        try:
-            has_credential = store.exists(credential_ref)
-        except CredentialVaultUnavailableError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail={
-                    "error": exc.error_code,
-                    "message": exc.detail,
-                },
-            ) from exc
+    if payload.access_mode == AIAccessMode.BYOK_DIRECT:
+        if raw_key is not None:
+            if not payload.disclosure_accepted:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "error": "disclosure_not_accepted",
+                        "message": "Bạn cần xác nhận đồng ý với khung minh bạch dữ liệu & chi phí trước khi lưu API key.",
+                    },
+                )
+            clean_key = raw_key.strip()
+            raw_key = None
+            if not clean_key:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "error": "invalid_api_key",
+                        "message": "API key không được để trống.",
+                    },
+                )
+            try:
+                store.set(credential_ref, clean_key)
+            except CredentialVaultUnavailableError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail={
+                        "error": exc.error_code,
+                        "message": exc.detail,
+                    },
+                ) from exc
+            finally:
+                clean_key = ""
+            has_credential = True
+        else:
+            try:
+                has_credential = store.exists(credential_ref)
+            except CredentialVaultUnavailableError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail={
+                        "error": exc.error_code,
+                        "message": exc.detail,
+                    },
+                ) from exc
 
     async with db.get_connection() as conn:
         await run_migrations(conn)
         repo = ProviderProfileRepository(conn)
         existing = await repo.get(payload.profile_id)
-        if not has_credential:
-            next_status: ProfileStatusLiteral = "missing"
+        if payload.access_mode == AIAccessMode.LOCAL:
+            next_status: ProfileStatusLiteral = (
+                existing.status if existing is not None else "missing"  # type: ignore[assignment]
+            )
+        elif not has_credential:
+            next_status = "missing"
         elif existing is not None and payload.api_key is None:
             next_status = existing.status  # type: ignore[assignment]
         else:
@@ -356,6 +462,7 @@ async def upsert_provider_profile(
                 base_url=normalized_base_url,
                 status=next_status,
                 disclosure_accepted=payload.disclosure_accepted,
+                extra_config_json=sanitized_extra,
             )
         )
 
@@ -365,14 +472,14 @@ async def upsert_provider_profile(
 @router.post(
     "/profiles/{profile_id}/test",
     response_model=ProviderTestResponse,
-    summary="Probe provider connectivity using stored OS Vault credential",
+    summary="Probe provider connectivity using stored OS Vault credential or local loopback",
 )
 async def test_provider_profile(
     profile_id: str,
     request: Request,
     _token: str = Depends(verify_session_token),
 ) -> ProviderTestResponse:
-    """Test stored credential against provider API and update persisted profile status."""
+    """Test configured provider connectivity and update persisted profile status."""
     db = _get_db_manager(request)
     store = _get_credential_store(request)
 
@@ -390,8 +497,31 @@ async def test_provider_profile(
             },
         )
 
+    capability = AICapability(record.capability)
     access_mode = AIAccessMode(record.access_mode)
-    _enforce_supported_access_mode(access_mode)
+    _enforce_supported_access_mode(access_mode, capability)
+
+    if access_mode == AIAccessMode.LOCAL:
+        try:
+            normalized_local = validate_local_loopback_url(record.base_url)
+        except SSRFSecurityError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error": "invalid_base_url", "message": str(exc)},
+            ) from exc
+
+        probe = await probe_gpt_sovits_connection(
+            normalized_local,
+            transport=_get_tts_transport(request),
+        )
+        async with db.get_connection() as conn:
+            repo = ProviderProfileRepository(conn)
+            updated = await repo.update_status(profile_id, probe.status)
+        assert updated is not None
+        return ProviderTestResponse(
+            profile=_to_public_profile(updated, has_credential=False),
+            probe=probe,
+        )
 
     try:
         normalized_base_url = validate_provider_base_url(
@@ -422,7 +552,7 @@ async def test_provider_profile(
     if not secret or not secret.strip():
         async with db.get_connection() as conn:
             repo = ProviderProfileRepository(conn)
-            updated = await repo.update_status(profile_id, "missing")
+            await repo.update_status(profile_id, "missing")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
@@ -432,11 +562,21 @@ async def test_provider_profile(
         )
 
     try:
-        probe = await probe_gemini_connection(
-            secret,
-            base_url=normalized_base_url,
-            transport=_get_probe_transport(request),
-        )
+        if capability == AICapability.TTS:
+            probe = await probe_cloud_tts_connection(
+                provider_id=record.provider,
+                api_key=secret,
+                model_id=record.model_id,
+                base_url=normalized_base_url,
+                transport=_get_tts_transport(request),
+                resolve_dns=_should_resolve_dns(request),
+            )
+        else:
+            probe = await probe_gemini_connection(
+                secret,
+                base_url=normalized_base_url,
+                transport=_get_probe_transport(request),
+            )
     finally:
         secret = ""
 

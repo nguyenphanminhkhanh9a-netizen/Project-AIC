@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import type { ProviderFeedback, SaveAndTestParams } from '../hooks/useProviderSettings';
+import type {
+  ProviderFeedback,
+  SaveAndTestParams,
+  SaveTtsCloudParams,
+  SaveTtsLocalParams,
+} from '../hooks/useProviderSettings';
 import type {
   AccessModeDescriptor,
   AIAccessMode,
@@ -11,6 +16,7 @@ import type {
 interface ProviderSettingsPanelProps {
   profiles: ProviderProfilePublic[];
   accessModes: AccessModeDescriptor[];
+  ttsAccessModes?: AccessModeDescriptor[];
   supportedModels: Record<string, string[]>;
   config: PublicConfigResponse | null;
   vaultAvailable: boolean;
@@ -19,6 +25,8 @@ interface ProviderSettingsPanelProps {
   isSubmitting: boolean;
   feedback: ProviderFeedback | null;
   onSaveAndTest: (params: SaveAndTestParams) => Promise<boolean>;
+  onSaveAndTestTtsLocal?: (params: SaveTtsLocalParams) => Promise<boolean>;
+  onSaveAndTestTtsCloud?: (params: SaveTtsCloudParams) => Promise<boolean>;
   onDeleteCredential: (profileId: string) => Promise<boolean>;
   onBackToStage: () => void;
 }
@@ -35,6 +43,7 @@ const STATUS_LABELS: Record<ProviderProfileStatus, { label: string; tone: string
 export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   profiles,
   accessModes,
+  ttsAccessModes = [],
   supportedModels,
   config,
   vaultAvailable,
@@ -43,6 +52,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   isSubmitting,
   feedback,
   onSaveAndTest,
+  onSaveAndTestTtsLocal,
+  onSaveAndTestTtsCloud,
   onDeleteCredential,
   onBackToStage,
 }) => {
@@ -50,6 +61,10 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     profiles.find((p) => p.profile_id === DEFAULT_PROFILE_ID) ??
     profiles.find((p) => p.capability === 'llm') ??
     null;
+
+  const ttsLocalProfile = profiles.find((p) => p.profile_id === 'tts_local_default') ?? null;
+  const ttsCloudProfile = profiles.find((p) => p.profile_id === 'tts_byok_default') ?? null;
+  const activeTtsProfile = ttsLocalProfile ?? ttsCloudProfile ?? null;
 
   const geminiModels = supportedModels.gemini ?? ['gemini-2.5-flash', 'gemini-2.5-pro'];
 
@@ -62,6 +77,35 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     activeProfile?.disclosure_accepted ?? false,
   );
   const [apiKeyInput, setApiKeyInput] = useState<string>('');
+
+  // TTS capability state (independent from LLM per ADR-014)
+  const [ttsEnabled, setTtsEnabled] = useState<boolean>(
+    Boolean((activeTtsProfile?.extra_config as { tts_enabled?: boolean } | undefined)?.tts_enabled),
+  );
+  const [ttsMode, setTtsMode] = useState<AIAccessMode>(
+    activeTtsProfile?.access_mode === 'byok_direct' ? 'byok_direct' : 'local',
+  );
+  const [ttsLocalUrl, setTtsLocalUrl] = useState<string>(
+    ttsLocalProfile?.base_url ?? 'http://127.0.0.1:9880',
+  );
+  const [ttsRefAudioPath, setTtsRefAudioPath] = useState<string>(
+    String(
+      (ttsLocalProfile?.extra_config as { ref_audio_path?: string } | undefined)?.ref_audio_path ??
+        '',
+    ),
+  );
+  const [ttsPromptText, setTtsPromptText] = useState<string>(
+    String(
+      (ttsLocalProfile?.extra_config as { prompt_text?: string } | undefined)?.prompt_text ?? '',
+    ),
+  );
+  const [ttsCloudProvider, setTtsCloudProvider] = useState<'openai_tts' | 'fish_audio' | 'gemini_tts'>(
+    (ttsCloudProfile?.provider as 'openai_tts' | 'fish_audio' | 'gemini_tts') ?? 'openai_tts',
+  );
+  const [ttsDisclosureAccepted, setTtsDisclosureAccepted] = useState<boolean>(
+    ttsCloudProfile?.disclosure_accepted ?? false,
+  );
+  const [ttsApiKeyInput, setTtsApiKeyInput] = useState<string>('');
 
   useEffect(() => {
     if (activeProfile) {
@@ -289,6 +333,193 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
           </button>
         </div>
       </form>
+
+      {onSaveAndTestTtsLocal && onSaveAndTestTtsCloud && (
+        <div className="settings-section" aria-label="Cấu hình Giọng nói TTS">
+          <div className="settings-section-head">
+            <div>
+              <h3 className="settings-section-title">Cấu hình Giọng nói (TTS · Tiếng Nhật ja-JP)</h3>
+              <p className="settings-section-subtitle">
+                Chỉ đọc thoại tiếng Nhật của Miku (ADR-003). Có thể phối trộn độc lập với LLM BYOK.
+              </p>
+            </div>
+            <label className="disclosure-checkbox-row">
+              <input
+                type="checkbox"
+                checked={ttsEnabled}
+                onChange={(e) => setTtsEnabled(e.target.checked)}
+              />
+              <span>Bật giọng nói tiếng Nhật (TTS)</span>
+            </label>
+          </div>
+
+          <div className="access-mode-grid" role="radiogroup" aria-label="Chế độ kết nối TTS">
+            {ttsAccessModes.map((descriptor) => {
+              const isSelected = ttsMode === descriptor.mode;
+              const isDisabled = descriptor.status === 'disabled';
+              return (
+                <button
+                  key={`tts-${descriptor.mode}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  disabled={isDisabled}
+                  className={`access-mode-card ${isSelected ? 'active' : ''} ${
+                    isDisabled ? 'locked' : ''
+                  }`}
+                  onClick={() => {
+                    if (!isDisabled) {
+                      setTtsMode(descriptor.mode);
+                    }
+                  }}
+                >
+                  <div className="access-mode-top">
+                    <span className="access-mode-label">{descriptor.label}</span>
+                    <span className="access-mode-badge">
+                      {descriptor.status === 'available' ? 'Sẵn sàng' : 'Tương lai · Chưa mở'}
+                    </span>
+                  </div>
+                  <p className="access-mode-desc">{descriptor.description}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          {ttsMode === 'local' ? (
+            <div className="settings-byok-form">
+              <label className="settings-field">
+                <span className="settings-field-label">Local GPT-SoVITS URL (chỉ loopback)</span>
+                <input
+                  type="text"
+                  className="settings-input"
+                  value={ttsLocalUrl}
+                  onChange={(e) => setTtsLocalUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:9880"
+                />
+              </label>
+              <div className="settings-fields-row">
+                <label className="settings-field">
+                  <span className="settings-field-label">Đường dẫn file mẫu (.wav) trên máy</span>
+                  <input
+                    type="text"
+                    className="settings-input"
+                    value={ttsRefAudioPath}
+                    onChange={(e) => setTtsRefAudioPath(e.target.value)}
+                    placeholder="D:\voices\miku_ref.wav"
+                  />
+                </label>
+                <label className="settings-field">
+                  <span className="settings-field-label">Câu thoại mẫu tiếng Nhật (prompt_text)</span>
+                  <input
+                    type="text"
+                    className="settings-input"
+                    value={ttsPromptText}
+                    onChange={(e) => setTtsPromptText(e.target.value)}
+                    placeholder="こんにちは、中野三玖です。"
+                  />
+                </label>
+              </div>
+              <div className="settings-actions-row">
+                <button
+                  type="button"
+                  className="settings-primary-btn"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    void onSaveAndTestTtsLocal({
+                      ttsEnabled,
+                      baseUrl: ttsLocalUrl,
+                      refAudioPath: ttsRefAudioPath,
+                      promptText: ttsPromptText,
+                    });
+                  }}
+                >
+                  Lưu &amp; Kiểm tra kết nối Local TTS
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="settings-byok-form">
+              <label className="settings-field">
+                <span className="settings-field-label">Nhà cung cấp Cloud TTS</span>
+                <select
+                  className="settings-select"
+                  value={ttsCloudProvider}
+                  onChange={(e) =>
+                    setTtsCloudProvider(
+                      e.target.value as 'openai_tts' | 'fish_audio' | 'gemini_tts',
+                    )
+                  }
+                >
+                  <option value="openai_tts">OpenAI TTS (tts-1 / gpt-4o-mini-tts)</option>
+                  <option value="fish_audio">Fish Audio TTS</option>
+                  <option value="gemini_tts">Google Gemini TTS</option>
+                </select>
+              </label>
+              <label className="disclosure-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={ttsDisclosureAccepted}
+                  onChange={(e) => setTtsDisclosureAccepted(e.target.checked)}
+                />
+                <span>
+                  Tôi đồng ý gửi văn bản tiếng Nhật tới Cloud TTS bằng API key riêng (lưu trong Windows Vault).
+                </span>
+              </label>
+              <label className="settings-field">
+                <span className="settings-field-label">Cloud TTS API Key</span>
+                <input
+                  type="password"
+                  className="settings-input"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={ttsApiKeyInput}
+                  onChange={(e) => setTtsApiKeyInput(e.target.value)}
+                  placeholder="Nhập Cloud TTS API Key..."
+                />
+              </label>
+              <div className="settings-actions-row">
+                <button
+                  type="button"
+                  className="settings-primary-btn"
+                  disabled={
+                    isSubmitting ||
+                    !vaultAvailable ||
+                    (ttsApiKeyInput.trim().length > 0 && !ttsDisclosureAccepted)
+                  }
+                  onClick={() => {
+                    void onSaveAndTestTtsCloud({
+                      ttsEnabled,
+                      provider: ttsCloudProvider,
+                      apiKey: ttsApiKeyInput,
+                      disclosureAccepted: ttsDisclosureAccepted,
+                    }).then((ok) => {
+                      if (ok) {
+                        setTtsApiKeyInput('');
+                      }
+                    });
+                  }}
+                >
+                  Lưu &amp; Kiểm tra Cloud TTS
+                </button>
+                <button
+                  type="button"
+                  className="settings-danger-btn"
+                  disabled={isSubmitting || !(ttsCloudProfile?.has_credential ?? false)}
+                  onClick={() => {
+                    void onDeleteCredential('tts_byok_default').then((ok) => {
+                      if (ok) {
+                        setTtsApiKeyInput('');
+                      }
+                    });
+                  }}
+                >
+                  Xóa API Key TTS
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {config && (
         <div className="settings-runtime-footer">

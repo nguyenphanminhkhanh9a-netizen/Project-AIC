@@ -153,6 +153,7 @@ export interface ProviderProfilePublic {
   status: ProviderProfileStatus;
   has_credential: boolean;
   disclosure_accepted: boolean;
+  extra_config?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
 }
@@ -160,6 +161,7 @@ export interface ProviderProfilePublic {
 export interface ProviderProfilesResponse {
   profiles: ProviderProfilePublic[];
   access_modes: AccessModeDescriptor[];
+  capability_access_modes?: Record<string, AccessModeDescriptor[]>;
   supported_models: Record<string, string[]>;
   vault_available: boolean;
   vault_error: string | null;
@@ -173,6 +175,7 @@ export interface UpsertProviderProfileRequest {
   access_mode: AIAccessMode;
   base_url?: string;
   disclosure_accepted: boolean;
+  extra_config?: Record<string, unknown>;
   api_key?: string;
 }
 
@@ -249,4 +252,22 @@ export interface TurnCompletedPayload {
   turn_id: string;
   character_id: string;
   status: string;
+  llm_latency_ms?: number;
+  tts_latency_ms?: number | null;
+  audio_id?: string | null;
+}
+
+export interface TtsAudioChunkPayload {
+  turn_id: string;
+  audio_id: string;
+  mime_type: string;
+  tts_latency_ms?: number;
+  chunk_index?: number;
+  is_final?: boolean;
+}
+
+export interface TtsAudioCompletedPayload {
+  turn_id: string;
+  audio_id: string;
+  tts_latency_ms?: number;
 }

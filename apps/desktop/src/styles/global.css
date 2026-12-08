@@ -1255,3 +1255,35 @@ body.overlay-mode #root {
   font-size: 13px;
   color: var(--text-secondary);
 }
+
+/* M1 Task 1.3: Speaking Waveform Animation & TTS Controls */
+.vn-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@keyframes sakuraWavePulse {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleY(1.25);
+    opacity: 1;
+  }
+}
+
+.waveform--speaking .wave-bar {
+  animation: sakuraWavePulse 0.65s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.waveform--speaking .wave-bar:nth-child(2n) {
+  animation-delay: 0.14s;
+}
+
+.waveform--speaking .wave-bar:nth-child(3n) {
+  animation-delay: 0.28s;
+}

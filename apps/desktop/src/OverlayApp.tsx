@@ -15,7 +15,10 @@ export interface OverlayAppProps {
 }
 
 export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride }) => {
-  const { character, activePreset, dialogueVi, spriteUrl } = useSidecarSession();
+  // ADR-008 Single-Owner Audio Playback: Overlay NEVER downloads or plays audio.
+  const { character, activePreset, dialogueVi, spriteUrl } = useSidecarSession({
+    enableAudioPlayback: false,
+  });
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
 
   useEffect(() => {

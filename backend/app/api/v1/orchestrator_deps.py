@@ -8,19 +8,35 @@ from typing import Any
 import httpx
 
 from app.api.v1.characters import resolve_characters_dir
+from app.core.audio_store import EphemeralAudioStore
 from app.core.credential_store import CredentialStore, OSKeyringCredentialStore
 from app.core.session_hub import SessionHub
-from app.domain.contracts import AIAccessRouter
+from app.domain.contracts import AIAccessMode, AIAccessRouter, AICapability
 from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
 from app.providers.byok_strategy import ByokDirectStrategy
+from app.providers.local_strategy import LocalAccessStrategy
 from app.storage.database import DatabaseManager, db_manager
+from app.storage.migrations import run_migrations
+from app.storage.repositories import ProviderProfileRepository
 
 
-def build_orchestrator_from_state(
+async def _resolve_tts_route(db: DatabaseManager) -> AIAccessMode | None:
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        profiles = await repo.list_by_capability(AICapability.TTS.value)
+        for profile in profiles:
+            extra = profile.extra_config_json or {}
+            if extra.get("tts_enabled", True):
+                return AIAccessMode(profile.access_mode)
+        return None
+
+
+async def build_orchestrator_from_state(
     state: Any,
     session_hub: SessionHub,
 ) -> ConversationOrchestrator:
-    """Construct a `ConversationOrchestrator` wired with `AIAccessRouter` + `ByokDirectStrategy`."""
+    """Construct a `ConversationOrchestrator` wired with `AIAccessRouter` + strategies."""
     active_db = getattr(state, "db_manager", None)
     resolved_db = active_db if isinstance(active_db, DatabaseManager) else db_manager
 
@@ -29,12 +45,18 @@ def build_orchestrator_from_state(
         active_store if active_store is not None else OSKeyringCredentialStore()
     )
 
-    transport: httpx.AsyncBaseTransport | None = getattr(
+    llm_transport: httpx.AsyncBaseTransport | None = getattr(
         state,
         "gemini_llm_transport",
         getattr(state, "gemini_probe_transport", None),
     )
+    tts_transport: httpx.AsyncBaseTransport | None = getattr(state, "tts_transport", None)
     resolve_dns = bool(getattr(state, "resolve_provider_dns", True))
+
+    audio_store = getattr(state, "audio_store", None)
+    if not isinstance(audio_store, EphemeralAudioStore):
+        audio_store = EphemeralAudioStore()
+        state.audio_store = audio_store
 
     custom_router = getattr(state, "ai_router", None)
     if isinstance(custom_router, AIAccessRouter):
@@ -45,10 +67,20 @@ def build_orchestrator_from_state(
             ByokDirectStrategy(
                 db_manager=resolved_db,
                 credential_store=resolved_store,
-                transport=transport,
+                transport=llm_transport,
+                tts_transport=tts_transport,
                 resolve_dns=resolve_dns,
             )
         )
+        ai_router.register_strategy(
+            LocalAccessStrategy(
+                db_manager=resolved_db,
+                transport=tts_transport,
+            )
+        )
+        tts_route = await _resolve_tts_route(resolved_db)
+        if tts_route is not None and tts_route != AIAccessMode.MANAGED_GATEWAY:
+            ai_router.set_route(AICapability.TTS, tts_route)
 
     chars_dir_override = getattr(state, "characters_dir", None)
     characters_dir = (
@@ -62,4 +94,5 @@ def build_orchestrator_from_state(
         ai_router=ai_router,
         session_hub=session_hub,
         characters_dir=characters_dir,
+        audio_store=audio_store,
     )

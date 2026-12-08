@@ -122,8 +122,8 @@ class TestMigrations:
     async def test_run_migrations_creates_tables(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             version = await run_migrations(conn)
-            assert version == 2
-            assert await get_current_version(conn) == 2
+            assert version == 3
+            assert await get_current_version(conn) == 3
 
             cursor = await conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('characters', 'conversations', 'messages', 'provider_profiles');"
@@ -137,12 +137,12 @@ class TestMigrations:
             v1 = await run_migrations(conn)
             v2 = await run_migrations(conn)
             v3 = await run_migrations(conn)
-            assert v1 == 2
-            assert v2 == 2
-            assert v3 == 2
+            assert v1 == 3
+            assert v2 == 3
+            assert v3 == 3
 
             versions = await get_applied_versions(conn)
-            assert versions == {1, 2}
+            assert versions == {1, 2, 3}
 
 
 class TestRepositoriesCRUD:

@@ -4,6 +4,8 @@ import type {
   EventEnvelope,
   SidecarConnectionInfo,
   SubtitleSegmentPayload,
+  TtsAudioChunkPayload,
+  TtsAudioCompletedPayload,
   TurnCompletedPayload,
   VisualStatePayload,
 } from './types';
@@ -14,9 +16,11 @@ export interface SessionWsCallbacks {
   onAssistantResponse?: (payload: AssistantResponsePayload, envelope: EventEnvelope) => void;
   onSubtitleSegment?: (payload: SubtitleSegmentPayload, envelope: EventEnvelope) => void;
   onVisualState?: (payload: VisualStatePayload, envelope: EventEnvelope) => void;
+  onTtsAudioChunk?: (payload: TtsAudioChunkPayload, envelope: EventEnvelope) => void;
+  onTtsAudioCompleted?: (payload: TtsAudioCompletedPayload, envelope: EventEnvelope) => void;
   onTurnCompleted?: (payload: TurnCompletedPayload, envelope: EventEnvelope) => void;
   onPong?: (envelope: EventEnvelope) => void;
-  onErrorEvent?: (code: string, message: string) => void;
+  onErrorEvent?: (code: string, message: string, nonFatal?: boolean) => void;
   onConnectionChange?: (connected: boolean) => void;
 }
 
@@ -96,6 +100,18 @@ export class SidecarWsClient {
             envelope,
           );
           break;
+        case 'tts.audio.chunk':
+          this.callbacks.onTtsAudioChunk?.(
+            envelope.payload as unknown as TtsAudioChunkPayload,
+            envelope,
+          );
+          break;
+        case 'tts.audio.completed':
+          this.callbacks.onTtsAudioCompleted?.(
+            envelope.payload as unknown as TtsAudioCompletedPayload,
+            envelope,
+          );
+          break;
         case 'turn.completed':
           this.callbacks.onTurnCompleted?.(
             envelope.payload as unknown as TurnCompletedPayload,
@@ -108,7 +124,11 @@ export class SidecarWsClient {
         case 'error': {
           const code = String(envelope.payload?.code ?? 'ws_error');
           const msg = String(envelope.payload?.message ?? 'Lỗi WebSocket từ backend.');
-          this.callbacks.onErrorEvent?.(code, msg);
+          if (envelope.payload?.non_fatal !== undefined) {
+            this.callbacks.onErrorEvent?.(code, msg, Boolean(envelope.payload.non_fatal));
+          } else {
+            this.callbacks.onErrorEvent?.(code, msg);
+          }
           break;
         }
         default:

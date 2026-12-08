@@ -373,7 +373,7 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
         character_id_value: str,
         turn_id_value: str | None,
     ) -> None:
-        orchestrator = build_orchestrator_from_state(websocket.app.state, hub)
+        orchestrator = await build_orchestrator_from_state(websocket.app.state, hub)
         try:
             await orchestrator.handle_user_text(
                 conversation_id,

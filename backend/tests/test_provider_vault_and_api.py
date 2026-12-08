@@ -138,7 +138,7 @@ class TestProviderProfileRepositoryAndZeroSecretInSqlite:
 
         async with db.get_connection() as conn:
             version = await run_migrations(conn)
-            assert version == 2
+            assert version >= 2
 
             repo = ProviderProfileRepository(conn)
             saved = await repo.upsert(

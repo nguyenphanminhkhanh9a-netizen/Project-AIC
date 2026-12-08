@@ -80,10 +80,16 @@ CREATE INDEX IF NOT EXISTS idx_provider_profiles_capability_provider
     ON provider_profiles (capability, provider);
 """
 
+MIGRATION_V3_SQL = """
+-- Non-secret capability metadata (e.g. GPT-SoVITS ref_audio_path, prompt_text, tts_enabled)
+ALTER TABLE provider_profiles ADD COLUMN extra_config_json TEXT NOT NULL DEFAULT '{}';
+"""
+
 
 MIGRATIONS: list[tuple[int, str, str]] = [
     (1, "001_initial_schema", MIGRATION_V1_SQL),
     (2, "002_provider_profiles", MIGRATION_V2_SQL),
+    (3, "003_provider_profile_extra_config", MIGRATION_V3_SQL),
 ]
 
 

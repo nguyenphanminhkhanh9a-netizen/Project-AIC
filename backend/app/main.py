@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import api_v1_router
+from app.core.audio_store import EphemeralAudioStore
 from app.core.config import settings
 from app.core.credential_store import OSKeyringCredentialStore
 from app.core.session_hub import SessionHub, get_session_hub
@@ -37,6 +38,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
     # Shutdown lifecycle
     logger.info("Project AIC Sidecar shutting down gracefully...")
+    audio_store = getattr(app.state, "audio_store", None)
+    if isinstance(audio_store, EphemeralAudioStore):
+        audio_store.clear()
     closed_count = await hub.close_all(
         code=1001,
         reason="Server shutting down",
@@ -57,6 +61,8 @@ def create_app() -> FastAPI:
     application.state.credential_store = OSKeyringCredentialStore()
     application.state.gemini_probe_transport = None
     application.state.gemini_llm_transport = None
+    application.state.tts_transport = None
+    application.state.audio_store = EphemeralAudioStore()
     application.state.resolve_provider_dns = True
 
     # CORS configuration: Restricted strictly to local Tauri origins

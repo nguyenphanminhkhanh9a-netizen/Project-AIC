@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from app.api.v1.audio import router as audio_router
 from app.api.v1.characters import router as characters_router
 from app.api.v1.config import router as config_router
 from app.api.v1.conversations import router as conversations_router
@@ -15,4 +16,5 @@ api_v1_router.include_router(config_router, prefix="/config", tags=["config"])
 api_v1_router.include_router(characters_router, prefix="/characters", tags=["characters"])
 api_v1_router.include_router(conversations_router, prefix="/conversations", tags=["conversations"])
 api_v1_router.include_router(providers_router, prefix="/providers", tags=["providers"])
+api_v1_router.include_router(audio_router, prefix="/audio", tags=["audio"])
 api_v1_router.include_router(ws_router, prefix="/ws", tags=["websocket"])
