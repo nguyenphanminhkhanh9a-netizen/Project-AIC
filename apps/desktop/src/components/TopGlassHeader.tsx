@@ -1,0 +1,87 @@
+import React from 'react';
+import type { HealthResponse, PublicConfigResponse, SidecarLifecycleState } from '../lib/types';
+
+interface TopGlassHeaderProps {
+  characterName: string;
+  sidecarState: SidecarLifecycleState;
+  host: string | null;
+  port: number | null;
+  health: HealthResponse | null;
+  config: PublicConfigResponse | null;
+  wsConnected: boolean;
+  onOpenOverlayClick: () => void;
+}
+
+function formatAccessMode(mode: string): string {
+  if (mode === 'byok_direct') {
+    return 'BYOK Direct';
+  }
+  return mode;
+}
+
+export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
+  characterName,
+  sidecarState,
+  host,
+  port,
+  health,
+  config,
+  wsConnected,
+  onOpenOverlayClick,
+}) => {
+  const isOnline = sidecarState === 'ready' && health?.status === 'healthy';
+  const pillClass = isOnline
+    ? 'status-pill status-pill--online'
+    : sidecarState === 'starting'
+      ? 'status-pill status-pill--warn'
+      : 'status-pill status-pill--error';
+
+  const statusText = isOnline
+    ? `Sidecar Online · ${host ?? '127.0.0.1'}${port ? `:${port}` : ''}${wsConnected ? ' · WS' : ''}`
+    : sidecarState === 'starting'
+      ? 'Đang khởi chạy Sidecar…'
+      : 'Sidecar Offline';
+
+  const configLabel = config
+    ? `${config.default_output_language} · ${config.default_subtitle_languages.join(' / ')}  |  ${formatAccessMode(config.ai_access_mode)}`
+    : 'ja-JP · vi-VN  |  BYOK Direct';
+
+  return (
+    <header className="top-header">
+      <div className="brand-group">
+        <div className="brand-badge" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3z" />
+          </svg>
+        </div>
+        <div>
+          <h1 className="brand-title">Project AIC</h1>
+          <p className="brand-subtitle">{characterName} · Companion Stage</p>
+        </div>
+      </div>
+
+      <div className="header-pills">
+        <div className={pillClass} role="status" aria-live="polite">
+          <span className="status-dot" aria-hidden="true" />
+          <span>{statusText}</span>
+        </div>
+
+        <div className="config-pill" title="Cấu hình công khai từ GET /api/v1/config">
+          {configLabel}
+        </div>
+
+        <button
+          type="button"
+          className="overlay-btn"
+          onClick={onOpenOverlayClick}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M12 17v5" />
+            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+          </svg>
+          <span>Mở Overlay</span>
+        </button>
+      </div>
+    </header>
+  );
+};

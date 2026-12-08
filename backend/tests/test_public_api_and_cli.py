@@ -480,3 +480,59 @@ class TestSettingsAndCli:
         for probe in (probe_http_tok, probe_ws_hdr, probe_ws_ff, probe_query):
             assert probe not in stderr_output
             assert probe not in ready_line + stdout_rest
+
+
+def test_tauri_localhost_http_in_cors_origins() -> None:
+    """Tauri 2 Windows WebView2 production origin http://tauri.localhost must be allowed."""
+    from app.core.config import Settings
+
+    default_origins = Settings().cors_origins
+    assert "http://tauri.localhost" in default_origins
+    assert "https://tauri.localhost" in default_origins
+
+
+@pytest.mark.asyncio
+async def test_character_asset_endpoint_auth_and_safe_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GET /api/v1/characters/{id}/assets/{asset_id} requires auth and blocks unknown/traversal IDs."""
+    monkeypatch.setattr(app_config.settings, "session_token", "asset-endpoint-token")
+    monkeypatch.setattr(app_config.settings, "characters_dir", None)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        unauth = await client.get("/api/v1/characters/miku_nakano/assets/miku_core_idle_neutral")
+        assert unauth.status_code == 401
+
+        bad_auth = await client.get(
+            "/api/v1/characters/miku_nakano/assets/miku_core_idle_neutral",
+            headers={"X-AIC-Session-Token": "wrong-token"},
+        )
+        assert bad_auth.status_code == 401
+
+        ok = await client.get(
+            "/api/v1/characters/miku_nakano/assets/miku_core_idle_neutral",
+            headers={"X-AIC-Session-Token": "asset-endpoint-token"},
+        )
+        assert ok.status_code == 200
+        assert ok.headers["content-type"].startswith("image/webp")
+        assert ok.content[:4] == b"RIFF"
+        assert ok.content[8:12] == b"WEBP"
+
+        missing_char = await client.get(
+            "/api/v1/characters/unknown_char/assets/miku_core_idle_neutral",
+            headers={"X-AIC-Session-Token": "asset-endpoint-token"},
+        )
+        assert missing_char.status_code == 404
+
+        missing_asset = await client.get(
+            "/api/v1/characters/miku_nakano/assets/nonexistent_asset",
+            headers={"X-AIC-Session-Token": "asset-endpoint-token"},
+        )
+        assert missing_asset.status_code == 404
+
+        traversal = await client.get(
+            "/api/v1/characters/miku_nakano/assets/..%2Fmanifest.json",
+            headers={"X-AIC-Session-Token": "asset-endpoint-token"},
+        )
+        assert traversal.status_code == 404

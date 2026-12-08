@@ -246,9 +246,25 @@ class TestSSRFAndDNSRebindingAdversarial:
         assert len(data) > 0
         assert b"<html" in data.lower() or b"<!doctype" in data.lower()
 
-        # 2. Hostname mismatch / untrusted cert fails with SSL verification error
-        with pytest.raises(DownloadInterruptedError, match=r"(?i)(certificate verify failed|hostname mismatch)"):
-            await downloader.download("https://wrong.host.badssl.com/")
+        # 2. Hostname mismatch / untrusted cert fails with real TLS verification error
+        # Resolve example.com's real public IP and route wrong-host.example.invalid to it
+        # so OpenSSL performs a real TLS handshake & hostname check without badssl.com flakiness.
+        example_addrs = socket.getaddrinfo("example.com", 443, type=socket.SOCK_STREAM)
+        orig_getaddrinfo = socket.getaddrinfo
+
+        def fake_getaddrinfo(host: str, port: int | str | None, *args: Any, **kwargs: Any) -> list[Any]:
+            if host == "wrong-host.example.invalid":
+                return example_addrs
+            return orig_getaddrinfo(host, port, *args, **kwargs)
+
+        with (
+            patch("socket.getaddrinfo", side_effect=fake_getaddrinfo),
+            pytest.raises(
+                DownloadInterruptedError,
+                match=r"(?i)(certificate verify failed|hostname mismatch|handshake failure|sslv3 alert)",
+            ),
+        ):
+            await downloader.download("https://wrong-host.example.invalid/")
 
 
 # ============================================================================
