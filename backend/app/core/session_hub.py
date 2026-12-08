@@ -33,12 +33,22 @@ class WebSocketTransport(Protocol):
         ...
 
 
+class SessionHubClosingError(RuntimeError):
+    """Raised when attempting to register a WebSocket while SessionHub is closing."""
+
+
 class SessionHub:
     """In-memory async-safe registry of active WebSocket windows per conversation."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._conversations: dict[str, set[WebSocketTransport]] = {}
+        self._closing: bool = False
+
+    @property
+    def is_closing(self) -> bool:
+        """Whether the hub is shutting down and rejecting new connections."""
+        return self._closing
 
     @property
     def active_connections_count(self) -> int:
@@ -55,9 +65,18 @@ class SessionHub:
         clients = self._conversations.get(conversation_id)
         return len(clients) if clients is not None else 0
 
+    async def reopen(self) -> None:
+        """Mark the hub open for accepting connections (e.g. during lifespan startup)."""
+        async with self._lock:
+            self._closing = False
+
     async def connect(self, conversation_id: str, websocket: WebSocketTransport) -> int:
         """Register an accepted WebSocket under `conversation_id` and return window count."""
         async with self._lock:
+            if self._closing:
+                raise SessionHubClosingError(
+                    "SessionHub is shutting down and cannot accept new connections."
+                )
             clients = self._conversations.setdefault(conversation_id, set())
             clients.add(websocket)
             return len(clients)
@@ -126,6 +145,7 @@ class SessionHub:
     ) -> int:
         """Gracefully close all active WebSocket connections across all conversations."""
         async with self._lock:
+            self._closing = True
             sockets: list[WebSocketTransport] = []
             seen_ids: set[int] = set()
             for clients in self._conversations.values():

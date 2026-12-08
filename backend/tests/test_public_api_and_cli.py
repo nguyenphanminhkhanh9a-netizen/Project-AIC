@@ -187,7 +187,7 @@ class TestSettingsAndCli:
         assert bad_token.returncode != 0
 
     def test_cli_subprocess_dynamic_port_ready_handshake_and_no_token_leak(self) -> None:
-        ephemeral_secret = "ephemeral-sidecar-secret-xyz789"
+        ephemeral_secret = "sidecar-secret-token-xyz789"
         env = dict(os.environ)
         env["AIC_SESSION_TOKEN"] = ephemeral_secret
 

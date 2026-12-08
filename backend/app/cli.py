@@ -130,11 +130,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.flush()
         return 2
 
-    from app.core import config as app_config
-    from app.core.config import Settings
-    from app.main import app
-
     try:
+        from app.core import config as app_config
+        from app.core.config import Settings
+        from app.main import app
+
         resolved_host = Settings.validate_loopback_only(
             args.host if args.host is not None else app_config.settings.host
         )
@@ -157,6 +157,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         log_level=args.log_level,
         log_config=log_config,
         access_log=True,
+        ws_max_size=max(app_config.settings.max_ws_message_bytes * 2, 131072),
     )
     server = SidecarServer(
         config=uv_config,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -71,31 +72,40 @@ def resolve_characters_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "resources" / "characters"
 
 
-@router.get(
-    "",
-    response_model=CharactersListResponse,
-    summary="List valid character packs",
-    description=(
-        "Discovers and validates character packs on local storage and returns "
-        "non-sensitive manifest metadata for Main Window and Overlay."
-    ),
-)
-async def list_characters(
-    _token: str = Depends(verify_session_token),
-) -> CharactersListResponse:
-    """Return metadata for all valid character packs."""
-    characters_dir = resolve_characters_dir()
-    discovered = CharacterPackLoader.discover_character_packs(characters_dir)
+def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSummary]:
+    """Synchronously scan and validate character packs in deterministic order."""
+    if not characters_dir.is_dir():
+        return []
 
+    try:
+        candidates = sorted(
+            (child for child in characters_dir.iterdir() if child.is_dir()),
+            key=lambda p: p.name,
+        )
+    except OSError as exc:
+        logger.warning("Failed to list characters directory: %s", exc)
+        return []
+
+    seen_ids: set[str] = set()
     summaries: list[CharacterSummary] = []
-    for character_id in sorted(discovered):
-        pack_dir = discovered[character_id]
+    for pack_dir in candidates:
+        if not (pack_dir / "manifest.json").is_file():
+            continue
         try:
             manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
         except (OSError, ValueError, KeyError) as exc:
-            logger.warning("Skipping invalid character pack '%s': %s", character_id, exc)
+            logger.warning("Skipping invalid character pack '%s': %s", pack_dir.name, exc)
             continue
 
+        if manifest.character_id in seen_ids:
+            logger.warning(
+                "Skipping duplicate valid character pack '%s' for character_id '%s'.",
+                pack_dir.name,
+                manifest.character_id,
+            )
+            continue
+
+        seen_ids.add(manifest.character_id)
         summaries.append(
             CharacterSummary(
                 character_id=manifest.character_id,
@@ -130,4 +140,23 @@ async def list_characters(
             )
         )
 
+    summaries.sort(key=lambda item: item.character_id)
+    return summaries
+
+
+@router.get(
+    "",
+    response_model=CharactersListResponse,
+    summary="List valid character packs",
+    description=(
+        "Discovers and validates character packs on local storage and returns "
+        "non-sensitive manifest metadata for Main Window and Overlay."
+    ),
+)
+async def list_characters(
+    _token: str = Depends(verify_session_token),
+) -> CharactersListResponse:
+    """Return metadata for all valid character packs."""
+    characters_dir = resolve_characters_dir()
+    summaries = await asyncio.to_thread(_load_valid_character_summaries, characters_dir)
     return CharactersListResponse(characters=summaries, total=len(summaries))

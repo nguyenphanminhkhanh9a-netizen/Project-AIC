@@ -23,7 +23,7 @@ def is_valid_session_token(
     expected = app_config.settings.session_token if expected_token is None else expected_token
     if not token or not token.strip() or not expected or not expected.strip():
         return False
-    return secrets.compare_digest(token, expected)
+    return secrets.compare_digest(token.encode("utf-8"), expected.encode("utf-8"))
 
 
 def is_allowed_origin(

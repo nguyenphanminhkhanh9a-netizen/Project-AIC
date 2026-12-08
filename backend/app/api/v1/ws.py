@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -24,7 +25,7 @@ from pydantic import ValidationError
 
 from app.core import config as app_config
 from app.core.security import is_allowed_origin, is_valid_session_token
-from app.core.session_hub import SessionHub, get_session_hub
+from app.core.session_hub import SessionHub, SessionHubClosingError, get_session_hub
 from app.domain.contracts import VisualState
 from app.domain.events import EventEnvelope, EventType
 
@@ -52,6 +53,11 @@ def _is_valid_conversation_id(conversation_id: str) -> bool:
     if len(conversation_id) > MAX_CONVERSATION_ID_LENGTH:
         return False
     return not any(ord(ch) < 32 or ord(ch) == 127 for ch in conversation_id)
+
+
+def _reject_non_finite_json(value: str) -> Any:
+    """Reject non-RFC-8259 JSON constants (NaN, Infinity, -Infinity)."""
+    raise ValueError(f"Non-standard JSON constant '{value}' is not allowed.")
 
 
 def _extract_raw_bytes(message: Mapping[str, Any]) -> bytes | None:
@@ -123,17 +129,18 @@ async def _authenticate_first_frame(
     if message.get("type") == "websocket.disconnect":
         return False
 
-    raw_bytes = _extract_raw_bytes(message)
-    if raw_bytes is None:
+    text_data = message.get("text")
+    if not isinstance(text_data, str):
         await _send_error_event(
             hub,
             websocket,
             conversation_id,
             "invalid_auth_frame",
-            "First WebSocket frame must be a JSON auth message.",
+            "First WebSocket frame must be a text JSON auth message.",
         )
         await _safe_close(websocket, 1008, "Invalid auth frame")
         return False
+    raw_bytes = text_data.encode("utf-8")
 
     if len(raw_bytes) > max_bytes:
         await _send_error_event(
@@ -148,8 +155,11 @@ async def _authenticate_first_frame(
         return False
 
     try:
-        parsed = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        parsed = json.loads(
+            raw_bytes.decode("utf-8"),
+            parse_constant=_reject_non_finite_json,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
         await _send_error_event(
             hub,
             websocket,
@@ -172,16 +182,15 @@ async def _authenticate_first_frame(
         return False
 
     candidate_token: str | None = None
+    payload = parsed.get("payload")
     if "token" in parsed:
         raw_token = parsed.get("token")
         if isinstance(raw_token, str):
             candidate_token = raw_token
-    else:
-        payload = parsed.get("payload")
-        if isinstance(payload, dict):
-            raw_token = payload.get("token")
-            if isinstance(raw_token, str):
-                candidate_token = raw_token
+    elif isinstance(payload, dict):
+        raw_token = payload.get("token")
+        if isinstance(raw_token, str):
+            candidate_token = raw_token
 
     if not is_valid_session_token(candidate_token):
         await _send_error_event(
@@ -194,20 +203,39 @@ async def _authenticate_first_frame(
         await _safe_close(websocket, 1008, "Invalid session token")
         return False
 
+    auth_conv_candidates: list[Any] = []
+    if "conversation_id" in parsed:
+        auth_conv_candidates.append(parsed["conversation_id"])
+    if isinstance(payload, dict) and "conversation_id" in payload:
+        auth_conv_candidates.append(payload["conversation_id"])
+
+    for auth_conv_id in auth_conv_candidates:
+        if (
+            not isinstance(auth_conv_id, str)
+            or not auth_conv_id.strip()
+            or auth_conv_id != conversation_id
+        ):
+            await _send_error_event(
+                hub,
+                websocket,
+                conversation_id,
+                "conversation_mismatch",
+                "Auth frame conversation_id does not match connected session.",
+            )
+            await _safe_close(websocket, 1008, "Conversation mismatch")
+            return False
+
     return True
 
 
 def _validate_visual_state_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """Validate visual.state payload against VisualState contract when applicable."""
-    if "character_id" in payload or "asset_id" in payload:
-        visual_state = VisualState.model_validate(payload)
-        return visual_state.model_dump(mode="json")
-
     if "intensity" in payload:
         intensity = payload["intensity"]
         if isinstance(intensity, bool) or not isinstance(intensity, (int, float)):
             raise ValueError("VisualState 'intensity' must be a number between 0.0 and 1.0.")
-        if not (0.0 <= float(intensity) <= 1.0):
+        intensity_float = float(intensity)
+        if not math.isfinite(intensity_float) or not (0.0 <= intensity_float <= 1.0):
             raise ValueError("VisualState 'intensity' must be between 0.0 and 1.0.")
 
     if "transition_ms" in payload:
@@ -216,6 +244,19 @@ def _validate_visual_state_payload(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("VisualState 'transition_ms' must be a non-negative integer.")
         if transition_ms < 0:
             raise ValueError("VisualState 'transition_ms' must be >= 0.")
+
+    if "character_id" in payload or "asset_id" in payload:
+        visual_state = VisualState.model_validate(payload)
+        return visual_state.model_dump(mode="json")
+
+    for str_field in ("state", "emotion", "scene", "outfit"):
+        if str_field in payload and not isinstance(payload[str_field], str):
+            raise ValueError(f"VisualState '{str_field}' must be a string.")
+
+    if "effects" in payload:
+        effects = payload["effects"]
+        if not isinstance(effects, list) or not all(isinstance(item, str) for item in effects):
+            raise ValueError("VisualState 'effects' must be a list of strings.")
 
     return payload
 
@@ -239,19 +280,32 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
         return
 
     hub = get_session_hub(websocket.app)
-    header_token = websocket.headers.get("x-aic-session-token")
-    if header_token is not None:
-        if not is_valid_session_token(header_token):
-            await _safe_close(websocket, 1008, "Invalid session token")
-            return
-        await websocket.accept()
-    else:
-        await websocket.accept()
+    token_headers = websocket.headers.getlist("x-aic-session-token")
+    if len(token_headers) > 1:
+        await _safe_close(websocket, 1008, "Duplicate session token header")
+        return
+
+    header_token = token_headers[0] if token_headers else None
+    if header_token is not None and not is_valid_session_token(header_token):
+        await _safe_close(websocket, 1008, "Invalid session token")
+        return
+
+    if hub.is_closing:
+        await _safe_close(websocket, 1001, "Server shutting down")
+        return
+
+    await websocket.accept()
+    if header_token is None:
         authenticated = await _authenticate_first_frame(websocket, hub, conversation_id)
         if not authenticated:
             return
 
-    active_windows = await hub.connect(conversation_id, websocket)
+    try:
+        active_windows = await hub.connect(conversation_id, websocket)
+    except SessionHubClosingError:
+        await _safe_close(websocket, 1001, "Server shutting down")
+        return
+
     try:
         ready_envelope = EventEnvelope.create(
             event_type=EventType.SESSION_READY,
@@ -292,8 +346,11 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
                 continue
 
             try:
-                parsed = json.loads(raw_bytes.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
+                parsed = json.loads(
+                    raw_bytes.decode("utf-8"),
+                    parse_constant=_reject_non_finite_json,
+                )
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
                 await _send_error_event(
                     hub,
                     websocket,

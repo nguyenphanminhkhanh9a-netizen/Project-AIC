@@ -22,13 +22,16 @@ logger = logging.getLogger("project_aic.backend")
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Application lifespan context manager for startup and graceful shutdown."""
+    hub = get_session_hub(app)
+    await hub.reopen()
     # Startup lifecycle
-    logger.info("Project AIC Sidecar starting on %s:%d", settings.host, settings.port)
+    port_label = "ephemeral" if settings.port == 0 else str(settings.port)
+    logger.info("Project AIC Sidecar starting on %s:%s", settings.host, port_label)
     logger.info("Session token initialized (redacted)")
     yield
     # Shutdown lifecycle
     logger.info("Project AIC Sidecar shutting down gracefully...")
-    closed_count = await get_session_hub(app).close_all(
+    closed_count = await hub.close_all(
         code=1001,
         reason="Server shutting down",
     )
