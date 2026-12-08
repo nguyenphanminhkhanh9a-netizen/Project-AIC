@@ -15,7 +15,7 @@ export interface OverlayAppProps {
 }
 
 export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride }) => {
-  const { character, activePreset, spriteUrl } = useSidecarSession();
+  const { character, activePreset, dialogueVi, spriteUrl } = useSidecarSession();
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
 
   useEffect(() => {
@@ -44,7 +44,7 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
       characterName={characterName}
       spriteUrl={spriteUrl}
       emotionLabel={activePreset.labelVi}
-      subtitleVi={activePreset.dialogueVi}
+      subtitleVi={dialogueVi}
       subtitleColor={subtitleColor}
       alwaysOnTop={alwaysOnTop}
       onFocusMainWindow={() => {

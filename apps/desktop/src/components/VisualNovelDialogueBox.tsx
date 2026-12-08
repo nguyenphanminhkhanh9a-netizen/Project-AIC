@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
-import type { DialogueHistoryEntry, MoodPreset } from '../lib/types';
+import type { DialogueHistoryEntry } from '../lib/types';
 
 interface VisualNovelDialogueBoxProps {
   characterDisplayName: string;
-  activePreset: MoodPreset;
+  dialogueJa: string;
+  dialogueVi: string;
+  isThinking: boolean;
+  missingKeyError: string | null;
   history: DialogueHistoryEntry[];
+  onSendMessage: (text: string) => void;
+  onOpenSettings: () => void;
   onPlaceholderAction: (message: string) => void;
 }
 
@@ -12,8 +17,13 @@ const WAVE_HEIGHTS = [6, 14, 20, 12, 18, 8, 14];
 
 export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
   characterDisplayName,
-  activePreset,
+  dialogueJa,
+  dialogueVi,
+  isThinking,
+  missingKeyError,
   history,
+  onSendMessage,
+  onOpenSettings,
   onPlaceholderAction,
 }) => {
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -21,13 +31,15 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!draftText.trim()) {
+    const trimmed = draftText.trim();
+    if (!trimmed) {
       onPlaceholderAction('Hãy nhập nội dung hoặc dùng nút biểu cảm ở HUD bên phải.');
       return;
     }
-    onPlaceholderAction(
-      'Hội thoại AI thật (LLM BYOK) thuộc Milestone M1. M0 hiện chỉ đồng bộ WebSocket SessionHub.',
-    );
+    if (isThinking) {
+      return;
+    }
+    onSendMessage(trimmed);
     setDraftText('');
   };
 
@@ -42,6 +54,11 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
                 <span key={idx} className="wave-bar" style={{ height: `${height}px` }} />
               ))}
             </div>
+            {isThinking && (
+              <span className="vn-thinking-indicator" role="status" aria-live="polite">
+                Miku đang suy nghĩ…
+              </span>
+            )}
           </div>
 
           <button
@@ -54,19 +71,34 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
           </button>
         </div>
 
-        <p className="vn-text-ja">{activePreset.dialogueJa}</p>
-        <p className="vn-text-vi">{activePreset.dialogueVi}</p>
+        <p className="vn-text-ja">{dialogueJa}</p>
+        <p className="vn-text-vi">{dialogueVi}</p>
+
+        {missingKeyError && (
+          <div className="vn-missing-key-banner" role="alert">
+            <span>{missingKeyError}</span>
+            <button type="button" className="overlay-btn" onClick={onOpenSettings}>
+              Mở Cài đặt API Key
+            </button>
+          </div>
+        )}
 
         {historyOpen && (
           <div className="history-drawer" role="region" aria-label="Lịch sử sự kiện phiên">
-            {history.map((entry) => (
-              <div key={entry.id} className="history-row">
-                <span>
-                  [{entry.emotionLabel}] {entry.textVi}
-                </span>
-                <span className="history-time">{entry.timestamp}</span>
+            {history.length === 0 ? (
+              <div className="history-row">
+                <span>Chưa có tin nhắn nào trong phiên này.</span>
               </div>
-            ))}
+            ) : (
+              history.map((entry) => (
+                <div key={entry.id} className="history-row">
+                  <span>
+                    [{entry.emotionLabel}] {entry.textVi}
+                  </span>
+                  <span className="history-time">{entry.timestamp}</span>
+                </div>
+              ))
+            )}
           </div>
         )}
       </div>
@@ -76,8 +108,11 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
           type="text"
           className="composer-input"
           value={draftText}
+          disabled={isThinking}
           onChange={(e) => setDraftText(e.target.value)}
-          placeholder="Nói chuyện hoặc nhắn gì đó với Miku…"
+          placeholder={
+            isThinking ? 'Miku đang trả lời…' : 'Nói chuyện hoặc nhắn gì đó với Miku…'
+          }
           aria-label="Nhập tin nhắn cho Nakano Miku"
         />
         <div className="composer-actions">
@@ -86,7 +121,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
             className="ptt-btn"
             onClick={() =>
               onPlaceholderAction(
-                'Push-to-Talk & Voice STT/TTS thuộc Milestone M1. M0 chưa bật micro.',
+                'Push-to-Talk & Voice STT/TTS sẽ mở ở Task 1.4 & Milestone M2.',
               )
             }
           >
@@ -98,7 +133,12 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
             <span>Giữ để nói</span>
           </button>
 
-          <button type="submit" className="send-btn" aria-label="Gửi tin nhắn">
+          <button
+            type="submit"
+            className="send-btn"
+            aria-label="Gửi tin nhắn"
+            disabled={isThinking}
+          >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
               <path d="m22 2-7 20-4-9-9-4Z" />
               <path d="M22 2 11 13" />

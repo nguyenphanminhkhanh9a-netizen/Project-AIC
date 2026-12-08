@@ -23,11 +23,13 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
+from app.api.v1.orchestrator_deps import build_orchestrator_from_state
 from app.core import config as app_config
 from app.core.security import is_allowed_origin, is_valid_session_token
 from app.core.session_hub import SessionHub, SessionHubClosingError, get_session_hub
 from app.domain.contracts import VisualState
 from app.domain.events import EventEnvelope, EventType
+from app.orchestrator.conversation_orchestrator import OrchestratorTurnError
 
 logger = logging.getLogger(__name__)
 
@@ -364,6 +366,37 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
         await _safe_close(websocket, 1001, "Server shutting down")
         return
 
+    turn_tasks: set[asyncio.Task[None]] = set()
+
+    async def _run_user_text_turn(
+        text_value: str,
+        character_id_value: str,
+        turn_id_value: str | None,
+    ) -> None:
+        orchestrator = build_orchestrator_from_state(websocket.app.state, hub)
+        try:
+            await orchestrator.handle_user_text(
+                conversation_id,
+                text_value,
+                character_id=character_id_value,
+                turn_id=turn_id_value,
+            )
+        except OrchestratorTurnError:
+            # Already broadcast as structured EventType.ERROR by ConversationOrchestrator
+            pass
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Unexpected error during WebSocket user.text.submit turn")
+            await _send_error_event(
+                hub,
+                websocket,
+                conversation_id,
+                "turn_execution_failed",
+                "Không thể xử lý lượt hội thoại do lỗi nội bộ.",
+                turn_id=turn_id_value,
+            )
+
     try:
         ready_envelope = EventEnvelope.create(
             event_type=EventType.SESSION_READY,
@@ -517,13 +550,52 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
                 await hub.broadcast(conversation_id, outbound)
                 continue
 
+            if event_type == EventType.USER_TEXT_SUBMIT.value:
+                raw_text = envelope.payload.get("text")
+                if not isinstance(raw_text, str) or not raw_text.strip():
+                    await _send_error_event(
+                        hub,
+                        websocket,
+                        conversation_id,
+                        "empty_message",
+                        "Nội dung tin nhắn không được để trống.",
+                        turn_id=envelope.turn_id,
+                    )
+                    continue
+                if len(raw_text.strip()) > 8000:
+                    await _send_error_event(
+                        hub,
+                        websocket,
+                        conversation_id,
+                        "message_too_long",
+                        "Tin nhắn vượt quá giới hạn 8000 ký tự.",
+                        turn_id=envelope.turn_id,
+                    )
+                    continue
+                raw_char = envelope.payload.get("character_id")
+                char_id = (
+                    raw_char.strip()
+                    if isinstance(raw_char, str) and raw_char.strip()
+                    else "miku_nakano"
+                )
+                task = asyncio.create_task(
+                    _run_user_text_turn(raw_text, char_id, envelope.turn_id)
+                )
+                turn_tasks.add(task)
+                task.add_done_callback(turn_tasks.discard)
+                continue
+
             await _send_error_event(
                 hub,
                 websocket,
                 conversation_id,
                 "unsupported_event_type",
-                f"Unsupported WebSocket event type '{event_type}' in M0.",
+                f"Unsupported WebSocket event type '{event_type}'.",
                 turn_id=envelope.turn_id,
             )
     finally:
+        for pending in list(turn_tasks):
+            pending.cancel()
+        if turn_tasks:
+            await asyncio.gather(*turn_tasks, return_exceptions=True)
         await hub.disconnect(conversation_id, websocket)

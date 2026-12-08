@@ -1164,3 +1164,94 @@ body.overlay-mode #root {
   font-size: 11px;
   color: var(--text-muted);
 }
+
+/* M1 Task 1.2: Thinking Indicator, Missing Key Banner & Journal Panel */
+.vn-thinking-indicator {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-pink-soft);
+  border: 1px solid var(--border-pink-medium);
+  color: var(--accent-pink-light);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.vn-missing-key-banner {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--status-error-soft);
+  border: 1px solid rgba(251, 113, 133, 0.38);
+  color: var(--status-error);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.journal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.journal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.journal-empty {
+  padding: 20px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-pink-subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.journal-item {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-pink-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.journal-item-user {
+  border-color: var(--border-pink-medium);
+  background: rgba(58, 28, 51, 0.35);
+}
+
+.journal-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.journal-speaker {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-pink-light);
+}
+
+.journal-text-ja {
+  margin: 0;
+  font-family: var(--font-jp);
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.journal-text-vi {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}

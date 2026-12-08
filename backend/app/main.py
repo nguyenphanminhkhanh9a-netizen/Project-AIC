@@ -56,6 +56,7 @@ def create_app() -> FastAPI:
     application.state.db_manager = db_manager
     application.state.credential_store = OSKeyringCredentialStore()
     application.state.gemini_probe_transport = None
+    application.state.gemini_llm_transport = None
     application.state.resolve_provider_dns = True
 
     # CORS configuration: Restricted strictly to local Tauri origins

@@ -1,5 +1,8 @@
 import type {
   CharactersListResponse,
+  ConversationMessagesResponse,
+  ConversationsListResponse,
+  ConversationSummary,
   HealthResponse,
   ProviderProfilePublic,
   ProviderProfilesResponse,
@@ -141,5 +144,83 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể xóa API Key'));
     }
     return (await res.json()) as ProviderProfilePublic;
+  }
+
+  async getConversations(): Promise<ConversationsListResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/conversations`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể tải danh sách hội thoại'));
+    }
+    return (await res.json()) as ConversationsListResponse;
+  }
+
+  async createConversation(
+    characterId = 'miku_nakano',
+    title?: string,
+  ): Promise<ConversationSummary> {
+    const res = await fetch(`${this.baseUrl}/api/v1/conversations`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ character_id: characterId, ...(title ? { title } : {}) }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể tạo cuộc hội thoại mới'));
+    }
+    return (await res.json()) as ConversationSummary;
+  }
+
+  async getConversationMessages(
+    conversationId: string,
+  ): Promise<ConversationMessagesResponse | null> {
+    const encodedId = encodeURIComponent(conversationId);
+    const res = await fetch(`${this.baseUrl}/api/v1/conversations/${encodedId}/messages`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (res.status === 404) {
+      return null;
+    }
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể tải lịch sử hội thoại'));
+    }
+    return (await res.json()) as ConversationMessagesResponse;
+  }
+
+  async submitConversationTurn(
+    conversationId: string,
+    text: string,
+    characterId = 'miku_nakano',
+  ): Promise<{
+    turn_id: string;
+    text: string;
+    subtitle_translations: Record<string, string>;
+    emotion: string;
+    asset_id: string;
+  }> {
+    const encodedId = encodeURIComponent(conversationId);
+    const res = await fetch(`${this.baseUrl}/api/v1/conversations/${encodedId}/turns`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text, character_id: characterId }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể gửi tin nhắn'));
+    }
+    return (await res.json()) as {
+      turn_id: string;
+      text: string;
+      subtitle_translations: Record<string, string>;
+      emotion: string;
+      asset_id: string;
+    };
   }
 }

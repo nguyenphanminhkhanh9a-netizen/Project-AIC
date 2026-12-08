@@ -3,6 +3,7 @@ import { CompanionStage } from './components/CompanionStage';
 import { DockPlaceholderPanel } from './components/DockPlaceholderPanel';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
 import { FloatingRightHud } from './components/FloatingRightHud';
+import { JournalPanel } from './components/JournalPanel';
 import { ProviderSettingsPanel } from './components/ProviderSettingsPanel';
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
 import { TopGlassHeader } from './components/TopGlassHeader';
@@ -28,6 +29,7 @@ export function App() {
 
   const {
     connection,
+    conversationId,
     sidecarStatus,
     health,
     config,
@@ -35,11 +37,18 @@ export function App() {
     wsConnected,
     activeEmotion,
     activePreset,
+    dialogueJa,
+    dialogueVi,
+    isThinking,
+    missingKeyError,
     spriteUrl,
     history,
     toastMessage,
     isLoading,
     selectEmotion,
+    sendMessage,
+    startNewConversation,
+    clearMissingKeyError,
     notifyPlaceholder,
     retryConnect,
   } = useSidecarSession();
@@ -158,6 +167,18 @@ export function App() {
             feedback={providerSettings.feedback}
             onSaveAndTest={providerSettings.saveAndTestProfile}
             onDeleteCredential={providerSettings.deleteCredential}
+            onBackToStage={() => {
+              clearMissingKeyError();
+              setActiveTab('stage');
+            }}
+          />
+        ) : activeTab === 'journal' ? (
+          <JournalPanel
+            conversationId={conversationId}
+            history={history}
+            onNewConversation={() => {
+              void startNewConversation();
+            }}
             onBackToStage={() => setActiveTab('stage')}
           />
         ) : activeTab !== 'stage' ? (
@@ -169,8 +190,16 @@ export function App() {
         ) : (
           <VisualNovelDialogueBox
             characterDisplayName={characterName}
-            activePreset={activePreset}
+            dialogueJa={dialogueJa}
+            dialogueVi={dialogueVi}
+            isThinking={isThinking}
+            missingKeyError={missingKeyError}
             history={history}
+            onSendMessage={sendMessage}
+            onOpenSettings={() => {
+              clearMissingKeyError();
+              setActiveTab('settings');
+            }}
             onPlaceholderAction={notifyPlaceholder}
           />
         )}

@@ -2,21 +2,15 @@ import React from 'react';
 import type { CharacterSummary, DockTabId } from '../lib/types';
 
 interface DockPlaceholderPanelProps {
-  tab: Exclude<DockTabId, 'stage' | 'settings'>;
+  tab: Exclude<DockTabId, 'stage' | 'settings' | 'journal'>;
   character: CharacterSummary | null;
   onBackToStage: () => void;
 }
 
 const TAB_COPY: Record<
-  Exclude<DockTabId, 'stage' | 'settings'>,
+  Exclude<DockTabId, 'stage' | 'settings' | 'journal'>,
   { milestone: string; title: string; description: string }
 > = {
-  journal: {
-    milestone: 'Milestone M1 — Conversation Pipeline',
-    title: 'Nhật ký hội thoại',
-    description:
-      'Lịch sử trò chuyện song ngữ Nhật–Việt lưu trên SQLite cục bộ sẽ hiển thị tại đây sau khi kích hoạt luồng LLM BYOK ở Milestone M1.',
-  },
   memory: {
     milestone: 'Milestone M2 — Automatic Memory & Relationship',
     title: 'Bảng điều khiển Ký ức',
