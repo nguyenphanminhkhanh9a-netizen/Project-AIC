@@ -252,9 +252,19 @@ export interface TurnCompletedPayload {
   turn_id: string;
   character_id: string;
   status: string;
+  stt_latency_ms?: number | null;
   llm_latency_ms?: number;
+  tts_first_audio_ms?: number | null;
   tts_latency_ms?: number | null;
+  end_to_end_ms?: number;
   audio_id?: string | null;
+}
+
+export interface TurnLatencyMetrics {
+  sttMs: number | null;
+  llmMs: number | null;
+  ttsFirstAudioMs: number | null;
+  endToEndMs: number | null;
 }
 
 export interface TtsAudioChunkPayload {
@@ -262,13 +272,18 @@ export interface TtsAudioChunkPayload {
   audio_id: string;
   mime_type: string;
   tts_latency_ms?: number;
+  tts_first_audio_ms?: number;
   chunk_index?: number;
+  total_chunks?: number;
   is_final?: boolean;
 }
 
 export interface TtsAudioCompletedPayload {
   turn_id: string;
   audio_id: string;
+  total_chunks?: number;
+  tts_first_audio_ms?: number;
+  tts_total_ms?: number;
   tts_latency_ms?: number;
 }
 

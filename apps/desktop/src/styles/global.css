@@ -1307,3 +1307,20 @@ body.overlay-mode #root {
   box-shadow: 0 0 calc(18px * var(--mic-ring-scale, 1)) rgba(255, 92, 147, 0.72);
   transform: scale(calc(1 + (var(--mic-ring-scale, 1) - 1) * 0.14));
 }
+
+/* M2 Task 2.2: NFR-03 Latency Pill & Echo Guard Toggle */
+.vn-latency-pill {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-pink-subtle);
+  white-space: nowrap;
+}
+
+.echo-guard-btn--active {
+  border-color: var(--accent-pink);
+  color: var(--accent-pink-light);
+  background: var(--accent-pink-soft);
+}

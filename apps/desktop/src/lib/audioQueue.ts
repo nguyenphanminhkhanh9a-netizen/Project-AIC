@@ -1,0 +1,195 @@
+export interface QueuedAudioChunkInput {
+  turnId: string;
+  chunkIndex: number;
+  audioId: string;
+  isFinal?: boolean;
+}
+
+export interface AudioQueuePlayerOptions {
+  fetchAudioBlob: (audioId: string) => Promise<Blob>;
+  onSpeakingChange: (speaking: boolean) => void;
+}
+
+interface PendingSlot {
+  turnId: string;
+  chunkIndex: number;
+  audioId: string;
+  blobUrl: string | null;
+  failed: boolean;
+  ready: boolean;
+}
+
+/**
+ * Single-Owner sequential audio queue player with eager background prefetching,
+ * stale-turn filtering, and immediate barge-in revocation of all blob URLs.
+ */
+export class AudioQueuePlayer {
+  private readonly fetchAudioBlob: (audioId: string) => Promise<Blob>;
+  private readonly onSpeakingChange: (speaking: boolean) => void;
+
+  private generation = 0;
+  private activeTurnId: string | null = null;
+  private nextPlayIndex = 0;
+  private isPlaying = false;
+  private currentAudio: HTMLAudioElement | null = null;
+  private currentAudioUrl: string | null = null;
+  private readonly slots = new Map<number, PendingSlot>();
+  private readonly cancelledTurnIds = new Set<string>();
+  private readonly createdBlobUrls = new Set<string>();
+
+  constructor(options: AudioQueuePlayerOptions) {
+    this.fetchAudioBlob = options.fetchAudioBlob;
+    this.onSpeakingChange = options.onSpeakingChange;
+  }
+
+  enqueue(chunk: QueuedAudioChunkInput): void {
+    const turnId = chunk.turnId || 'default-turn';
+    if (this.cancelledTurnIds.has(turnId)) {
+      return;
+    }
+
+    if (this.activeTurnId !== null && this.activeTurnId !== turnId) {
+      // A newer turn arrived: clear any leftover audio from the previous turn.
+      this.clear();
+    }
+    this.activeTurnId = turnId;
+
+    const existingSlot = this.slots.get(chunk.chunkIndex);
+    if (existingSlot?.blobUrl) {
+      URL.revokeObjectURL(existingSlot.blobUrl);
+      this.createdBlobUrls.delete(existingSlot.blobUrl);
+    }
+
+    const slot: PendingSlot = {
+      turnId,
+      chunkIndex: chunk.chunkIndex,
+      audioId: chunk.audioId,
+      blobUrl: null,
+      failed: false,
+      ready: false,
+    };
+    this.slots.set(chunk.chunkIndex, slot);
+
+    const expectedGeneration = this.generation;
+    void this.fetchAudioBlob(chunk.audioId)
+      .then((blob) => {
+        if (
+          expectedGeneration !== this.generation ||
+          this.cancelledTurnIds.has(turnId) ||
+          this.activeTurnId !== turnId
+        ) {
+          return;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        this.createdBlobUrls.add(blobUrl);
+        slot.blobUrl = blobUrl;
+        slot.ready = true;
+        this.pumpQueue();
+      })
+      .catch(() => {
+        if (expectedGeneration !== this.generation || this.activeTurnId !== turnId) {
+          return;
+        }
+        slot.failed = true;
+        slot.ready = true;
+        this.pumpQueue();
+      });
+  }
+
+  cancelTurn(turnId?: string | null): void {
+    if (turnId) {
+      this.cancelledTurnIds.add(turnId);
+      if (this.cancelledTurnIds.size > 64) {
+        const oldest = this.cancelledTurnIds.values().next().value;
+        if (oldest) {
+          this.cancelledTurnIds.delete(oldest);
+        }
+      }
+    }
+    this.clear();
+  }
+
+  clear(): void {
+    this.generation += 1;
+    this.activeTurnId = null;
+    this.nextPlayIndex = 0;
+
+    if (this.currentAudio) {
+      this.currentAudio.onended = null;
+      this.currentAudio.onerror = null;
+      this.currentAudio.pause();
+      this.currentAudio = null;
+    }
+    this.currentAudioUrl = null;
+
+    for (const url of this.createdBlobUrls) {
+      URL.revokeObjectURL(url);
+    }
+    this.createdBlobUrls.clear();
+    this.slots.clear();
+
+    if (this.isPlaying) {
+      this.isPlaying = false;
+      this.onSpeakingChange(false);
+    }
+  }
+
+  private pumpQueue(): void {
+    if (this.currentAudio !== null) {
+      return;
+    }
+
+    while (true) {
+      const nextSlot = this.slots.get(this.nextPlayIndex);
+      if (!nextSlot || !nextSlot.ready) {
+        if (this.slots.size === 0 && this.isPlaying) {
+          this.isPlaying = false;
+          this.onSpeakingChange(false);
+        }
+        return;
+      }
+
+      this.slots.delete(this.nextPlayIndex);
+      this.nextPlayIndex += 1;
+
+      if (nextSlot.failed || !nextSlot.blobUrl) {
+        continue;
+      }
+
+      const blobUrl = nextSlot.blobUrl;
+      const audio = new Audio(blobUrl);
+      const expectedGeneration = this.generation;
+      this.currentAudio = audio;
+      this.currentAudioUrl = blobUrl;
+
+      if (!this.isPlaying) {
+        this.isPlaying = true;
+        this.onSpeakingChange(true);
+      }
+
+      const advance = () => {
+        if (expectedGeneration !== this.generation) {
+          return;
+        }
+        if (this.currentAudio) {
+          this.currentAudio.onended = null;
+          this.currentAudio.onerror = null;
+          this.currentAudio = null;
+        }
+        if (this.currentAudioUrl) {
+          URL.revokeObjectURL(this.currentAudioUrl);
+          this.createdBlobUrls.delete(this.currentAudioUrl);
+          this.currentAudioUrl = null;
+        }
+        this.pumpQueue();
+      };
+
+      audio.onended = advance;
+      audio.onerror = advance;
+      void audio.play().catch(() => {
+        advance();
+      });
+      return;
+    }
+  }
+}

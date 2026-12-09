@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidecarApiClient } from '../lib/apiClient';
+import { AudioQueuePlayer } from '../lib/audioQueue';
 import {
   getSidecarConnection,
   getSidecarStatus,
@@ -16,6 +17,7 @@ import type {
   SidecarConnectionInfo,
   SidecarStatus,
   StoredMessage,
+  TurnLatencyMetrics,
   VisualStatePayload,
 } from '../lib/types';
 import { SidecarWsClient } from '../lib/wsClient';
@@ -165,6 +167,7 @@ export interface UseSidecarSessionResult {
   isThinking: boolean;
   isSpeakingAudio: boolean;
   isMuted: boolean;
+  lastTurnLatency: TurnLatencyMetrics | null;
   missingKeyError: string | null;
   spriteUrl: string | null;
   history: DialogueHistoryEntry[];
@@ -207,6 +210,7 @@ export function useSidecarSession(
   const [isThinking, setIsThinking] = useState(false);
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [lastTurnLatency, setLastTurnLatency] = useState<TurnLatencyMetrics | null>(null);
   const [missingKeyError, setMissingKeyError] = useState<string | null>(null);
   const [spriteUrl, setSpriteUrl] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -226,9 +230,8 @@ export function useSidecarSession(
   const wsRef = useRef<SidecarWsClient | null>(null);
   const apiRef = useRef<SidecarApiClient | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
-  const audioRequestIdRef = useRef<number>(0);
+  const audioQueueRef = useRef<AudioQueuePlayer | null>(null);
+  const activeTurnIdRef = useRef<string | null>(null);
   const isMutedRef = useRef<boolean>(false);
   const enableAudioPlaybackRef = useRef<boolean>(enableAudioPlayback);
   const toastTimerRef = useRef<number | null>(null);
@@ -236,18 +239,28 @@ export function useSidecarSession(
   enableAudioPlaybackRef.current = enableAudioPlayback;
   isMutedRef.current = isMuted;
 
+  const ensureAudioQueue = useCallback((): AudioQueuePlayer | null => {
+    if (!enableAudioPlaybackRef.current) {
+      return null;
+    }
+    if (!audioQueueRef.current) {
+      audioQueueRef.current = new AudioQueuePlayer({
+        fetchAudioBlob: (audioId) => {
+          if (!apiRef.current) {
+            return Promise.reject(new Error('API client unavailable'));
+          }
+          return apiRef.current.fetchAudioBlob(audioId);
+        },
+        onSpeakingChange: (speaking) => {
+          setIsSpeakingAudio(speaking);
+        },
+      });
+    }
+    return audioQueueRef.current;
+  }, []);
+
   const stopAudio = useCallback(() => {
-    audioRequestIdRef.current += 1;
-    if (audioRef.current) {
-      audioRef.current.onended = null;
-      audioRef.current.onerror = null;
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
-    if (audioUrlRef.current) {
-      URL.revokeObjectURL(audioUrlRef.current);
-      audioUrlRef.current = null;
-    }
+    audioQueueRef.current?.clear();
     setIsSpeakingAudio(false);
   }, []);
 
@@ -262,48 +275,15 @@ export function useSidecarSession(
     });
   }, [stopAudio]);
 
-  const playEphemeralAudio = useCallback(
-    (audioId: string) => {
+  const enqueueEphemeralAudioChunk = useCallback(
+    (turnId: string, chunkIndex: number, audioId: string, isFinal?: boolean) => {
       if (!enableAudioPlaybackRef.current || isMutedRef.current || !apiRef.current) {
         return;
       }
-      stopAudio();
-      const requestId = ++audioRequestIdRef.current;
-      void apiRef.current
-        .fetchAudioBlob(audioId)
-        .then((blob) => {
-          if (
-            requestId !== audioRequestIdRef.current ||
-            !enableAudioPlaybackRef.current ||
-            isMutedRef.current
-          ) {
-            return;
-          }
-          if (audioUrlRef.current) {
-            URL.revokeObjectURL(audioUrlRef.current);
-          }
-          const nextAudioUrl = URL.createObjectURL(blob);
-          audioUrlRef.current = nextAudioUrl;
-          const audio = new Audio(nextAudioUrl);
-          audioRef.current = audio;
-          audio.onended = () => {
-            stopAudio();
-          };
-          audio.onerror = () => {
-            stopAudio();
-          };
-          setIsSpeakingAudio(true);
-          void audio.play().catch(() => {
-            stopAudio();
-          });
-        })
-        .catch(() => {
-          if (requestId === audioRequestIdRef.current) {
-            stopAudio();
-          }
-        });
+      const queue = ensureAudioQueue();
+      queue?.enqueue({ turnId, chunkIndex, audioId, isFinal });
     },
-    [stopAudio],
+    [ensureAudioQueue],
   );
 
   const notifyPlaceholder = useCallback((message: string) => {
@@ -349,7 +329,8 @@ export function useSidecarSession(
             ...prev.slice(0, 49),
           ]);
         },
-        onAssistantThinking: () => {
+        onAssistantThinking: (_payload, envelope) => {
+          activeTurnIdRef.current = envelope.turn_id ?? null;
           setIsThinking(true);
           setMissingKeyError(null);
         },
@@ -414,12 +395,33 @@ export function useSidecarSession(
             ]);
           }
         },
-        onTurnCompleted: () => {
+        onTurnCompleted: (payload) => {
+          const prevTurnId = activeTurnIdRef.current;
+          activeTurnIdRef.current = null;
           setIsThinking(false);
+          if (payload.status === 'cancelled') {
+            audioQueueRef.current?.cancelTurn(payload.turn_id ?? prevTurnId);
+            return;
+          }
+          if (
+            payload.llm_latency_ms !== undefined ||
+            payload.tts_first_audio_ms !== undefined ||
+            payload.stt_latency_ms !== undefined ||
+            payload.end_to_end_ms !== undefined
+          ) {
+            setLastTurnLatency({
+              sttMs: payload.stt_latency_ms ?? null,
+              llmMs: payload.llm_latency_ms ?? null,
+              ttsFirstAudioMs: payload.tts_first_audio_ms ?? null,
+              endToEndMs: payload.end_to_end_ms ?? null,
+            });
+          }
         },
-        onTtsAudioChunk: (payload) => {
+        onTtsAudioChunk: (payload, envelope) => {
           if (payload.audio_id) {
-            playEphemeralAudio(payload.audio_id);
+            const turnId = payload.turn_id || envelope.turn_id || 'default-turn';
+            const chunkIndex = payload.chunk_index ?? 0;
+            enqueueEphemeralAudioChunk(turnId, chunkIndex, payload.audio_id, payload.is_final);
           }
         },
         onErrorEvent: (code, message, nonFatal) => {
@@ -428,6 +430,7 @@ export function useSidecarSession(
             return;
           }
           setIsThinking(false);
+          activeTurnIdRef.current = null;
           if (
             code === 'missing_credential' ||
             code === 'provider_not_configured' ||
@@ -442,7 +445,7 @@ export function useSidecarSession(
       wsRef.current = wsClient;
       wsClient.connect();
     },
-    [notifyPlaceholder, playEphemeralAudio],
+    [enqueueEphemeralAudioChunk, notifyPlaceholder],
   );
 
   const hydrateFromConnection = useCallback(
@@ -641,6 +644,7 @@ export function useSidecarSession(
         return;
       }
       stopAudio();
+      activeTurnIdRef.current = null;
       setMissingKeyError(null);
       const charId = character?.character_id ?? 'miku_nakano';
 
@@ -712,10 +716,12 @@ export function useSidecarSession(
   );
 
   const cancelActiveTurn = useCallback(() => {
-    stopAudio();
+    const turnToCancel = activeTurnIdRef.current;
+    audioQueueRef.current?.cancelTurn(turnToCancel);
+    setIsSpeakingAudio(false);
     setIsThinking(false);
-    wsRef.current?.sendUserTurnCancel();
-  }, [stopAudio]);
+    wsRef.current?.sendUserTurnCancel(turnToCancel);
+  }, []);
 
   const submitVoiceTurn = useCallback(
     async (audioBlob: Blob, durationMs: number) => {
@@ -741,6 +747,8 @@ export function useSidecarSession(
 
   const startNewConversation = useCallback(async () => {
     stopAudio();
+    activeTurnIdRef.current = null;
+    setLastTurnLatency(null);
     const charId = character?.character_id ?? 'miku_nakano';
     const charName = character?.display_name ?? 'Nakano Miku';
     let nextConvId = crypto.randomUUID();
@@ -787,6 +795,7 @@ export function useSidecarSession(
     isThinking,
     isSpeakingAudio,
     isMuted,
+    lastTurnLatency,
     missingKeyError,
     spriteUrl,
     history,

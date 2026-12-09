@@ -35,6 +35,7 @@ from app.domain.contracts import (
 )
 from app.domain.events import EventEnvelope, EventType
 from app.orchestrator.prompt_composer import PromptComposer
+from app.orchestrator.sentence_splitter import split_japanese_sentences
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
@@ -75,6 +76,9 @@ class TurnExecutionOutcome:
     audio_id: str | None = None
     llm_latency_ms: int = 0
     tts_latency_ms: int | None = None
+    stt_latency_ms: int | None = None
+    tts_first_audio_ms: int | None = None
+    end_to_end_ms: int = 0
 
 
 @dataclass(frozen=True)
@@ -135,8 +139,11 @@ class ConversationOrchestrator:
         *,
         character_id: str = "miku_nakano",
         turn_id: str | None = None,
+        stt_latency_ms: int | None = None,
+        turn_started_at: float | None = None,
     ) -> TurnExecutionOutcome:
         """Process one user text turn end-to-end and broadcast events to all windows."""
+        overall_start = turn_started_at if turn_started_at is not None else time.monotonic()
         clean_text = text.strip() if isinstance(text, str) else ""
         if not clean_text:
             raise OrchestratorTurnError("empty_message", "Nội dung tin nhắn không được để trống.")
@@ -359,6 +366,7 @@ class ConversationOrchestrator:
 
         audio_id: str | None = None
         tts_latency_ms: int | None = None
+        tts_first_audio_ms: int | None = None
         if active_tts_profile is not None and self._audio_store is not None:
             tts_start = time.monotonic()
             tts_voice = str(
@@ -367,24 +375,60 @@ class ConversationOrchestrator:
                 )
             )
             # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
-            tts_request = AIExecutionRequest(
-                capability=AICapability.TTS,
-                action="synthesize",
-                locale=turn.output_language,
-                payload={
-                    "text": turn.text,
-                    "voice_profile_id": tts_voice,
-                },
-            )
-            try:
-                tts_result = await self._ai_router.execute(tts_request)
-                tts_latency_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+            sentences = split_japanese_sentences(turn.text)
+            total_chunks = len(sentences)
+            emitted_chunks = 0
+
+            for chunk_index, sentence_ja in enumerate(sentences):
+                if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
+                    raise asyncio.CancelledError
+
+                tts_request = AIExecutionRequest(
+                    capability=AICapability.TTS,
+                    action="synthesize",
+                    locale=turn.output_language,
+                    payload={
+                        "text": sentence_ja,
+                        "voice_profile_id": tts_voice,
+                    },
+                )
+                try:
+                    tts_result = await self._ai_router.execute(tts_request)
+                except asyncio.CancelledError:
+                    raise
+                except (RuntimeError, ValueError, OSError) as exc:
+                    tts_latency_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+                    await self._session_hub.broadcast(
+                        conversation_id,
+                        EventEnvelope.create(
+                            event_type=EventType.ERROR,
+                            conversation_id=conversation_id,
+                            turn_id=resolved_turn_id,
+                            payload={
+                                "code": "tts_unavailable",
+                                "non_fatal": True,
+                                "message": str(exc) or "TTS gặp sự cố tạm thời.",
+                            },
+                        ),
+                    )
+                    continue
+
+                if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
+                    raise asyncio.CancelledError
+
+                chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
                 if tts_result.success:
                     raw_b64 = tts_result.data.get("audio_bytes_b64")
                     mime_type = str(tts_result.data.get("mime_type", "audio/wav"))
                     if isinstance(raw_b64, str) and raw_b64:
                         audio_bytes = base64.b64decode(raw_b64)
-                        audio_id = self._audio_store.put(audio_bytes, mime_type=mime_type)
+                        chunk_audio_id = self._audio_store.put(audio_bytes, mime_type=mime_type)
+                        if audio_id is None:
+                            audio_id = chunk_audio_id
+                        if tts_first_audio_ms is None:
+                            tts_first_audio_ms = chunk_elapsed_ms
+                        emit_index = emitted_chunks
+                        emitted_chunks += 1
                         await self._session_hub.broadcast(
                             conversation_id,
                             EventEnvelope.create(
@@ -393,24 +437,13 @@ class ConversationOrchestrator:
                                 turn_id=resolved_turn_id,
                                 payload={
                                     "turn_id": resolved_turn_id,
-                                    "audio_id": audio_id,
+                                    "audio_id": chunk_audio_id,
                                     "mime_type": mime_type,
-                                    "tts_latency_ms": tts_latency_ms,
-                                    "chunk_index": 0,
-                                    "is_final": True,
-                                },
-                            ),
-                        )
-                        await self._session_hub.broadcast(
-                            conversation_id,
-                            EventEnvelope.create(
-                                event_type=EventType.TTS_AUDIO_COMPLETED,
-                                conversation_id=conversation_id,
-                                turn_id=resolved_turn_id,
-                                payload={
-                                    "turn_id": resolved_turn_id,
-                                    "audio_id": audio_id,
-                                    "tts_latency_ms": tts_latency_ms,
+                                    "tts_latency_ms": chunk_elapsed_ms,
+                                    "tts_first_audio_ms": tts_first_audio_ms,
+                                    "chunk_index": emit_index,
+                                    "total_chunks": total_chunks,
+                                    "is_final": chunk_index == total_chunks - 1,
                                 },
                             ),
                         )
@@ -431,21 +464,27 @@ class ConversationOrchestrator:
                             },
                         ),
                     )
-            except (RuntimeError, ValueError, OSError) as exc:
-                tts_latency_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+
+            tts_latency_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+            if emitted_chunks > 0 and audio_id is not None:
                 await self._session_hub.broadcast(
                     conversation_id,
                     EventEnvelope.create(
-                        event_type=EventType.ERROR,
+                        event_type=EventType.TTS_AUDIO_COMPLETED,
                         conversation_id=conversation_id,
                         turn_id=resolved_turn_id,
                         payload={
-                            "code": "tts_unavailable",
-                            "non_fatal": True,
-                            "message": str(exc) or "TTS gặp sự cố tạm thời.",
+                            "turn_id": resolved_turn_id,
+                            "audio_id": audio_id,
+                            "total_chunks": emitted_chunks,
+                            "tts_first_audio_ms": tts_first_audio_ms,
+                            "tts_total_ms": tts_latency_ms,
+                            "tts_latency_ms": tts_latency_ms,
                         },
                     ),
                 )
+
+        end_to_end_ms = max(0, int((time.monotonic() - overall_start) * 1000))
 
         await self._session_hub.broadcast(
             conversation_id,
@@ -457,8 +496,11 @@ class ConversationOrchestrator:
                     "turn_id": resolved_turn_id,
                     "character_id": character_id,
                     "status": "completed",
+                    "stt_latency_ms": stt_latency_ms,
                     "llm_latency_ms": llm_latency_ms,
+                    "tts_first_audio_ms": tts_first_audio_ms,
                     "tts_latency_ms": tts_latency_ms,
+                    "end_to_end_ms": end_to_end_ms,
                     "audio_id": audio_id,
                 },
             ),
@@ -475,6 +517,9 @@ class ConversationOrchestrator:
             audio_id=audio_id,
             llm_latency_ms=llm_latency_ms,
             tts_latency_ms=tts_latency_ms,
+            stt_latency_ms=stt_latency_ms,
+            tts_first_audio_ms=tts_first_audio_ms,
+            end_to_end_ms=end_to_end_ms,
         )
 
     async def handle_user_audio(
@@ -601,6 +646,8 @@ class ConversationOrchestrator:
             transcript.text,
             character_id=character_id,
             turn_id=resolved_turn_id,
+            stt_latency_ms=stt_latency_ms,
+            turn_started_at=stt_start,
         )
         return VoiceTurnOutcome(
             conversation_id=conversation_id,

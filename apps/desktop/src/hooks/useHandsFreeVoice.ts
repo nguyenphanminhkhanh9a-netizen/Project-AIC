@@ -5,6 +5,9 @@ import { computeRms, type VadConfig, VoiceActivityDetector } from '../lib/voiceV
 export interface UseHandsFreeVoiceOptions {
   isSpeakingAudio: boolean;
   isThinking: boolean;
+  echoGuardEnabled?: boolean;
+  bargeInThresholdMultiplier?: number;
+  echoGuardReleaseMs?: number;
   vadConfig?: VadConfig;
   onBargeIn: () => void;
   onUtteranceReady: (audioBlob: Blob, durationMs: number) => Promise<void>;
@@ -55,7 +58,16 @@ function pickSupportedRecorderMimeType(): string | undefined {
 export function useHandsFreeVoice(
   options: UseHandsFreeVoiceOptions,
 ): UseHandsFreeVoiceResult {
-  const { isSpeakingAudio, isThinking, vadConfig, onBargeIn, onUtteranceReady } = options;
+  const {
+    isSpeakingAudio,
+    isThinking,
+    echoGuardEnabled = false,
+    bargeInThresholdMultiplier = 2.2,
+    echoGuardReleaseMs = 250,
+    vadConfig,
+    onBargeIn,
+    onUtteranceReady,
+  } = options;
 
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
   const [voiceState, setVoiceState] = useState<VoicePipelineState>('off');
@@ -64,11 +76,26 @@ export function useHandsFreeVoice(
 
   const enabledRef = useRef(false);
   const isAssistantBusyRef = useRef(false);
+  const isSpeakingAudioRef = useRef(false);
+  const echoGuardEnabledRef = useRef(false);
+  const bargeInMultiplierRef = useRef(2.2);
+  const echoGuardReleaseMsRef = useRef(250);
+  const lastSpeakingEndedMsRef = useRef(0);
+  const prevSpeakingAudioRef = useRef(false);
   const isTranscribingRef = useRef(false);
   const utteranceSeqRef = useRef(0);
   const onBargeInRef = useRef(onBargeIn);
   const onUtteranceReadyRef = useRef(onUtteranceReady);
 
+  if (prevSpeakingAudioRef.current && !isSpeakingAudio) {
+    lastSpeakingEndedMsRef.current = Date.now();
+  }
+  prevSpeakingAudioRef.current = isSpeakingAudio;
+
+  isSpeakingAudioRef.current = isSpeakingAudio;
+  echoGuardEnabledRef.current = echoGuardEnabled;
+  bargeInMultiplierRef.current = bargeInThresholdMultiplier;
+  echoGuardReleaseMsRef.current = echoGuardReleaseMs;
   isAssistantBusyRef.current = isSpeakingAudio || isThinking || isTranscribingRef.current;
   onBargeInRef.current = onBargeIn;
   onUtteranceReadyRef.current = onUtteranceReady;
@@ -254,12 +281,34 @@ export function useHandsFreeVoice(
         if (!enabledRef.current) {
           return;
         }
+        const now = Date.now();
+        if (echoGuardEnabledRef.current) {
+          const withinRelease =
+            lastSpeakingEndedMsRef.current > 0 &&
+            now - lastSpeakingEndedMsRef.current < echoGuardReleaseMsRef.current;
+          if (isSpeakingAudioRef.current || withinRelease) {
+            setMicLevel(0);
+            if (vadRef.current.isSpeaking) {
+              stopRecorderSegment(true, 0);
+              vadRef.current.reset();
+              setVoiceState('listening');
+            } else {
+              vadRef.current.reset();
+            }
+            return;
+          }
+        }
+
         analyser.getFloatTimeDomainData(sampleBuffer);
         const rms = computeRms(sampleBuffer);
         const normalizedLevel = Math.min(1, rms * 8);
         setMicLevel(normalizedLevel);
 
-        const step = vadRef.current.processFrame(rms, Date.now());
+        const activeMultiplier =
+          isSpeakingAudioRef.current && !echoGuardEnabledRef.current
+            ? bargeInMultiplierRef.current
+            : 1.0;
+        const step = vadRef.current.processFrame(rms, now, activeMultiplier);
         if (step.transition === 'speech_start') {
           const wasBusy =
             isAssistantBusyRef.current || isTranscribingRef.current;

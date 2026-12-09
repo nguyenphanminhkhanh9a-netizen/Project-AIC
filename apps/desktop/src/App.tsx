@@ -22,6 +22,7 @@ import type { DockTabId, OverlayState } from './lib/types';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<DockTabId>('stage');
+  const [echoGuardEnabled, setEchoGuardEnabled] = useState(false);
   const [overlayState, setOverlayState] = useState<OverlayState>({
     visible: false,
     alwaysOnTop: true,
@@ -43,6 +44,7 @@ export function App() {
     isThinking,
     isSpeakingAudio,
     isMuted,
+    lastTurnLatency,
     missingKeyError,
     spriteUrl,
     history,
@@ -68,6 +70,7 @@ export function App() {
   } = useHandsFreeVoice({
     isSpeakingAudio,
     isThinking,
+    echoGuardEnabled,
     onBargeIn: cancelActiveTurn,
     onUtteranceReady: submitVoiceTurn,
   });
@@ -222,15 +225,18 @@ export function App() {
             isSpeakingAudio={isSpeakingAudio}
             isMuted={isMuted}
             handsFreeEnabled={handsFreeEnabled}
+            echoGuardEnabled={echoGuardEnabled}
             voiceState={voiceState}
             micLevel={micLevel}
             voiceError={voiceError}
+            lastTurnLatency={lastTurnLatency}
             missingKeyError={missingKeyError}
             history={history}
             onSendMessage={sendMessage}
             onToggleHandsFree={() => {
               void toggleHandsFree();
             }}
+            onToggleEchoGuard={() => setEchoGuardEnabled((prev) => !prev)}
             onToggleMute={toggleMute}
             onOpenSettings={() => {
               clearMissingKeyError();
