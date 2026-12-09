@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -27,13 +28,17 @@ from app.providers.gpt_sovits_tts import (
     validate_local_loopback_url,
 )
 from app.providers.local_whisper_stt import DEFAULT_WHISPER_MODEL, LocalWhisperSTTProvider
+from app.providers.onnx_sbv2_tts import (
+    JapanesePhonemizer,
+    OnnxStyleBertVits2TTSProvider,
+)
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
 
 
 class LocalAccessStrategy:
-    """`AIAccessStrategy` executing local inference (GPT-SoVITS TTS & faster-whisper STT)."""
+    """`AIAccessStrategy` executing local inference (ONNX SBV2 / GPT-SoVITS TTS & faster-whisper STT)."""
 
     mode: AIAccessMode = AIAccessMode.LOCAL
 
@@ -44,6 +49,10 @@ class LocalAccessStrategy:
         transport: httpx.AsyncBaseTransport | None = None,
         whisper_model_factory: Callable[[str, str, str], Any] | None = None,
         whisper_cache: dict[tuple[str, str, str | None], LocalWhisperSTTProvider] | None = None,
+        characters_dir: Path | None = None,
+        onnx_tts_cache: dict[str, OnnxStyleBertVits2TTSProvider] | None = None,
+        onnx_session_factory: Callable[[Path], Any] | None = None,
+        onnx_phonemizer: JapanesePhonemizer | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._transport = transport
@@ -51,6 +60,12 @@ class LocalAccessStrategy:
         self._whisper_cache: dict[tuple[str, str, str | None], LocalWhisperSTTProvider] = (
             whisper_cache if whisper_cache is not None else {}
         )
+        self._characters_dir = characters_dir
+        self._onnx_tts_cache: dict[str, OnnxStyleBertVits2TTSProvider] = (
+            onnx_tts_cache if onnx_tts_cache is not None else {}
+        )
+        self._onnx_session_factory = onnx_session_factory
+        self._onnx_phonemizer = onnx_phonemizer
 
     @staticmethod
     def _error_result(
@@ -74,14 +89,20 @@ class LocalAccessStrategy:
         async with self._db_manager.get_connection() as conn:
             await run_migrations(conn)
             repo = ProviderProfileRepository(conn)
-            preferred = await repo.get(preferred_id)
-            if preferred is not None and preferred.access_mode == AIAccessMode.LOCAL.value:
-                return preferred
             profiles = await repo.list_by_capability(capability.value)
-            for profile in profiles:
-                if profile.access_mode == AIAccessMode.LOCAL.value:
-                    return profile
-            return None
+            local_profiles = [p for p in profiles if p.access_mode == AIAccessMode.LOCAL.value]
+            if capability == AICapability.TTS:
+                for p in local_profiles:
+                    if (p.extra_config_json or {}).get("tts_enabled", True):
+                        return p
+            if capability == AICapability.STT:
+                for p in local_profiles:
+                    if (p.extra_config_json or {}).get("stt_active", True):
+                        return p
+            for p in local_profiles:
+                if p.profile_id == preferred_id:
+                    return p
+            return local_profiles[0] if local_profiles else None
 
     async def _execute_local_stt(self, request: AIExecutionRequest) -> AIExecutionResult:
         profile = await self._load_active_local_profile(AICapability.STT, "stt_local_default")
@@ -159,7 +180,55 @@ class LocalAccessStrategy:
             return self._error_result(
                 request.capability,
                 "provider_not_configured",
-                "Chưa cấu hình Local GPT-SoVITS TTS trong tab Cài đặt.",
+                "Chưa cấu hình Local TTS (Character Pack ONNX hoặc GPT-SoVITS) trong tab Cài đặt.",
+            )
+
+        extra = profile.extra_config_json or {}
+        text_to_speak = str(request.payload.get("text", "")).strip()
+        voice_profile_id = str(request.payload.get("voice_profile_id", "miku_ja_default"))
+
+        if profile.provider == "onnx_sbv2":
+            if self._characters_dir is None:
+                return self._error_result(
+                    request.capability,
+                    "invalid_config",
+                    "Chưa cấu hình thư mục characters cho Character Pack ONNX.",
+                )
+            character_id = str(
+                request.payload.get("character_id") or extra.get("character_id") or "miku_nakano"
+            )
+            emotion = str(request.payload.get("emotion", "neutral"))
+            raw_intensity = request.payload.get("intensity", 0.5)
+            intensity = float(raw_intensity) if isinstance(raw_intensity, (int, float)) else 0.5
+            provider = self._onnx_tts_cache.get(character_id)
+            if provider is None:
+                provider = OnnxStyleBertVits2TTSProvider(
+                    characters_dir=self._characters_dir,
+                    character_id=character_id,
+                    session_factory=self._onnx_session_factory,
+                    phonemizer=self._onnx_phonemizer,
+                )
+                self._onnx_tts_cache[character_id] = provider
+            try:
+                audio_bytes = await provider.synthesize(
+                    text_to_speak,
+                    voice_profile_id,
+                    emotion=emotion,
+                    intensity=intensity,
+                )
+            except TTSProviderError as exc:
+                return self._error_result(request.capability, exc.error_code, exc.message)
+
+            return AIExecutionResult(
+                capability=request.capability,
+                success=True,
+                data={
+                    "audio_bytes_b64": base64.b64encode(audio_bytes).decode("ascii"),
+                    "mime_type": provider.mime_type,
+                    "provider": profile.provider,
+                    "model_id": profile.model_id,
+                },
+                route_used=AIAccessMode.LOCAL,
             )
 
         try:
@@ -169,11 +238,8 @@ class LocalAccessStrategy:
         except SSRFSecurityError as exc:
             return self._error_result(request.capability, "invalid_base_url", str(exc))
 
-        extra = profile.extra_config_json or {}
         ref_audio_path = str(extra.get("ref_audio_path", "")).strip()
         prompt_text = str(extra.get("prompt_text", "")).strip()
-        text_to_speak = str(request.payload.get("text", "")).strip()
-        voice_profile_id = str(request.payload.get("voice_profile_id", "miku_ja_default"))
 
         try:
             adapter = LocalGPTSoVitsTTSProvider(

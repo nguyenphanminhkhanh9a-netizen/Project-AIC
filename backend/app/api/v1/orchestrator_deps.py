@@ -71,6 +71,13 @@ async def build_orchestrator_from_state(
         audio_store = EphemeralAudioStore()
         state.audio_store = audio_store
 
+    chars_dir_override = getattr(state, "characters_dir", None)
+    characters_dir = (
+        Path(chars_dir_override)
+        if chars_dir_override is not None
+        else resolve_characters_dir()
+    )
+
     custom_router = getattr(state, "ai_router", None)
     if isinstance(custom_router, AIAccessRouter):
         ai_router = custom_router
@@ -91,12 +98,22 @@ async def build_orchestrator_from_state(
         if not isinstance(whisper_cache, dict):
             whisper_cache = {}
             state.whisper_provider_cache = whisper_cache
+        onnx_tts_cache = getattr(state, "onnx_tts_cache", None)
+        if not isinstance(onnx_tts_cache, dict):
+            onnx_tts_cache = {}
+            state.onnx_tts_cache = onnx_tts_cache
+        onnx_session_factory = getattr(state, "onnx_session_factory", None)
+        onnx_phonemizer = getattr(state, "onnx_phonemizer", None)
         ai_router.register_strategy(
             LocalAccessStrategy(
                 db_manager=resolved_db,
                 transport=tts_transport,
                 whisper_model_factory=whisper_model_factory,
                 whisper_cache=whisper_cache,
+                characters_dir=characters_dir,
+                onnx_tts_cache=onnx_tts_cache,
+                onnx_session_factory=onnx_session_factory,
+                onnx_phonemizer=onnx_phonemizer,
             )
         )
         tts_route = await _resolve_tts_route(resolved_db)
@@ -105,13 +122,6 @@ async def build_orchestrator_from_state(
         stt_route = await _resolve_stt_route(resolved_db)
         if stt_route is not None and stt_route != AIAccessMode.MANAGED_GATEWAY:
             ai_router.set_route(AICapability.STT, stt_route)
-
-    chars_dir_override = getattr(state, "characters_dir", None)
-    characters_dir = (
-        Path(chars_dir_override)
-        if chars_dir_override is not None
-        else resolve_characters_dir()
-    )
 
     return ConversationOrchestrator(
         db_manager=resolved_db,

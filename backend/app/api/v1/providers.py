@@ -11,12 +11,14 @@ Enforces:
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
+from app.api.v1.characters import resolve_characters_dir
 from app.core.credential_store import (
     CredentialStore,
     CredentialVaultUnavailableError,
@@ -47,6 +49,7 @@ from app.providers.local_whisper_stt import (
     ALLOWED_WHISPER_MODELS,
     probe_local_whisper_readiness,
 )
+from app.providers.onnx_sbv2_tts import probe_onnx_voice_pack
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
@@ -321,6 +324,7 @@ async def list_provider_profiles(
     supported_models: dict[str, list[str]] = {
         "gemini": list(SUPPORTED_GEMINI_MODELS),
         "gpt_sovits": ["gpt-sovits-v2"],
+        "onnx_sbv2": ["style-bert-vits2-onnx"],
         "faster_whisper": list(ALLOWED_WHISPER_MODELS),
     }
     for provider_id, default_model in CLOUD_TTS_DEFAULT_MODELS.items():
@@ -382,12 +386,15 @@ async def upsert_provider_profile(
                 },
             )
     elif payload.capability == AICapability.TTS:
-        if payload.access_mode == AIAccessMode.LOCAL and payload.provider != "gpt_sovits":
+        if payload.access_mode == AIAccessMode.LOCAL and payload.provider not in (
+            "gpt_sovits",
+            "onnx_sbv2",
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
                     "error": "unsupported_provider",
-                    "message": "Chế độ Local TTS chỉ hỗ trợ provider 'gpt_sovits'.",
+                    "message": "Chế độ Local TTS chỉ hỗ trợ provider 'onnx_sbv2' hoặc 'gpt_sovits'.",
                 },
             )
         if (
@@ -423,6 +430,12 @@ async def upsert_provider_profile(
     try:
         if payload.access_mode == AIAccessMode.LOCAL and payload.capability == AICapability.STT:
             normalized_base_url = "local://faster-whisper"
+        elif (
+            payload.access_mode == AIAccessMode.LOCAL
+            and payload.capability == AICapability.TTS
+            and payload.provider == "onnx_sbv2"
+        ):
+            normalized_base_url = "local://onnx-sbv2"
         elif payload.access_mode == AIAccessMode.LOCAL:
             raw_local_url = payload.base_url.strip() or DEFAULT_GPT_SOVITS_BASE_URL
             normalized_base_url = validate_local_loopback_url(raw_local_url)
@@ -596,6 +609,34 @@ async def test_provider_profile(
                 record.model_id,
                 device,
                 installed_override=installed_override,
+            )
+            async with db.get_connection() as conn:
+                repo = ProviderProfileRepository(conn)
+                updated = await repo.update_status(profile_id, probe.status)
+            assert updated is not None
+            return ProviderTestResponse(
+                profile=_to_public_profile(updated, has_credential=False),
+                probe=probe,
+            )
+
+        if capability == AICapability.TTS and record.provider == "onnx_sbv2":
+            extra = record.extra_config_json or {}
+            character_id = str(extra.get("character_id", "miku_nakano"))
+            chars_dir_override = getattr(request.app.state, "characters_dir", None)
+            chars_dir = (
+                Path(chars_dir_override)
+                if chars_dir_override is not None
+                else resolve_characters_dir()
+            )
+            phonemizer_override = getattr(
+                request.app.state,
+                "onnx_phonemizer_installed_override",
+                None,
+            )
+            probe = probe_onnx_voice_pack(
+                chars_dir,
+                character_id,
+                phonemizer_installed_override=phonemizer_override,
             )
             async with db.get_connection() as conn:
                 repo = ProviderProfileRepository(conn)

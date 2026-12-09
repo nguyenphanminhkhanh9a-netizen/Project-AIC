@@ -193,7 +193,9 @@ export function App() {
             feedback={providerSettings.feedback}
             onSaveAndTest={providerSettings.saveAndTestProfile}
             onSaveAndTestTtsLocal={providerSettings.saveAndTestTtsLocal}
+            onSaveAndTestTtsOnnx={providerSettings.saveAndTestTtsOnnx}
             onSaveAndTestTtsCloud={providerSettings.saveAndTestTtsCloud}
+            characterId={character?.character_id ?? 'miku_nakano'}
             onSaveSttByok={providerSettings.saveSttByok}
             onSaveAndTestSttLocal={providerSettings.saveAndTestSttLocal}
             onSaveModelOnly={providerSettings.saveModelOnly}
