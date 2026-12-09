@@ -1,8 +1,8 @@
-# Project AIC — Desktop AI Companion (v0.5 / Milestone M0)
+# Project AIC — Desktop AI Companion (v0.5.0 · Milestones M0–M6 Complete)
 
-**Baseline:** Windows 11 Desktop · Tauri 2 + React/TypeScript · Python/FastAPI Managed Sidecar · Main Window + Minimal Character Overlay  
-**AI Runtime:** Cloud-first · BYOK (`byok_direct`) mặc định · AI Access Strategy extensible (`managed_gateway` disabled in M0) · Local inference tùy chọn  
-**Default Companion:** Nakano Miku (`miku_nakano`), Japanese-first (`ja-JP`) output with bilingual (`ja-JP` / `vi-VN`) subtitles in Main Window and Vietnamese-only transparent subtitle in Character Overlay.
+**Baseline:** Windows 11 Desktop · Tauri 2 + React/TypeScript · Python/FastAPI Managed Sidecar · Main Window + Minimal Character Overlay · NSIS `currentUser` Installer  
+**AI Runtime:** Cloud-first · BYOK (`byok_direct`) mặc định · AI Access Strategy extensible (`managed_gateway` disabled in v0.5.0) · Local inference tùy chọn (`faster-whisper`, `GPT-SoVITS`, `Style-Bert-VITS2 ONNX`, `IS-Net DirectML/CPU`)  
+**Included Character Packs:** Nakano Miku (`miku_nakano`, default) & Sora Kurosaki (`sora_kurosaki`, original Project AIC pack), Japanese-first (`ja-JP`) output with bilingual (`ja-JP` / `vi-VN`) subtitles in Main Window and Vietnamese-only transparent subtitle in Character Overlay.
 
 ---
 
@@ -16,6 +16,8 @@
 | `docs/AIC_SRS_v0.5.md` | Đặc tả yêu cầu sản phẩm v0.5 |
 | `docs/AIC_ARCHITECTURE_v0.5.md` | Kiến trúc hệ thống, AI Access Router (ADR-014), Credential & Privacy boundaries |
 | `docs/AGENT_GITHUB_WORKFLOW_v0.5.md` | Quy trình Git/GitHub, Branch, PR, CI và kiểm duyệt |
+| `docs/RELEASE_CHECKLIST_v0.5.md` | Checklist bảo mật/riêng tư v0.5, hướng dẫn build/cài `.exe`, voice ONNX, ảnh custom & license |
+| `scripts/build_windows_release.ps1` | Script PowerShell kiểm thử, build NSIS `.exe` (`currentUser`) và xuất checksum `.sha256` |
 | `CODE_REVIEW_POLICY.md` | Chính sách 13 nguyên tắc review kỹ thuật và 6 trạng thái Review Gate |
 
 ---
@@ -79,7 +81,7 @@ cd ..\..\..
 ### 3.4. Chạy thử Python sidecar độc lập (debug)
 ```powershell
 cd backend
-$env:AIC_SESSION_TOKEN = "dev-local-session-token-change-me"
+$env:AIC_SESSION_TOKEN = "replace-with-ephemeral-local-token"
 uv run python -m app.cli --host 127.0.0.1 --port 0
 ```
 
@@ -244,3 +246,40 @@ Sau đó mở tab **Cài đặt → Nhận diện Giọng nói (STT)**, chọn *
 |---|---|---|
 | **5.1** Proactive Policy Engine, Reminders, Scheduler & 10 `/api/v1/proactive/*` APIs | Hoàn thành | SQLite V5 (`proactive_rules`, `reminders`, `proactive_events`), `ProactivePolicyEngine` 7-step guard, `ProactiveService` + `ProactiveScheduler`, `proactive.message` WS broadcast. |
 | **5.2** Proactive Companion UI, Reminder Management, Live Delivery & M5 Closeout | Hoàn thành | 10 API client methods, `useProactive` + `useSidecarSession` `proactive.message` sync, `ProactivePanel` trong Settings, banner thông báo Main Window, Overlay VI-only invariant verified. |
+
+---
+
+## 12. Đa nhân vật & Đóng gói Phát hành Windows 11 (Milestone M6 — Expansion & Release v0.5.0)
+
+### A. Chuyển đổi Đa nhân vật & Cô lập Dữ liệu (`Task 6.1`)
+- **2 Character Packs sẵn có:** `miku_nakano` (mặc định) và `sora_kurosaki` (Sora Kurosaki / 黒崎 蒼 — gói nhân vật gốc của Project AIC kèm 5 core `.webp` sprites có SHA-256 trong `manifest.json`, `persona.yaml`, và `voice.yaml`).
+- **Cô lập hoàn toàn theo `character_id`:** Lịch sử hội thoại (`conversations`), ký ức (`memories`, `relationship_profiles`, `memory_change_log`), cấu hình chủ động (`proactive_rules`, `reminders`, `proactive_events`), ảnh tùy chỉnh (`data/characters/{character_id}/custom_assets/`) và bảng màu sân khấu/Overlay được tách riêng cho từng nhân vật (SQLite migration V6).
+- **Character Pack Switcher UI:** Chuyển đổi qua lại trực tiếp trong tab **Nhân vật** (`CharactersPanel`); đồng bộ `visual.state` và giao diện giữa Main Window & Character Overlay qua `SessionHub`.
+
+### B. Đóng gói NSIS Windows 11, CSP Production & Hardening (`Task 6.2`)
+- **Production CSP & Least Privilege (`apps/desktop/src-tauri/tauri.conf.json` & `capabilities/default.json`):** Bổ sung `media-src 'self' blob:` cho phát âm thanh TTS trên WebView2 production, giữ chặt `default-src 'self'`, `connect-src` chỉ cho phép loopback (`127.0.0.1` / `localhost`), không `'unsafe-eval'`, không wildcard remote origin, quyền tối thiểu `core:default` + `core:window:allow-start-dragging`.
+- **Windows 11 NSIS Installer (`currentUser`):** Đóng gói `.exe` cài đặt không cần quyền Administrator (`installMode: "currentUser"`, hỗ trợ `English` & `Vietnamese`) thông qua `scripts/build_windows_release.ps1` (kèm xuất file `.sha256`) và workflow phát hành `.github/workflows/release-windows.yml` (chỉ chạy khi `workflow_dispatch` hoặc push tag `v*.*.*`, pin SHA đầy đủ cho mọi GitHub Action).
+- **Security Hardening Suite & Tài liệu Phát hành:** Bổ sung `backend/tests/test_release_security_hardening.py` (kiểm tra 401/1008 auth trên toàn bộ `/api/v1/*`, CSP/NSIS/capabilities, zero-secret scan, `CharacterPackLoader` SHA-256, proactive opt-in default, memory export sensitivity guard, GitHub Actions SHA pinning) và tài liệu phát hành `docs/RELEASE_CHECKLIST_v0.5.md`.
+
+### C. Bảng trạng thái hoàn thành Milestone M6 — Expansion & Release
+
+| Hạng mục M6 | Trạng thái | Ghi chú kiểm chứng |
+|---|---|---|
+| **6.1** Multi-Character Isolation, `sora_kurosaki` Pack & Switcher UI | Hoàn thành | SQLite V6 active character & per-character isolation, `sora_kurosaki` pack (5 core `.webp` + SHA-256), `CharactersPanel` switcher, dual-window `visual.state` & overlay theme sync. |
+| **6.2** Windows 11 NSIS Packaging, Production CSP, Hardening & v0.5 Closeout | Hoàn thành | `tauri.conf.json` (`media-src 'self' blob:`, NSIS `currentUser`), `scripts/build_windows_release.ps1` + `.sha256`, `.github/workflows/release-windows.yml`, `test_release_security_hardening.py`, `docs/RELEASE_CHECKLIST_v0.5.md`. |
+
+---
+
+## 13. Bảng Tổng kết Lộ trình M0 – M6 (Project AIC v0.5.0)
+
+| Milestone | Tên Giai đoạn | Trạng thái | Thành quả & Kiểm chứng Chính |
+|---|---|---|---|
+| **M0** | **Foundation** | Hoàn thành | Modular monolith FastAPI sidecar (`127.0.0.1`), `AIC_SESSION_TOKEN` + Origin/WS auth, ADR-014 `AIAccessRouter`, SQLite migrations, `CharacterPackLoader` + `miku_nakano`, IS-Net ONNX CPU/DirectML pipeline, Tauri 2 dual-window shell (Main Window + Minimal Character Overlay). |
+| **M1** | **Text Companion + BYOK** | Hoàn thành | `OSKeyringCredentialStore` (`WinVaultKeyring` fail-closed), `GeminiLLMProvider` (`x-goog-api-key`), `PromptComposer` (`persona.yaml`), Japanese-first + bilingual subtitles, `LocalGPTSoVitsTTSProvider` & `CloudTTSProvider`, Single-Owner audio playback. |
+| **M2** | **Voice I/O** | Hoàn thành | Hands-free Web Audio VAD, Barge-in `user.turn.cancel`, Echo Guard (`2.2x` + `250ms`), `GeminiSTTProvider` (BYOK RAM-only), sentence-level streaming TTS + `AudioQueuePlayer`, NFR-03 latency pill, optional offline `faster-whisper` (`stt-local`). |
+| **M3** | **Expressive Visuals** | Hoàn thành | `EmotionVisualEngine` crossfade + allowlist effects, Overlay auto-fade (`5s–12s`), `CharactersPanel` + custom anime import (`IS-Net DirectML`/CPU `1024×1536`), auto-discover, 3 Scene presets trên Main Window. |
+| **M4** | **Automatic Memory & Relationship Profile** | Hoàn thành | Background `MemoryExtractor` & `MemoryService`, `SensitivityFilter` zero-echo, `RelationshipProfile` (Bond Lv/XP), append-only `memory_change_log` + Undo & safe JSON export, live `FloatingRightHud`, `MemoryPanel`. |
+| **M5** | **Proactive Companion** | Hoàn thành | Opt-in `ProactivePolicyEngine` 7 bước (ADR-009 / NFR-21), `ProactiveScheduler`, SQLite V5 (`proactive_rules`, `reminders`, `proactive_events`), 10 `/api/v1/proactive/*` APIs, `ProactivePanel`, Main Window notification strip, Overlay invariant preserved. |
+| **M6** | **Expansion & Release (v0.5.0)** | Hoàn thành | Multi-character isolation + `sora_kurosaki` pack & switcher (Task 6.1); Windows 11 NSIS `currentUser` `.exe` packaging, production CSP (`media-src 'self' blob:`), `build_windows_release.ps1`, `release-windows.yml`, `test_release_security_hardening.py` & `docs/RELEASE_CHECKLIST_v0.5.md` (Task 6.2). |
+
+Chi tiết cài đặt `.exe`, checklist bảo mật/riêng tư và bản quyền thư viện cho bản phát hành **v0.5.0** xem tại [`docs/RELEASE_CHECKLIST_v0.5.md`](docs/RELEASE_CHECKLIST_v0.5.md).
