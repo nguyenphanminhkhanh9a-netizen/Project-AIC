@@ -110,6 +110,22 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       'auto'),
   );
 
+  useEffect(() => {
+    if (activeSttProfile) {
+      setSttMode(activeSttProfile.access_mode);
+    }
+    if (sttLocalProfile) {
+      const m = sttLocalProfile.model_id;
+      if (m === 'tiny' || m === 'base' || m === 'small') {
+        setSttModelSize(m);
+      }
+      const dev = (sttLocalProfile.extra_config as { device?: string } | undefined)?.device;
+      if (dev === 'auto' || dev === 'cpu' || dev === 'cuda') {
+        setSttDevice(dev);
+      }
+    }
+  }, [activeSttProfile, sttLocalProfile]);
+
   const geminiModels = supportedModels.gemini ?? ['gemini-2.5-flash', 'gemini-2.5-pro'];
 
   const [selectedMode, setSelectedMode] = useState<AIAccessMode>('byok_direct');
@@ -667,7 +683,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
           {sttMode === 'local' ? (
             <div className="settings-byok-form">
-              <div className="settings-field-row">
+              <div className="settings-fields-row">
                 <label className="settings-field">
                   <span className="settings-field-label">Kích thước Model Whisper</span>
                   <select
@@ -697,7 +713,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 </label>
               </div>
 
-              <div className="settings-actions">
+              <div className="settings-actions-row">
                 <button
                   type="button"
                   className="settings-primary-btn"
@@ -715,7 +731,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
               <p className="settings-section-subtitle">
                 Dùng chung Google Gemini API Key đã lưu cho LLM (không cần cài thêm GPU hay model nặng).
               </p>
-              <div className="settings-actions">
+              <div className="settings-actions-row">
                 <button
                   type="button"
                   className="settings-primary-btn"

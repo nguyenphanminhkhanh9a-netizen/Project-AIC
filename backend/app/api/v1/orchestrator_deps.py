@@ -87,11 +87,16 @@ async def build_orchestrator_from_state(
             )
         )
         whisper_model_factory = getattr(state, "whisper_model_factory", None)
+        whisper_cache = getattr(state, "whisper_provider_cache", None)
+        if not isinstance(whisper_cache, dict):
+            whisper_cache = {}
+            state.whisper_provider_cache = whisper_cache
         ai_router.register_strategy(
             LocalAccessStrategy(
                 db_manager=resolved_db,
                 transport=tts_transport,
                 whisper_model_factory=whisper_model_factory,
+                whisper_cache=whisper_cache,
             )
         )
         tts_route = await _resolve_tts_route(resolved_db)

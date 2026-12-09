@@ -43,11 +43,14 @@ class LocalAccessStrategy:
         db_manager: DatabaseManager,
         transport: httpx.AsyncBaseTransport | None = None,
         whisper_model_factory: Callable[[str, str, str], Any] | None = None,
+        whisper_cache: dict[tuple[str, str, str | None], LocalWhisperSTTProvider] | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._transport = transport
         self._whisper_model_factory = whisper_model_factory
-        self._whisper_cache: dict[tuple[str, str, str | None], LocalWhisperSTTProvider] = {}
+        self._whisper_cache: dict[tuple[str, str, str | None], LocalWhisperSTTProvider] = (
+            whisper_cache if whisper_cache is not None else {}
+        )
 
     @staticmethod
     def _error_result(

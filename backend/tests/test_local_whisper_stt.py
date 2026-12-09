@@ -337,3 +337,95 @@ class TestThreeWayCapabilityMixingAndApi:
             assert probe_ok.status_code == 200
             assert probe_ok.json()["probe"]["ok"] is True
             assert probe_ok.json()["profile"]["status"] == "configured"
+
+    async def test_build_orchestrator_persists_whisper_cache_across_requests(
+        self, tmp_path: Path
+    ) -> None:
+        from types import SimpleNamespace
+
+        from app.api.v1.orchestrator_deps import build_orchestrator_from_state
+
+        db = DatabaseManager(str(tmp_path / "cache_persist.db"))
+        store = InMemoryCredentialStore()
+        llm_ref = build_byok_credential_ref("gemini", "llm_gemini_default")
+        store.set(llm_ref, TEST_FAKE_KEY)
+
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            repo = ProviderProfileRepository(conn)
+            await repo.upsert(
+                ProviderProfileRecord(
+                    profile_id="llm_gemini_default",
+                    capability="llm",
+                    provider="gemini",
+                    model_id="gemini-2.5-flash",
+                    access_mode="byok_direct",
+                    credential_ref=llm_ref,
+                    base_url=DEFAULT_GEMINI_BASE_URL,
+                    status="configured",
+                    disclosure_accepted=True,
+                )
+            )
+            await repo.upsert(
+                ProviderProfileRecord(
+                    profile_id="stt_local_default",
+                    capability="stt",
+                    provider="faster_whisper",
+                    model_id="small",
+                    access_mode="local",
+                    credential_ref="project-aic:local:faster_whisper:stt_local_default",
+                    base_url="local://faster-whisper",
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={"device": "cpu", "stt_active": True},
+                )
+            )
+
+        factory_calls = 0
+
+        def counting_factory(model_size: str, device: str, compute_type: str) -> _FakeWhisperModel:
+            nonlocal factory_calls
+            factory_calls += 1
+            return _FakeWhisperModel(["Xin chào"])
+
+        state = SimpleNamespace(
+            db_manager=db,
+            credential_store=store,
+            resolve_provider_dns=False,
+            whisper_model_factory=counting_factory,
+            gemini_llm_transport=httpx.MockTransport(
+                lambda req: httpx.Response(
+                    200,
+                    json={
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {
+                                            "text": json.dumps(
+                                                {
+                                                    "reply_ja": "「こんにちは！」",
+                                                    "subtitle_vi": "Chào cậu!",
+                                                    "emotion": "happy",
+                                                    "intensity": 0.7,
+                                                }
+                                            )
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                )
+            ),
+        )
+        hub = SessionHub()
+
+        orch_1 = await build_orchestrator_from_state(state, hub)
+        await orch_1.handle_user_audio("conv-cache-1", _fake_wav_bytes(), mime_type="audio/wav")
+
+        orch_2 = await build_orchestrator_from_state(state, hub)
+        await orch_2.handle_user_audio("conv-cache-1", _fake_wav_bytes(), mime_type="audio/wav")
+
+        # WhisperModel must be loaded ONLY ONCE across separate orchestrator builds!
+        assert factory_calls == 1
