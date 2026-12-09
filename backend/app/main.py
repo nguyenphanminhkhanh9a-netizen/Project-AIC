@@ -13,10 +13,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import api_v1_router
+from app.api.v1.orchestrator_deps import get_proactive_service_from_state
 from app.core.audio_store import EphemeralAudioStore
 from app.core.config import settings
 from app.core.credential_store import OSKeyringCredentialStore
 from app.core.session_hub import SessionHub, get_session_hub
+from app.proactive.scheduler import ProactiveScheduler
 from app.storage.database import db_manager
 from app.storage.migrations import run_migrations
 
@@ -31,21 +33,42 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     active_db = getattr(app.state, "db_manager", db_manager)
     async with active_db.get_connection() as conn:
         await run_migrations(conn)
+
+    proactive_service = get_proactive_service_from_state(app.state, resolved_db=active_db)
+    tick_interval = float(getattr(app.state, "proactive_tick_interval_seconds", 30.0))
+    existing_scheduler = getattr(app.state, "proactive_scheduler", None)
+    if (
+        isinstance(existing_scheduler, ProactiveScheduler)
+        and existing_scheduler._service is proactive_service
+        and existing_scheduler.tick_interval_seconds == tick_interval
+    ):
+        proactive_scheduler = existing_scheduler
+    else:
+        proactive_scheduler = ProactiveScheduler(
+            service=proactive_service,
+            tick_interval_seconds=tick_interval,
+        )
+        app.state.proactive_scheduler = proactive_scheduler
+    proactive_scheduler.start()
+
     # Startup lifecycle
     port_label = "ephemeral" if settings.port == 0 else str(settings.port)
     logger.info("Project AIC Sidecar starting on %s:%s", settings.host, port_label)
     logger.info("Session token initialized (redacted)")
-    yield
-    # Shutdown lifecycle
-    logger.info("Project AIC Sidecar shutting down gracefully...")
-    audio_store = getattr(app.state, "audio_store", None)
-    if isinstance(audio_store, EphemeralAudioStore):
-        audio_store.clear()
-    closed_count = await hub.close_all(
-        code=1001,
-        reason="Server shutting down",
-    )
-    logger.info("Drained %d active WebSocket connection(s) with close code 1001.", closed_count)
+    try:
+        yield
+    finally:
+        # Shutdown lifecycle
+        logger.info("Project AIC Sidecar shutting down gracefully...")
+        await proactive_scheduler.stop()
+        audio_store = getattr(app.state, "audio_store", None)
+        if isinstance(audio_store, EphemeralAudioStore):
+            audio_store.clear()
+        closed_count = await hub.close_all(
+            code=1001,
+            reason="Server shutting down",
+        )
+        logger.info("Drained %d active WebSocket connection(s) with close code 1001.", closed_count)
 
 
 def create_app() -> FastAPI:
@@ -64,6 +87,15 @@ def create_app() -> FastAPI:
     application.state.tts_transport = None
     application.state.audio_store = EphemeralAudioStore()
     application.state.resolve_provider_dns = True
+    application.state.proactive_tick_interval_seconds = 30.0
+    proactive_service = get_proactive_service_from_state(
+        application.state,
+        resolved_db=application.state.db_manager,
+    )
+    application.state.proactive_scheduler = ProactiveScheduler(
+        service=proactive_service,
+        tick_interval_seconds=application.state.proactive_tick_interval_seconds,
+    )
 
     # CORS configuration: Restricted strictly to local Tauri origins
     application.add_middleware(

@@ -1212,3 +1212,628 @@ class RelationshipProfileRepository:
         profile.version += 1
         profile.updated_at = datetime.now(UTC).isoformat()
         return await self.upsert(profile, commit=commit)
+
+
+def _parse_utc_iso(value: str) -> datetime:
+    """Parse an ISO-8601 timestamp string into a timezone-aware UTC datetime."""
+    normalized = value.strip()
+    if normalized.endswith(("Z", "z")):
+        normalized = normalized[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(normalized)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+@dataclass
+class ProactiveRuleRecord:
+    """Per-character proactive companion policy rules and toggles (`proactive_rules`)."""
+
+    character_id: str
+    enabled: bool = False
+    timezone: str = "Asia/Ho_Chi_Minh"
+    quiet_hours_start: str = "22:00"
+    quiet_hours_end: str = "08:00"
+    max_messages_per_day: int = 2
+    cooldown_minutes: int = 240
+    inactivity_enabled: bool = False
+    inactivity_minutes: int = 120
+    reminders_enabled: bool = False
+    bedtime_enabled: bool = False
+    bedtime_time: str = "23:00"
+    updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+@dataclass
+class ReminderRecord:
+    """Persisted user/companion reminder record (`reminders`)."""
+
+    id: str
+    character_id: str
+    title: str
+    reminder_type: str = "scheduled"
+    due_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    repeat_rule: str = "none"
+    status: str = "pending"
+    snoozed_until: str | None = None
+    last_triggered_at: str | None = None
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+@dataclass
+class ProactiveEventRecord:
+    """Audit log entry for a proactive policy evaluation and delivery (`proactive_events`)."""
+
+    id: str
+    character_id: str
+    trigger_type: str
+    dedupe_key: str
+    decision: str
+    reason_code: str
+    reminder_id: str | None = None
+    message_ja: str = ""
+    subtitle_vi: str = ""
+    emotion: str = "neutral"
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+class ProactiveRuleRepository:
+    """Repository for `proactive_rules` table."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self.conn = conn
+
+    @staticmethod
+    def _row_to_record(row: aiosqlite.Row) -> ProactiveRuleRecord:
+        return ProactiveRuleRecord(
+            character_id=str(row["character_id"]),
+            enabled=bool(row["enabled"]),
+            timezone=str(row["timezone"]),
+            quiet_hours_start=str(row["quiet_hours_start"]),
+            quiet_hours_end=str(row["quiet_hours_end"]),
+            max_messages_per_day=int(row["max_messages_per_day"]),
+            cooldown_minutes=int(row["cooldown_minutes"]),
+            inactivity_enabled=bool(row["inactivity_enabled"]),
+            inactivity_minutes=int(row["inactivity_minutes"]),
+            reminders_enabled=bool(row["reminders_enabled"]),
+            bedtime_enabled=bool(row["bedtime_enabled"]),
+            bedtime_time=str(row["bedtime_time"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    async def get(self, character_id: str) -> ProactiveRuleRecord | None:
+        """Fetch proactive rules for `character_id`, or None if not created yet."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                character_id, enabled, timezone, quiet_hours_start, quiet_hours_end,
+                max_messages_per_day, cooldown_minutes, inactivity_enabled, inactivity_minutes,
+                reminders_enabled, bedtime_enabled, bedtime_time, updated_at
+            FROM proactive_rules
+            WHERE character_id = ?;
+            """,
+            (character_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_record(row) if row is not None else None
+
+    async def get_or_create_default(
+        self,
+        character_id: str,
+        *,
+        commit: bool = True,
+    ) -> ProactiveRuleRecord:
+        """Fetch existing rule or idempotently insert safe opt-in defaults."""
+        now_iso = datetime.now(UTC).isoformat()
+        await self.conn.execute(
+            """
+            INSERT OR IGNORE INTO proactive_rules (
+                character_id,
+                enabled,
+                timezone,
+                quiet_hours_start,
+                quiet_hours_end,
+                max_messages_per_day,
+                cooldown_minutes,
+                inactivity_enabled,
+                inactivity_minutes,
+                reminders_enabled,
+                bedtime_enabled,
+                bedtime_time,
+                updated_at
+            )
+            VALUES (?, 0, 'Asia/Ho_Chi_Minh', '22:00', '08:00', 2, 240, 0, 120, 0, 0, '23:00', ?);
+            """,
+            (character_id, now_iso),
+        )
+        if commit:
+            await self.conn.commit()
+        record = await self.get(character_id)
+        assert record is not None
+        return record
+
+    async def upsert(
+        self,
+        rule: ProactiveRuleRecord,
+        *,
+        commit: bool = True,
+    ) -> ProactiveRuleRecord:
+        """Insert or update proactive rules for `rule.character_id`."""
+        await self.conn.execute(
+            """
+            INSERT INTO proactive_rules (
+                character_id,
+                enabled,
+                timezone,
+                quiet_hours_start,
+                quiet_hours_end,
+                max_messages_per_day,
+                cooldown_minutes,
+                inactivity_enabled,
+                inactivity_minutes,
+                reminders_enabled,
+                bedtime_enabled,
+                bedtime_time,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(character_id) DO UPDATE SET
+                enabled = excluded.enabled,
+                timezone = excluded.timezone,
+                quiet_hours_start = excluded.quiet_hours_start,
+                quiet_hours_end = excluded.quiet_hours_end,
+                max_messages_per_day = excluded.max_messages_per_day,
+                cooldown_minutes = excluded.cooldown_minutes,
+                inactivity_enabled = excluded.inactivity_enabled,
+                inactivity_minutes = excluded.inactivity_minutes,
+                reminders_enabled = excluded.reminders_enabled,
+                bedtime_enabled = excluded.bedtime_enabled,
+                bedtime_time = excluded.bedtime_time,
+                updated_at = excluded.updated_at;
+            """,
+            (
+                rule.character_id,
+                1 if rule.enabled else 0,
+                rule.timezone,
+                rule.quiet_hours_start,
+                rule.quiet_hours_end,
+                rule.max_messages_per_day,
+                rule.cooldown_minutes,
+                1 if rule.inactivity_enabled else 0,
+                rule.inactivity_minutes,
+                1 if rule.reminders_enabled else 0,
+                1 if rule.bedtime_enabled else 0,
+                rule.bedtime_time,
+                rule.updated_at,
+            ),
+        )
+        if commit:
+            await self.conn.commit()
+        saved = await self.get(rule.character_id)
+        assert saved is not None
+        return saved
+
+
+class ReminderRepository:
+    """Repository for `reminders` table."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self.conn = conn
+
+    @staticmethod
+    def _row_to_record(row: aiosqlite.Row) -> ReminderRecord:
+        return ReminderRecord(
+            id=str(row["id"]),
+            character_id=str(row["character_id"]),
+            title=str(row["title"]),
+            reminder_type=str(row["reminder_type"]),
+            due_at=str(row["due_at"]),
+            repeat_rule=str(row["repeat_rule"]),
+            status=str(row["status"]),
+            snoozed_until=str(row["snoozed_until"]) if row["snoozed_until"] is not None else None,
+            last_triggered_at=(
+                str(row["last_triggered_at"]) if row["last_triggered_at"] is not None else None
+            ),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    async def create(
+        self,
+        record: ReminderRecord,
+        *,
+        commit: bool = True,
+    ) -> ReminderRecord:
+        """Insert a new reminder record."""
+        await self.conn.execute(
+            """
+            INSERT INTO reminders (
+                id,
+                character_id,
+                title,
+                reminder_type,
+                due_at,
+                repeat_rule,
+                status,
+                snoozed_until,
+                last_triggered_at,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                record.id,
+                record.character_id,
+                record.title,
+                record.reminder_type,
+                record.due_at,
+                record.repeat_rule,
+                record.status,
+                record.snoozed_until,
+                record.last_triggered_at,
+                record.created_at,
+                record.updated_at,
+            ),
+        )
+        if commit:
+            await self.conn.commit()
+        return record
+
+    async def get(self, reminder_id: str) -> ReminderRecord | None:
+        """Fetch a single reminder by ID."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                id, character_id, title, reminder_type, due_at, repeat_rule,
+                status, snoozed_until, last_triggered_at, created_at, updated_at
+            FROM reminders
+            WHERE id = ?;
+            """,
+            (reminder_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_record(row) if row is not None else None
+
+    async def update(
+        self,
+        record: ReminderRecord,
+        *,
+        commit: bool = True,
+    ) -> ReminderRecord | None:
+        """Update an existing reminder record by ID. Returns None if not found."""
+        cursor = await self.conn.execute(
+            """
+            UPDATE reminders
+            SET
+                character_id = ?,
+                title = ?,
+                reminder_type = ?,
+                due_at = ?,
+                repeat_rule = ?,
+                status = ?,
+                snoozed_until = ?,
+                last_triggered_at = ?,
+                updated_at = ?
+            WHERE id = ?;
+            """,
+            (
+                record.character_id,
+                record.title,
+                record.reminder_type,
+                record.due_at,
+                record.repeat_rule,
+                record.status,
+                record.snoozed_until,
+                record.last_triggered_at,
+                record.updated_at,
+                record.id,
+            ),
+        )
+        if cursor.rowcount == 0:
+            return None
+        if commit:
+            await self.conn.commit()
+        return await self.get(record.id)
+
+    async def delete(
+        self,
+        reminder_id: str,
+        *,
+        commit: bool = True,
+    ) -> bool:
+        """Delete a reminder by ID."""
+        cursor = await self.conn.execute(
+            "DELETE FROM reminders WHERE id = ?;",
+            (reminder_id,),
+        )
+        if commit:
+            await self.conn.commit()
+        return cursor.rowcount > 0
+
+    async def list_by_character(
+        self,
+        character_id: str,
+        *,
+        status: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> list[ReminderRecord]:
+        """List reminders for `character_id` ordered by due_at ASC."""
+        if limit <= 0:
+            return []
+
+        if status is not None:
+            cursor = await self.conn.execute(
+                """
+                SELECT
+                    id, character_id, title, reminder_type, due_at, repeat_rule,
+                    status, snoozed_until, last_triggered_at, created_at, updated_at
+                FROM reminders
+                WHERE character_id = ? AND status = ?
+                ORDER BY due_at ASC, rowid ASC
+                LIMIT ? OFFSET ?;
+                """,
+                (character_id, status, limit, offset),
+            )
+        else:
+            cursor = await self.conn.execute(
+                """
+                SELECT
+                    id, character_id, title, reminder_type, due_at, repeat_rule,
+                    status, snoozed_until, last_triggered_at, created_at, updated_at
+                FROM reminders
+                WHERE character_id = ?
+                ORDER BY due_at ASC, rowid ASC
+                LIMIT ? OFFSET ?;
+                """,
+                (character_id, limit, offset),
+            )
+        rows = await cursor.fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+    async def list_due(
+        self,
+        character_id: str,
+        now_iso: str,
+    ) -> list[ReminderRecord]:
+        """List pending/snoozed reminders whose `due_at <= now_iso`, ordered by `due_at` ASC."""
+        now_dt = _parse_utc_iso(now_iso)
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                id, character_id, title, reminder_type, due_at, repeat_rule,
+                status, snoozed_until, last_triggered_at, created_at, updated_at
+            FROM reminders
+            WHERE character_id = ?
+              AND status IN ('pending', 'snoozed')
+            ORDER BY due_at ASC, rowid ASC;
+            """,
+            (character_id,),
+        )
+        rows = await cursor.fetchall()
+        due_items: list[tuple[datetime, ReminderRecord]] = []
+        for row in rows:
+            record = self._row_to_record(row)
+            try:
+                due_dt = _parse_utc_iso(record.due_at)
+            except ValueError:
+                continue
+            if due_dt <= now_dt:
+                due_items.append((due_dt, record))
+        due_items.sort(key=lambda item: item[0])
+        return [item[1] for item in due_items]
+
+
+class ProactiveEventRepository:
+    """Repository for `proactive_events` audit & decision log table."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self.conn = conn
+
+    @staticmethod
+    def _row_to_record(row: aiosqlite.Row) -> ProactiveEventRecord:
+        return ProactiveEventRecord(
+            id=str(row["id"]),
+            character_id=str(row["character_id"]),
+            trigger_type=str(row["trigger_type"]),
+            dedupe_key=str(row["dedupe_key"]),
+            decision=str(row["decision"]),
+            reason_code=str(row["reason_code"]),
+            reminder_id=str(row["reminder_id"]) if row["reminder_id"] is not None else None,
+            message_ja=str(row["message_ja"]),
+            subtitle_vi=str(row["subtitle_vi"]),
+            emotion=str(row["emotion"]),
+            created_at=str(row["created_at"]),
+        )
+
+    async def append(
+        self,
+        record: ProactiveEventRecord,
+        *,
+        commit: bool = True,
+    ) -> ProactiveEventRecord:
+        """Append a proactive policy evaluation / delivery event."""
+        await self.conn.execute(
+            """
+            INSERT INTO proactive_events (
+                id,
+                character_id,
+                trigger_type,
+                dedupe_key,
+                decision,
+                reason_code,
+                reminder_id,
+                message_ja,
+                subtitle_vi,
+                emotion,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                record.id,
+                record.character_id,
+                record.trigger_type,
+                record.dedupe_key,
+                record.decision,
+                record.reason_code,
+                record.reminder_id,
+                record.message_ja,
+                record.subtitle_vi,
+                record.emotion,
+                record.created_at,
+            ),
+        )
+        if commit:
+            await self.conn.commit()
+        return record
+
+    async def get(self, event_id: str) -> ProactiveEventRecord | None:
+        """Fetch a single proactive event by ID."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                id, character_id, trigger_type, dedupe_key, decision, reason_code,
+                reminder_id, message_ja, subtitle_vi, emotion, created_at
+            FROM proactive_events
+            WHERE id = ?;
+            """,
+            (event_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_record(row) if row is not None else None
+
+    async def list_by_character(
+        self,
+        character_id: str,
+        *,
+        decision: str | None = None,
+        trigger_type: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[ProactiveEventRecord]:
+        """List proactive events for a character newest-first with optional filters."""
+        if limit <= 0:
+            return []
+
+        conditions = ["character_id = ?"]
+        params: list[Any] = [character_id]
+        if decision is not None:
+            conditions.append("decision = ?")
+            params.append(decision)
+        if trigger_type is not None:
+            conditions.append("trigger_type = ?")
+            params.append(trigger_type)
+
+        where_clause = " AND ".join(conditions)
+        params.extend([limit, offset])
+
+        cursor = await self.conn.execute(
+            f"""
+            SELECT
+                id, character_id, trigger_type, dedupe_key, decision, reason_code,
+                reminder_id, message_ja, subtitle_vi, emotion, created_at
+            FROM proactive_events
+            WHERE {where_clause}
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ? OFFSET ?;
+            """,
+            tuple(params),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+    async def has_delivered_dedupe_key(
+        self,
+        character_id: str,
+        dedupe_key: str,
+    ) -> bool:
+        """Return True if a proactive event with `(character_id, dedupe_key)` was delivered."""
+        cursor = await self.conn.execute(
+            """
+            SELECT 1
+            FROM proactive_events
+            WHERE character_id = ?
+              AND dedupe_key = ?
+              AND decision = 'delivered'
+            LIMIT 1;
+            """,
+            (character_id, dedupe_key),
+        )
+        row = await cursor.fetchone()
+        return row is not None
+
+    async def has_logged_decision(
+        self,
+        character_id: str,
+        dedupe_key: str,
+        decision: str,
+        reason_code: str,
+    ) -> bool:
+        """Return True if the exact `(dedupe_key, decision, reason_code)` was already logged."""
+        cursor = await self.conn.execute(
+            """
+            SELECT 1
+            FROM proactive_events
+            WHERE character_id = ?
+              AND dedupe_key = ?
+              AND decision = ?
+              AND reason_code = ?
+            LIMIT 1;
+            """,
+            (character_id, dedupe_key, decision, reason_code),
+        )
+        row = await cursor.fetchone()
+        return row is not None
+
+    async def get_last_delivered(
+        self,
+        character_id: str,
+    ) -> ProactiveEventRecord | None:
+        """Fetch the most recent delivered proactive event for `character_id`."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                id, character_id, trigger_type, dedupe_key, decision, reason_code,
+                reminder_id, message_ja, subtitle_vi, emotion, created_at
+            FROM proactive_events
+            WHERE character_id = ?
+              AND decision = 'delivered'
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT 1;
+            """,
+            (character_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_record(row) if row is not None else None
+
+    async def count_delivered_between(
+        self,
+        character_id: str,
+        start_iso: str,
+        end_iso: str,
+    ) -> int:
+        """Count delivered events for `character_id` in `[start_iso, end_iso)`."""
+        start_dt = _parse_utc_iso(start_iso)
+        end_dt = _parse_utc_iso(end_iso)
+        cursor = await self.conn.execute(
+            """
+            SELECT created_at
+            FROM proactive_events
+            WHERE character_id = ?
+              AND decision = 'delivered';
+            """,
+            (character_id,),
+        )
+        rows = await cursor.fetchall()
+        count = 0
+        for row in rows:
+            try:
+                created_dt = _parse_utc_iso(str(row["created_at"]))
+            except ValueError:
+                continue
+            if start_dt <= created_dt < end_dt:
+                count += 1
+        return count

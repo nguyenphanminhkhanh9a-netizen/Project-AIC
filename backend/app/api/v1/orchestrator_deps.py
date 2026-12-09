@@ -14,6 +14,7 @@ from app.core.session_hub import SessionHub
 from app.domain.contracts import AIAccessMode, AIAccessRouter, AICapability
 from app.memory.service import MemoryService
 from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
+from app.proactive.service import ProactiveService
 from app.providers.byok_strategy import ByokDirectStrategy
 from app.providers.local_strategy import LocalAccessStrategy
 from app.storage.database import DatabaseManager, db_manager
@@ -58,6 +59,28 @@ def get_memory_service_from_state(
         return existing
     service = MemoryService(db_manager=resolved_db)
     state.memory_service = service
+    return service
+
+
+def get_proactive_service_from_state(
+    state: Any,
+    resolved_db: DatabaseManager | None = None,
+) -> ProactiveService:
+    """Return or lazily attach a shared `ProactiveService` matching `resolved_db`."""
+    if resolved_db is None:
+        active_db = getattr(state, "db_manager", None)
+        resolved_db = active_db if isinstance(active_db, DatabaseManager) else db_manager
+    active_hub = getattr(state, "session_hub", None)
+    resolved_hub = active_hub if isinstance(active_hub, SessionHub) else None
+
+    existing = getattr(state, "proactive_service", None)
+    if isinstance(existing, ProactiveService) and existing._db_manager is resolved_db:
+        if resolved_hub is not None and existing._session_hub is not resolved_hub:
+            existing.set_session_hub(resolved_hub)
+        return existing
+
+    service = ProactiveService(db_manager=resolved_db, session_hub=resolved_hub)
+    state.proactive_service = service
     return service
 
 

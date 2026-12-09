@@ -1,0 +1,795 @@
+"""Proactive Companion Service (M5 Task 5.1).
+
+Coordinates:
+- Per-character `asyncio.Lock` serialization & atomic SQLite transactions
+- Settings & Reminder CRUD, `complete_reminder`, `snooze_reminder`
+- Trigger discovery (due reminders, bedtime schedule, inactivity window)
+- Mandatory pre-generation `ProactivePolicyEngine` gating (ADR-009 / NFR-21)
+- Offline Miku Nakano bilingual template generator (zero cloud LLM quota)
+- Duplicate blocked-decision log suppression
+- `SessionHub` fan-out broadcast of `proactive.message` on `allowed=True`
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Protocol
+from uuid import uuid4
+
+import aiosqlite
+
+from app.core.session_hub import SessionHub
+from app.domain.events import EventEnvelope, EventType
+from app.proactive.policy_engine import (
+    ProactivePolicyEngine,
+    ensure_utc,
+    local_day_bounds_utc,
+    validate_hhmm,
+    validate_timezone,
+)
+from app.storage.database import DatabaseManager
+from app.storage.migrations import run_migrations
+from app.storage.repositories import (
+    ProactiveEventRecord,
+    ProactiveEventRepository,
+    ProactiveRuleRecord,
+    ProactiveRuleRepository,
+    ReminderRecord,
+    ReminderRepository,
+)
+
+logger = logging.getLogger("project_aic.proactive.service")
+
+VALID_REMINDER_TYPES = frozenset({"scheduled", "bedtime", "break", "custom"})
+VALID_REPEAT_RULES = frozenset({"none", "daily"})
+VALID_REMINDER_STATUSES = frozenset({"pending", "snoozed", "completed", "dismissed"})
+
+
+def _parse_iso_utc(value: str) -> datetime:
+    normalized = value.strip()
+    if normalized.endswith(("Z", "z")):
+        normalized = normalized[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(normalized)
+    return ensure_utc(parsed)
+
+
+@dataclass(frozen=True)
+class ProactiveGeneratedMessage:
+    """Bilingual character message produced by an offline or adapter generator."""
+
+    reply_ja: str
+    subtitle_vi: str
+    emotion: str = "neutral"
+    intensity: float = 0.65
+
+
+class ProactiveMessageGenerator(Protocol):
+    """Protocol for generating proactive bilingual character messages."""
+
+    def generate(
+        self,
+        *,
+        character_id: str,
+        trigger_type: str,
+        reminder: ReminderRecord | None = None,
+    ) -> ProactiveGeneratedMessage:
+        """Generate a short bilingual Japanese/Vietnamese companion message."""
+        ...
+
+
+class MikuTemplateMessageGenerator:
+    """Offline Nakano Miku bilingual template generator (zero cloud LLM quota)."""
+
+    def generate(
+        self,
+        *,
+        character_id: str,
+        trigger_type: str,
+        reminder: ReminderRecord | None = None,
+    ) -> ProactiveGeneratedMessage:
+        if trigger_type == "bedtime":
+            return ProactiveGeneratedMessage(
+                reply_ja="もう遅い時間だよ。無理しないで、そろそろ休もうね。",
+                subtitle_vi="Khuya rồi đấy. Đừng cố quá, mình đi nghỉ ngơi nhé.",
+                emotion="comforting",
+                intensity=0.7,
+            )
+
+        if trigger_type == "inactivity":
+            return ProactiveGeneratedMessage(
+                reply_ja="…あの、少し静かだったから気になって。無理してない？",
+                subtitle_vi="…À này, nãy giờ thấy im ắng nên mình hơi lo. Cậu không sao chứ?",
+                emotion="shy",
+                intensity=0.6,
+            )
+
+        if trigger_type == "reminder" and reminder is not None:
+            title = reminder.title.strip()
+            if reminder.reminder_type == "break":
+                return ProactiveGeneratedMessage(
+                    reply_ja=f"少し休憩しない？「{title}」の時間だよ。",
+                    subtitle_vi=f'Nghỉ giải lao một chút nhé? Đến giờ "{title}" rồi đấy.',
+                    emotion="comforting",
+                    intensity=0.65,
+                )
+            if reminder.reminder_type == "bedtime":
+                return ProactiveGeneratedMessage(
+                    reply_ja=f"そろそろ寝る時間だよ。「{title}」を忘れないでね。",
+                    subtitle_vi=f'Đến giờ đi ngủ rồi nhé. Đừng quên "{title}" nha.',
+                    emotion="comforting",
+                    intensity=0.7,
+                )
+            return ProactiveGeneratedMessage(
+                reply_ja=f"約束の時間だよ。「{title}」、そろそろ始めようか。",
+                subtitle_vi=f'Đến giờ hẹn rồi này. Mình bắt đầu "{title}" nhé.',
+                emotion="happy",
+                intensity=0.65,
+            )
+
+        return ProactiveGeneratedMessage(
+            reply_ja="…ねえ、今少しだけ時間ある？",
+            subtitle_vi="…Này, bây giờ cậu rảnh một chút không?",
+            emotion="neutral",
+            intensity=0.55,
+        )
+
+
+@dataclass(frozen=True)
+class EvaluatedTriggerOutcome:
+    """Per-trigger evaluation result produced during `evaluate_due_triggers`."""
+
+    trigger_type: str
+    dedupe_key: str
+    allowed: bool
+    decision: str
+    reason_code: str
+    reminder_id: str | None = None
+    event_id: str | None = None
+    logged: bool = False
+
+
+@dataclass(frozen=True)
+class EvaluateTriggersResult:
+    """Summary of one `evaluate_due_triggers` pass for a character."""
+
+    character_id: str
+    evaluated_at: str
+    evaluated_count: int = 0
+    delivered_count: int = 0
+    deferred_count: int = 0
+    dropped_count: int = 0
+    broadcast_deliveries: int = 0
+    outcomes: list[EvaluatedTriggerOutcome] = field(default_factory=list)
+
+
+class ProactiveService:
+    """Async service managing proactive policies, reminders, events, and WebSocket fan-out."""
+
+    def __init__(
+        self,
+        *,
+        db_manager: DatabaseManager,
+        session_hub: SessionHub | None = None,
+        policy_engine: ProactivePolicyEngine | None = None,
+        message_generator: ProactiveMessageGenerator | None = None,
+    ) -> None:
+        self._db_manager = db_manager
+        self._session_hub = session_hub
+        self._policy_engine = (
+            policy_engine if policy_engine is not None else ProactivePolicyEngine()
+        )
+        self._message_generator: ProactiveMessageGenerator = (
+            message_generator
+            if message_generator is not None
+            else MikuTemplateMessageGenerator()
+        )
+        self._locks: dict[tuple[int, str, str], asyncio.Lock] = {}
+
+    def set_session_hub(self, session_hub: SessionHub | None) -> None:
+        """Attach or replace the active `SessionHub` used for WebSocket broadcasts."""
+        self._session_hub = session_hub
+
+    def _get_lock(self, character_id: str) -> asyncio.Lock:
+        loop_id = id(asyncio.get_running_loop())
+        db_key = (
+            f"memory:{id(self._db_manager)}"
+            if self._db_manager.is_memory
+            else self._db_manager.db_path
+        )
+        key = (loop_id, db_key, character_id)
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[key] = lock
+        return lock
+
+    async def get_settings(self, character_id: str = "miku_nakano") -> ProactiveRuleRecord:
+        """Fetch or initialize safe opt-in proactive settings for `character_id`."""
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            return await ProactiveRuleRepository(conn).get_or_create_default(character_id)
+
+    async def update_settings(
+        self,
+        character_id: str = "miku_nakano",
+        *,
+        enabled: bool | None = None,
+        timezone: str | None = None,
+        quiet_hours_start: str | None = None,
+        quiet_hours_end: str | None = None,
+        max_messages_per_day: int | None = None,
+        cooldown_minutes: int | None = None,
+        inactivity_enabled: bool | None = None,
+        inactivity_minutes: int | None = None,
+        reminders_enabled: bool | None = None,
+        bedtime_enabled: bool | None = None,
+        bedtime_time: str | None = None,
+    ) -> ProactiveRuleRecord:
+        """Validate and persist updated proactive settings for `character_id`."""
+        if timezone is not None:
+            validate_timezone(timezone)
+        if quiet_hours_start is not None:
+            validate_hhmm(quiet_hours_start)
+        if quiet_hours_end is not None:
+            validate_hhmm(quiet_hours_end)
+        if bedtime_time is not None:
+            validate_hhmm(bedtime_time)
+        if max_messages_per_day is not None and max_messages_per_day < 0:
+            raise ValueError("max_messages_per_day must be >= 0.")
+        if cooldown_minutes is not None and cooldown_minutes < 0:
+            raise ValueError("cooldown_minutes must be >= 0.")
+        if inactivity_minutes is not None and inactivity_minutes < 1:
+            raise ValueError("inactivity_minutes must be >= 1.")
+
+        async with (
+            self._get_lock(character_id),
+            self._db_manager.transaction() as conn,
+        ):
+            await run_migrations(conn)
+            repo = ProactiveRuleRepository(conn)
+            rule = await repo.get_or_create_default(character_id, commit=False)
+            if enabled is not None:
+                rule.enabled = enabled
+            if timezone is not None:
+                rule.timezone = timezone
+            if quiet_hours_start is not None:
+                rule.quiet_hours_start = quiet_hours_start
+            if quiet_hours_end is not None:
+                rule.quiet_hours_end = quiet_hours_end
+            if max_messages_per_day is not None:
+                rule.max_messages_per_day = max_messages_per_day
+            if cooldown_minutes is not None:
+                rule.cooldown_minutes = cooldown_minutes
+            if inactivity_enabled is not None:
+                rule.inactivity_enabled = inactivity_enabled
+            if inactivity_minutes is not None:
+                rule.inactivity_minutes = inactivity_minutes
+            if reminders_enabled is not None:
+                rule.reminders_enabled = reminders_enabled
+            if bedtime_enabled is not None:
+                rule.bedtime_enabled = bedtime_enabled
+            if bedtime_time is not None:
+                rule.bedtime_time = bedtime_time
+            rule.updated_at = datetime.now(UTC).isoformat()
+            return await repo.upsert(rule, commit=False)
+
+    async def list_reminders(
+        self,
+        character_id: str = "miku_nakano",
+        *,
+        status: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> list[ReminderRecord]:
+        """List persisted reminders for `character_id`."""
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            return await ReminderRepository(conn).list_by_character(
+                character_id,
+                status=status,
+                limit=limit,
+                offset=offset,
+            )
+
+    async def create_reminder(
+        self,
+        *,
+        character_id: str = "miku_nakano",
+        title: str,
+        reminder_type: str = "scheduled",
+        due_at: str,
+        repeat_rule: str = "none",
+    ) -> ReminderRecord:
+        """Create and persist a new reminder record."""
+        clean_title = title.strip()
+        if not clean_title:
+            raise ValueError("Reminder title must not be blank.")
+        if reminder_type not in VALID_REMINDER_TYPES:
+            raise ValueError(f"Unsupported reminder_type: {reminder_type!r}")
+        if repeat_rule not in VALID_REPEAT_RULES:
+            raise ValueError(f"Unsupported repeat_rule: {repeat_rule!r}")
+        due_dt = _parse_iso_utc(due_at)
+        now_iso = datetime.now(UTC).isoformat()
+
+        record = ReminderRecord(
+            id=str(uuid4()),
+            character_id=character_id,
+            title=clean_title,
+            reminder_type=reminder_type,
+            due_at=due_dt.isoformat(),
+            repeat_rule=repeat_rule,
+            status="pending",
+            snoozed_until=None,
+            last_triggered_at=None,
+            created_at=now_iso,
+            updated_at=now_iso,
+        )
+
+        async with (
+            self._get_lock(character_id),
+            self._db_manager.transaction() as conn,
+        ):
+            await run_migrations(conn)
+            return await ReminderRepository(conn).create(record, commit=False)
+
+    async def update_reminder(
+        self,
+        reminder_id: str,
+        *,
+        title: str | None = None,
+        reminder_type: str | None = None,
+        due_at: str | None = None,
+        repeat_rule: str | None = None,
+        status: str | None = None,
+        snoozed_until: str | None = None,
+    ) -> ReminderRecord | None:
+        """Update an existing reminder by ID. Returns None if not found."""
+        if title is not None and not title.strip():
+            raise ValueError("Reminder title must not be blank.")
+        if reminder_type is not None and reminder_type not in VALID_REMINDER_TYPES:
+            raise ValueError(f"Unsupported reminder_type: {reminder_type!r}")
+        if repeat_rule is not None and repeat_rule not in VALID_REPEAT_RULES:
+            raise ValueError(f"Unsupported repeat_rule: {repeat_rule!r}")
+        if status is not None and status not in VALID_REMINDER_STATUSES:
+            raise ValueError(f"Unsupported reminder status: {status!r}")
+
+        parsed_due = _parse_iso_utc(due_at).isoformat() if due_at is not None else None
+        parsed_snooze = (
+            _parse_iso_utc(snoozed_until).isoformat() if snoozed_until is not None else None
+        )
+
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            existing = await ReminderRepository(conn).get(reminder_id)
+        if existing is None:
+            return None
+
+        async with (
+            self._get_lock(existing.character_id),
+            self._db_manager.transaction() as conn,
+        ):
+            repo = ReminderRepository(conn)
+            record = await repo.get(reminder_id)
+            if record is None:
+                return None
+            if title is not None:
+                record.title = title.strip()
+            if reminder_type is not None:
+                record.reminder_type = reminder_type
+            if parsed_due is not None:
+                record.due_at = parsed_due
+            if repeat_rule is not None:
+                record.repeat_rule = repeat_rule
+            if status is not None:
+                record.status = status
+                if status != "snoozed" and snoozed_until is None:
+                    record.snoozed_until = None
+            if parsed_snooze is not None:
+                record.snoozed_until = parsed_snooze
+            record.updated_at = datetime.now(UTC).isoformat()
+            return await repo.update(record, commit=False)
+
+    async def delete_reminder(self, reminder_id: str) -> bool:
+        """Delete a reminder by ID. Returns True if a row was removed."""
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            existing = await ReminderRepository(conn).get(reminder_id)
+        if existing is None:
+            return False
+
+        async with (
+            self._get_lock(existing.character_id),
+            self._db_manager.transaction() as conn,
+        ):
+            return await ReminderRepository(conn).delete(reminder_id, commit=False)
+
+    async def complete_reminder(self, reminder_id: str) -> ReminderRecord | None:
+        """Mark a reminder completed and clear any snooze timestamp."""
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            existing = await ReminderRepository(conn).get(reminder_id)
+        if existing is None:
+            return None
+
+        async with (
+            self._get_lock(existing.character_id),
+            self._db_manager.transaction() as conn,
+        ):
+            repo = ReminderRepository(conn)
+            record = await repo.get(reminder_id)
+            if record is None:
+                return None
+            record.status = "completed"
+            record.snoozed_until = None
+            record.updated_at = datetime.now(UTC).isoformat()
+            return await repo.update(record, commit=False)
+
+    async def snooze_reminder(
+        self,
+        reminder_id: str,
+        *,
+        minutes: int = 30,
+        now: datetime | None = None,
+    ) -> ReminderRecord | None:
+        """Defer a reminder for `minutes` into the future."""
+        if minutes < 1 or minutes > 1440:
+            raise ValueError("Snooze minutes must be between 1 and 1440.")
+        now_dt = ensure_utc(now) if now is not None else datetime.now(UTC)
+
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            existing = await ReminderRepository(conn).get(reminder_id)
+        if existing is None:
+            return None
+
+        async with (
+            self._get_lock(existing.character_id),
+            self._db_manager.transaction() as conn,
+        ):
+            repo = ReminderRepository(conn)
+            record = await repo.get(reminder_id)
+            if record is None:
+                return None
+            record.status = "snoozed"
+            record.snoozed_until = (now_dt + timedelta(minutes=minutes)).isoformat()
+            record.updated_at = now_dt.isoformat()
+            return await repo.update(record, commit=False)
+
+    async def list_events(
+        self,
+        character_id: str = "miku_nakano",
+        *,
+        decision: str | None = None,
+        trigger_type: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[ProactiveEventRecord]:
+        """List proactive decision/delivery events newest-first."""
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            return await ProactiveEventRepository(conn).list_by_character(
+                character_id,
+                decision=decision,
+                trigger_type=trigger_type,
+                limit=limit,
+                offset=offset,
+            )
+
+    async def list_enabled_character_ids(self) -> list[str]:
+        """Return character IDs with `proactive_rules.enabled = 1`."""
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            cursor = await conn.execute(
+                "SELECT character_id FROM proactive_rules WHERE enabled = 1 ORDER BY character_id ASC;"
+            )
+            rows = await cursor.fetchall()
+            return [str(row["character_id"]) for row in rows]
+
+    @staticmethod
+    async def _get_latest_activity_utc(
+        conn: aiosqlite.Connection,
+        character_id: str,
+    ) -> datetime | None:
+        """Find the latest user/conversation activity timestamp for `character_id`."""
+        candidates: list[datetime] = []
+
+        msg_cursor = await conn.execute(
+            """
+            SELECT m.created_at
+            FROM messages m
+            JOIN conversations c ON c.id = m.conversation_id
+            WHERE c.character_id = ?
+            ORDER BY m.created_at DESC, m.rowid DESC
+            LIMIT 1;
+            """,
+            (character_id,),
+        )
+        msg_row = await msg_cursor.fetchone()
+        if msg_row is not None and msg_row["created_at"]:
+            try:
+                candidates.append(_parse_iso_utc(str(msg_row["created_at"])))
+            except ValueError:
+                pass
+
+        conv_cursor = await conn.execute(
+            """
+            SELECT updated_at
+            FROM conversations
+            WHERE character_id = ?
+            ORDER BY updated_at DESC, rowid DESC
+            LIMIT 1;
+            """,
+            (character_id,),
+        )
+        conv_row = await conv_cursor.fetchone()
+        if conv_row is not None and conv_row["updated_at"]:
+            try:
+                candidates.append(_parse_iso_utc(str(conv_row["updated_at"])))
+            except ValueError:
+                pass
+
+        return max(candidates) if candidates else None
+
+    async def _resolve_target_conversation_ids(
+        self,
+        character_id: str,
+    ) -> list[str]:
+        """Match active `SessionHub` conversations belonging to `character_id`."""
+        if self._session_hub is None:
+            return []
+        active_ids = await self._session_hub.list_active_conversation_ids()
+        if not active_ids:
+            return []
+
+        placeholders = ", ".join("?" for _ in active_ids)
+        conv_char_map: dict[str, str] = {}
+        async with self._db_manager.get_connection() as conn:
+            cursor = await conn.execute(
+                f"SELECT id, character_id FROM conversations WHERE id IN ({placeholders});",
+                tuple(active_ids),
+            )
+            rows = await cursor.fetchall()
+            for row in rows:
+                conv_char_map[str(row["id"])] = str(row["character_id"])
+
+        targets: list[str] = []
+        for conv_id in active_ids:
+            mapped_char = conv_char_map.get(conv_id)
+            if mapped_char == character_id or (
+                mapped_char is None and character_id == "miku_nakano"
+            ):
+                targets.append(conv_id)
+        return targets
+
+    async def evaluate_due_triggers(
+        self,
+        character_id: str = "miku_nakano",
+        *,
+        now: datetime | None = None,
+    ) -> EvaluateTriggersResult:
+        """Evaluate all due triggers for `character_id` under strict ADR-009 policy gating."""
+        now_dt = ensure_utc(now) if now is not None else datetime.now(UTC)
+        now_iso = now_dt.isoformat()
+
+        pending_broadcasts: list[tuple[ProactiveEventRecord, ProactiveGeneratedMessage]] = []
+        outcomes: list[EvaluatedTriggerOutcome] = []
+        delivered_count = 0
+        deferred_count = 0
+        dropped_count = 0
+
+        async with (
+            self._get_lock(character_id),
+            self._db_manager.transaction() as conn,
+        ):
+            await run_migrations(conn)
+            rule_repo = ProactiveRuleRepository(conn)
+            reminder_repo = ReminderRepository(conn)
+            event_repo = ProactiveEventRepository(conn)
+
+            rule = await rule_repo.get_or_create_default(character_id, commit=False)
+            tz = validate_timezone(rule.timezone)
+            local_now = now_dt.astimezone(tz)
+            day_start_utc, day_end_utc = local_day_bounds_utc(now_dt, rule.timezone)
+            day_start_iso = day_start_utc.isoformat()
+            day_end_iso = day_end_utc.isoformat()
+
+            async def _evaluate_candidate(
+                *,
+                trigger_type: str,
+                dedupe_key: str,
+                reminder: ReminderRecord | None = None,
+            ) -> None:
+                nonlocal delivered_count, deferred_count, dropped_count
+
+                snoozed_until_dt: datetime | None = None
+                if (
+                    reminder is not None
+                    and reminder.status == "snoozed"
+                    and reminder.snoozed_until is not None
+                ):
+                    try:
+                        snoozed_until_dt = _parse_iso_utc(reminder.snoozed_until)
+                    except ValueError:
+                        snoozed_until_dt = None
+
+                dedupe_delivered = await event_repo.has_delivered_dedupe_key(
+                    character_id, dedupe_key
+                )
+                last_delivered = await event_repo.get_last_delivered(character_id)
+                last_delivered_dt: datetime | None = None
+                if last_delivered is not None:
+                    try:
+                        last_delivered_dt = _parse_iso_utc(last_delivered.created_at)
+                    except ValueError:
+                        last_delivered_dt = None
+
+                delivered_today = await event_repo.count_delivered_between(
+                    character_id, day_start_iso, day_end_iso
+                )
+
+                # ADR-009 / NFR-21 invariant: Policy Engine MUST run BEFORE generation & broadcast.
+                policy_decision = self._policy_engine.evaluate(
+                    rule=rule,
+                    trigger_type=trigger_type,
+                    now=now_dt,
+                    snoozed_until=snoozed_until_dt,
+                    dedupe_already_delivered=dedupe_delivered,
+                    last_delivered_at=last_delivered_dt,
+                    delivered_today_count=delivered_today,
+                )
+
+                if policy_decision.allowed:
+                    generated = self._message_generator.generate(
+                        character_id=character_id,
+                        trigger_type=trigger_type,
+                        reminder=reminder,
+                    )
+                    event_record = ProactiveEventRecord(
+                        id=str(uuid4()),
+                        character_id=character_id,
+                        trigger_type=trigger_type,
+                        dedupe_key=dedupe_key,
+                        decision="delivered",
+                        reason_code=policy_decision.reason_code,
+                        reminder_id=reminder.id if reminder is not None else None,
+                        message_ja=generated.reply_ja,
+                        subtitle_vi=generated.subtitle_vi,
+                        emotion=generated.emotion,
+                        created_at=now_iso,
+                    )
+                    await event_repo.append(event_record, commit=False)
+
+                    if reminder is not None:
+                        reminder.last_triggered_at = now_iso
+                        reminder.snoozed_until = None
+                        reminder.updated_at = now_iso
+                        if reminder.repeat_rule == "daily":
+                            next_due = _parse_iso_utc(reminder.due_at) + timedelta(days=1)
+                            reminder.due_at = next_due.isoformat()
+                            reminder.status = "pending"
+                        else:
+                            reminder.status = "completed"
+                        await reminder_repo.update(reminder, commit=False)
+
+                    pending_broadcasts.append((event_record, generated))
+                    delivered_count += 1
+                    outcomes.append(
+                        EvaluatedTriggerOutcome(
+                            trigger_type=trigger_type,
+                            dedupe_key=dedupe_key,
+                            allowed=True,
+                            decision="delivered",
+                            reason_code=policy_decision.reason_code,
+                            reminder_id=reminder.id if reminder is not None else None,
+                            event_id=event_record.id,
+                            logged=True,
+                        )
+                    )
+                    return
+
+                # Blocked by policy: NEVER call generator or WebSocket; deduplicate blocked log rows.
+                if policy_decision.decision == "deferred":
+                    deferred_count += 1
+                else:
+                    dropped_count += 1
+
+                already_logged = await event_repo.has_logged_decision(
+                    character_id,
+                    dedupe_key,
+                    policy_decision.decision,
+                    policy_decision.reason_code,
+                )
+                logged_event_id: str | None = None
+                if not already_logged:
+                    blocked_event = ProactiveEventRecord(
+                        id=str(uuid4()),
+                        character_id=character_id,
+                        trigger_type=trigger_type,
+                        dedupe_key=dedupe_key,
+                        decision=policy_decision.decision,
+                        reason_code=policy_decision.reason_code,
+                        reminder_id=reminder.id if reminder is not None else None,
+                        message_ja="",
+                        subtitle_vi="",
+                        emotion="neutral",
+                        created_at=now_iso,
+                    )
+                    await event_repo.append(blocked_event, commit=False)
+                    logged_event_id = blocked_event.id
+
+                outcomes.append(
+                    EvaluatedTriggerOutcome(
+                        trigger_type=trigger_type,
+                        dedupe_key=dedupe_key,
+                        allowed=False,
+                        decision=policy_decision.decision,
+                        reason_code=policy_decision.reason_code,
+                        reminder_id=reminder.id if reminder is not None else None,
+                        event_id=logged_event_id,
+                        logged=not already_logged,
+                    )
+                )
+
+            # 1. Due reminders
+            due_reminders = await reminder_repo.list_due(character_id, now_iso)
+            for reminder in due_reminders:
+                await _evaluate_candidate(
+                    trigger_type="reminder",
+                    dedupe_key=f"reminder:{reminder.id}:{reminder.due_at}",
+                    reminder=reminder,
+                )
+
+            # 2. Daily bedtime check
+            bed_h, bed_m = validate_hhmm(rule.bedtime_time)
+            if (local_now.hour * 60 + local_now.minute) >= (bed_h * 60 + bed_m):
+                await _evaluate_candidate(
+                    trigger_type="bedtime",
+                    dedupe_key=f"bedtime:{character_id}:{local_now.date().isoformat()}",
+                )
+
+            # 3. Inactivity check since latest conversation/message activity
+            latest_activity_dt = await self._get_latest_activity_utc(conn, character_id)
+            if (
+                latest_activity_dt is not None
+                and latest_activity_dt + timedelta(minutes=rule.inactivity_minutes) <= now_dt
+            ):
+                await _evaluate_candidate(
+                    trigger_type="inactivity",
+                    dedupe_key=f"inactivity:{character_id}:{latest_activity_dt.isoformat()}",
+                )
+
+        # Broadcast outside DB transaction to avoid holding SQLite locks during WebSocket I/O
+        broadcast_deliveries = 0
+        if pending_broadcasts and self._session_hub is not None:
+            target_conv_ids = await self._resolve_target_conversation_ids(character_id)
+            for event_record, generated in pending_broadcasts:
+                for conv_id in target_conv_ids:
+                    envelope = EventEnvelope.create(
+                        event_type=EventType.PROACTIVE_MESSAGE,
+                        conversation_id=conv_id,
+                        payload={
+                            "event_id": event_record.id,
+                            "character_id": character_id,
+                            "trigger_type": event_record.trigger_type,
+                            "reminder_id": event_record.reminder_id,
+                            "reply_ja": generated.reply_ja,
+                            "subtitle_vi": generated.subtitle_vi,
+                            "emotion": generated.emotion,
+                            "intensity": generated.intensity,
+                        },
+                    )
+                    broadcast_deliveries += await self._session_hub.broadcast(conv_id, envelope)
+
+        return EvaluateTriggersResult(
+            character_id=character_id,
+            evaluated_at=now_iso,
+            evaluated_count=len(outcomes),
+            delivered_count=delivered_count,
+            deferred_count=deferred_count,
+            dropped_count=dropped_count,
+            broadcast_deliveries=broadcast_deliveries,
+            outcomes=outcomes,
+        )

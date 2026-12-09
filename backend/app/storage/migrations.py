@@ -162,12 +162,80 @@ CREATE TABLE IF NOT EXISTS relationship_profiles (
 );
 """
 
+MIGRATION_V5_SQL = """
+-- M5 Task 5.1: Proactive companion rules, reminders, and policy decision audit events
+CREATE TABLE IF NOT EXISTS proactive_rules (
+    character_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0
+        CHECK (enabled IN (0, 1)),
+    timezone TEXT NOT NULL DEFAULT 'Asia/Ho_Chi_Minh',
+    quiet_hours_start TEXT NOT NULL DEFAULT '22:00',
+    quiet_hours_end TEXT NOT NULL DEFAULT '08:00',
+    max_messages_per_day INTEGER NOT NULL DEFAULT 2
+        CHECK (max_messages_per_day >= 0),
+    cooldown_minutes INTEGER NOT NULL DEFAULT 240
+        CHECK (cooldown_minutes >= 0),
+    inactivity_enabled INTEGER NOT NULL DEFAULT 0
+        CHECK (inactivity_enabled IN (0, 1)),
+    inactivity_minutes INTEGER NOT NULL DEFAULT 120
+        CHECK (inactivity_minutes >= 1),
+    reminders_enabled INTEGER NOT NULL DEFAULT 0
+        CHECK (reminders_enabled IN (0, 1)),
+    bedtime_enabled INTEGER NOT NULL DEFAULT 0
+        CHECK (bedtime_enabled IN (0, 1)),
+    bedtime_time TEXT NOT NULL DEFAULT '23:00',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reminders (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    reminder_type TEXT NOT NULL
+        CHECK (reminder_type IN ('scheduled', 'bedtime', 'break', 'custom')),
+    due_at TEXT NOT NULL,
+    repeat_rule TEXT NOT NULL DEFAULT 'none'
+        CHECK (repeat_rule IN ('none', 'daily')),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'snoozed', 'completed', 'dismissed')),
+    snoozed_until TEXT,
+    last_triggered_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reminders_character_status_due
+    ON reminders (character_id, status, due_at);
+
+CREATE TABLE IF NOT EXISTS proactive_events (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL,
+    trigger_type TEXT NOT NULL
+        CHECK (trigger_type IN ('inactivity', 'reminder', 'bedtime')),
+    dedupe_key TEXT NOT NULL,
+    decision TEXT NOT NULL
+        CHECK (decision IN ('delivered', 'deferred', 'dropped')),
+    reason_code TEXT NOT NULL,
+    reminder_id TEXT,
+    message_ja TEXT NOT NULL DEFAULT '',
+    subtitle_vi TEXT NOT NULL DEFAULT '',
+    emotion TEXT NOT NULL DEFAULT 'neutral',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_proactive_events_character_created
+    ON proactive_events (character_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_proactive_events_character_dedupe
+    ON proactive_events (character_id, dedupe_key);
+"""
+
 
 MIGRATIONS: list[tuple[int, str, str]] = [
     (1, "001_initial_schema", MIGRATION_V1_SQL),
     (2, "002_provider_profiles", MIGRATION_V2_SQL),
     (3, "003_provider_profile_extra_config", MIGRATION_V3_SQL),
     (4, "004_automatic_memory_and_relationship_profiles", MIGRATION_V4_SQL),
+    (5, "005_proactive_companion_tables", MIGRATION_V5_SQL),
 ]
 
 
