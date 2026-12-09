@@ -427,6 +427,7 @@ class ConversationOrchestrator:
                             audio_id = chunk_audio_id
                         if tts_first_audio_ms is None:
                             tts_first_audio_ms = chunk_elapsed_ms
+                        emit_index = emitted_chunks
                         emitted_chunks += 1
                         await self._session_hub.broadcast(
                             conversation_id,
@@ -440,7 +441,7 @@ class ConversationOrchestrator:
                                     "mime_type": mime_type,
                                     "tts_latency_ms": chunk_elapsed_ms,
                                     "tts_first_audio_ms": tts_first_audio_ms,
-                                    "chunk_index": chunk_index,
+                                    "chunk_index": emit_index,
                                     "total_chunks": total_chunks,
                                     "is_final": chunk_index == total_chunks - 1,
                                 },

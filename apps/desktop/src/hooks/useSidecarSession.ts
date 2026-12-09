@@ -396,9 +396,11 @@ export function useSidecarSession(
           }
         },
         onTurnCompleted: (payload) => {
+          const prevTurnId = activeTurnIdRef.current;
+          activeTurnIdRef.current = null;
           setIsThinking(false);
           if (payload.status === 'cancelled') {
-            audioQueueRef.current?.cancelTurn(payload.turn_id ?? activeTurnIdRef.current);
+            audioQueueRef.current?.cancelTurn(payload.turn_id ?? prevTurnId);
             return;
           }
           if (
@@ -428,6 +430,7 @@ export function useSidecarSession(
             return;
           }
           setIsThinking(false);
+          activeTurnIdRef.current = null;
           if (
             code === 'missing_credential' ||
             code === 'provider_not_configured' ||
@@ -641,6 +644,7 @@ export function useSidecarSession(
         return;
       }
       stopAudio();
+      activeTurnIdRef.current = null;
       setMissingKeyError(null);
       const charId = character?.character_id ?? 'miku_nakano';
 
@@ -743,6 +747,8 @@ export function useSidecarSession(
 
   const startNewConversation = useCallback(async () => {
     stopAudio();
+    activeTurnIdRef.current = null;
+    setLastTurnLatency(null);
     const charId = character?.character_id ?? 'miku_nakano';
     const charName = character?.display_name ?? 'Nakano Miku';
     let nextConvId = crypto.randomUUID();

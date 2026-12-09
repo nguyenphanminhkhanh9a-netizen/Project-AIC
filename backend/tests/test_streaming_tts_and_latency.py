@@ -298,3 +298,60 @@ class TestStreamingTtsAndLatency:
         assert tts_calls == 1
         assert not any(e["type"] == EventType.TTS_AUDIO_CHUNK.value for e in events)
         assert not any(e["type"] == EventType.TTS_AUDIO_COMPLETED.value for e in events)
+
+    async def test_partial_tts_failure_keeps_chunk_index_contiguous(self, tmp_path: Path) -> None:
+        db, store = await self._seed_db(tmp_path)
+        tts_calls = 0
+        hub = SessionHub()
+        events: list[dict[str, Any]] = []
+
+        class _FakeWs:
+            async def send_json(self, data: Any, mode: str = "text") -> None:
+                events.append(dict(data))
+
+            async def close(self, code: int = 1000, reason: str | None = None) -> None:
+                pass
+
+        await hub.connect("conv-partial-1", _FakeWs())
+
+        def llm_handler(request: httpx.Request) -> httpx.Response:
+            return _gemini_llm_response("一文目は失敗します！二文目は成功しますよ！")
+
+        def tts_handler(request: httpx.Request) -> httpx.Response:
+            nonlocal tts_calls
+            tts_calls += 1
+            if tts_calls == 1:
+                return httpx.Response(500, text="tts error")
+            return httpx.Response(200, content=_fake_wav_bytes(), headers={"content-type": "audio/wav"})
+
+        router = AIAccessRouter()
+        router.register_strategy(
+            ByokDirectStrategy(
+                db_manager=db,
+                credential_store=store,
+                transport=httpx.MockTransport(llm_handler),
+                resolve_dns=False,
+            )
+        )
+        router.register_strategy(
+            LocalAccessStrategy(db_manager=db, transport=httpx.MockTransport(tts_handler))
+        )
+        router.set_route(AICapability.TTS, AIAccessMode.LOCAL)
+
+        orchestrator = ConversationOrchestrator(
+            db_manager=db,
+            ai_router=router,
+            session_hub=hub,
+            characters_dir=CHARACTERS_DIR,
+            audio_store=EphemeralAudioStore(),
+        )
+
+        outcome = await orchestrator.handle_user_text("conv-partial-1", "テスト")
+        assert outcome.audio_id is not None
+        chunk_events = [e for e in events if e["type"] == EventType.TTS_AUDIO_CHUNK.value]
+        assert len(chunk_events) == 1
+        assert chunk_events[0]["payload"]["chunk_index"] == 0
+        assert any(
+            e["type"] == EventType.ERROR.value and e["payload"].get("non_fatal") is True
+            for e in events
+        )

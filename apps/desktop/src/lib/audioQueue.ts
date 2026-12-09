@@ -54,6 +54,12 @@ export class AudioQueuePlayer {
     }
     this.activeTurnId = turnId;
 
+    const existingSlot = this.slots.get(chunk.chunkIndex);
+    if (existingSlot?.blobUrl) {
+      URL.revokeObjectURL(existingSlot.blobUrl);
+      this.createdBlobUrls.delete(existingSlot.blobUrl);
+    }
+
     const slot: PendingSlot = {
       turnId,
       chunkIndex: chunk.chunkIndex,

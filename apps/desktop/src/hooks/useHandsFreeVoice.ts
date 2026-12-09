@@ -288,7 +288,11 @@ export function useHandsFreeVoice(
             now - lastSpeakingEndedMsRef.current < echoGuardReleaseMsRef.current;
           if (isSpeakingAudioRef.current || withinRelease) {
             setMicLevel(0);
-            if (!vadRef.current.isSpeaking) {
+            if (vadRef.current.isSpeaking) {
+              stopRecorderSegment(true, 0);
+              vadRef.current.reset();
+              setVoiceState('listening');
+            } else {
               vadRef.current.reset();
             }
             return;
