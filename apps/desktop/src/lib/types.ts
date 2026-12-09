@@ -345,3 +345,99 @@ export interface DeleteCustomAssetResponse {
   deleted: boolean;
   asset_id: string;
 }
+
+export type M4MemoryStatus =
+  | 'active'
+  | 'low_confidence'
+  | 'conflict'
+  | 'superseded'
+  | 'deleted';
+
+export type M4MemoryType =
+  | 'preference'
+  | 'fact'
+  | 'goal'
+  | 'routine'
+  | 'relationship';
+
+export interface MemoryPublic {
+  id: string;
+  character_id: string;
+  memory_type: M4MemoryType;
+  memory_key: string;
+  content: string;
+  source_message_ids: string[];
+  confidence: number;
+  importance: number;
+  status: M4MemoryStatus;
+  sensitivity: string;
+  version: number;
+  updated_by: string;
+  change_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RelationshipProfilePublic {
+  character_id: string;
+  bond_level: number;
+  bond_xp: number;
+  total_turns: number;
+  preferred_topics: string[];
+  memory_enabled: boolean;
+  version: number;
+  updated_at: string;
+}
+
+export interface MemoriesListResponse {
+  memories: MemoryPublic[];
+  relationship_profile: RelationshipProfilePublic;
+  total: number;
+}
+
+export interface CreateMemoryRequest {
+  character_id?: string;
+  memory_type: M4MemoryType;
+  memory_key?: string | null;
+  content: string;
+  importance?: number;
+  reason?: string;
+}
+
+export interface UpdateMemoryRequest {
+  content?: string | null;
+  status?: M4MemoryStatus | null;
+  importance?: number | null;
+  reason?: string;
+}
+
+export interface DeleteMemoryResponse {
+  deleted: boolean;
+  memory: MemoryPublic;
+}
+
+export interface MemoryChangeLogPublic {
+  log_id: string;
+  memory_id: string;
+  action: string;
+  actor: string;
+  version: number;
+  reason: string;
+  previous_snapshot_json?: Record<string, unknown> | null;
+  new_snapshot_json?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface MemoryChangelogResponse {
+  character_id: string;
+  entries: MemoryChangeLogPublic[];
+  total: number;
+}
+
+export interface MemoryExportResponse {
+  character_id: string;
+  exported_at: string;
+  relationship_profile: RelationshipProfilePublic;
+  memories: Array<Record<string, unknown>>;
+  change_log: Array<Record<string, unknown>>;
+}

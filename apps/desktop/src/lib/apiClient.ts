@@ -4,18 +4,47 @@ import type {
   ConversationMessagesResponse,
   ConversationsListResponse,
   ConversationSummary,
+  CreateMemoryRequest,
   CustomAssetImportResponse,
   DeleteCustomAssetResponse,
+  DeleteMemoryResponse,
   EmotionKey,
   HealthResponse,
+  M4MemoryStatus,
+  M4MemoryType,
+  MemoriesListResponse,
+  MemoryChangelogResponse,
+  MemoryExportResponse,
+  MemoryPublic,
   ProviderProfilePublic,
   ProviderProfilesResponse,
   ProviderTestResponse,
   PublicConfigResponse,
+  RelationshipProfilePublic,
   SidecarConnectionInfo,
+  UpdateMemoryRequest,
   UpsertProviderProfileRequest,
   VoiceTurnResponse,
 } from './types';
+
+export class SidecarApiError extends Error {
+  readonly status: number;
+  readonly errorCode: string | null;
+  readonly category: string | null;
+
+  constructor(
+    message: string,
+    status: number,
+    errorCode: string | null = null,
+    category: string | null = null,
+  ) {
+    super(message);
+    this.name = 'SidecarApiError';
+    this.status = status;
+    this.errorCode = errorCode;
+    this.category = category;
+  }
+}
 
 export class SidecarApiClient {
   private readonly baseUrl: string;
@@ -84,19 +113,34 @@ export class SidecarApiClient {
     return res.blob();
   }
 
-  private async extractErrorMessage(res: Response, fallback: string): Promise<string> {
+  private async buildApiError(res: Response, fallback: string): Promise<SidecarApiError> {
     try {
-      const data = (await res.json()) as { detail?: { message?: string } | string };
+      const data = (await res.json()) as {
+        detail?:
+          | { error?: string; category?: string; message?: string }
+          | string;
+      };
       if (typeof data?.detail === 'string') {
-        return data.detail;
+        return new SidecarApiError(data.detail, res.status);
       }
-      if (data?.detail && typeof data.detail.message === 'string') {
-        return data.detail.message;
+      if (data?.detail && typeof data.detail === 'object') {
+        const errorCode = typeof data.detail.error === 'string' ? data.detail.error : null;
+        const category = typeof data.detail.category === 'string' ? data.detail.category : null;
+        const message =
+          typeof data.detail.message === 'string'
+            ? data.detail.message
+            : `${fallback} (HTTP ${res.status})`;
+        return new SidecarApiError(message, res.status, errorCode, category);
       }
     } catch {
       // Ignore JSON parse failure and fall back to status text
     }
-    return `${fallback} (HTTP ${res.status})`;
+    return new SidecarApiError(`${fallback} (HTTP ${res.status})`, res.status);
+  }
+
+  private async extractErrorMessage(res: Response, fallback: string): Promise<string> {
+    const err = await this.buildApiError(res, fallback);
+    return err.message;
   }
 
   async getProviderProfiles(): Promise<ProviderProfilesResponse> {
@@ -335,5 +379,157 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể xóa ảnh custom'));
     }
     return (await res.json()) as DeleteCustomAssetResponse;
+  }
+
+  async listMemories(
+    characterId: string,
+    options?: {
+      status?: M4MemoryStatus;
+      memoryType?: M4MemoryType;
+      limit?: number;
+      offset?: number;
+    },
+  ): Promise<MemoriesListResponse> {
+    const params = new URLSearchParams({ character_id: characterId });
+    if (options?.status) {
+      params.set('status', options.status);
+    }
+    if (options?.memoryType) {
+      params.set('memory_type', options.memoryType);
+    }
+    if (options?.limit !== undefined) {
+      params.set('limit', String(options.limit));
+    }
+    if (options?.offset !== undefined) {
+      params.set('offset', String(options.offset));
+    }
+    const res = await fetch(`${this.baseUrl}/api/v1/memories?${params.toString()}`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải danh sách ký ức');
+    }
+    return (await res.json()) as MemoriesListResponse;
+  }
+
+  async createMemory(payload: CreateMemoryRequest): Promise<MemoryPublic> {
+    const res = await fetch(`${this.baseUrl}/api/v1/memories`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể lưu ký ức mới');
+    }
+    return (await res.json()) as MemoryPublic;
+  }
+
+  async updateMemory(memoryId: string, payload: UpdateMemoryRequest): Promise<MemoryPublic> {
+    const encodedId = encodeURIComponent(memoryId);
+    const res = await fetch(`${this.baseUrl}/api/v1/memories/${encodedId}`, {
+      method: 'PATCH',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể cập nhật ký ức');
+    }
+    return (await res.json()) as MemoryPublic;
+  }
+
+  async deleteMemory(memoryId: string): Promise<DeleteMemoryResponse> {
+    const encodedId = encodeURIComponent(memoryId);
+    const res = await fetch(`${this.baseUrl}/api/v1/memories/${encodedId}`, {
+      method: 'DELETE',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể xóa ký ức');
+    }
+    return (await res.json()) as DeleteMemoryResponse;
+  }
+
+  async listMemoryChangelog(
+    characterId: string,
+    options?: {
+      memoryId?: string;
+      limit?: number;
+      offset?: number;
+    },
+  ): Promise<MemoryChangelogResponse> {
+    const params = new URLSearchParams({ character_id: characterId });
+    if (options?.memoryId) {
+      params.set('memory_id', options.memoryId);
+    }
+    if (options?.limit !== undefined) {
+      params.set('limit', String(options.limit));
+    }
+    if (options?.offset !== undefined) {
+      params.set('offset', String(options.offset));
+    }
+    const res = await fetch(`${this.baseUrl}/api/v1/memories/changelog?${params.toString()}`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải lịch sử thay đổi ký ức');
+    }
+    return (await res.json()) as MemoryChangelogResponse;
+  }
+
+  async undoMemoryChange(logId: string, reason = 'user_undo'): Promise<MemoryPublic> {
+    const encodedLogId = encodeURIComponent(logId);
+    const res = await fetch(`${this.baseUrl}/api/v1/memories/undo/${encodedLogId}`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể hoàn tác thay đổi ký ức');
+    }
+    return (await res.json()) as MemoryPublic;
+  }
+
+  async updateMemorySettings(
+    characterId: string,
+    memoryEnabled: boolean,
+  ): Promise<RelationshipProfilePublic> {
+    const res = await fetch(`${this.baseUrl}/api/v1/memories/settings`, {
+      method: 'PATCH',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        character_id: characterId,
+        memory_enabled: memoryEnabled,
+      }),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể cập nhật cài đặt ghi nhớ');
+    }
+    return (await res.json()) as RelationshipProfilePublic;
+  }
+
+  async exportMemories(characterId: string): Promise<MemoryExportResponse> {
+    const params = new URLSearchParams({ character_id: characterId });
+    const res = await fetch(`${this.baseUrl}/api/v1/memories/export?${params.toString()}`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể xuất dữ liệu ký ức');
+    }
+    return (await res.json()) as MemoryExportResponse;
   }
 }
