@@ -23,6 +23,7 @@ from app.core.session_hub import get_session_hub
 from app.domain.contracts import MAX_STT_AUDIO_BYTES
 from app.orchestrator.conversation_orchestrator import OrchestratorTurnError
 from app.storage.character_pack import CharacterPackLoader
+from app.storage.custom_asset_store import validate_safe_identifier
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import (
@@ -172,6 +173,7 @@ def _map_turn_error_status(error_code: str) -> int:
         "unsupported_audio_format": status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
         "invalid_character_id": status.HTTP_400_BAD_REQUEST,
         "character_not_found": status.HTTP_404_NOT_FOUND,
+        "character_conversation_mismatch": status.HTTP_409_CONFLICT,
         "provider_not_configured": status.HTTP_400_BAD_REQUEST,
         "missing_credential": status.HTTP_400_BAD_REQUEST,
         "invalid_access_mode": status.HTTP_400_BAD_REQUEST,
@@ -199,6 +201,15 @@ async def list_conversations(
     _token: str = Depends(verify_session_token),
 ) -> ConversationsListResponse:
     """List persisted conversation sessions ordered by latest update."""
+    if character_id is not None:
+        try:
+            validate_safe_identifier(character_id, "character_id")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error": "invalid_character_id", "message": str(exc)},
+            ) from exc
+
     db = _get_db_manager(request)
     async with db.get_connection() as conn:
         await run_migrations(conn)
@@ -220,10 +231,24 @@ async def create_conversation(
     _token: str = Depends(verify_session_token),
 ) -> ConversationSummary:
     """Create a new conversation row in SQLite (or return existing if ID matches)."""
+    try:
+        validate_safe_identifier(payload.character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
     db = _get_db_manager(request)
     conv_id = payload.conversation_id.strip() if payload.conversation_id else str(uuid4())
     chars_dir = resolve_characters_dir()
-    pack_dir = CharacterPackLoader.safe_resolve_path(chars_dir, payload.character_id)
+    try:
+        pack_dir = CharacterPackLoader.safe_resolve_path(chars_dir, payload.character_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "invalid_character_id", "message": str(exc)},
+        ) from exc
     if not pack_dir.is_dir():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -232,7 +257,16 @@ async def create_conversation(
                 "message": f"Không tìm thấy character pack '{payload.character_id}'.",
             },
         )
-    manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=False)
+    try:
+        manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=False)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": "character_not_found",
+                "message": f"Character pack '{payload.character_id}' không hợp lệ hoặc bị thiếu.",
+            },
+        ) from exc
 
     async with db.get_connection() as conn:
         await run_migrations(conn)
@@ -251,6 +285,17 @@ async def create_conversation(
 
         existing = await conv_repo.get(conv_id)
         if existing is not None:
+            if existing.character_id != payload.character_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "error": "character_conversation_mismatch",
+                        "message": (
+                            f"Cuộc hội thoại '{conv_id}' thuộc về nhân vật "
+                            f"'{existing.character_id}', không thể dùng cho '{payload.character_id}'."
+                        ),
+                    },
+                )
             return _to_summary(existing)
 
         created = await conv_repo.create(

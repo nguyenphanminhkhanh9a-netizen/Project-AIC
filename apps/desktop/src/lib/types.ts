@@ -74,6 +74,12 @@ export interface CharactersListResponse {
   total: number;
 }
 
+export interface ActiveCharacterResponse {
+  character_id: string;
+  display_name: string;
+  default_asset_id: string;
+}
+
 export interface VisualStatePayload {
   character_id: string;
   state: string;

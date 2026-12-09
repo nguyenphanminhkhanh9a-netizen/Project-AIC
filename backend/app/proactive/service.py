@@ -80,8 +80,8 @@ class ProactiveMessageGenerator(Protocol):
         ...
 
 
-class MikuTemplateMessageGenerator:
-    """Offline Nakano Miku bilingual template generator (zero cloud LLM quota)."""
+class CharacterTemplateMessageGenerator:
+    """Offline character-aware bilingual template generator (zero cloud LLM quota)."""
 
     def generate(
         self,
@@ -90,6 +90,53 @@ class MikuTemplateMessageGenerator:
         trigger_type: str,
         reminder: ReminderRecord | None = None,
     ) -> ProactiveGeneratedMessage:
+        if character_id == "sora_kurosaki":
+            if trigger_type == "bedtime":
+                return ProactiveGeneratedMessage(
+                    reply_ja="星も綺麗な夜だよ。温かいものでも飲んで、ゆっくり休もうか。",
+                    subtitle_vi="Đêm nay sao cũng đẹp lắm đấy. Cậu uống chút gì ấm rồi nghỉ ngơi nhé.",
+                    emotion="comforting",
+                    intensity=0.7,
+                )
+
+            if trigger_type == "inactivity":
+                return ProactiveGeneratedMessage(
+                    reply_ja="コーヒーを淹れながら思い出してね。今、少し息抜きできそう？",
+                    subtitle_vi="Đang pha cà phê thì mình chợt nhớ tới cậu. Giờ cậu có rảnh thư giãn một chút không?",
+                    emotion="comforting",
+                    intensity=0.6,
+                )
+
+            if trigger_type == "reminder" and reminder is not None:
+                title = reminder.title.strip()
+                if reminder.reminder_type == "break":
+                    return ProactiveGeneratedMessage(
+                        reply_ja=f"少し深呼吸しよう。「{title}」の時間だよ、焦らなくていいからね。",
+                        subtitle_vi=f'Hít thở sâu một chút nhé. Đến giờ "{title}" rồi, không cần vội đâu.',
+                        emotion="comforting",
+                        intensity=0.65,
+                    )
+                if reminder.reminder_type == "bedtime":
+                    return ProactiveGeneratedMessage(
+                        reply_ja=f"そろそろ夜も深いし、「{title}」を済ませて休もう。",
+                        subtitle_vi=f'Đêm cũng khuya rồi, mình hoàn thành "{title}" rồi đi ngủ nhé.',
+                        emotion="comforting",
+                        intensity=0.7,
+                    )
+                return ProactiveGeneratedMessage(
+                    reply_ja=f"「{title}」の時間だよ。落ち着いて一緒に進めようか。",
+                    subtitle_vi=f'Đến giờ "{title}" rồi đấy. Mình bình tĩnh cùng làm nhé.',
+                    emotion="happy",
+                    intensity=0.65,
+                )
+
+            return ProactiveGeneratedMessage(
+                reply_ja="今、少しだけ時間ある？夜風にあたりながら話そうか。",
+                subtitle_vi="Bây giờ cậu có rảnh một chút không? Mình cùng trò chuyện thư giãn nhé.",
+                emotion="neutral",
+                intensity=0.55,
+            )
+
         if trigger_type == "bedtime":
             return ProactiveGeneratedMessage(
                 reply_ja="もう遅い時間だよ。無理しないで、そろそろ休もうね。",
@@ -135,6 +182,9 @@ class MikuTemplateMessageGenerator:
             emotion="neutral",
             intensity=0.55,
         )
+
+
+MikuTemplateMessageGenerator = CharacterTemplateMessageGenerator
 
 
 @dataclass(frozen=True)
@@ -184,7 +234,7 @@ class ProactiveService:
         self._message_generator: ProactiveMessageGenerator = (
             message_generator
             if message_generator is not None
-            else MikuTemplateMessageGenerator()
+            else CharacterTemplateMessageGenerator()
         )
         self._locks: dict[tuple[int, str, str], asyncio.Lock] = {}
 

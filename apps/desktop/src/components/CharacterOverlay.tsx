@@ -21,6 +21,16 @@ interface ContextMenuPosition {
   y: number;
 }
 
+function resolveOverlayFallbackKanji(characterName: string): string {
+  if (characterName === 'Nakano Miku') {
+    return '中野 三玖';
+  }
+  if (characterName.includes('Sora Kurosaki')) {
+    return '黒崎 蒼';
+  }
+  return characterName;
+}
+
 export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
   characterName,
   spriteUrl,
@@ -90,7 +100,9 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
             onPreviousUrlReleased={onPreviousUrlReleased}
           />
         ) : (
-          <span className="overlay-sprite-minimal-fallback">中野 三玖</span>
+          <span className="overlay-sprite-minimal-fallback">
+            {resolveOverlayFallbackKanji(characterName)}
+          </span>
         )}
       </div>
 

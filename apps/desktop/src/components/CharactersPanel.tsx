@@ -12,11 +12,14 @@ export type OnnxVoicePackStatus = 'configured' | 'failed' | 'unconfigured';
 
 export interface CharactersPanelProps {
   character: CharacterSummary | null;
+  characters?: CharacterSummary[];
+  activeCharacterId?: string;
   activeEmotion: EmotionKey;
   activeAssetId: string | null;
   activeScene?: ScenePresetId;
   onnxVoicePackStatus: OnnxVoicePackStatus;
   onPreviewAsset: (asset: CharacterAssetSummary) => void;
+  onSwitchCharacter?: (characterId: string) => void | Promise<void>;
   onSelectScene?: (scene: ScenePresetId) => void;
   onImportCustomAsset?: (
     emotion: EmotionKey,
@@ -90,13 +93,27 @@ function isCustomAsset(asset: CharacterAssetSummary | null): boolean {
   return !asset.is_core || asset.tags.includes('custom') || asset.asset_id.startsWith('custom_');
 }
 
+function resolveCharacterShortKanji(characterId?: string, displayName?: string): string {
+  if (characterId === 'miku_nakano') {
+    return '三玖';
+  }
+  if (characterId === 'sora_kurosaki') {
+    return '蒼';
+  }
+  const trimmed = (displayName ?? characterId ?? 'AIC').trim();
+  return trimmed.slice(0, 2).toUpperCase();
+}
+
 export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   character,
+  characters,
+  activeCharacterId,
   activeEmotion,
   activeAssetId,
   activeScene = 'default',
   onnxVoicePackStatus,
   onPreviewAsset,
+  onSwitchCharacter,
   onSelectScene,
   onImportCustomAsset,
   onAutoDiscoverAsset,
@@ -106,12 +123,20 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   onBackToStage,
 }) => {
   const assets = character?.assets ?? [];
+  const availableCharacters = characters ?? [];
+  const currentCharacterId = activeCharacterId ?? character?.character_id ?? 'miku_nakano';
   const [removeBackground, setRemoveBackground] = useState(true);
   const [busyEmotion, setBusyEmotion] = useState<EmotionKey | null>(null);
+  const [switchingCharacterId, setSwitchingCharacterId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  useEffect(() => {
+    setStatusMessage(null);
+    setErrorMessage(null);
+  }, [character?.character_id]);
 
   useEffect(() => {
     if (!character || !onLoadThumbnail) {
@@ -223,6 +248,27 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     }
   };
 
+  const handleSwitchCharacter = async (targetCharacterId: string) => {
+    if (!onSwitchCharacter || targetCharacterId === currentCharacterId) {
+      return;
+    }
+    setSwitchingCharacterId(targetCharacterId);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await onSwitchCharacter(targetCharacterId);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể chuyển nhân vật.');
+    } finally {
+      setSwitchingCharacterId(null);
+    }
+  };
+
+  const thumbFallbackLabel = resolveCharacterShortKanji(
+    character?.character_id,
+    character?.display_name,
+  );
+
   return (
     <section
       className="dock-placeholder-panel glass-panel characters-panel"
@@ -230,7 +276,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     >
       <div className="characters-panel-header">
         <div>
-          <span className="placeholder-badge">Character Pack · M3</span>
+          <span className="placeholder-badge">Character Pack · M6</span>
           <h2 className="characters-panel-title">
             {character?.display_name ?? 'Nakano Miku'}
           </h2>
@@ -243,6 +289,63 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           ← Quay lại Sân khấu
         </button>
       </div>
+
+      {availableCharacters.length > 0 && (
+        <div className="character-switcher-section" aria-label="Bộ chọn nhân vật">
+          <div className="expression-gallery-head">
+            <h3>Bộ chuyển đổi Nhân vật (Character Pack Switcher)</h3>
+            <span className="gallery-hint">
+              {availableCharacters.length} gói nhân vật · Dữ liệu tách biệt hoàn toàn
+            </span>
+          </div>
+          <div className="character-switcher-grid">
+            {availableCharacters.map((pack) => {
+              const isSelected = pack.character_id === currentCharacterId;
+              const isSwitching = switchingCharacterId === pack.character_id;
+              return (
+                <article
+                  key={pack.character_id}
+                  className={`character-switcher-card ${
+                    isSelected ? 'character-switcher-card--active' : ''
+                  }`}
+                  aria-label={`Thẻ nhân vật ${pack.display_name}`}
+                >
+                  <div className="character-switcher-card-top">
+                    <div className="character-switcher-heading">
+                      <strong className="character-switcher-name">{pack.display_name}</strong>
+                      <span className="character-switcher-id">
+                        {pack.character_id} · {pack.asset_count} sprites
+                      </span>
+                    </div>
+                    {isSelected && <span className="character-active-badge">Đang chọn</span>}
+                  </div>
+                  <p className="character-switcher-desc">{pack.description}</p>
+                  {onSwitchCharacter && (
+                    <button
+                      type="button"
+                      className={
+                        isSelected
+                          ? 'btn-glass-subtle character-switch-btn'
+                          : 'btn-glass-pink character-switch-btn'
+                      }
+                      disabled={isSelected || switchingCharacterId !== null}
+                      onClick={() => {
+                        void handleSwitchCharacter(pack.character_id);
+                      }}
+                    >
+                      {isSelected
+                        ? 'Đang hoạt động'
+                        : isSwitching
+                          ? 'Đang chuyển…'
+                          : 'Chọn nhân vật'}
+                    </button>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {character ? (
         <>
@@ -343,7 +446,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                               className="custom-slot-thumb-img"
                             />
                           ) : (
-                            <span className="custom-slot-thumb-fallback">三玖</span>
+                            <span className="custom-slot-thumb-fallback">{thumbFallbackLabel}</span>
                           )}
                         </div>
                         <div className="custom-slot-info">

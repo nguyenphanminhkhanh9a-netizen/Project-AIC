@@ -2508,3 +2508,84 @@ body.overlay-mode #root {
     max-height: 160px;
   }
 }
+
+/* ==========================================================================
+   Milestone M6 — Task 6.1: Multi-Character Pack Switcher Cards
+   ========================================================================== */
+
+.character-switcher-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.character-switcher-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.character-switcher-card {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-pink-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+
+.character-switcher-card--active {
+  border-color: var(--accent-pink);
+  background: var(--accent-pink-soft);
+  box-shadow: 0 0 0 1px var(--border-pink-medium);
+}
+
+.character-switcher-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.character-switcher-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.character-switcher-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.character-switcher-id {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.character-active-badge {
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--accent-pink);
+  color: var(--text-on-accent);
+  white-space: nowrap;
+}
+
+.character-switcher-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.character-switch-btn {
+  align-self: flex-start;
+  font-size: 12px;
+}

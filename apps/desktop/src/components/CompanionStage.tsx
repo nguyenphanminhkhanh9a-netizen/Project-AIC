@@ -13,6 +13,16 @@ interface CompanionStageProps {
   onPreviousUrlReleased?: (url: string) => void;
 }
 
+function resolveStageKanji(characterName: string): string {
+  if (characterName === 'Nakano Miku') {
+    return '中野 三玖';
+  }
+  if (characterName.includes('Sora Kurosaki')) {
+    return '黒崎 蒼';
+  }
+  return characterName;
+}
+
 export const CompanionStage: React.FC<CompanionStageProps> = ({
   characterName,
   spriteUrl,
@@ -22,6 +32,8 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   transitionMs = 260,
   onPreviousUrlReleased,
 }) => {
+  const stageKanji = resolveStageKanji(characterName);
+
   return (
     <div
       className={`stage-backdrop stage-scene--${scene}`}
@@ -32,7 +44,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
       <div className="aura-lavender" aria-hidden="true" />
       <EmotionEffectsLayer effects={effects} />
       <p className="stage-watermark" aria-hidden="true">
-        中野 三玖
+        {stageKanji}
       </p>
 
       <div className="character-stage-slot">
@@ -46,7 +58,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           />
         ) : (
           <div className="character-fallback-card">
-            <p className="character-fallback-kanji">中野 三玖</p>
+            <p className="character-fallback-kanji">{stageKanji}</p>
             <p className="character-fallback-sub">
               {characterName} · Đang chờ nạp sprite từ Character Pack
             </p>

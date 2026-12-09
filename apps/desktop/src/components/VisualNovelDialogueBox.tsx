@@ -43,10 +43,29 @@ function formatLatencyBadge(metrics: TurnLatencyMetrics | null | undefined): str
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
+function resolveCharacterShortName(displayName: string): string {
+  if (displayName === 'Nakano Miku') {
+    return 'Miku';
+  }
+  const firstToken = displayName.trim().split(/\s+/)[0];
+  return firstToken || displayName;
+}
+
+function resolveCharacterKanji(displayName: string): string {
+  if (displayName === 'Nakano Miku') {
+    return '中野 三玖';
+  }
+  if (displayName.includes('Sora Kurosaki')) {
+    return '黒崎 蒼';
+  }
+  return '';
+}
+
 function resolveVoiceStatusLabel(
   voiceState: VoicePipelineState,
   isThinking: boolean,
   isSpeakingAudio: boolean,
+  shortName: string,
 ): string | null {
   if (voiceState === 'hearing_speech') {
     return 'Đang nghe bạn nói…';
@@ -55,10 +74,10 @@ function resolveVoiceStatusLabel(
     return 'Đang nhận diện giọng nói…';
   }
   if (isThinking) {
-    return 'Miku đang suy nghĩ…';
+    return `${shortName} đang suy nghĩ…`;
   }
   if (isSpeakingAudio) {
-    return 'Miku đang nói…';
+    return `${shortName} đang nói…`;
   }
   if (voiceState === 'listening') {
     return 'Đang lắng nghe rảnh tay';
@@ -90,7 +109,15 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
 }) => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
-  const liveStatusLabel = resolveVoiceStatusLabel(voiceState, isThinking, isSpeakingAudio);
+  const shortName = resolveCharacterShortName(characterDisplayName);
+  const kanjiName = resolveCharacterKanji(characterDisplayName);
+  const speakerBadgeText = kanjiName ? `${kanjiName} · ${characterDisplayName}` : characterDisplayName;
+  const liveStatusLabel = resolveVoiceStatusLabel(
+    voiceState,
+    isThinking,
+    isSpeakingAudio,
+    shortName,
+  );
   const latencyLabel = formatLatencyBadge(lastTurnLatency);
   const waveActive = isSpeakingAudio || voiceState === 'hearing_speech';
   const ringScale = 1 + Math.min(0.35, micLevel * 0.35);
@@ -114,7 +141,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
       <div className="vn-dialogue-box">
         <div className="vn-header">
           <div className="speaker-group">
-            <span className="speaker-badge">中野 三玖 · {characterDisplayName}</span>
+            <span className="speaker-badge">{speakerBadgeText}</span>
             <div
               className={`waveform ${waveActive ? 'waveform--speaking' : ''}`}
               data-testid="speaking-waveform"
@@ -142,7 +169,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
                 type="button"
                 className={`history-toggle ${echoGuardEnabled ? 'echo-guard-btn--active' : ''}`}
                 aria-pressed={echoGuardEnabled}
-                title="Tạm ngưng mic khi Miku đang nói để chống vọng loa ngoài (+250ms nhả tiếng)"
+                title={`Tạm ngưng mic khi ${shortName} đang nói để chống vọng loa ngoài (+250ms nhả tiếng)`}
                 onClick={onToggleEchoGuard}
               >
                 {echoGuardEnabled ? 'Chống vọng loa: BẬT' : 'Chống vọng loa'}
@@ -215,9 +242,11 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
           disabled={isThinking}
           onChange={(e) => setDraftText(e.target.value)}
           placeholder={
-            isThinking ? 'Miku đang trả lời…' : 'Nói chuyện hoặc nhắn gì đó với Miku…'
+            isThinking
+              ? `${shortName} đang trả lời…`
+              : `Nói chuyện hoặc nhắn gì đó với ${shortName}…`
           }
-          aria-label="Nhập tin nhắn cho Nakano Miku"
+          aria-label={`Nhập tin nhắn cho ${characterDisplayName}`}
         />
         <div className="composer-actions">
           <button

@@ -1,4 +1,5 @@
 import type {
+  ActiveCharacterResponse,
   AutoDiscoverAssetRequest,
   CharactersListResponse,
   ConversationMessagesResponse,
@@ -107,6 +108,38 @@ export class SidecarApiClient {
     return (await res.json()) as CharactersListResponse;
   }
 
+  async getActiveCharacter(): Promise<ActiveCharacterResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/active`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải nhân vật đang hoạt động');
+    }
+    return (await res.json()) as ActiveCharacterResponse;
+  }
+
+  async setActiveCharacter(
+    characterId: string,
+    conversationId?: string,
+  ): Promise<ActiveCharacterResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/active`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        character_id: characterId,
+        ...(conversationId ? { conversation_id: conversationId } : {}),
+      }),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể chuyển nhân vật');
+    }
+    return (await res.json()) as ActiveCharacterResponse;
+  }
+
   async fetchCharacterAssetBlob(characterId: string, assetId: string): Promise<Blob> {
     const encodedChar = encodeURIComponent(characterId);
     const encodedAsset = encodeURIComponent(assetId);
@@ -207,8 +240,9 @@ export class SidecarApiClient {
     return (await res.json()) as ProviderProfilePublic;
   }
 
-  async getConversations(): Promise<ConversationsListResponse> {
-    const res = await fetch(`${this.baseUrl}/api/v1/conversations`, {
+  async getConversations(characterId?: string): Promise<ConversationsListResponse> {
+    const query = characterId ? `?character_id=${encodeURIComponent(characterId)}` : '';
+    const res = await fetch(`${this.baseUrl}/api/v1/conversations${query}`, {
       method: 'GET',
       headers: this.authHeaders(),
     });

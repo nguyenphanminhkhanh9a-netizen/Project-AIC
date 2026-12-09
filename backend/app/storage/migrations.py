@@ -229,6 +229,15 @@ CREATE INDEX IF NOT EXISTS idx_proactive_events_character_dedupe
     ON proactive_events (character_id, dedupe_key);
 """
 
+MIGRATION_V6_SQL = """
+-- M6 Task 6.1: Non-secret runtime application settings (e.g. active_character_id)
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
 
 MIGRATIONS: list[tuple[int, str, str]] = [
     (1, "001_initial_schema", MIGRATION_V1_SQL),
@@ -236,6 +245,7 @@ MIGRATIONS: list[tuple[int, str, str]] = [
     (3, "003_provider_profile_extra_config", MIGRATION_V3_SQL),
     (4, "004_automatic_memory_and_relationship_profiles", MIGRATION_V4_SQL),
     (5, "005_proactive_companion_tables", MIGRATION_V5_SQL),
+    (6, "006_app_settings", MIGRATION_V6_SQL),
 ]
 
 

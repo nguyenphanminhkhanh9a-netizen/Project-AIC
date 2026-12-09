@@ -165,6 +165,17 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
 
   useEffect(() => {
     if (!settings) {
+      setEnabled(false);
+      setInactivityEnabled(true);
+      setRemindersEnabled(true);
+      setBedtimeEnabled(true);
+      setInactivityMinutes(120);
+      setQuietHoursStart('23:00');
+      setQuietHoursEnd('07:00');
+      setTimezone('Asia/Ho_Chi_Minh');
+      setBedtimeTime('23:30');
+      setCooldownMinutes(60);
+      setMaxMessagesPerDay(3);
       return;
     }
     setEnabled(settings.enabled);

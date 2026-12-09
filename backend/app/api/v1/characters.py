@@ -26,6 +26,9 @@ from app.pipeline.custom_import import (
 )
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import CustomAssetStore, validate_safe_identifier
+from app.storage.database import DatabaseManager, db_manager
+from app.storage.migrations import run_migrations
+from app.storage.repositories import AppSettingRepository
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +102,26 @@ class DeleteCustomAssetResponse(BaseModel):
 
     deleted: bool
     asset_id: str
+
+
+class ActiveCharacterResponse(BaseModel):
+    """Response payload for GET and POST /api/v1/characters/active."""
+
+    character_id: str
+    display_name: str
+    default_asset_id: str
+
+
+class SetActiveCharacterRequest(BaseModel):
+    """Request payload for POST /api/v1/characters/active."""
+
+    character_id: str = Field(min_length=1, max_length=64)
+    conversation_id: str | None = Field(default=None, max_length=128)
+
+
+def _get_db_manager(request: Request) -> DatabaseManager:
+    manager = getattr(request.app.state, "db_manager", None)
+    return manager if isinstance(manager, DatabaseManager) else db_manager
 
 
 def resolve_characters_dir() -> Path:
@@ -178,7 +201,7 @@ def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSumma
             )
         )
 
-    summaries.sort(key=lambda item: item.character_id)
+    summaries.sort(key=lambda item: (0 if item.character_id == "miku_nakano" else 1, item.character_id))
     return summaries
 
 
@@ -198,6 +221,105 @@ async def list_characters(
     characters_dir = resolve_characters_dir()
     summaries = await asyncio.to_thread(_load_valid_character_summaries, characters_dir)
     return CharactersListResponse(characters=summaries, total=len(summaries))
+
+
+@router.get(
+    "/active",
+    response_model=ActiveCharacterResponse,
+    summary="Get active character pack",
+)
+async def get_active_character(
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> ActiveCharacterResponse:
+    """Return the persisted active character (defaulting safely to `miku_nakano`)."""
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        persisted = await AppSettingRepository(conn).get("active_character_id")
+
+    characters_dir = resolve_characters_dir()
+    candidate_id = persisted.strip() if persisted and persisted.strip() else "miku_nakano"
+
+    manifest: CharacterManifest | None = None
+    try:
+        manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, candidate_id)
+    except ValueError:
+        manifest = None
+
+    if manifest is None and candidate_id != "miku_nakano":
+        manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, "miku_nakano")
+
+    if manifest is None:
+        summaries = await asyncio.to_thread(_load_valid_character_summaries, characters_dir)
+        if not summaries:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "character_not_found", "message": "No valid character packs found."},
+            )
+        first = summaries[0]
+        request.app.state.active_character_id = first.character_id
+        return ActiveCharacterResponse(
+            character_id=first.character_id,
+            display_name=first.display_name,
+            default_asset_id=first.default_asset_id,
+        )
+
+    request.app.state.active_character_id = manifest.character_id
+    return ActiveCharacterResponse(
+        character_id=manifest.character_id,
+        display_name=manifest.display_name,
+        default_asset_id=manifest.fallbacks.default_asset_id,
+    )
+
+
+@router.post(
+    "/active",
+    response_model=ActiveCharacterResponse,
+    summary="Switch active character pack",
+)
+async def set_active_character(
+    body: SetActiveCharacterRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> ActiveCharacterResponse:
+    """Validate, persist, and broadcast active character switch to all windows."""
+    try:
+        validate_safe_identifier(body.character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, body.character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        await AppSettingRepository(conn).set("active_character_id", base_manifest.character_id)
+
+    request.app.state.active_character_id = base_manifest.character_id
+
+    await _broadcast_updated_visual_state(
+        request,
+        character_id=base_manifest.character_id,
+        base_manifest=base_manifest,
+        emotion="neutral",
+        conversation_id=None,
+    )
+
+    return ActiveCharacterResponse(
+        character_id=base_manifest.character_id,
+        display_name=base_manifest.display_name,
+        default_asset_id=base_manifest.fallbacks.default_asset_id,
+    )
 
 
 _ASSET_MEDIA_TYPES: dict[str, str] = {
@@ -515,6 +637,15 @@ async def get_character_asset(
     _token: str = Depends(verify_session_token),
 ) -> FileResponse:
     """Return a validated character asset image by character_id and asset_id."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+        validate_safe_identifier(asset_id, "asset_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_identifier", "message": str(exc)},
+        ) from exc
+
     characters_dir = resolve_characters_dir()
     resolved = await asyncio.to_thread(
         _resolve_character_asset_file,

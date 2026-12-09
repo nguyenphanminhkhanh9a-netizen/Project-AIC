@@ -9,6 +9,7 @@ import type {
 } from '../lib/types';
 
 interface FloatingRightHudProps {
+  characterName?: string;
   activeEmotion: EmotionKey;
   activePreset: MoodPreset;
   activeScene?: ScenePresetId;
@@ -17,6 +18,14 @@ interface FloatingRightHudProps {
   isMemoryLoading?: boolean;
   onSelectEmotion: (emotion: EmotionKey) => void;
   onSelectScene?: (scene: ScenePresetId) => void;
+}
+
+function resolveHudShortName(characterName: string): string {
+  if (characterName === 'Nakano Miku') {
+    return 'Miku';
+  }
+  const firstToken = characterName.trim().split(/\s+/)[0];
+  return firstToken || characterName;
 }
 
 const EMOTION_ORDER: EmotionKey[] = ['neutral', 'shy', 'happy', 'pout'];
@@ -28,6 +37,7 @@ const SCENE_OPTIONS: Array<{ id: ScenePresetId; label: string }> = [
 ];
 
 export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
+  characterName = 'Nakano Miku',
   activeEmotion,
   activePreset,
   activeScene = 'default',
@@ -37,6 +47,7 @@ export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
   onSelectEmotion,
   onSelectScene,
 }) => {
+  const shortName = resolveHudShortName(characterName);
   const bondLevel = relationshipProfile?.bond_level ?? 1;
   const bondXp = Math.max(0, Math.min(100, Math.round(relationshipProfile?.bond_xp ?? 0)));
   const memoryEnabled = relationshipProfile?.memory_enabled ?? true;
@@ -112,7 +123,7 @@ export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
 
       <section className="hud-card">
         <div className="hud-card-header">
-          <h2 className="hud-title">Ký ức Miku nhớ về bạn</h2>
+          <h2 className="hud-title">Ký ức {shortName} nhớ về bạn</h2>
           {!memoryEnabled ? (
             <span className="preview-tag hud-badge--paused">Đang tắt</span>
           ) : (
@@ -124,7 +135,7 @@ export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
 
         {!memoryEnabled && (
           <div className="memory-item memory-item--empty">
-            Ghi nhớ tự động đang tạm tắt. Bật lại trong tab Ký ức để Miku ghi nhận thêm.
+            Ghi nhớ tự động đang tạm tắt. Bật lại trong tab Ký ức để {shortName} ghi nhận thêm.
           </div>
         )}
 
@@ -138,7 +149,7 @@ export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
           <div className="memory-item memory-item--empty">
             {isMemoryLoading
               ? 'Đang tải ký ức…'
-              : 'Chưa có ký ức nào được lưu. Hãy trò chuyện cùng Miku hoặc thêm trong tab Ký ức!'}
+              : `Chưa có ký ức nào được lưu. Hãy trò chuyện cùng ${shortName} hoặc thêm trong tab Ký ức!`}
           </div>
         ) : null}
       </section>

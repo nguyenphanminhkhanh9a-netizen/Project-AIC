@@ -208,49 +208,74 @@ class ConversationOrchestrator:
         )
 
         user_message_id = str(uuid4())
+        mismatch_character_id: str | None = None
         async with self._db_manager.get_connection() as conn:
             await run_migrations(conn)
             char_repo = CharacterRepository(conn)
             conv_repo = ConversationRepository(conn)
             msg_repo = MessageRepository(conn)
 
-            if await char_repo.get(character_id) is None:
-                await char_repo.create(
-                    CharacterRecord(
-                        id=character_id,
-                        display_name=manifest.display_name,
-                        pack_version=manifest.schema_version,
-                        config_path=f"{character_id}/manifest.json",
-                    )
-                )
-
             existing_conv = await conv_repo.get(conversation_id)
-            if existing_conv is None:
-                await conv_repo.create(
-                    ConversationRecord(
-                        id=conversation_id,
-                        character_id=character_id,
-                        title=clean_text[:60],
-                        status="active",
+            if existing_conv is not None and existing_conv.character_id != character_id:
+                mismatch_character_id = existing_conv.character_id
+            else:
+                if await char_repo.get(character_id) is None:
+                    await char_repo.create(
+                        CharacterRecord(
+                            id=character_id,
+                            display_name=manifest.display_name,
+                            pack_version=manifest.schema_version,
+                            config_path=f"{character_id}/manifest.json",
+                        )
+                    )
+
+                if existing_conv is None:
+                    await conv_repo.create(
+                        ConversationRecord(
+                            id=conversation_id,
+                            character_id=character_id,
+                            title=clean_text[:60],
+                            status="active",
+                        )
+                    )
+
+                prior_messages = await msg_repo.list_recent_by_conversation(
+                    conversation_id,
+                    limit=self._prompt_composer.max_history_messages,
+                )
+                context_window = self._prompt_composer.build_context_window(prior_messages)
+
+                await msg_repo.create(
+                    MessageRecord(
+                        id=user_message_id,
+                        conversation_id=conversation_id,
+                        role="user",
+                        text=clean_text,
+                        locale="vi-VN",
+                        metadata_json={"turn_id": resolved_turn_id},
                     )
                 )
 
-            prior_messages = await msg_repo.list_recent_by_conversation(
+        if mismatch_character_id is not None:
+            mismatch_msg = (
+                f"Cuộc hội thoại '{conversation_id}' thuộc về nhân vật "
+                f"'{mismatch_character_id}', không thể dùng cho '{character_id}'."
+            )
+            await self._session_hub.broadcast(
                 conversation_id,
-                limit=self._prompt_composer.max_history_messages,
-            )
-            context_window = self._prompt_composer.build_context_window(prior_messages)
-
-            await msg_repo.create(
-                MessageRecord(
-                    id=user_message_id,
+                EventEnvelope.create(
+                    event_type=EventType.ERROR,
                     conversation_id=conversation_id,
-                    role="user",
-                    text=clean_text,
-                    locale="vi-VN",
-                    metadata_json={"turn_id": resolved_turn_id},
-                )
+                    turn_id=resolved_turn_id,
+                    payload={
+                        "code": "character_conversation_mismatch",
+                        "message": mismatch_msg,
+                        "expected_character_id": mismatch_character_id,
+                        "requested_character_id": character_id,
+                    },
+                ),
             )
+            raise OrchestratorTurnError("character_conversation_mismatch", mismatch_msg)
 
         await self._session_hub.broadcast(
             conversation_id,
@@ -593,6 +618,35 @@ class ConversationOrchestrator:
     ) -> VoiceTurnOutcome:
         """Process one voice turn in RAM: STT -> ignore empty noise or run `handle_user_text`."""
         self._resolve_pack_dir(character_id)
+        resolved_turn_id = turn_id or str(uuid4())
+        mismatch_character_id: str | None = None
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            existing_conv = await ConversationRepository(conn).get(conversation_id)
+            if existing_conv is not None and existing_conv.character_id != character_id:
+                mismatch_character_id = existing_conv.character_id
+
+        if mismatch_character_id is not None:
+            mismatch_msg = (
+                f"Cuộc hội thoại '{conversation_id}' thuộc về nhân vật "
+                f"'{mismatch_character_id}', không thể dùng cho '{character_id}'."
+            )
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.ERROR,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={
+                        "code": "character_conversation_mismatch",
+                        "message": mismatch_msg,
+                        "expected_character_id": mismatch_character_id,
+                        "requested_character_id": character_id,
+                    },
+                ),
+            )
+            raise OrchestratorTurnError("character_conversation_mismatch", mismatch_msg)
+
         if not audio_bytes:
             raise OrchestratorTurnError("empty_audio", "Dữ liệu âm thanh đầu vào đang rỗng.")
         if len(audio_bytes) > MAX_STT_AUDIO_BYTES:
@@ -606,7 +660,6 @@ class ConversationOrchestrator:
                 f"Thời lượng đoạn nói vượt quá giới hạn tối đa {MAX_STT_DURATION_MS // 1000} giây.",
             )
 
-        resolved_turn_id = turn_id or str(uuid4())
         encoded_b64 = base64.b64encode(audio_bytes).decode("ascii")
         stt_request = AIExecutionRequest(
             capability=AICapability.STT,
