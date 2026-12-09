@@ -60,6 +60,7 @@
       },
       "is_core": true,
       "status": "ready",
+      "sha256": "6045e0377c58e5fa603afcaf721484cb250df2124834340035260b020c1fcffe",
       "tags": ["core", "miku", "idle", "neutral"],
       "priority": 100
     },

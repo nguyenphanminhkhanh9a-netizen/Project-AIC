@@ -531,6 +531,7 @@ async def import_character_asset(
             emotion=emotion,
             base_manifest=base_manifest,
             remove_background=remove_background,
+            extra_tags=["user_uploaded"],
         )
     except CustomAssetImportError as exc:
         raise HTTPException(

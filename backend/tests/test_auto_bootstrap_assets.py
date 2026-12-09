@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,6 +21,7 @@ from app.pipeline.custom_import import (
     CharacterAssetBootstrapManager,
     CustomAssetImportError,
     CustomAssetImportResult,
+    auto_discover_anime_asset,
 )
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import CustomAssetStore
@@ -142,7 +146,7 @@ async def test_bootstrap_is_idempotent_while_running_and_after_completion(
         saved = target_store.save_custom_asset(
             character_id,
             emotion,
-            _make_webp_bytes(),
+            _make_webp_bytes((10 + calls * 35, 92, 147, 255)),
             state="idle",
             outfit=base_manifest.default_outfit,
             width=64,
@@ -252,11 +256,11 @@ def test_auto_bootstrap_endpoint_requires_auth_and_validates_character(
 
     store = CustomAssetStore(custom_root=tmp_path / "custom")
     base_manifest = _load_miku_manifest()
-    for emotion in BOOTSTRAP_EMOTION_ORDER:
+    for idx, emotion in enumerate(BOOTSTRAP_EMOTION_ORDER):
         store.save_custom_asset(
             "miku_nakano",
             emotion,
-            _make_webp_bytes(),
+            _make_webp_bytes((20 + idx * 40, 80 + idx * 20, 180 - idx * 20, 255)),
             state="idle",
             outfit=base_manifest.default_outfit,
             width=64,
@@ -293,3 +297,202 @@ def test_auto_bootstrap_endpoint_requires_auth_and_validates_character(
         assert body["status"] == "already_complete"
         assert body["started"] is False
         assert body["missing_emotions"] == []
+
+
+def test_miku_manifest_verifies_promoted_idle_neutral_sha256() -> None:
+    manifest = _load_miku_manifest()
+    neutral = next(a for a in manifest.assets if a.asset_id == "miku_core_idle_neutral")
+    assert neutral.sha256 == "6045e0377c58e5fa603afcaf721484cb250df2124834340035260b020c1fcffe"
+    assert neutral.resolution.width == 1024
+    assert neutral.resolution.height == 1536
+
+
+def _make_distinct_cqs_png(seed_r: int, seed_g: int, seed_b: int) -> bytes:
+    """Create a 512x768 RGBA checkerboard silhouette that passes CQSQualityGate cleanly."""
+    img = Image.new("RGBA", (512, 768), (0, 0, 0, 0))
+    from PIL import ImageDraw
+
+    draw = ImageDraw.Draw(img)
+    for y in range(64, 704, 32):
+        for x in range(80, 432, 32):
+            color = (
+                (seed_r, seed_g, seed_b, 255)
+                if ((x // 32) + (y // 32)) % 2 == 0
+                else (255 - seed_r, 255 - seed_g, seed_b, 255)
+            )
+            draw.rectangle([x, y, x + 31, y + 31], fill=color)
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_auto_bootstrap_and_rediscover_never_duplicate_candidates(
+    tmp_path: Path,
+) -> None:
+    store = CustomAssetStore(custom_root=tmp_path / "custom")
+    base_manifest = _load_miku_manifest()
+
+    # 6 distinct candidates, always returned in the exact same order across all queries
+    candidate_imgs = {
+        f"https://safebooru.org/images/p{i}.png": _make_distinct_cqs_png(
+            30 + i * 35, 60 + i * 25, 220 - i * 25
+        )
+        for i in range(1, 7)
+    }
+    posts_payload = [
+        {"id": 100 + i, "file_url": f"https://safebooru.org/images/p{i}.png"}
+        for i in range(1, 7)
+    ]
+
+    class _FakeDownloader:
+        async def download(self, url: str) -> bytes:
+            if "safebooru.org/index.php" in url:
+                return json.dumps(posts_payload).encode("utf-8")
+            return candidate_imgs[url]
+
+    class _NoopBg:
+        execution_provider = "CPUExecutionProvider"
+        model_name = "noop"
+
+        async def remove_background(
+            self, image_bytes: bytes, **kwargs: Any
+        ) -> tuple[bytes, dict[str, Any]]:
+            return image_bytes, {}
+
+        def release(self) -> None:
+            return None
+
+    fake_dl = _FakeDownloader()
+    fake_bg = _NoopBg()
+
+    manager = CharacterAssetBootstrapManager()
+    plan = await manager.start_bootstrap(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        custom_store=store,
+        discover_fn=auto_discover_anime_asset,
+        discover_kwargs={
+            "downloader": fake_dl,
+            "bg_provider": fake_bg,
+            "bg_engine_override": "heuristic_fallback",
+        },
+    )
+    assert plan.status == "started"
+    await manager.wait_for_character("miku_nakano")
+
+    saved = store.load_custom_assets("miku_nakano")
+    assert len(saved) == 5
+
+    # All 5 emotions must have 5 completely distinct post IDs and 5 distinct WebP file hashes
+    booru_tags = {t for a in saved for t in a.tags if t.startswith("booru_post:")}
+    assert len(booru_tags) == 5
+
+    file_hashes: set[str] = set()
+    for a in saved:
+        resolved = store.resolve_custom_asset_file("miku_nakano", a.asset_id)
+        assert resolved is not None
+        file_hashes.add(hashlib.sha256(resolved[0].read_bytes()).hexdigest())
+    assert len(file_hashes) == 5
+
+    # Clicking "Tìm lại ảnh khác" on happy must pick the 6th unseen candidate (post 106), never 101..105
+    rediscover_res = await auto_discover_anime_asset(
+        character_id="miku_nakano",
+        emotion="happy",
+        base_manifest=base_manifest,
+        custom_store=store,
+        downloader=fake_dl,  # type: ignore[arg-type]
+        bg_provider=fake_bg,
+        bg_engine_override="heuristic_fallback",
+    )
+    assert "booru_post:106" in rediscover_res.asset.tags
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_detects_and_replaces_legacy_byte_duplicate_assets(
+    tmp_path: Path,
+) -> None:
+    store = CustomAssetStore(custom_root=tmp_path / "custom")
+    base_manifest = _load_miku_manifest()
+
+    duplicate_webp = _make_webp_bytes((180, 90, 220, 255))
+    user_unique_webp = _make_webp_bytes((20, 220, 140, 255))
+
+    # Simulate legacy duplicate files for neutral, happy, shy, pout + unique user upload on comforting
+    for emo in ("neutral", "happy", "shy", "pout"):
+        store.save_custom_asset(
+            "miku_nakano",
+            emo,
+            duplicate_webp,
+            state="idle",
+            outfit=base_manifest.default_outfit,
+            width=64,
+            height=96,
+            tags=["auto_discovered"],
+        )
+    user_comforting = store.save_custom_asset(
+        "miku_nakano",
+        "comforting",
+        user_unique_webp,
+        state="speaking",
+        outfit=base_manifest.default_outfit,
+        width=64,
+        height=96,
+        tags=["user_uploaded"],
+    )
+
+    replaced: list[str] = []
+
+    async def fake_discover(
+        *,
+        character_id: str,
+        emotion: str,
+        base_manifest: CharacterManifest,
+        remove_background: bool = True,
+        custom_store: CustomAssetStore | None = None,
+        exclude_post_ids: set[str] | None = None,
+        exclude_hashes: set[str] | None = None,
+    ) -> CustomAssetImportResult:
+        replaced.append(emotion)
+        target_store = custom_store if custom_store is not None else store
+        idx = len(replaced)
+        saved = target_store.save_custom_asset(
+            character_id,
+            emotion,
+            _make_webp_bytes((10 * idx, 50 + 30 * idx, 200 - 20 * idx, 255)),
+            state="speaking",
+            outfit=base_manifest.default_outfit,
+            width=64,
+            height=96,
+            tags=["auto_discovered"],
+        )
+        return CustomAssetImportResult(
+            asset=saved,
+            bg_removal_engine="heuristic_fallback",
+            width=64,
+            height=96,
+        )
+
+    manager = CharacterAssetBootstrapManager()
+    plan = await manager.start_bootstrap(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        custom_store=store,
+        discover_fn=fake_discover,
+    )
+    assert plan.status == "started"
+    # neutral keeps the first copy; happy, shy, pout are flagged as duplicates to replace; comforting is user_uploaded
+    assert plan.missing_emotions == ["happy", "shy", "pout"]
+    await manager.wait_for_character("miku_nakano")
+    assert replaced == ["happy", "shy", "pout"]
+
+    final_assets = {a.emotion: a for a in store.load_custom_assets("miku_nakano")}
+    assert "user_uploaded" in final_assets["comforting"].tags
+    assert final_assets["comforting"].asset_id == user_comforting.asset_id
+
+    hashes = set()
+    for emo in BOOTSTRAP_EMOTION_ORDER:
+        resolved = store.resolve_custom_asset_file("miku_nakano", final_assets[emo].asset_id)
+        assert resolved is not None
+        hashes.add(hashlib.sha256(resolved[0].read_bytes()).hexdigest())
+    assert len(hashes) == 5
