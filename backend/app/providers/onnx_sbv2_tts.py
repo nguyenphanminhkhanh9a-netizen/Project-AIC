@@ -18,6 +18,7 @@ import importlib
 import importlib.util
 import io
 import json
+import logging
 import re
 import threading
 import time
@@ -37,6 +38,7 @@ from app.storage.character_pack import CharacterPackLoader
 _SAFE_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 DEFAULT_SAMPLING_RATE = 44100
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,12 @@ def verify_voice_pack_integrity(voice_dir: Path) -> None:
             "voice_pack_integrity_error",
             "Không thể đọc voice_manifest.json của Voice Pack ONNX.",
         ) from exc
+
+    if not isinstance(manifest_data, dict):
+        raise TTSProviderError(
+            "voice_pack_integrity_error",
+            "voice_manifest.json phải là JSON object.",
+        )
 
     expected = manifest_data.get("sha256")
     if expected is None:
@@ -207,7 +215,28 @@ def _default_onnx_session_factory(model_path: Path) -> Any:
             "Thiếu thư viện `onnxruntime` để chạy Character Pack ONNX.",
         ) from exc
     providers = select_onnx_providers(list(ort.get_available_providers()))
-    return ort.InferenceSession(str(model_path), providers=providers)
+    try:
+        return ort.InferenceSession(str(model_path), providers=providers)
+    except (RuntimeError, ValueError, OSError) as exc:
+        if "DmlExecutionProvider" in providers:
+            logger.warning(
+                "DmlExecutionProvider initialization failed for ONNX TTS; falling back to CPUExecutionProvider: %s",
+                exc,
+            )
+            try:
+                return ort.InferenceSession(
+                    str(model_path),
+                    providers=["CPUExecutionProvider"],
+                )
+            except (RuntimeError, ValueError, OSError) as cpu_exc:
+                raise TTSProviderError(
+                    "invalid_config",
+                    "Không thể nạp voice.onnx trên cả DirectML và CPUExecutionProvider.",
+                ) from cpu_exc
+        raise TTSProviderError(
+            "invalid_config",
+            "Không thể nạp voice.onnx bằng onnxruntime.",
+        ) from exc
 
 
 def probe_onnx_voice_pack(
@@ -251,6 +280,15 @@ def probe_onnx_voice_pack(
             status="connection_failed",
             error_code="network_error",
             message=exc.message,
+            checked_at=checked_at,
+        )
+
+    if importlib.util.find_spec("onnxruntime") is None:
+        return ProbeResult(
+            ok=False,
+            status="connection_failed",
+            error_code="network_error",
+            message="Thiếu thư viện `onnxruntime` trong môi trường Python để chạy Voice Pack ONNX.",
             checked_at=checked_at,
         )
 
@@ -385,7 +423,13 @@ class OnnxStyleBertVits2TTSProvider:
             else {}
         )
 
-        style_vectors = np.load(style_path, allow_pickle=False)
+        try:
+            style_vectors = np.load(style_path, allow_pickle=False)
+        except (OSError, ValueError) as exc:
+            raise TTSProviderError(
+                "invalid_config",
+                "Không thể nạp style_vectors.npy của Voice Pack ONNX.",
+            ) from exc
         if style_vectors.ndim == 1:
             style_vectors = style_vectors.reshape(1, -1)
         if style_vectors.ndim != 2 or style_vectors.shape[0] == 0:
@@ -445,7 +489,13 @@ class OnnxStyleBertVits2TTSProvider:
             if input_names:
                 feeds = {k: v for k, v in feeds.items() if k in input_names}
 
-            outputs = session.run(None, feeds)
+            try:
+                outputs = session.run(None, feeds)
+            except (RuntimeError, ValueError, OSError) as exc:
+                raise TTSProviderError(
+                    "invalid_audio_output",
+                    "Suy luận ONNX TTS thất bại khi tổng hợp giọng nói.",
+                ) from exc
             self._last_used_at = time.monotonic()
 
         if not outputs:
@@ -464,7 +514,7 @@ class OnnxStyleBertVits2TTSProvider:
         """Synthesize Japanese (`ja-JP`) text into 16-bit PCM WAV bytes off-loop."""
         clean_text = text.strip() if isinstance(text, str) else ""
         if not clean_text:
-            raise ValueError("TTS input text must not be empty.")
+            raise TTSProviderError("invalid_config", "Nội dung văn bản TTS không được để trống.")
         return await asyncio.to_thread(
             self._run_synthesize_sync,
             clean_text,

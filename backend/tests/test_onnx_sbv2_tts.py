@@ -139,6 +139,36 @@ class TestOnnxStyleBertVits2TTSProvider:
         ]
         assert select_onnx_providers(["CPUExecutionProvider"]) == ["CPUExecutionProvider"]
 
+    def test_default_session_factory_falls_back_to_cpu_when_dml_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.providers.onnx_sbv2_tts import _default_onnx_session_factory
+
+        calls: list[list[str]] = []
+
+        class _FakeOrtModule:
+            @staticmethod
+            def get_available_providers() -> list[str]:
+                return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+            @staticmethod
+            def InferenceSession(model_path: str, providers: list[str]) -> str:
+                calls.append(list(providers))
+                if "DmlExecutionProvider" in providers:
+                    raise RuntimeError("DirectML device failed to initialize")
+                return "cpu-session-ok"
+
+        monkeypatch.setattr(
+            "app.providers.onnx_sbv2_tts.importlib.import_module",
+            lambda name: _FakeOrtModule if name == "onnxruntime" else __import__(name),
+        )
+        result = _default_onnx_session_factory(tmp_path / "voice.onnx")
+        assert result == "cpu-session-ok"
+        assert calls == [
+            ["DmlExecutionProvider", "CPUExecutionProvider"],
+            ["CPUExecutionProvider"],
+        ]
+
     async def test_synthesizes_valid_wav_maps_emotion_and_evicts_idle(self, tmp_path: Path) -> None:
         _create_synthetic_voice_pack(tmp_path, "miku_nakano")
         fake_session = _FakeOrtSession()
