@@ -1,0 +1,132 @@
+import React, { useEffect, useRef, useState } from 'react';
+
+export interface AnimatedCharacterSpriteProps {
+  spriteUrl: string | null;
+  alt: string;
+  className?: string;
+  transitionMs?: number;
+  draggable?: boolean;
+  onPreviousUrlReleased?: (url: string) => void;
+}
+
+export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = ({
+  spriteUrl,
+  alt,
+  className = 'character-sprite-img',
+  transitionMs = 260,
+  draggable = false,
+  onPreviousUrlReleased,
+}) => {
+  const [currentUrl, setCurrentUrl] = useState<string | null>(spriteUrl);
+  const [previousUrl, setPreviousUrl] = useState<string | null>(null);
+  const [fadingIn, setFadingIn] = useState(false);
+
+  const currentUrlRef = useRef<string | null>(spriteUrl);
+  const previousUrlRef = useRef<string | null>(null);
+  const releaseCallbackRef = useRef(onPreviousUrlReleased);
+  releaseCallbackRef.current = onPreviousUrlReleased;
+
+  const timerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (spriteUrl === currentUrlRef.current) {
+      return;
+    }
+
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+
+    // Release any lingering older layer before starting a new transition
+    if (previousUrlRef.current && previousUrlRef.current !== spriteUrl) {
+      releaseCallbackRef.current?.(previousUrlRef.current);
+      previousUrlRef.current = null;
+    }
+
+    const outgoingUrl = currentUrlRef.current;
+    currentUrlRef.current = spriteUrl;
+    setCurrentUrl(spriteUrl);
+
+    if (outgoingUrl && spriteUrl) {
+      previousUrlRef.current = outgoingUrl;
+      setPreviousUrl(outgoingUrl);
+      setFadingIn(false);
+
+      const safeDuration = Math.max(120, Math.min(600, transitionMs));
+      rafRef.current = window.requestAnimationFrame(() => {
+        setFadingIn(true);
+      });
+
+      timerRef.current = window.setTimeout(() => {
+        const toRelease = previousUrlRef.current;
+        previousUrlRef.current = null;
+        setPreviousUrl(null);
+        setFadingIn(false);
+        if (toRelease) {
+          releaseCallbackRef.current?.(toRelease);
+        }
+        timerRef.current = null;
+      }, safeDuration);
+    } else {
+      if (outgoingUrl) {
+        releaseCallbackRef.current?.(outgoingUrl);
+      }
+      previousUrlRef.current = null;
+      setPreviousUrl(null);
+      setFadingIn(true);
+    }
+  }, [spriteUrl, transitionMs]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, []);
+
+  if (!currentUrl && !previousUrl) {
+    return null;
+  }
+
+  const durationStyle: React.CSSProperties = {
+    transitionDuration: `${Math.max(120, Math.min(600, transitionMs))}ms`,
+  };
+
+  return (
+    <div className="sprite-crossfade-shell miku-breathe">
+      {previousUrl && (
+        <img
+          src={previousUrl}
+          alt=""
+          aria-hidden="true"
+          draggable={draggable}
+          style={durationStyle}
+          className={`${className} sprite-layer sprite-layer-outgoing ${
+            fadingIn ? 'is-fading-out' : ''
+          }`}
+        />
+      )}
+      {currentUrl && (
+        <img
+          src={currentUrl}
+          alt={alt}
+          draggable={draggable}
+          style={durationStyle}
+          className={`${className} sprite-layer sprite-layer-incoming ${
+            previousUrl && !fadingIn ? 'is-entering' : 'is-visible'
+          }`}
+        />
+      )}
+    </div>
+  );
+};

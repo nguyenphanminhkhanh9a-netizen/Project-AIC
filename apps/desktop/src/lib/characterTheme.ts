@@ -19,3 +19,8 @@ export function resolveOverlaySubtitleColor(
   }
   return CHARACTER_SUBTITLE_COLORS[characterId];
 }
+
+export function computeOverlaySubtitleFadeMs(text: string): number {
+  const len = text.trim().length;
+  return Math.min(12000, Math.max(5000, len * 95));
+}

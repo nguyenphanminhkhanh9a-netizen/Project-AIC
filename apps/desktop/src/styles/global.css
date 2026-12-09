@@ -1355,3 +1355,397 @@ body.overlay-mode #root {
     height: 48px;
   }
 }
+
+/* ==========================================================================
+   Milestone M3 — Task 3.1: Expressive Visuals, Crossfade & Characters Panel
+   ========================================================================== */
+
+.sprite-crossfade-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sprite-layer {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  transition-property: opacity;
+  transition-timing-function: ease-in-out;
+  will-change: opacity;
+}
+
+.sprite-layer-outgoing {
+  z-index: 1;
+  opacity: 1;
+}
+
+.sprite-layer-outgoing.is-fading-out {
+  opacity: 0;
+}
+
+.sprite-layer-incoming {
+  z-index: 2;
+}
+
+.sprite-layer-incoming.is-entering {
+  opacity: 0;
+}
+
+.sprite-layer-incoming.is-visible {
+  opacity: 1;
+}
+
+@keyframes mikuBreathe {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.miku-breathe {
+  animation: mikuBreathe 4.6s ease-in-out infinite;
+}
+
+/* Main-Window-Only Emotion Effects Layer */
+.emotion-effects-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.effect-blush-glow {
+  position: absolute;
+  inset: 15% 22% 25%;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(255, 92, 147, 0.24) 0%, transparent 70%);
+  filter: blur(28px);
+}
+
+.effect-warm-glow {
+  position: absolute;
+  inset: 12% 20% 24%;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(255, 166, 193, 0.22) 0%, transparent 72%);
+  filter: blur(32px);
+}
+
+.effect-gentle-aura {
+  position: absolute;
+  inset: 14% 22% 24%;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(199, 146, 234, 0.22) 0%, transparent 72%);
+  filter: blur(30px);
+}
+
+.effect-pout-pulse {
+  position: absolute;
+  inset: 22% 28% 30%;
+  border-radius: 999px;
+  border: 1px solid rgba(199, 146, 234, 0.35);
+  box-shadow: 0 0 40px rgba(199, 146, 234, 0.2);
+}
+
+.effect-sparkles {
+  position: absolute;
+  inset: 0;
+}
+
+.sparkle-dot {
+  position: absolute;
+  color: var(--accent-pink-light);
+  font-size: 16px;
+  opacity: 0.78;
+  animation: mikuBreathe 3.2s ease-in-out infinite;
+}
+
+.sparkle-1 {
+  top: 22%;
+  left: 33%;
+}
+
+.sparkle-2 {
+  top: 30%;
+  right: 31%;
+  animation-delay: 0.8s;
+}
+
+.sparkle-3 {
+  top: 18%;
+  right: 39%;
+  font-size: 13px;
+  animation-delay: 1.5s;
+}
+
+@keyframes sakuraFall {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  85% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(26px, 220px, 0) rotate(160deg);
+    opacity: 0;
+  }
+}
+
+.effect-sakura-petals {
+  position: absolute;
+  inset: 0;
+}
+
+.sakura-petal {
+  position: absolute;
+  width: 10px;
+  height: 14px;
+  border-radius: 70% 30% 70% 30%;
+  background: linear-gradient(135deg, var(--accent-pink-light), var(--accent-pink));
+  opacity: 0;
+  animation: sakuraFall 5.4s linear infinite;
+}
+
+.petal-1 {
+  top: 8%;
+  left: 26%;
+}
+
+.petal-2 {
+  top: 12%;
+  left: 62%;
+  animation-delay: 1.4s;
+}
+
+.petal-3 {
+  top: 6%;
+  left: 44%;
+  animation-delay: 2.7s;
+}
+
+.petal-4 {
+  top: 14%;
+  left: 72%;
+  animation-delay: 3.9s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .miku-breathe,
+  .sparkle-dot,
+  .sakura-petal {
+    animation: none !important;
+  }
+
+  .sprite-layer {
+    transition-duration: 0ms !important;
+  }
+}
+
+/* Characters Tab Panel */
+.characters-panel {
+  max-width: 780px;
+  width: min(780px, calc(100% - 140px));
+  max-height: calc(100% - 48px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.characters-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.characters-panel-title {
+  margin: 6px 0 4px;
+  font-size: 20px;
+  color: var(--text-primary);
+}
+
+.characters-panel-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.character-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.character-meta-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-pink-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.meta-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.meta-value {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.character-voice-pack-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.voice-pack-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-pink-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.voice-pack-pill.status-configured {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: var(--status-online-soft);
+  color: var(--status-online);
+}
+
+.voice-pack-pill.status-failed {
+  border-color: rgba(255, 92, 147, 0.5);
+  background: var(--accent-pink-soft);
+  color: var(--accent-pink-light);
+}
+
+.btn-glass-subtle {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-pink-subtle);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.btn-glass-subtle:hover {
+  border-color: var(--accent-pink);
+  color: var(--accent-pink-light);
+}
+
+.expression-gallery-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.expression-gallery-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.expression-gallery-head h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.gallery-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.expression-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.expression-card {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-pink-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+}
+
+.expression-card:hover:not(:disabled) {
+  border-color: var(--accent-pink-light);
+  background: rgba(255, 92, 147, 0.08);
+  transform: translateY(-1px);
+}
+
+.expression-card.is-active {
+  border-color: var(--accent-pink);
+  background: var(--accent-pink-soft);
+}
+
+.expression-card:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.expression-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.expression-emotion-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-pink-light);
+}
+
+.expression-core-tag {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(199, 146, 234, 0.16);
+  color: var(--accent-lavender);
+}
+
+.expression-asset-id {
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.expression-card-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.gallery-empty {
+  font-size: 13px;
+  color: var(--text-secondary);
+}

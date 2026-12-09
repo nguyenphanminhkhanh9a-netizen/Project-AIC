@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { CharacterOverlay } from './components/CharacterOverlay';
 import { useSidecarSession } from './hooks/useSidecarSession';
-import { resolveOverlaySubtitleColor } from './lib/characterTheme';
+import {
+  computeOverlaySubtitleFadeMs,
+  resolveOverlaySubtitleColor,
+} from './lib/characterTheme';
 import {
   focusMainWindow,
   getOverlayState,
@@ -16,10 +19,37 @@ export interface OverlayAppProps {
 
 export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride }) => {
   // ADR-008 Single-Owner Audio Playback: Overlay NEVER downloads or plays audio.
-  const { character, activePreset, dialogueVi, spriteUrl } = useSidecarSession({
+  const {
+    character,
+    activePreset,
+    dialogueVi,
+    subtitleRevision,
+    spriteUrl,
+    transitionMs,
+    releaseSpriteUrl,
+  } = useSidecarSession({
     enableAudioPlayback: false,
   });
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
+  const [subtitleVisible, setSubtitleVisible] = useState(false);
+
+  useEffect(() => {
+    const trimmed = dialogueVi.trim();
+    if (!trimmed) {
+      setSubtitleVisible(false);
+      return;
+    }
+
+    setSubtitleVisible(true);
+    const fadeDelayMs = computeOverlaySubtitleFadeMs(trimmed);
+    const timerId = window.setTimeout(() => {
+      setSubtitleVisible(false);
+    }, fadeDelayMs);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [dialogueVi, subtitleRevision]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -48,8 +78,11 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
       spriteUrl={spriteUrl}
       emotionLabel={activePreset.labelVi}
       subtitleVi={dialogueVi}
+      subtitleVisible={subtitleVisible}
       subtitleColor={subtitleColor}
+      transitionMs={transitionMs}
       alwaysOnTop={alwaysOnTop}
+      onPreviousUrlReleased={releaseSpriteUrl}
       onFocusMainWindow={() => {
         void focusMainWindow();
       }}
