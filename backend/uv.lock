@@ -807,6 +807,9 @@ directml = [
 stt-local = [
     { name = "faster-whisper" },
 ]
+tts-onnx = [
+    { name = "pyopenjtalk-plus" },
+]
 
 [package.dev-dependencies]
 cpu = [
@@ -824,6 +827,9 @@ directml = [
 stt-local = [
     { name = "faster-whisper" },
 ]
+tts-onnx = [
+    { name = "pyopenjtalk-plus" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -839,6 +845,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pydantic", specifier = ">=2.8.0" },
     { name = "pydantic-settings", specifier = ">=2.4.0" },
+    { name = "pyopenjtalk-plus", marker = "extra == 'tts-onnx'", specifier = ">=0.4.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24.0" },
     { name = "python-multipart", specifier = ">=0.0.9" },
@@ -846,7 +853,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30.0" },
 ]
-provides-extras = ["dev", "cpu", "directml", "stt-local"]
+provides-extras = ["dev", "cpu", "directml", "stt-local", "tts-onnx"]
 
 [package.metadata.requires-dev]
 cpu = [{ name = "onnxruntime", specifier = ">=1.19.0" }]
@@ -858,6 +865,7 @@ dev = [
 ]
 directml = [{ name = "onnxruntime-directml", specifier = ">=1.19.0" }]
 stt-local = [{ name = "faster-whisper", specifier = ">=1.1.0" }]
+tts-onnx = [{ name = "pyopenjtalk-plus", specifier = ">=0.4.0" }]
 
 [[package]]
 name = "protobuf"
@@ -965,6 +973,29 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/49/2e/ced460408999b33da6b31b0021b0f37d329e202d4169aeb164493778f25b/pygments-2.21.0.tar.gz", hash = "sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c", size = 5005329, upload-time = "2026-08-17T08:02:48.824Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl", hash = "sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9", size = 1250147, upload-time = "2026-08-17T08:02:44.912Z" },
+]
+
+[[package]]
+name = "pyopenjtalk-plus"
+version = "0.4.1.post10"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pydantic" },
+    { name = "sudachidict-core" },
+    { name = "sudachipy" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/29/5d/966296aac74e8fa5c9c586f82df920b9d629da5968f5a86a27b286688f6c/pyopenjtalk_plus-0.4.1.post10.tar.gz", hash = "sha256:cda6a562a9cb80fbc21d151f0f0264ecd368afa3dfee51dbd7bcfdcb57df5e40", size = 25495232, upload-time = "2026-10-21T02:47:49.401Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/24/4d/feb3ec5543ff87677cbcee132580bb5a7613beda87422970ee572f3e3fa5/pyopenjtalk_plus-0.4.1.post10-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:86dc600d96a2c558e7e5d4cf9e5f3bbb58d3da082e16442955f84bfff588f930", size = 26340167, upload-time = "2026-10-21T02:47:09.785Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/86/8b1b9c7f43d8efc498f6acfe464da40848be08d0e2e4ff27070eceb1f2ae/pyopenjtalk_plus-0.4.1.post10-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:02826d42b23e3aae30330f93edc417e004ed8faf7fd76fcc9d66bc3239086ed0", size = 32405334, upload-time = "2026-10-21T02:47:13.321Z" },
+    { url = "https://files.pythonhosted.org/packages/61/e3/ed0c245ce3498790e93557763c4c25c833ffdf76d1e1dc7b49a67544c57c/pyopenjtalk_plus-0.4.1.post10-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d5ad80a032b9bb8cbc2c8e89f6022a1b1ed27edfb4eeb61ec66ece0d4df417cb", size = 32524741, upload-time = "2026-10-21T02:47:16.369Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/96/3e29ad3a1a90de0822c9abc5f68acc98ccfe2c27b62692a1d2e2a762fabb/pyopenjtalk_plus-0.4.1.post10-cp312-cp312-win_amd64.whl", hash = "sha256:c3c033fae4ef69311885781191bf213662e56f19ec415736e05b26f60a20e5d6", size = 25587940, upload-time = "2026-10-21T02:47:19.819Z" },
+    { url = "https://files.pythonhosted.org/packages/55/d8/d4b9a6cfcab6fd58e038fd6fe77bfbea857a1069ec6f862d08b44a3f9d97/pyopenjtalk_plus-0.4.1.post10-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:822b3ed9c1ac77b9917b23e40c291e5f5339c65457b9b97f1d8b017cc3324511", size = 26339899, upload-time = "2026-10-21T02:47:23.145Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/4d/4e91f4c4e2ddd0d35892cf91bcf72290d5454e00c6a2ac956ea4cdebc7e1/pyopenjtalk_plus-0.4.1.post10-cp313-cp313-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8bb35980a2ea023b3bc3a795e103baef98df51ca61ab636822ac0ab8d230567d", size = 32400851, upload-time = "2026-10-21T02:47:26.379Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/64/57f37fe2fdf11edd9e074948c81f444113a72e6b92a21e77a8616c89b78c/pyopenjtalk_plus-0.4.1.post10-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:5dfdbca536a7eacd0dce62de8885a0743869aebaa3db92470538e107b93ef865", size = 32525663, upload-time = "2026-10-21T02:47:29.909Z" },
+    { url = "https://files.pythonhosted.org/packages/96/cd/56bc0ec02dc3c10b22bc4849eac61bc494c712d7b1335c3e96f42dfddf16/pyopenjtalk_plus-0.4.1.post10-cp313-cp313-win_amd64.whl", hash = "sha256:c5c71610746acebeba3fd4bff595a0a7066128e5a18c53fdfe3f8ea0dea6530f", size = 25587982, upload-time = "2026-10-21T02:47:33.144Z" },
 ]
 
 [[package]]
@@ -1100,6 +1131,32 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
+]
+
+[[package]]
+name = "sudachidict-core"
+version = "20261015"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "sudachipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/70/04/4e8698fcb26999fc9381911aea95a4c861e219c098476b784f54a0cd5c36/sudachidict_core-20261015.tar.gz", hash = "sha256:32d2bfc1491b82659959d28f79eb7c034d3a57d77f7610c3d2ea834151d15d23", size = 9157, upload-time = "2026-10-15T08:32:33.402Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3d/6a/9dddc36e33ff7f86e394315a77b90d0f41bfd161e011d77a8397662d53e0/sudachidict_core-20261015-py3-none-any.whl", hash = "sha256:6d7774b518e64c88a0578975d569590b3dae3b3c834f166486aa611879ee9d98", size = 76937301, upload-time = "2026-10-15T08:37:35.957Z" },
+]
+
+[[package]]
+name = "sudachipy"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fc/1d/b34702f38a8bd34972836538d222209095d5aba7faff79d56bce3fb2640c/sudachipy-0.7.0.tar.gz", hash = "sha256:14a2505e7d086fe9da64c0048d8e2de13cdded3aac4f1e047929cef51dba338c", size = 304664, upload-time = "2026-09-24T01:34:56.238Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/44/aa/47edbec02618803ac8ef8f1561b233760bbd266fb040ba9d4d577a5f1773/sudachipy-0.7.0-cp310-abi3-macosx_10_12_universal2.whl", hash = "sha256:6be34e856c99498e990904f7155e1a102f675cf5edfdaf7a396f26d71ce4b333", size = 3147103, upload-time = "2026-09-24T01:34:43.053Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/b3/2117420a05b2785ce561912baff01dd7872f5bca6b60dce49dc592a9f600/sudachipy-0.7.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:907eadc1db305f9bc6e502a9acf9ff1ac871cd8d4ac3a2e0aaba3ddc60e93b2a", size = 1622350, upload-time = "2026-09-24T01:34:44.636Z" },
+    { url = "https://files.pythonhosted.org/packages/88/11/3b740eea1796d1ce6f7bdaa1f5470685dbcbfcacf751f3aa06d9da72856f/sudachipy-0.7.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:0e60cefd3a7a9680206ae160bf86d266d0d60e434adac2384f8c7a6dfb0f3ba7", size = 1561984, upload-time = "2026-09-24T01:34:45.761Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/12/5455c3e4afea272c1ef0995c489dc9c2a6ead2a6d980822a53ae879a2042/sudachipy-0.7.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:68be139f5d7f053eba16fd3f792e4ef0c6bfed81a1b63e68b4544c7159296034", size = 1720464, upload-time = "2026-09-24T01:34:46.92Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/2d/b2c2511b3627032e81ef1626d6bce4506efacc7b698ca0e70cf6b4345e86/sudachipy-0.7.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:dfc90631aa2276d2165e1995bc94b56c9f5bc27b875f43fb7d67e4a3b7346d4f", size = 1758941, upload-time = "2026-09-24T01:34:47.986Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/a1/03e40b0eadbdd48ed47aef7aaf27d4703f5cc225750872af1a26de08ec2b/sudachipy-0.7.0-cp310-abi3-win_amd64.whl", hash = "sha256:8d0429db2d02d408daa7dccd062a6d8c2984a07f8e448b49a3ea694377617658", size = 1515929, upload-time = "2026-09-24T01:34:49.307Z" },
 ]
 
 [[package]]

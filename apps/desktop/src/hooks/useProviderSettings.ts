@@ -25,6 +25,11 @@ export interface SaveTtsLocalParams {
   promptText: string;
 }
 
+export interface SaveTtsOnnxParams {
+  ttsEnabled: boolean;
+  characterId: string;
+}
+
 export interface SaveTtsCloudParams {
   ttsEnabled: boolean;
   provider: 'openai_tts' | 'fish_audio' | 'gemini_tts';
@@ -395,6 +400,54 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client, upsertLocalProfile],
   );
 
+  const saveAndTestTtsOnnx = useCallback(
+    async ({ ttsEnabled, characterId }: SaveTtsOnnxParams): Promise<boolean> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return false;
+      }
+      setIsSubmitting(true);
+      setFeedback(null);
+      try {
+        const saved = await client.upsertProviderProfile({
+          profile_id: 'tts_onnx_default',
+          capability: 'tts',
+          provider: 'onnx_sbv2',
+          model_id: 'style-bert-vits2-onnx',
+          access_mode: 'local',
+          base_url: 'local://onnx-sbv2',
+          disclosure_accepted: true,
+          extra_config: {
+            tts_enabled: ttsEnabled,
+            character_id: characterId,
+          },
+        });
+        upsertLocalProfile(saved);
+        if (!ttsEnabled) {
+          setFeedback({
+            kind: 'info',
+            message: 'Đã lưu cấu hình Character Pack ONNX (đang tắt phát giọng nói).',
+          });
+          return true;
+        }
+        const tested = await client.testProviderProfile(saved.profile_id);
+        upsertLocalProfile(tested.profile);
+        setFeedback({
+          kind: tested.probe.ok ? 'success' : 'error',
+          message: tested.probe.message,
+        });
+        return tested.probe.ok;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Kiểm tra Voice Pack ONNX thất bại.';
+        setFeedback({ kind: 'error', message: msg });
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [client, upsertLocalProfile],
+  );
+
   const saveAndTestTtsCloud = useCallback(
     async ({
       ttsEnabled,
@@ -537,6 +590,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     refresh,
     saveAndTestProfile,
     saveAndTestTtsLocal,
+    saveAndTestTtsOnnx,
     saveAndTestTtsCloud,
     saveSttByok,
     saveAndTestSttLocal,

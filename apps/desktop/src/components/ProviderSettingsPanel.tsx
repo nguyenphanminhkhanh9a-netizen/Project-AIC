@@ -5,6 +5,7 @@ import type {
   SaveSttLocalParams,
   SaveTtsCloudParams,
   SaveTtsLocalParams,
+  SaveTtsOnnxParams,
 } from '../hooks/useProviderSettings';
 import type {
   AccessModeDescriptor,
@@ -28,7 +29,9 @@ interface ProviderSettingsPanelProps {
   feedback: ProviderFeedback | null;
   onSaveAndTest: (params: SaveAndTestParams) => Promise<boolean>;
   onSaveAndTestTtsLocal?: (params: SaveTtsLocalParams) => Promise<boolean>;
+  onSaveAndTestTtsOnnx?: (params: SaveTtsOnnxParams) => Promise<boolean>;
   onSaveAndTestTtsCloud?: (params: SaveTtsCloudParams) => Promise<boolean>;
+  characterId?: string;
   onSaveSttByok?: () => Promise<boolean>;
   onSaveAndTestSttLocal?: (params: SaveSttLocalParams) => Promise<boolean>;
   onSaveModelOnly?: (params: {
@@ -64,7 +67,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   feedback,
   onSaveAndTest,
   onSaveAndTestTtsLocal,
+  onSaveAndTestTtsOnnx,
   onSaveAndTestTtsCloud,
+  characterId = 'miku_nakano',
   onSaveSttByok,
   onSaveAndTestSttLocal,
   onSaveModelOnly,
@@ -78,6 +83,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     null;
 
   const ttsLocalProfile = profiles.find((p) => p.profile_id === 'tts_local_default') ?? null;
+  const ttsOnnxProfile = profiles.find((p) => p.profile_id === 'tts_onnx_default') ?? null;
   const ttsCloudProfile = profiles.find((p) => p.profile_id === 'tts_byok_default') ?? null;
   const activeTtsProfile =
     profiles.find(
@@ -85,6 +91,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         p.capability === 'tts' &&
         Boolean((p.extra_config as { tts_enabled?: boolean } | undefined)?.tts_enabled),
     ) ??
+    ttsOnnxProfile ??
     ttsLocalProfile ??
     ttsCloudProfile ??
     null;
@@ -145,6 +152,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const [ttsMode, setTtsMode] = useState<AIAccessMode>(
     activeTtsProfile?.access_mode === 'byok_direct' ? 'byok_direct' : 'local',
   );
+  const [localTtsEngine, setLocalTtsEngine] = useState<'onnx_sbv2' | 'gpt_sovits'>(
+    activeTtsProfile?.provider === 'onnx_sbv2' ? 'onnx_sbv2' : 'gpt_sovits',
+  );
   const [ttsLocalUrl, setTtsLocalUrl] = useState<string>(
     ttsLocalProfile?.base_url ?? 'http://127.0.0.1:9880',
   );
@@ -182,6 +192,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         ),
       );
       setTtsMode(activeTtsProfile.access_mode === 'byok_direct' ? 'byok_direct' : 'local');
+      if (activeTtsProfile.provider === 'onnx_sbv2') {
+        setLocalTtsEngine('onnx_sbv2');
+      } else if (activeTtsProfile.provider === 'gpt_sovits') {
+        setLocalTtsEngine('gpt_sovits');
+      }
     }
     if (ttsLocalProfile) {
       setTtsLocalUrl(ttsLocalProfile.base_url);
@@ -502,55 +517,122 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
           {ttsMode === 'local' ? (
             <div className="settings-byok-form">
-              <label className="settings-field">
-                <span className="settings-field-label">Local GPT-SoVITS URL (chỉ loopback)</span>
-                <input
-                  type="text"
-                  className="settings-input"
-                  value={ttsLocalUrl}
-                  onChange={(e) => setTtsLocalUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:9880"
-                />
-              </label>
-              <div className="settings-fields-row">
-                <label className="settings-field">
-                  <span className="settings-field-label">Đường dẫn file mẫu (.wav) trên máy</span>
-                  <input
-                    type="text"
-                    className="settings-input"
-                    value={ttsRefAudioPath}
-                    onChange={(e) => setTtsRefAudioPath(e.target.value)}
-                    placeholder="D:\voices\miku_ref.wav"
-                  />
-                </label>
-                <label className="settings-field">
-                  <span className="settings-field-label">Câu thoại mẫu tiếng Nhật (prompt_text)</span>
-                  <input
-                    type="text"
-                    className="settings-input"
-                    value={ttsPromptText}
-                    onChange={(e) => setTtsPromptText(e.target.value)}
-                    placeholder="こんにちは、中野三玖です。"
-                  />
-                </label>
-              </div>
-              <div className="settings-actions-row">
+              <div
+                className="access-mode-grid"
+                role="radiogroup"
+                aria-label="Chọn động cơ Local TTS"
+              >
                 <button
                   type="button"
-                  className="settings-primary-btn"
-                  disabled={isSubmitting}
-                  onClick={() => {
-                    void onSaveAndTestTtsLocal({
-                      ttsEnabled,
-                      baseUrl: ttsLocalUrl,
-                      refAudioPath: ttsRefAudioPath,
-                      promptText: ttsPromptText,
-                    });
-                  }}
+                  role="radio"
+                  aria-checked={localTtsEngine === 'onnx_sbv2'}
+                  className={`access-mode-card ${localTtsEngine === 'onnx_sbv2' ? 'active' : ''}`}
+                  onClick={() => setLocalTtsEngine('onnx_sbv2')}
                 >
-                  Lưu &amp; Kiểm tra kết nối Local TTS
+                  <div className="access-mode-top">
+                    <span className="access-mode-label">
+                      Character Pack ONNX (Style-Bert-VITS2 · Khuyên dùng, 0 cài server)
+                    </span>
+                    <span className="access-mode-badge">
+                      {ttsOnnxProfile?.status === 'configured' ? 'Sẵn sàng' : 'Opt-in'}
+                    </span>
+                  </div>
+                  <p className="access-mode-desc">
+                    Đọc trực tiếp voice.onnx trong thư mục nhân vật bằng DirectML/CPU, tự đổi sắc thái theo cảm xúc.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={localTtsEngine === 'gpt_sovits'}
+                  className={`access-mode-card ${localTtsEngine === 'gpt_sovits' ? 'active' : ''}`}
+                  onClick={() => setLocalTtsEngine('gpt_sovits')}
+                >
+                  <div className="access-mode-top">
+                    <span className="access-mode-label">GPT-SoVITS Server (Local HTTP)</span>
+                    <span className="access-mode-badge">Loopback</span>
+                  </div>
+                  <p className="access-mode-desc">
+                    Kết nối tới server GPT-SoVITS cục bộ qua http://127.0.0.1:9880.
+                  </p>
                 </button>
               </div>
+
+              {localTtsEngine === 'onnx_sbv2' ? (
+                <div className="settings-byok-form">
+                  <div className="settings-field">
+                    <span className="settings-field-label">Đường dẫn Voice Pack chuẩn</span>
+                    <code className="settings-input">
+                      {`characters/${characterId}/voice/voice.onnx`}
+                    </code>
+                  </div>
+                  <div className="settings-actions-row">
+                    <button
+                      type="button"
+                      className="settings-primary-btn"
+                      disabled={isSubmitting || !onSaveAndTestTtsOnnx}
+                      onClick={() => {
+                        void onSaveAndTestTtsOnnx?.({ ttsEnabled, characterId });
+                      }}
+                    >
+                      {isSubmitting ? 'Đang kiểm tra…' : 'Kiểm tra Voice Pack ONNX'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <label className="settings-field">
+                    <span className="settings-field-label">Local GPT-SoVITS URL (chỉ loopback)</span>
+                    <input
+                      type="text"
+                      className="settings-input"
+                      value={ttsLocalUrl}
+                      onChange={(e) => setTtsLocalUrl(e.target.value)}
+                      placeholder="http://127.0.0.1:9880"
+                    />
+                  </label>
+                  <div className="settings-fields-row">
+                    <label className="settings-field">
+                      <span className="settings-field-label">Đường dẫn file mẫu (.wav) trên máy</span>
+                      <input
+                        type="text"
+                        className="settings-input"
+                        value={ttsRefAudioPath}
+                        onChange={(e) => setTtsRefAudioPath(e.target.value)}
+                        placeholder="D:\voices\miku_ref.wav"
+                      />
+                    </label>
+                    <label className="settings-field">
+                      <span className="settings-field-label">Câu thoại mẫu tiếng Nhật (prompt_text)</span>
+                      <input
+                        type="text"
+                        className="settings-input"
+                        value={ttsPromptText}
+                        onChange={(e) => setTtsPromptText(e.target.value)}
+                        placeholder="こんにちは、中野三玖です。"
+                      />
+                    </label>
+                  </div>
+                  <div className="settings-actions-row">
+                    <button
+                      type="button"
+                      className="settings-primary-btn"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        void onSaveAndTestTtsLocal({
+                          ttsEnabled,
+                          baseUrl: ttsLocalUrl,
+                          refAudioPath: ttsRefAudioPath,
+                          promptText: ttsPromptText,
+                        });
+                      }}
+                    >
+                      Lưu &amp; Kiểm tra kết nối Local TTS
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <div className="settings-byok-form">

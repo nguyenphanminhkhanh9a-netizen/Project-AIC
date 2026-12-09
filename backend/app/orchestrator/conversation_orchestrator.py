@@ -390,6 +390,9 @@ class ConversationOrchestrator:
                     payload={
                         "text": sentence_ja,
                         "voice_profile_id": tts_voice,
+                        "emotion": turn.emotion.label,
+                        "intensity": turn.emotion.intensity,
+                        "character_id": character_id,
                     },
                 )
                 try:

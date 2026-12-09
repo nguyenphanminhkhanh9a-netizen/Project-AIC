@@ -34,6 +34,9 @@ directml = [
 stt-local = [
     "faster-whisper>=1.1.0",
 ]
+tts-onnx = [
+    "pyopenjtalk-plus>=0.4.0",
+]
 
 [dependency-groups]
 dev = [
@@ -50,6 +53,9 @@ directml = [
 ]
 stt-local = [
     "faster-whisper>=1.1.0",
+]
+tts-onnx = [
+    "pyopenjtalk-plus>=0.4.0",
 ]
 
 [tool.uv]

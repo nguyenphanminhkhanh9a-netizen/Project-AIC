@@ -25,6 +25,9 @@ TTSErrorCode = Literal[
     "network_error",
     "invalid_audio_output",
     "invalid_config",
+    "local_tts_dependency_missing",
+    "voice_pack_missing",
+    "voice_pack_integrity_error",
 ]
 
 
