@@ -335,10 +335,25 @@ class GeminiSTTProvider:
                 "Không thể kết nối tới Google Gemini STT.",
             )
 
-        if response.status_code in (400, 401, 403):
+        if response.status_code in (401, 403):
             raise STTProviderError(
                 "invalid_api_key",
                 "Google Gemini API key không hợp lệ hoặc bị từ chối quyền truy cập STT.",
+            )
+        if response.status_code == 400:
+            body_text = ""
+            try:
+                body_text = response.text.lower()
+            except (UnicodeDecodeError, ValueError, RuntimeError):
+                body_text = ""
+            if "api_key_invalid" in body_text or "api key not valid" in body_text:
+                raise STTProviderError(
+                    "invalid_api_key",
+                    "Google Gemini API key không hợp lệ hoặc bị từ chối quyền truy cập STT.",
+                )
+            raise STTProviderError(
+                "unsupported_audio_format",
+                "Google Gemini STT từ chối dữ liệu âm thanh (HTTP 400).",
             )
         if response.status_code == 404:
             raise STTProviderError(

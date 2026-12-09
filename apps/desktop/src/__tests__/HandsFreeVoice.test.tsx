@@ -405,4 +405,106 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
     const { container } = render(<OverlayApp />);
     expect(container.querySelector('.handsfree-btn')).toBeNull();
   });
+
+  it('triggers Barge-in when user speaks while previous utterance is still transcribing', async () => {
+    let resolveVoiceTurn: ((val: Response) => void) | null = null;
+    const baseFetch = setupBaseMocks();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes('/voice-turn')) {
+          return new Promise<Response>((resolve) => {
+            resolveVoiceTurn = resolve;
+          });
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    let currentRms = 0.0;
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        }),
+      },
+    });
+    class MockAudioContext {
+      createMediaStreamSource = () => ({ connect: vi.fn() });
+      createAnalyser = () => ({
+        fftSize: 16,
+        getFloatTimeDomainData: (arr: Float32Array) => {
+          arr.fill(currentRms);
+        },
+      });
+      close = vi.fn().mockResolvedValue(undefined);
+    }
+    vi.stubGlobal('AudioContext', MockAudioContext);
+    class MockMediaRecorder {
+      static isTypeSupported = vi.fn(() => true);
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start(): void {
+        this.state = 'recording';
+      }
+      stop(): void {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2])], { type: 'audio/webm' }) });
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal('MediaRecorder', MockMediaRecorder);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(wsInstances.length).toBeGreaterThan(0);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Rảnh tay: TẮT/i }));
+    });
+
+    // First utterance -> enters transcribing (pending fetch)
+    currentRms = 0.1;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 420));
+    });
+    currentRms = 0.0;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 850));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Đang nhận diện giọng nói…/i)).toBeTruthy();
+    });
+
+    // Speak again while transcribing -> must send user.turn.cancel and show hearing_speech
+    currentRms = 0.12;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    expect(wsInstances[0].sentFrames.some((f) => f.includes('"user.turn.cancel"'))).toBe(true);
+    expect(screen.getByText(/Đang nghe bạn nói…/i)).toBeTruthy();
+
+    // Resolve stale first request -> must NOT overwrite 'Đang nghe bạn nói…'
+    await act(async () => {
+      resolveVoiceTurn?.(
+        new Response(
+          JSON.stringify({
+            conversation_id: 'm0-main-stage-session',
+            turn_id: 'stale',
+            character_id: 'miku_nakano',
+            ignored_empty: true,
+            transcript_text: '',
+            detected_language: 'und',
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    expect(screen.getByText(/Đang nghe bạn nói…/i)).toBeTruthy();
+  });
 });

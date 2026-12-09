@@ -64,10 +64,12 @@ export function useHandsFreeVoice(
 
   const enabledRef = useRef(false);
   const isAssistantBusyRef = useRef(false);
+  const isTranscribingRef = useRef(false);
+  const utteranceSeqRef = useRef(0);
   const onBargeInRef = useRef(onBargeIn);
   const onUtteranceReadyRef = useRef(onUtteranceReady);
 
-  isAssistantBusyRef.current = isSpeakingAudio || isThinking;
+  isAssistantBusyRef.current = isSpeakingAudio || isThinking || isTranscribingRef.current;
   onBargeInRef.current = onBargeIn;
   onUtteranceReadyRef.current = onUtteranceReady;
 
@@ -108,6 +110,8 @@ export function useHandsFreeVoice(
       audioCtxRef.current = null;
     }
     vadRef.current.reset();
+    isTranscribingRef.current = false;
+    utteranceSeqRef.current += 1;
     setMicLevel(0);
   }, []);
 
@@ -164,6 +168,8 @@ export function useHandsFreeVoice(
         return;
       }
 
+      const utteranceSeq = ++utteranceSeqRef.current;
+      isTranscribingRef.current = true;
       setVoiceState('transcribing');
       void onUtteranceReadyRef
         .current(audioBlob, durationMs)
@@ -171,8 +177,14 @@ export function useHandsFreeVoice(
           // Errors are surfaced via useSidecarSession
         })
         .finally(() => {
+          if (utteranceSeq !== utteranceSeqRef.current) {
+            return;
+          }
+          isTranscribingRef.current = false;
           if (enabledRef.current) {
-            setVoiceState((prev) => (prev === 'error' ? prev : 'listening'));
+            setVoiceState((prev) =>
+              prev === 'error' || prev === 'hearing_speech' ? prev : 'listening',
+            );
           }
         });
     };
@@ -249,7 +261,11 @@ export function useHandsFreeVoice(
 
         const step = vadRef.current.processFrame(rms, Date.now());
         if (step.transition === 'speech_start') {
-          if (isAssistantBusyRef.current) {
+          const wasBusy =
+            isAssistantBusyRef.current || isTranscribingRef.current;
+          utteranceSeqRef.current += 1;
+          isTranscribingRef.current = false;
+          if (wasBusy) {
             onBargeInRef.current();
           }
           setVoiceState('hearing_speech');
