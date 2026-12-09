@@ -1,4 +1,5 @@
 import React from 'react';
+import type { ScenePresetId } from '../lib/types';
 import { AnimatedCharacterSprite } from './AnimatedCharacterSprite';
 import { EmotionEffectsLayer } from './EmotionEffectsLayer';
 
@@ -6,6 +7,7 @@ interface CompanionStageProps {
   characterName: string;
   spriteUrl: string | null;
   emotionLabel: string;
+  scene?: ScenePresetId;
   effects?: string[];
   transitionMs?: number;
   onPreviousUrlReleased?: (url: string) => void;
@@ -15,12 +17,17 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   characterName,
   spriteUrl,
   emotionLabel,
+  scene = 'default',
   effects = [],
   transitionMs = 260,
   onPreviousUrlReleased,
 }) => {
   return (
-    <div className="stage-backdrop" aria-label="Sân khấu nhân vật">
+    <div
+      className={`stage-backdrop stage-scene--${scene}`}
+      data-scene={scene}
+      aria-label="Sân khấu nhân vật"
+    >
       <div className="aura-pink" aria-hidden="true" />
       <div className="aura-lavender" aria-hidden="true" />
       <EmotionEffectsLayer effects={effects} />

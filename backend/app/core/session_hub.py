@@ -68,6 +68,11 @@ class SessionHub:
         clients = self._conversations.get(conversation_id)
         return len(clients) if clients is not None else 0
 
+    async def list_active_conversation_ids(self) -> list[str]:
+        """Return a snapshot of conversation IDs with active WebSocket windows."""
+        async with self._lock:
+            return list(self._conversations.keys())
+
     async def reopen(self) -> None:
         """Mark the hub open for accepting connections (e.g. during lifespan startup)."""
         async with self._lock:

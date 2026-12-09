@@ -1,19 +1,29 @@
 import React from 'react';
 import { MOOD_PRESETS } from '../hooks/useSidecarSession';
-import type { EmotionKey, MoodPreset } from '../lib/types';
+import type { EmotionKey, MoodPreset, ScenePresetId } from '../lib/types';
 
 interface FloatingRightHudProps {
   activeEmotion: EmotionKey;
   activePreset: MoodPreset;
+  activeScene?: ScenePresetId;
   onSelectEmotion: (emotion: EmotionKey) => void;
+  onSelectScene?: (scene: ScenePresetId) => void;
 }
 
 const EMOTION_ORDER: EmotionKey[] = ['neutral', 'shy', 'happy', 'pout'];
 
+const SCENE_OPTIONS: Array<{ id: ScenePresetId; label: string }> = [
+  { id: 'default', label: 'Đêm Anh Đào' },
+  { id: 'cozy_study', label: 'Góc Học Tập Đêm' },
+  { id: 'sunset_warm', label: 'Hoàng Hôn Ấm' },
+];
+
 export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
   activeEmotion,
   activePreset,
+  activeScene = 'default',
   onSelectEmotion,
+  onSelectScene,
 }) => {
   return (
     <aside className="right-hud" aria-label="Bảng trạng thái đồng hành">
@@ -51,6 +61,31 @@ export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
           })}
         </div>
       </section>
+
+      {onSelectScene && (
+        <section className="hud-card" aria-label="Cảnh nền Sân khấu">
+          <div className="hud-card-header">
+            <h2 className="hud-title">Cảnh nền Sân khấu</h2>
+            <span className="preview-tag">Scene</span>
+          </div>
+          <div className="scene-grid">
+            {SCENE_OPTIONS.map((sceneOpt) => {
+              const isSelected = activeScene === sceneOpt.id;
+              return (
+                <button
+                  key={sceneOpt.id}
+                  type="button"
+                  className={`scene-btn ${isSelected ? 'scene-btn--active' : ''}`}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectScene(sceneOpt.id)}
+                >
+                  {sceneOpt.label}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="hud-card">
         <div className="hud-card-header">

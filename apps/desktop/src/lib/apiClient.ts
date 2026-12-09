@@ -1,8 +1,12 @@
 import type {
+  AutoDiscoverAssetRequest,
   CharactersListResponse,
   ConversationMessagesResponse,
   ConversationsListResponse,
   ConversationSummary,
+  CustomAssetImportResponse,
+  DeleteCustomAssetResponse,
+  EmotionKey,
   HealthResponse,
   ProviderProfilePublic,
   ProviderProfilesResponse,
@@ -263,5 +267,73 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể gửi lượt nói giọng nói'));
     }
     return (await res.json()) as VoiceTurnResponse;
+  }
+
+  async importCharacterAsset(
+    characterId: string,
+    file: File,
+    emotion: EmotionKey,
+    removeBackground = true,
+    conversationId?: string,
+  ): Promise<CustomAssetImportResponse> {
+    const encodedChar = encodeURIComponent(characterId);
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('emotion', emotion);
+    formData.append('remove_background', removeBackground ? 'true' : 'false');
+    if (conversationId) {
+      formData.append('conversation_id', conversationId);
+    }
+
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/assets/import`, {
+      method: 'POST',
+      headers: {
+        'X-AIC-Session-Token': this.sessionToken,
+        Accept: 'application/json',
+      },
+      body: formData,
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể nạp & tách nền ảnh anime'));
+    }
+    return (await res.json()) as CustomAssetImportResponse;
+  }
+
+  async autoDiscoverCharacterAsset(
+    characterId: string,
+    payload: AutoDiscoverAssetRequest,
+  ): Promise<CustomAssetImportResponse> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/assets/auto-discover`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể tự tìm ảnh biểu cảm'));
+    }
+    return (await res.json()) as CustomAssetImportResponse;
+  }
+
+  async deleteCustomCharacterAsset(
+    characterId: string,
+    assetId: string,
+  ): Promise<DeleteCustomAssetResponse> {
+    const encodedChar = encodeURIComponent(characterId);
+    const encodedAsset = encodeURIComponent(assetId);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/custom/${encodedAsset}`,
+      {
+        method: 'DELETE',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể xóa ảnh custom'));
+    }
+    return (await res.json()) as DeleteCustomAssetResponse;
   }
 }

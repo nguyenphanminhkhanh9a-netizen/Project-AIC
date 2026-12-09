@@ -38,6 +38,7 @@ from app.orchestrator.prompt_composer import PromptComposer
 from app.orchestrator.sentence_splitter import split_japanese_sentences
 from app.orchestrator.visual_engine import EmotionVisualEngine
 from app.storage.character_pack import CharacterPackLoader
+from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import (
@@ -151,7 +152,9 @@ class ConversationOrchestrator:
 
         resolved_turn_id = turn_id or str(uuid4())
         pack_dir = self._resolve_pack_dir(character_id)
-        manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+        manifest = CustomAssetStore().overlay_manifest(
+            CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+        )
         persona = self._prompt_composer.load_persona(pack_dir)
         system_instruction = self._prompt_composer.build_system_instruction(persona)
 
