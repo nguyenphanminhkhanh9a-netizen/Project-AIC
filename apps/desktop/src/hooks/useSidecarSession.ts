@@ -176,7 +176,9 @@ export function resolvePreferredAssetId(
     return resolved.asset_id;
   }
 
-  const historical = character.assets.find((asset) => asset.asset_id === historicalAssetId);
+  const historical = character.assets.find(
+    (asset) => asset.asset_id === historicalAssetId && asset.status === 'ready',
+  );
   if (!historical) {
     return resolved.asset_id;
   }
@@ -880,7 +882,13 @@ export function useSidecarSession(
       } else if (resolvedCharId !== 'miku_nakano') {
         setActiveEmotion('neutral');
         setActiveEffects([]);
-        setActiveAssetId(primaryCharacter?.default_asset_id ?? null);
+        setActiveAssetId(
+          resolvePreferredAssetId(
+            primaryCharacter,
+            'neutral',
+            primaryCharacter?.default_asset_id ?? null,
+          ),
+        );
         setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
         setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
         setHistory([]);
@@ -1079,7 +1087,13 @@ export function useSidecarSession(
       }
       setActiveEmotion('neutral');
       setActiveEffects([]);
-      setActiveAssetId(targetPack?.default_asset_id ?? null);
+      setActiveAssetId(
+        resolvePreferredAssetId(
+          targetPack ?? null,
+          'neutral',
+          targetPack?.default_asset_id ?? null,
+        ),
+      );
       setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
       setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
       setSubtitleRevision((r) => r + 1);
