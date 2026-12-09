@@ -141,33 +141,6 @@ class MockWebSocket {
   }
 }
 
-function installTauriShim(label: 'main' | 'overlay' = 'main') {
-  let cbId = 1;
-  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
-    metadata: { currentWindow: { label }, currentWebview: { label } },
-    transformCallback: () => cbId++,
-    unregisterListener: () => {},
-    invoke: vi.fn(async (cmd: string) => {
-      if (cmd === 'get_sidecar_connection') return MOCK_CONNECTION;
-      if (cmd === 'get_sidecar_status') {
-        return {
-          state: 'ready',
-          host: '127.0.0.1',
-          port: 8765,
-          version: '0.5.0',
-          errorMessage: null,
-          recentStderr: [],
-        };
-      }
-      if (cmd === 'get_overlay_state') {
-        return { visible: false, alwaysOnTop: true, clickThrough: false };
-      }
-      if (cmd === 'plugin:event|listen') return cbId++;
-      return null;
-    }),
-  };
-}
-
 function createFetchMock(options: { hasAllCustom: boolean }) {
   let bootstrapCalls = 0;
   let charactersRef = options.hasAllCustom ? ALL_CUSTOM_MIKU : CORE_ONLY_MIKU;
@@ -318,11 +291,9 @@ describe('Auto-Bootstrap Anime Sprites (Backend + Main Window + Overlay)', () =>
     URL.revokeObjectURL = originalRevokeObjectUrl;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
   it('auto-triggers bootstrap once on startup when placeholders exist and clears pill when neutral arrives', async () => {
-    installTauriShim('main');
     const mock = createFetchMock({ hasAllCustom: false });
     vi.stubGlobal('fetch', mock.fetchMock);
     vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket);
@@ -372,7 +343,6 @@ describe('Auto-Bootstrap Anime Sprites (Backend + Main Window + Overlay)', () =>
   });
 
   it('does NOT call auto-bootstrap when character already has all 5 custom assets', async () => {
-    installTauriShim('main');
     const mock = createFetchMock({ hasAllCustom: true });
     vi.stubGlobal('fetch', mock.fetchMock);
     vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket);
@@ -392,7 +362,6 @@ describe('Auto-Bootstrap Anime Sprites (Backend + Main Window + Overlay)', () =>
   });
 
   it('OverlayApp NEVER triggers auto-bootstrap and NEVER displays bootstrap loading pill', async () => {
-    installTauriShim('overlay');
     const mock = createFetchMock({ hasAllCustom: false });
     vi.stubGlobal('fetch', mock.fetchMock);
     vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket);

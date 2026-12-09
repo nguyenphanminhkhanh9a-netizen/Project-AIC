@@ -139,7 +139,7 @@ class AutoBootstrapAssetsRequest(BaseModel):
     """Request body for non-blocking per-character anime sprite auto-bootstrap."""
 
     remove_background: bool = True
-    conversation_id: str | None = None
+    conversation_id: str | None = Field(default=None, max_length=128)
 
 
 class AutoBootstrapAssetsResponse(BaseModel):
