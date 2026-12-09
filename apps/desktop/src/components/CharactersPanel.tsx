@@ -271,12 +271,12 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
 
   return (
     <section
-      className="dock-placeholder-panel glass-panel characters-panel"
+      className="dock-panel-overlay characters-panel"
       aria-label="Hồ sơ nhân vật"
     >
       <div className="characters-panel-header">
         <div>
-          <span className="placeholder-badge">Character Pack · M6</span>
+          <span className="panel-eyebrow">Character Pack · M6</span>
           <h2 className="characters-panel-title">
             {character?.display_name ?? 'Nakano Miku'}
           </h2>

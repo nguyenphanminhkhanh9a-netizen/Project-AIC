@@ -1069,12 +1069,19 @@ body.overlay-mode #root {
   color: var(--text-secondary);
 }
 
-.disclosure-link {
+.disclosure-link,
+.disclosure-link:visited {
   font-size: 12px;
   font-weight: 600;
-  color: var(--accent-lavender);
+  color: var(--accent-pink-light);
   text-decoration: underline;
+  text-underline-offset: 3px;
   align-self: flex-start;
+  transition: color 0.15s ease;
+}
+
+.disclosure-link:hover {
+  color: var(--text-primary);
 }
 
 .disclosure-checkbox-row {
@@ -1196,8 +1203,9 @@ body.overlay-mode #root {
 .journal-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 10px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .journal-list {
@@ -1554,12 +1562,6 @@ body.overlay-mode #root {
 
 /* Characters Tab Panel */
 .characters-panel {
-  max-width: 780px;
-  width: min(780px, calc(100% - 140px));
-  max-height: calc(100% - 48px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
   gap: 16px;
 }
 
@@ -1645,12 +1647,44 @@ body.overlay-mode #root {
   background: rgba(255, 255, 255, 0.04);
   color: var(--text-primary);
   font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
 
-.btn-glass-subtle:hover {
+.btn-glass-subtle:hover:not(:disabled) {
   border-color: var(--accent-pink);
   color: var(--accent-pink-light);
+}
+
+.btn-glass-subtle:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-glass-pink {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 92, 147, 0.5);
+  background: linear-gradient(135deg, rgba(255, 92, 147, 0.28), rgba(199, 146, 234, 0.22));
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.btn-glass-pink:hover:not(:disabled) {
+  border-color: var(--accent-pink);
+  background: linear-gradient(135deg, rgba(255, 92, 147, 0.42), rgba(199, 146, 234, 0.32));
+}
+
+.btn-glass-pink:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .expression-gallery-section {

@@ -284,8 +284,12 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
               descriptor.status === 'available'
                 ? 'Đang hoạt động'
                 : isPlanned
-                  ? 'Task 1.4 · Local TTS'
+                  ? 'Local TTS & STT sẵn sàng'
                   : 'Tương lai · Chưa mở';
+            const descriptionText =
+              descriptor.mode === 'local' && descriptor.description.includes('Task 1.4')
+                ? 'Đã hỗ trợ Local TTS (ONNX giọng nhúng / GPT-SoVITS) và Local STT (faster-whisper) ở các mục bên dưới.'
+                : descriptor.description;
 
             return (
               <button
@@ -307,7 +311,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                   <span className="access-mode-label">{descriptor.label}</span>
                   <span className="access-mode-badge">{badgeText}</span>
                 </div>
-                <p className="access-mode-desc">{descriptor.description}</p>
+                <p className="access-mode-desc">{descriptionText}</p>
               </button>
             );
           })}
@@ -315,7 +319,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
         {selectedMode === 'local' && (
           <div className="settings-alert settings-alert-info" role="status">
-            Local GPU (Chạy trên máy) đang ở trạng thái chuẩn bị: <strong>Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4</strong>. Vui lòng chọn <strong>BYOK Direct</strong> để cấu hình LLM ngay bây giờ.
+            <strong>Local TTS &amp; STT đã sẵn sàng</strong> ở các mục cấu hình bên dưới (ONNX giọng nhúng, GPT-SoVITS và faster-whisper). Phần hội thoại LLM hiện sử dụng chế độ <strong>BYOK Direct</strong>.
           </div>
         )}
       </div>

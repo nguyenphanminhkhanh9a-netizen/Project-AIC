@@ -49,7 +49,9 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({
             >
               <div className="journal-item-meta">
                 <span className="journal-speaker">
-                  {entry.speaker} · {entry.emotionLabel}
+                  {entry.role === 'user' || entry.speaker === entry.emotionLabel
+                    ? entry.speaker
+                    : `${entry.speaker} · ${entry.emotionLabel}`}
                 </span>
                 <span className="history-time">{entry.timestamp}</span>
               </div>

@@ -253,7 +253,7 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
       expect(screen.getByText(/Sidecar Online · 127\.0\.0\.1:54321 · WS/)).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/ja-JP · ja-JP \/ vi-VN\s+\|\s+BYOK Direct/)).toBeInTheDocument();
+    expect(screen.getByText(/ja-JP \/ vi-VN\s+\|\s+BYOK Direct/)).toBeInTheDocument();
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(sessionSetSpy).not.toHaveBeenCalled();
 
