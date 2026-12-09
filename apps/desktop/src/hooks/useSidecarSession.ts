@@ -172,6 +172,8 @@ export interface UseSidecarSessionResult {
   isLoading: boolean;
   selectEmotion: (emotion: EmotionKey) => void;
   sendMessage: (text: string) => void;
+  submitVoiceTurn: (audioBlob: Blob, durationMs: number) => Promise<void>;
+  cancelActiveTurn: () => void;
   startNewConversation: () => Promise<void>;
   toggleMute: () => void;
   stopAudio: () => void;
@@ -324,6 +326,28 @@ export function useSidecarSession(
       const wsClient = new SidecarWsClient(conn, targetConversationId, {
         onConnectionChange: (connected) => {
           setWsConnected(connected);
+        },
+        onSttFinal: (payload, envelope) => {
+          const cleanTranscript = payload.text?.trim();
+          if (!cleanTranscript) {
+            return;
+          }
+          setHistory((prev) => [
+            {
+              id: `voice-${envelope.turn_id ?? envelope.event_id}`,
+              timestamp: new Date().toLocaleTimeString('vi-VN', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              }),
+              role: 'user',
+              speaker: 'Bạn',
+              textJa: cleanTranscript,
+              textVi: cleanTranscript,
+              emotionLabel: 'Giọng nói',
+            },
+            ...prev.slice(0, 49),
+          ]);
         },
         onAssistantThinking: () => {
           setIsThinking(true);
@@ -687,6 +711,34 @@ export function useSidecarSession(
     [character, conversationId, notifyPlaceholder, stopAudio],
   );
 
+  const cancelActiveTurn = useCallback(() => {
+    stopAudio();
+    setIsThinking(false);
+    wsRef.current?.sendUserTurnCancel();
+  }, [stopAudio]);
+
+  const submitVoiceTurn = useCallback(
+    async (audioBlob: Blob, durationMs: number) => {
+      if (!apiRef.current) {
+        notifyPlaceholder('Sidecar chưa sẵn sàng để nhận diện giọng nói.');
+        return;
+      }
+      setMissingKeyError(null);
+      const charId = character?.character_id ?? 'miku_nakano';
+      try {
+        await apiRef.current.submitVoiceTurn(conversationId, audioBlob, charId, durationMs);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Không thể nhận diện giọng nói.';
+        if (/api key|vault|chưa cấu hình/i.test(msg)) {
+          setMissingKeyError(msg);
+        } else {
+          notifyPlaceholder(msg);
+        }
+      }
+    },
+    [character, conversationId, notifyPlaceholder],
+  );
+
   const startNewConversation = useCallback(async () => {
     stopAudio();
     const charId = character?.character_id ?? 'miku_nakano';
@@ -742,6 +794,8 @@ export function useSidecarSession(
     isLoading,
     selectEmotion,
     sendMessage,
+    submitVoiceTurn,
+    cancelActiveTurn,
     startNewConversation,
     toggleMute,
     stopAudio,

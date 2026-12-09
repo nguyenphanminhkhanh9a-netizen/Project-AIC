@@ -1287,3 +1287,23 @@ body.overlay-mode #root {
 .waveform--speaking .wave-bar:nth-child(3n) {
   animation-delay: 0.28s;
 }
+
+/* M2 Task 2.1: Hands-free VAD Button & Reactive Pink Glow */
+.handsfree-btn {
+  position: relative;
+  transition: all 0.2s ease;
+}
+
+.handsfree-btn--active {
+  background: var(--accent-pink-soft);
+  border-color: var(--accent-pink);
+  color: var(--text-primary);
+  box-shadow: 0 0 14px rgba(255, 92, 147, 0.35);
+}
+
+.handsfree-btn--hearing {
+  background: linear-gradient(135deg, var(--accent-pink), #d8437f);
+  color: #fff;
+  box-shadow: 0 0 calc(18px * var(--mic-ring-scale, 1)) rgba(255, 92, 147, 0.72);
+  transform: scale(calc(1 + (var(--mic-ring-scale, 1) - 1) * 0.14));
+}

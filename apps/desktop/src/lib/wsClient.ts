@@ -3,6 +3,7 @@ import type {
   AssistantThinkingPayload,
   EventEnvelope,
   SidecarConnectionInfo,
+  SttFinalPayload,
   SubtitleSegmentPayload,
   TtsAudioChunkPayload,
   TtsAudioCompletedPayload,
@@ -12,6 +13,7 @@ import type {
 
 export interface SessionWsCallbacks {
   onReady?: (envelope: EventEnvelope) => void;
+  onSttFinal?: (payload: SttFinalPayload, envelope: EventEnvelope) => void;
   onAssistantThinking?: (payload: AssistantThinkingPayload, envelope: EventEnvelope) => void;
   onAssistantResponse?: (payload: AssistantResponsePayload, envelope: EventEnvelope) => void;
   onSubtitleSegment?: (payload: SubtitleSegmentPayload, envelope: EventEnvelope) => void;
@@ -75,6 +77,12 @@ export class SidecarWsClient {
         case 'session.ready':
           this.callbacks.onConnectionChange?.(true);
           this.callbacks.onReady?.(envelope);
+          break;
+        case 'stt.final':
+          this.callbacks.onSttFinal?.(
+            envelope.payload as unknown as SttFinalPayload,
+            envelope,
+          );
           break;
         case 'assistant.thinking':
           this.callbacks.onAssistantThinking?.(
@@ -180,6 +188,23 @@ export class SidecarWsClient {
         text,
         character_id: characterId,
       },
+    };
+    this.ws.send(JSON.stringify(envelope));
+    return true;
+  }
+
+  sendUserTurnCancel(turnId: string | null = null): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    const envelope: EventEnvelope<{ reason: string }> = {
+      schema_version: '1.0',
+      event_id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      conversation_id: this.conversationId,
+      turn_id: turnId,
+      type: 'user.turn.cancel',
+      payload: { reason: 'barge_in' },
     };
     this.ws.send(JSON.stringify(envelope));
     return true;

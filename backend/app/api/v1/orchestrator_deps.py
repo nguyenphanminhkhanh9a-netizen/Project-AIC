@@ -51,6 +51,7 @@ async def build_orchestrator_from_state(
         getattr(state, "gemini_probe_transport", None),
     )
     tts_transport: httpx.AsyncBaseTransport | None = getattr(state, "tts_transport", None)
+    stt_transport: httpx.AsyncBaseTransport | None = getattr(state, "stt_transport", None)
     resolve_dns = bool(getattr(state, "resolve_provider_dns", True))
 
     audio_store = getattr(state, "audio_store", None)
@@ -69,6 +70,7 @@ async def build_orchestrator_from_state(
                 credential_store=resolved_store,
                 transport=llm_transport,
                 tts_transport=tts_transport,
+                stt_transport=stt_transport,
                 resolve_dns=resolve_dns,
             )
         )

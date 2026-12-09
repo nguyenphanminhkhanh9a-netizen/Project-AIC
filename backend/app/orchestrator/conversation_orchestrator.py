@@ -12,6 +12,7 @@ Coordinates:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import re
 import time
@@ -23,10 +24,13 @@ from app.core.audio_store import EphemeralAudioStore
 from app.core.session_hub import SessionHub
 from app.domain.asset_resolver import CharacterAssetResolver
 from app.domain.contracts import (
+    MAX_STT_AUDIO_BYTES,
+    MAX_STT_DURATION_MS,
     AIAccessRouter,
     AICapability,
     AIExecutionRequest,
     AssistantTurn,
+    TranscriptResult,
     VisualState,
 )
 from app.domain.events import EventEnvelope, EventType
@@ -71,6 +75,18 @@ class TurnExecutionOutcome:
     audio_id: str | None = None
     llm_latency_ms: int = 0
     tts_latency_ms: int | None = None
+
+
+@dataclass(frozen=True)
+class VoiceTurnOutcome:
+    """Normalized result returned after an audio voice turn (STT -> optional LLM/TTS)."""
+
+    conversation_id: str
+    turn_id: str
+    transcript: TranscriptResult
+    ignored_empty: bool
+    turn_outcome: TurnExecutionOutcome | None = None
+    stt_latency_ms: int = 0
 
 
 class ConversationOrchestrator:
@@ -203,6 +219,8 @@ class ConversationOrchestrator:
         llm_start = time.monotonic()
         try:
             exec_result = await self._ai_router.execute(exec_request)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             error_msg = str(exc) or "Không thể thực thi yêu cầu AI."
             await self._session_hub.broadcast(
@@ -457,4 +475,138 @@ class ConversationOrchestrator:
             audio_id=audio_id,
             llm_latency_ms=llm_latency_ms,
             tts_latency_ms=tts_latency_ms,
+        )
+
+    async def handle_user_audio(
+        self,
+        conversation_id: str,
+        audio_bytes: bytes,
+        *,
+        mime_type: str = "audio/webm",
+        character_id: str = "miku_nakano",
+        language: str | None = None,
+        duration_ms: int = 0,
+        turn_id: str | None = None,
+    ) -> VoiceTurnOutcome:
+        """Process one voice turn in RAM: STT -> ignore empty noise or run `handle_user_text`."""
+        self._resolve_pack_dir(character_id)
+        if not audio_bytes:
+            raise OrchestratorTurnError("empty_audio", "Dữ liệu âm thanh đầu vào đang rỗng.")
+        if len(audio_bytes) > MAX_STT_AUDIO_BYTES:
+            raise OrchestratorTurnError(
+                "audio_too_large",
+                f"Đoạn âm thanh vượt quá giới hạn tối đa {MAX_STT_AUDIO_BYTES // (1024 * 1024)} MB.",
+            )
+        if duration_ms < 0 or duration_ms > MAX_STT_DURATION_MS:
+            raise OrchestratorTurnError(
+                "audio_too_long",
+                f"Thời lượng đoạn nói vượt quá giới hạn tối đa {MAX_STT_DURATION_MS // 1000} giây.",
+            )
+
+        resolved_turn_id = turn_id or str(uuid4())
+        encoded_b64 = base64.b64encode(audio_bytes).decode("ascii")
+        stt_request = AIExecutionRequest(
+            capability=AICapability.STT,
+            action="transcribe",
+            locale=language.strip() if isinstance(language, str) and language.strip() else "vi-VN",
+            payload={
+                "audio_bytes_b64": encoded_b64,
+                "mime_type": mime_type,
+                "language": language,
+                "duration_ms": duration_ms,
+            },
+        )
+        encoded_b64 = ""
+
+        stt_start = time.monotonic()
+        try:
+            stt_result = await self._ai_router.execute(stt_request)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            error_msg = str(exc) or "Không thể nhận diện giọng nói."
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.ERROR,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={"code": "stt_router_error", "message": error_msg},
+                ),
+            )
+            raise OrchestratorTurnError("stt_router_error", error_msg) from exc
+        finally:
+            stt_request.payload.clear()
+
+        stt_latency_ms = max(0, int((time.monotonic() - stt_start) * 1000))
+
+        if not stt_result.success:
+            err_code = str(stt_result.data.get("error_code", "stt_execution_failed"))
+            err_message = stt_result.error_message or "Không thể nhận diện giọng nói."
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.ERROR,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={"code": err_code, "message": err_message},
+                ),
+            )
+            raise OrchestratorTurnError(err_code, err_message)
+
+        raw_transcript = stt_result.data.get("transcript")
+        if not isinstance(raw_transcript, dict):
+            err_message = "Dữ liệu nhận diện giọng nói không hợp lệ."
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.ERROR,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={"code": "invalid_model_output", "message": err_message},
+                ),
+            )
+            raise OrchestratorTurnError("invalid_model_output", err_message)
+
+        transcript = TranscriptResult.model_validate(raw_transcript)
+        if not transcript.text.strip():
+            return VoiceTurnOutcome(
+                conversation_id=conversation_id,
+                turn_id=resolved_turn_id,
+                transcript=transcript,
+                ignored_empty=True,
+                turn_outcome=None,
+                stt_latency_ms=stt_latency_ms,
+            )
+
+        await self._session_hub.broadcast(
+            conversation_id,
+            EventEnvelope.create(
+                event_type=EventType.STT_FINAL,
+                conversation_id=conversation_id,
+                turn_id=resolved_turn_id,
+                payload={
+                    "turn_id": resolved_turn_id,
+                    "text": transcript.text,
+                    "detected_language": transcript.detected_language,
+                    "confidence": transcript.language_confidence,
+                    "provider": transcript.provider,
+                    "stt_latency_ms": stt_latency_ms,
+                },
+            ),
+        )
+
+        turn_outcome = await self.handle_user_text(
+            conversation_id,
+            transcript.text,
+            character_id=character_id,
+            turn_id=resolved_turn_id,
+        )
+        return VoiceTurnOutcome(
+            conversation_id=conversation_id,
+            turn_id=resolved_turn_id,
+            transcript=transcript,
+            ignored_empty=False,
+            turn_outcome=turn_outcome,
+            stt_latency_ms=stt_latency_ms,
         )

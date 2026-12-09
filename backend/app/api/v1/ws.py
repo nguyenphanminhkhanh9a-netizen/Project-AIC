@@ -583,6 +583,27 @@ async def conversation_websocket(websocket: WebSocket, conversation_id: str) -> 
                 )
                 turn_tasks.add(task)
                 task.add_done_callback(turn_tasks.discard)
+                hub.register_turn_task(conversation_id, task, turn_id=envelope.turn_id)
+                continue
+
+            if event_type == EventType.USER_TURN_CANCEL.value:
+                cancelled_count = hub.cancel_active_turns(
+                    conversation_id,
+                    turn_id=envelope.turn_id,
+                )
+                await hub.broadcast(
+                    conversation_id,
+                    EventEnvelope.create(
+                        event_type=EventType.TURN_COMPLETED,
+                        conversation_id=conversation_id,
+                        turn_id=envelope.turn_id,
+                        payload={
+                            "turn_id": envelope.turn_id,
+                            "status": "cancelled",
+                            "cancelled_tasks": cancelled_count,
+                        },
+                    ),
+                )
                 continue
 
             await _send_error_event(

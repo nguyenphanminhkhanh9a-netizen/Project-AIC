@@ -4,6 +4,7 @@ import type {
   OverlayState,
   PublicConfigResponse,
   SidecarLifecycleState,
+  VoicePipelineState,
 } from '../lib/types';
 
 interface TopGlassHeaderProps {
@@ -14,6 +15,8 @@ interface TopGlassHeaderProps {
   health: HealthResponse | null;
   config: PublicConfigResponse | null;
   wsConnected: boolean;
+  handsFreeEnabled?: boolean;
+  voiceState?: VoicePipelineState;
   overlayState: OverlayState;
   onToggleOverlay: () => void;
   onToggleAlwaysOnTop: () => void;
@@ -35,6 +38,8 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   health,
   config,
   wsConnected,
+  handsFreeEnabled = false,
+  voiceState = 'off',
   overlayState,
   onToggleOverlay,
   onToggleAlwaysOnTop,
@@ -80,6 +85,22 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
         <div className="config-pill" title="Cấu hình công khai từ GET /api/v1/config">
           {configLabel}
         </div>
+
+        {handsFreeEnabled && (
+          <div
+            className={`status-pill ${voiceState === 'hearing_speech' ? 'status-pill--online' : 'status-pill--warn'}`}
+            title="Micro rảnh tay đang bật"
+          >
+            <span className="status-dot" aria-hidden="true" />
+            <span>
+              {voiceState === 'hearing_speech'
+                ? 'Mic: Đang nghe…'
+                : voiceState === 'transcribing'
+                  ? 'Mic: Đang dịch…'
+                  : 'Mic: Rảnh tay BẬT'}
+            </span>
+          </div>
+        )}
 
         <div className="overlay-controls-group" aria-label="Điều khiển Character Overlay">
           <button

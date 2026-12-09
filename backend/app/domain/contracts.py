@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field, field_validator
 DEFAULT_OUTPUT_LANGUAGE = "ja-JP"
 DEFAULT_TRANSITION_MS = 250
 ALLOWED_LOCALES = {"ja-JP", "vi-VN", "en-US"}
+MAX_STT_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB hard cap
+MAX_STT_DURATION_MS = 60_000  # 60 seconds hard cap
 
 
 class TranscriptSegment(BaseModel):
