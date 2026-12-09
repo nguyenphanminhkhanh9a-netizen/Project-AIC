@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from app.domain.contracts import (
     VisualState,
 )
 from app.domain.events import EventEnvelope, EventType
+from app.memory.service import MemoryService
 from app.orchestrator.prompt_composer import PromptComposer
 from app.orchestrator.sentence_splitter import split_japanese_sentences
 from app.orchestrator.visual_engine import EmotionVisualEngine
@@ -46,12 +48,14 @@ from app.storage.repositories import (
     CharacterRepository,
     ConversationRecord,
     ConversationRepository,
+    MemoryRecord,
     MessageRecord,
     MessageRepository,
     ProviderProfileRecord,
     ProviderProfileRepository,
 )
 
+logger = logging.getLogger("project_aic.orchestrator")
 _SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
@@ -107,6 +111,7 @@ class ConversationOrchestrator:
         characters_dir: Path,
         prompt_composer: PromptComposer | None = None,
         audio_store: EphemeralAudioStore | None = None,
+        memory_service: MemoryService | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -116,6 +121,34 @@ class ConversationOrchestrator:
             prompt_composer if prompt_composer is not None else PromptComposer()
         )
         self._audio_store = audio_store
+        self._memory_service = (
+            memory_service
+            if memory_service is not None
+            else MemoryService(db_manager=self._db_manager)
+        )
+
+    async def _process_turn_memory_nonfatal(
+        self,
+        *,
+        character_id: str,
+        user_text: str,
+        assistant_text: str | None,
+        source_message_ids: tuple[str, str],
+    ) -> None:
+        """Run post-turn memory extraction/update without ever failing the chat turn."""
+        try:
+            await self._memory_service.process_turn(
+                character_id=character_id,
+                user_text=user_text,
+                assistant_text=assistant_text,
+                source_message_ids=source_message_ids,
+            )
+        except Exception as exc:  # noqa: BLE001 - post-turn memory must never fail a completed turn
+            logger.warning(
+                "Non-fatal post-turn memory processing failure for character=%s (%s)",
+                character_id,
+                type(exc).__name__,
+            )
 
     def _resolve_pack_dir(self, character_id: str) -> Path:
         if not _SAFE_ID_RE.match(character_id):
@@ -156,7 +189,23 @@ class ConversationOrchestrator:
             CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
         )
         persona = self._prompt_composer.load_persona(pack_dir)
-        system_instruction = self._prompt_composer.build_system_instruction(persona)
+        active_memories: list[MemoryRecord] = []
+        try:
+            active_memories = await self._memory_service.retrieve_active_memories(
+                character_id,
+                top_k=6,
+            )
+        except Exception as exc:  # noqa: BLE001 - memory retrieval failure must not block turn
+            logger.warning(
+                "Non-fatal memory retrieval failure for character=%s (%s)",
+                character_id,
+                type(exc).__name__,
+            )
+            active_memories = []
+        system_instruction = self._prompt_composer.build_system_instruction(
+            persona,
+            memories=active_memories,
+        )
 
         user_message_id = str(uuid4())
         async with self._db_manager.get_connection() as conn:
@@ -487,6 +536,13 @@ class ConversationOrchestrator:
                 )
 
         end_to_end_ms = max(0, int((time.monotonic() - overall_start) * 1000))
+
+        await self._process_turn_memory_nonfatal(
+            character_id=character_id,
+            user_text=clean_text,
+            assistant_text=subtitle_vi,
+            source_message_ids=(user_message_id, assistant_message_id),
+        )
 
         await self._session_hub.broadcast(
             conversation_id,

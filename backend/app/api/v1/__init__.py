@@ -7,6 +7,7 @@ from app.api.v1.characters import router as characters_router
 from app.api.v1.config import router as config_router
 from app.api.v1.conversations import router as conversations_router
 from app.api.v1.health import router as health_router
+from app.api.v1.memories import router as memories_router
 from app.api.v1.providers import router as providers_router
 from app.api.v1.ws import router as ws_router
 
@@ -15,6 +16,7 @@ api_v1_router.include_router(health_router, prefix="/health", tags=["health"])
 api_v1_router.include_router(config_router, prefix="/config", tags=["config"])
 api_v1_router.include_router(characters_router, prefix="/characters", tags=["characters"])
 api_v1_router.include_router(conversations_router, prefix="/conversations", tags=["conversations"])
+api_v1_router.include_router(memories_router, prefix="/memories", tags=["memories"])
 api_v1_router.include_router(providers_router, prefix="/providers", tags=["providers"])
 api_v1_router.include_router(audio_router, prefix="/audio", tags=["audio"])
 api_v1_router.include_router(ws_router, prefix="/ws", tags=["websocket"])
