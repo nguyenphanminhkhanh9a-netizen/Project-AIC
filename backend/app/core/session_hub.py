@@ -43,6 +43,7 @@ class SessionHub:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._conversations: dict[str, set[WebSocketTransport]] = {}
+        self._active_turn_tasks: dict[str, list[tuple[str | None, asyncio.Task[Any]]]] = {}
         self._closing: bool = False
 
     @property
@@ -138,6 +139,44 @@ class SessionHub:
 
         return delivered
 
+    def register_turn_task(
+        self,
+        conversation_id: str,
+        task: asyncio.Task[Any],
+        turn_id: str | None = None,
+    ) -> None:
+        """Track an active turn asyncio.Task so barge-in (`user.turn.cancel`) can cancel it."""
+        entries = self._active_turn_tasks.setdefault(conversation_id, [])
+        entries.append((turn_id, task))
+
+        def _cleanup(done_task: asyncio.Task[Any]) -> None:
+            bucket = self._active_turn_tasks.get(conversation_id)
+            if not bucket:
+                return
+            self._active_turn_tasks[conversation_id] = [
+                (tid, t) for tid, t in bucket if t is not done_task
+            ]
+            if not self._active_turn_tasks[conversation_id]:
+                del self._active_turn_tasks[conversation_id]
+
+        task.add_done_callback(_cleanup)
+
+    def cancel_active_turns(
+        self,
+        conversation_id: str,
+        turn_id: str | None = None,
+    ) -> int:
+        """Cancel active turn tasks for `conversation_id` (optionally matching `turn_id`)."""
+        bucket = list(self._active_turn_tasks.get(conversation_id, []))
+        cancelled = 0
+        for entry_turn_id, task in bucket:
+            if turn_id is not None and entry_turn_id is not None and entry_turn_id != turn_id:
+                continue
+            if not task.done():
+                task.cancel()
+                cancelled += 1
+        return cancelled
+
     async def close_all(
         self,
         code: int = 1001,
@@ -155,6 +194,11 @@ class SessionHub:
                         seen_ids.add(ws_id)
                         sockets.append(ws)
             self._conversations.clear()
+            for bucket in self._active_turn_tasks.values():
+                for _, task in bucket:
+                    if not task.done():
+                        task.cancel()
+            self._active_turn_tasks.clear()
 
         closed_count = 0
         for ws in sockets:

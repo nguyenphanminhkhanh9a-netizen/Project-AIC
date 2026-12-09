@@ -168,6 +168,31 @@ TTS_ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
 ]
 
 
+STT_ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
+    AccessModeDescriptor(
+        mode=AIAccessMode.BYOK_DIRECT,
+        label="Google Gemini Audio STT (BYOK)",
+        status="available",
+        description=(
+            "Nhận diện giọng nói đa ngôn ngữ (Việt/Anh/Nhật) trực tiếp qua Google Gemini "
+            "bằng API key trong Windows Credential Vault."
+        ),
+    ),
+    AccessModeDescriptor(
+        mode=AIAccessMode.LOCAL,
+        label="Local Whisper (faster-whisper)",
+        status="opt_in_planned",
+        description="Sẽ mở ở Milestone M2 Task 2.3 (chạy offline trên máy).",
+    ),
+    AccessModeDescriptor(
+        mode=AIAccessMode.MANAGED_GATEWAY,
+        label="Managed Gateway (Gói đám mây)",
+        status="disabled",
+        description="Tương lai · Chưa mở (ADR-014).",
+    ),
+]
+
+
 def _get_db_manager(request: Request) -> DatabaseManager:
     manager = getattr(request.app.state, "db_manager", None)
     return manager if isinstance(manager, DatabaseManager) else db_manager
@@ -298,6 +323,7 @@ async def list_provider_profiles(
         access_modes=list(ACCESS_MODE_DESCRIPTORS),
         capability_access_modes={
             "llm": list(ACCESS_MODE_DESCRIPTORS),
+            "stt": list(STT_ACCESS_MODE_DESCRIPTORS),
             "tts": list(TTS_ACCESS_MODE_DESCRIPTORS),
         },
         supported_models=supported_models,
@@ -321,13 +347,16 @@ async def upsert_provider_profile(
 
     sanitized_extra = _sanitize_extra_config(payload.extra_config)
 
-    if payload.capability == AICapability.LLM:
+    if payload.capability in (AICapability.LLM, AICapability.STT):
         if payload.provider != "gemini":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
                     "error": "unsupported_provider",
-                    "message": f"Provider '{payload.provider}' chưa được hỗ trợ cho LLM.",
+                    "message": (
+                        f"Provider '{payload.provider}' chưa được hỗ trợ cho "
+                        f"{payload.capability.value.upper()}."
+                    ),
                 },
             )
     elif payload.capability == AICapability.TTS:

@@ -9,16 +9,18 @@ Provides:
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.api.v1.characters import resolve_characters_dir
 from app.api.v1.orchestrator_deps import build_orchestrator_from_state
 from app.core.security import verify_session_token
 from app.core.session_hub import get_session_hub
+from app.domain.contracts import MAX_STT_AUDIO_BYTES
 from app.orchestrator.conversation_orchestrator import OrchestratorTurnError
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.database import DatabaseManager, db_manager
@@ -114,6 +116,25 @@ class SubmitTurnResponse(BaseModel):
     asset_id: str
 
 
+class SubmitVoiceTurnResponse(BaseModel):
+    """Response payload for POST /api/v1/conversations/{conversation_id}/voice-turn."""
+
+    conversation_id: str
+    turn_id: str
+    character_id: str
+    ignored_empty: bool
+    cancelled: bool = False
+    transcript_text: str = ""
+    detected_language: str = "und"
+    confidence: float | None = None
+    stt_latency_ms: int = 0
+    assistant_text: str | None = None
+    subtitle_translations: dict[str, str] = Field(default_factory=dict)
+    emotion: str | None = None
+    asset_id: str | None = None
+    audio_id: str | None = None
+
+
 def _get_db_manager(request: Request) -> DatabaseManager:
     manager = getattr(request.app.state, "db_manager", None)
     return manager if isinstance(manager, DatabaseManager) else db_manager
@@ -145,6 +166,10 @@ def _to_message_public(record: MessageRecord) -> StoredMessagePublic:
 def _map_turn_error_status(error_code: str) -> int:
     mapping = {
         "empty_message": status.HTTP_400_BAD_REQUEST,
+        "empty_audio": status.HTTP_400_BAD_REQUEST,
+        "audio_too_long": status.HTTP_400_BAD_REQUEST,
+        "audio_too_large": status.HTTP_413_CONTENT_TOO_LARGE,
+        "unsupported_audio_format": status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
         "invalid_character_id": status.HTTP_400_BAD_REQUEST,
         "character_not_found": status.HTTP_404_NOT_FOUND,
         "provider_not_configured": status.HTTP_400_BAD_REQUEST,
@@ -319,4 +344,99 @@ async def submit_conversation_turn(
         emotion=outcome.assistant_turn.emotion.label,
         intensity=outcome.assistant_turn.emotion.intensity,
         asset_id=outcome.visual_state.asset_id,
+    )
+
+
+@router.post(
+    "/{conversation_id}/voice-turn",
+    response_model=SubmitVoiceTurnResponse,
+    summary="Submit an ephemeral RAM-only voice turn (STT -> LLM -> TTS)",
+)
+async def submit_voice_turn(
+    conversation_id: str,
+    request: Request,
+    audio: Annotated[UploadFile, File(...)],
+    character_id: Annotated[str, Form()] = "miku_nakano",
+    language: Annotated[str | None, Form()] = None,
+    duration_ms: Annotated[int, Form()] = 0,
+    _token: str = Depends(verify_session_token),
+) -> SubmitVoiceTurnResponse:
+    """Process a hands-free voice utterance strictly in RAM without persisting raw audio."""
+    hub = get_session_hub(request.app)
+    orchestrator = await build_orchestrator_from_state(request.app.state, hub)
+    turn_id = str(uuid4())
+
+    chunks: list[bytes] = []
+    total_bytes = 0
+    audio_buffer = b""
+    try:
+        while True:
+            chunk = await audio.read(65_536)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > MAX_STT_AUDIO_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail={
+                        "error": "audio_too_large",
+                        "message": (
+                            f"Đoạn âm thanh vượt quá giới hạn tối đa "
+                            f"{MAX_STT_AUDIO_BYTES // (1024 * 1024)} MB."
+                        ),
+                    },
+                )
+            chunks.append(chunk)
+
+        audio_buffer = b"".join(chunks)
+        chunks.clear()
+
+        task = asyncio.create_task(
+            orchestrator.handle_user_audio(
+                conversation_id,
+                audio_buffer,
+                mime_type=audio.content_type or "audio/webm",
+                character_id=character_id,
+                language=language,
+                duration_ms=duration_ms,
+                turn_id=turn_id,
+            )
+        )
+        hub.register_turn_task(conversation_id, task, turn_id=turn_id)
+
+        try:
+            outcome = await task
+        except asyncio.CancelledError:
+            return SubmitVoiceTurnResponse(
+                conversation_id=conversation_id,
+                turn_id=turn_id,
+                character_id=character_id,
+                ignored_empty=True,
+                cancelled=True,
+            )
+        except OrchestratorTurnError as exc:
+            raise HTTPException(
+                status_code=_map_turn_error_status(exc.error_code),
+                detail={"error": exc.error_code, "message": exc.message},
+            ) from exc
+    finally:
+        chunks.clear()
+        audio_buffer = b""
+        await audio.close()
+
+    turn_out = outcome.turn_outcome
+    return SubmitVoiceTurnResponse(
+        conversation_id=outcome.conversation_id,
+        turn_id=outcome.turn_id,
+        character_id=character_id,
+        ignored_empty=outcome.ignored_empty,
+        transcript_text=outcome.transcript.text,
+        detected_language=outcome.transcript.detected_language,
+        confidence=outcome.transcript.language_confidence,
+        stt_latency_ms=outcome.stt_latency_ms,
+        assistant_text=turn_out.assistant_turn.text if turn_out else None,
+        subtitle_translations=turn_out.assistant_turn.subtitle_translations if turn_out else {},
+        emotion=turn_out.assistant_turn.emotion.label if turn_out else None,
+        asset_id=turn_out.visual_state.asset_id if turn_out else None,
+        audio_id=turn_out.audio_id if turn_out else None,
     )

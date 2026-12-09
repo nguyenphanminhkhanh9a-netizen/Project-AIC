@@ -8,6 +8,7 @@ import { ProviderSettingsPanel } from './components/ProviderSettingsPanel';
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
 import { TopGlassHeader } from './components/TopGlassHeader';
 import { VisualNovelDialogueBox } from './components/VisualNovelDialogueBox';
+import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
 import { useProviderSettings } from './hooks/useProviderSettings';
 import { useSidecarSession } from './hooks/useSidecarSession';
 import {
@@ -49,12 +50,27 @@ export function App() {
     isLoading,
     selectEmotion,
     sendMessage,
+    submitVoiceTurn,
+    cancelActiveTurn,
     startNewConversation,
     toggleMute,
     clearMissingKeyError,
     notifyPlaceholder,
     retryConnect,
   } = useSidecarSession({ enableAudioPlayback: true });
+
+  const {
+    handsFreeEnabled,
+    voiceState,
+    micLevel,
+    voiceError,
+    toggleHandsFree,
+  } = useHandsFreeVoice({
+    isSpeakingAudio,
+    isThinking,
+    onBargeIn: cancelActiveTurn,
+    onUtteranceReady: submitVoiceTurn,
+  });
 
   const providerSettings = useProviderSettings(connection);
 
@@ -128,6 +144,8 @@ export function App() {
         health={health}
         config={config}
         wsConnected={wsConnected}
+        handsFreeEnabled={handsFreeEnabled}
+        voiceState={voiceState}
         overlayState={overlayState}
         onToggleOverlay={handleToggleOverlay}
         onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
@@ -203,9 +221,16 @@ export function App() {
             isThinking={isThinking}
             isSpeakingAudio={isSpeakingAudio}
             isMuted={isMuted}
+            handsFreeEnabled={handsFreeEnabled}
+            voiceState={voiceState}
+            micLevel={micLevel}
+            voiceError={voiceError}
             missingKeyError={missingKeyError}
             history={history}
             onSendMessage={sendMessage}
+            onToggleHandsFree={() => {
+              void toggleHandsFree();
+            }}
             onToggleMute={toggleMute}
             onOpenSettings={() => {
               clearMissingKeyError();

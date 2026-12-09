@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { DialogueHistoryEntry } from '../lib/types';
+import type { DialogueHistoryEntry, VoicePipelineState } from '../lib/types';
 
 interface VisualNovelDialogueBoxProps {
   characterDisplayName: string;
@@ -8,15 +8,43 @@ interface VisualNovelDialogueBoxProps {
   isThinking: boolean;
   isSpeakingAudio?: boolean;
   isMuted?: boolean;
+  handsFreeEnabled?: boolean;
+  voiceState?: VoicePipelineState;
+  micLevel?: number;
+  voiceError?: string | null;
   missingKeyError: string | null;
   history: DialogueHistoryEntry[];
   onSendMessage: (text: string) => void;
+  onToggleHandsFree?: () => void;
   onToggleMute?: () => void;
   onOpenSettings: () => void;
   onPlaceholderAction: (message: string) => void;
 }
 
 const WAVE_HEIGHTS = [6, 14, 20, 12, 18, 8, 14];
+
+function resolveVoiceStatusLabel(
+  voiceState: VoicePipelineState,
+  isThinking: boolean,
+  isSpeakingAudio: boolean,
+): string | null {
+  if (voiceState === 'hearing_speech') {
+    return 'Đang nghe bạn nói…';
+  }
+  if (voiceState === 'transcribing') {
+    return 'Đang nhận diện giọng nói…';
+  }
+  if (isThinking) {
+    return 'Miku đang suy nghĩ…';
+  }
+  if (isSpeakingAudio) {
+    return 'Miku đang nói…';
+  }
+  if (voiceState === 'listening') {
+    return 'Đang lắng nghe rảnh tay';
+  }
+  return null;
+}
 
 export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
   characterDisplayName,
@@ -25,15 +53,23 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
   isThinking,
   isSpeakingAudio = false,
   isMuted = false,
+  handsFreeEnabled = false,
+  voiceState = 'off',
+  micLevel = 0,
+  voiceError = null,
   missingKeyError,
   history,
   onSendMessage,
+  onToggleHandsFree,
   onToggleMute,
   onOpenSettings,
   onPlaceholderAction,
 }) => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
+  const liveStatusLabel = resolveVoiceStatusLabel(voiceState, isThinking, isSpeakingAudio);
+  const waveActive = isSpeakingAudio || voiceState === 'hearing_speech';
+  const ringScale = 1 + Math.min(0.35, micLevel * 0.35);
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -56,7 +92,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
           <div className="speaker-group">
             <span className="speaker-badge">中野 三玖 · {characterDisplayName}</span>
             <div
-              className={`waveform ${isSpeakingAudio ? 'waveform--speaking' : ''}`}
+              className={`waveform ${waveActive ? 'waveform--speaking' : ''}`}
               data-testid="speaking-waveform"
               aria-hidden="true"
             >
@@ -64,9 +100,9 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
                 <span key={idx} className="wave-bar" style={{ height: `${height}px` }} />
               ))}
             </div>
-            {isThinking && (
+            {liveStatusLabel && (
               <span className="vn-thinking-indicator" role="status" aria-live="polite">
-                Miku đang suy nghĩ…
+                {liveStatusLabel}
               </span>
             )}
           </div>
@@ -95,6 +131,12 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
 
         <p className="vn-text-ja">{dialogueJa}</p>
         <p className="vn-text-vi">{dialogueVi}</p>
+
+        {voiceError && (
+          <div className="vn-missing-key-banner" role="alert">
+            <span>{voiceError}</span>
+          </div>
+        )}
 
         {missingKeyError && (
           <div className="vn-missing-key-banner" role="alert">
@@ -140,19 +182,27 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
         <div className="composer-actions">
           <button
             type="button"
-            className="ptt-btn"
-            onClick={() =>
-              onPlaceholderAction(
-                'Push-to-Talk & Voice STT/TTS sẽ mở ở Task 1.4 & Milestone M2.',
-              )
+            className={`ptt-btn handsfree-btn ${handsFreeEnabled ? 'handsfree-btn--active' : ''} ${voiceState === 'hearing_speech' ? 'handsfree-btn--hearing' : ''}`}
+            aria-pressed={handsFreeEnabled}
+            style={
+              handsFreeEnabled
+                ? ({ '--mic-ring-scale': String(ringScale) } as React.CSSProperties)
+                : undefined
             }
+            onClick={() => {
+              if (onToggleHandsFree) {
+                onToggleHandsFree();
+              } else {
+                onPlaceholderAction('Chế độ Rảnh tay chỉ khả dụng trong Cửa sổ Chính.');
+              }
+            }}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
               <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
               <line x1="12" x2="12" y1="19" y2="22" />
             </svg>
-            <span>Giữ để nói</span>
+            <span>{handsFreeEnabled ? 'Rảnh tay: BẬT' : 'Rảnh tay: TẮT'}</span>
           </button>
 
           <button

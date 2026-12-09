@@ -271,3 +271,36 @@ export interface TtsAudioCompletedPayload {
   audio_id: string;
   tts_latency_ms?: number;
 }
+
+export interface SttFinalPayload {
+  turn_id: string;
+  text: string;
+  detected_language: string;
+  confidence?: number | null;
+  provider: string;
+  stt_latency_ms?: number;
+}
+
+export interface VoiceTurnResponse {
+  conversation_id: string;
+  turn_id: string;
+  character_id: string;
+  ignored_empty: boolean;
+  cancelled?: boolean;
+  transcript_text: string;
+  detected_language: string;
+  confidence?: number | null;
+  stt_latency_ms?: number;
+  assistant_text?: string | null;
+  subtitle_translations?: Record<string, string>;
+  emotion?: string | null;
+  asset_id?: string | null;
+  audio_id?: string | null;
+}
+
+export type VoicePipelineState =
+  | 'off'
+  | 'listening'
+  | 'hearing_speech'
+  | 'transcribing'
+  | 'error';

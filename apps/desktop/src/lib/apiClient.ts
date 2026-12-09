@@ -10,6 +10,7 @@ import type {
   PublicConfigResponse,
   SidecarConnectionInfo,
   UpsertProviderProfileRequest,
+  VoiceTurnResponse,
 } from './types';
 
 export class SidecarApiClient {
@@ -236,5 +237,31 @@ export class SidecarApiClient {
       throw new Error(`Audio fetch failed with status ${res.status}`);
     }
     return res.blob();
+  }
+
+  async submitVoiceTurn(
+    conversationId: string,
+    audioBlob: Blob,
+    characterId = 'miku_nakano',
+    durationMs = 0,
+  ): Promise<VoiceTurnResponse> {
+    const encodedId = encodeURIComponent(conversationId);
+    const formData = new FormData();
+    formData.append('audio', audioBlob, 'utterance.webm');
+    formData.append('character_id', characterId);
+    formData.append('duration_ms', String(Math.max(0, Math.round(durationMs))));
+
+    const res = await fetch(`${this.baseUrl}/api/v1/conversations/${encodedId}/voice-turn`, {
+      method: 'POST',
+      headers: {
+        'X-AIC-Session-Token': this.sessionToken,
+        Accept: 'application/json',
+      },
+      body: formData,
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể gửi lượt nói giọng nói'));
+    }
+    return (await res.json()) as VoiceTurnResponse;
   }
 }
