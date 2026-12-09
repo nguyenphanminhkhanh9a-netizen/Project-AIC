@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sunsetSky" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1f1135" />
+      <stop offset="32%" stop-color="#4e1f4d" />
+      <stop offset="62%" stop-color="#9e395f" />
+      <stop offset="85%" stop-color="#e26e5c" />
+      <stop offset="100%" stop-color="#f6a86e" />
+    </linearGradient>
+    <radialGradient id="sunDiscGlow" cx="52%" cy="68%" r="36%">
+      <stop offset="0%" stop-color="#fff0c9" stop-opacity="0.95" />
+      <stop offset="22%" stop-color="#ffb878" stop-opacity="0.62" />
+      <stop offset="55%" stop-color="#ff6b7f" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#4e1f4d" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="sunsetCloud" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff9ab8" stop-opacity="0.45" />
+      <stop offset="50%" stop-color="#ffd0a6" stop-opacity="0.6" />
+      <stop offset="100%" stop-color="#b85b8a" stop-opacity="0.35" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#sunsetSky)" />
+  <rect width="1600" height="900" fill="url(#sunDiscGlow)" />
+
+  <!-- Glowing Setting Sun -->
+  <circle cx="832" cy="610" r="88" fill="#fff4d6" opacity="0.9" />
+
+  <!-- Drifting Anime Sunset Clouds -->
+  <path d="M120 260 Q280 215 470 250 T840 245 Q960 255 1040 278 Q880 295 620 292 Q320 295 120 260 Z" fill="url(#sunsetCloud)" />
+  <path d="M680 375 Q870 335 1090 368 T1480 362 Q1320 402 1030 398 Q810 396 680 375 Z" fill="url(#sunsetCloud)" />
+  <path d="M80 440 Q230 415 390 435 T640 448 Q460 468 240 462 Z" fill="#ffb199" opacity="0.32" />
+
+  <!-- Distant Horizon Hills & Rooftop Silhouette -->
+  <path d="M0 680 Q360 638 780 676 T1600 658 L1600 900 L0 900 Z" fill="#2d132e" opacity="0.86" />
+  <path d="M0 735 L1600 735 L1600 900 L0 900 Z" fill="#180b1f" />
+
+  <!-- Anime School Rooftop Railing Silhouette -->
+  <g stroke="#29122b" stroke-width="6" opacity="0.9">
+    <line x1="0" y1="650" x2="1600" y2="650" />
+    <line x1="0" y1="695" x2="1600" y2="695" />
+    <line x1="180" y1="650" x2="180" y2="740" />
+    <line x1="420" y1="650" x2="420" y2="740" />
+    <line x1="660" y1="650" x2="660" y2="740" />
+    <line x1="940" y1="650" x2="940" y2="740" />
+    <line x1="1180" y1="650" x2="1180" y2="740" />
+    <line x1="1420" y1="650" x2="1420" y2="740" />
+  </g>
+</svg>

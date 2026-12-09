@@ -1,7 +1,16 @@
 import React from 'react';
+import cozyStudyScene from '../assets/scenes/cozy-study.svg';
+import sakuraNightScene from '../assets/scenes/sakura-night.svg';
+import sunsetWarmScene from '../assets/scenes/sunset-warm.svg';
 import type { ScenePresetId } from '../lib/types';
 import { AnimatedCharacterSprite } from './AnimatedCharacterSprite';
 import { EmotionEffectsLayer } from './EmotionEffectsLayer';
+
+const SCENE_BACKGROUNDS: Record<ScenePresetId, { url: string; label: string }> = {
+  default: { url: sakuraNightScene, label: 'Đêm Anh Đào' },
+  cozy_study: { url: cozyStudyScene, label: 'Góc Học Tập Đêm' },
+  sunset_warm: { url: sunsetWarmScene, label: 'Hoàng Hôn Ấm' },
+};
 
 interface CompanionStageProps {
   characterName: string;
@@ -40,6 +49,23 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
       data-scene={scene}
       aria-label="Sân khấu nhân vật"
     >
+      <div className="stage-scene-layers" aria-hidden="true">
+        {(Object.keys(SCENE_BACKGROUNDS) as ScenePresetId[]).map((sceneId) => {
+          const item = SCENE_BACKGROUNDS[sceneId];
+          const isActive = scene === sceneId;
+          return (
+            <div
+              key={sceneId}
+              className={`stage-scene-layer stage-scene-layer--${sceneId} ${
+                isActive ? 'is-active' : ''
+              }`}
+              data-scene-layer={sceneId}
+              style={{ backgroundImage: `url(${item.url})` }}
+            />
+          );
+        })}
+      </div>
+      <div className="stage-vignette" aria-hidden="true" />
       <div className="aura-pink" aria-hidden="true" />
       <div className="aura-lavender" aria-hidden="true" />
       <EmotionEffectsLayer effects={effects} />

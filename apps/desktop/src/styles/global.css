@@ -1819,6 +1819,57 @@ body.overlay-mode #root {
   transition: background 420ms ease;
 }
 
+.stage-scene-layers {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.stage-scene-layer {
+  position: absolute;
+  inset: -12px;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transform: scale(1.02);
+  transition: opacity 400ms ease, transform 12s ease;
+  will-change: opacity, transform;
+}
+
+.stage-scene-layer.is-active {
+  opacity: 0.92;
+  animation: sceneAmbientDrift 22s ease-in-out infinite alternate;
+}
+
+.stage-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 44%, rgba(17, 13, 22, 0.14) 0%, rgba(17, 13, 22, 0.56) 62%, rgba(17, 13, 22, 0.86) 100%),
+    linear-gradient(180deg, rgba(17, 13, 22, 0.25) 0%, rgba(17, 13, 22, 0.08) 45%, rgba(17, 13, 22, 0.72) 100%);
+}
+
+@keyframes sceneAmbientDrift {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.055) translate3d(-0.6%, -0.4%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-scene-layer.is-active {
+    animation: none;
+    transform: scale(1);
+  }
+}
+
 .stage-scene--default {
   background: radial-gradient(circle at 50% 42%, rgba(58, 28, 51, 0.45), var(--bg-void) 72%);
 }

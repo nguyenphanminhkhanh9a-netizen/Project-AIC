@@ -10,6 +10,8 @@ images into normalized 1024x1536 transparent WebP assets stored in `CustomAssetS
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -49,10 +51,10 @@ BgRemovalEngine = Literal["isnet_directml", "isnet_cpu", "heuristic_fallback", "
 
 _EMOTION_BOORU_TAGS: dict[str, str] = {
     "neutral": "looking_at_viewer",
-    "happy": "smile",
-    "shy": "blush",
+    "happy": "smile open_mouth",
+    "shy": "blush embarrassed",
     "pout": "pout",
-    "comforting": "smile",
+    "comforting": "gentle_smile closed_eyes",
 }
 
 _CHARACTER_BOORU_TAGS: dict[str, str] = {
@@ -243,6 +245,101 @@ async def import_custom_anime_asset(
     )
 
 
+def _sha256_bytes(data: bytes) -> str:
+    """Return lowercase hex SHA-256 digest for in-memory bytes."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path) -> str | None:
+    """Return lowercase hex SHA-256 digest for an existing file, or None."""
+    try:
+        if not path.is_file():
+            return None
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _extract_tag_values(tags: list[str], prefix: str) -> set[str]:
+    """Extract values from `prefix:<value>` asset tags."""
+    out: set[str] = set()
+    for tag in tags:
+        if tag.startswith(prefix):
+            val = tag[len(prefix) :].strip()
+            if val:
+                out.add(val)
+    return out
+
+
+def _collect_existing_dedupe_sets(
+    character_id: str,
+    store: CustomAssetStore,
+    base_manifest: CharacterManifest,
+) -> tuple[set[str], set[str]]:
+    """Collect known Safebooru post IDs and file/source SHA-256 hashes to prevent duplicates."""
+    post_ids: set[str] = set()
+    hashes: set[str] = set()
+
+    for asset in store.load_custom_assets(character_id):
+        post_ids.update(_extract_tag_values(asset.tags, "booru_post:"))
+        hashes.update(_extract_tag_values(asset.tags, "source_sha256:"))
+        resolved = store.resolve_custom_asset_file(character_id, asset.asset_id)
+        if resolved is not None:
+            file_hash = _sha256_file(resolved[0])
+            if file_hash:
+                hashes.add(file_hash)
+
+    # Also exclude the character's default idle_neutral.webp so auto-discover never picks it again
+    default_id = base_manifest.fallbacks.default_asset_id
+    default_asset = next((a for a in base_manifest.assets if a.asset_id == default_id), None)
+    if default_asset is not None:
+        base_pack_dir = Path(__file__).resolve().parents[1] / "resources" / "characters" / character_id
+        candidate = base_pack_dir / default_asset.path
+        default_hash = _sha256_file(candidate)
+        if default_hash:
+            hashes.add(default_hash)
+
+    return post_ids, hashes
+
+
+def _find_duplicate_custom_emotions(
+    character_id: str,
+    store: CustomAssetStore,
+) -> set[str]:
+    """Detect emotions sharing byte-identical custom WebP files (legacy duplicates)."""
+    assets_by_emotion = {
+        asset.emotion: asset
+        for asset in store.load_custom_assets(character_id)
+        if asset.status == "ready" and asset.emotion in VALID_IMPORT_EMOTIONS
+    }
+    if len(assets_by_emotion) < 2:
+        return set()
+
+    seen_hashes: dict[str, str] = {}
+    duplicates: set[str] = set()
+
+    # Check user-uploaded assets first so they always win deduplication priority
+    ordered_emotions = sorted(
+        (e for e in BOOTSTRAP_EMOTION_ORDER if e in assets_by_emotion),
+        key=lambda e: (0 if "user_uploaded" in assets_by_emotion[e].tags else 1, BOOTSTRAP_EMOTION_ORDER.index(e)),
+    )
+    for emotion in ordered_emotions:
+        asset = assets_by_emotion[emotion]
+        resolved = store.resolve_custom_asset_file(character_id, asset.asset_id)
+        if resolved is None:
+            continue
+        file_hash = _sha256_file(resolved[0])
+        if not file_hash:
+            continue
+        if file_hash in seen_hashes:
+            if "user_uploaded" not in asset.tags:
+                duplicates.add(emotion)
+        else:
+            seen_hashes[file_hash] = emotion
+
+    return duplicates
+
+
 async def auto_discover_anime_asset(
     *,
     character_id: str,
@@ -254,8 +351,10 @@ async def auto_discover_anime_asset(
     downloader: SafeDownloader | None = None,
     bg_provider: BackgroundRemovalProvider | None = None,
     bg_engine_override: BgRemovalEngine | None = None,
+    exclude_post_ids: set[str] | None = None,
+    exclude_hashes: set[str] | None = None,
 ) -> CustomAssetImportResult:
-    """Discover a safe anime sprite candidate via Safebooru, quality-gate it, and import it."""
+    """Discover a unique, safe anime sprite candidate via Safebooru, quality-gate it, and import it."""
     normalized_emotion = emotion.strip().lower()
     if normalized_emotion not in VALID_IMPORT_EMOTIONS:
         raise CustomAssetImportError(
@@ -265,68 +364,144 @@ async def auto_discover_anime_asset(
         )
 
     cfg = config if config is not None else pipeline_config
+    store = custom_store if custom_store is not None else CustomAssetStore()
     safe_dl = downloader if downloader is not None else SafeDownloader(max_size_bytes=MAX_IMPORT_IMAGE_BYTES)
+
+    existing_post_ids, existing_hashes = await asyncio.to_thread(
+        _collect_existing_dedupe_sets,
+        character_id,
+        store,
+        base_manifest,
+    )
+    blocked_post_ids = set(existing_post_ids)
+    if exclude_post_ids:
+        blocked_post_ids.update(exclude_post_ids)
+    blocked_hashes = set(existing_hashes)
+    if exclude_hashes:
+        blocked_hashes.update(exclude_hashes)
+
     char_tag = _CHARACTER_BOORU_TAGS.get(character_id, character_id)
     emotion_tag = _EMOTION_BOORU_TAGS.get(normalized_emotion, "looking_at_viewer")
-    tags_query = quote_plus(f"{char_tag} solo {emotion_tag} rating:general")
-    search_url = (
-        f"https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=5&tags={tags_query}"
-    )
+    search_queries: list[tuple[str, int]] = [
+        (f"{char_tag} solo {emotion_tag} rating:general", 0),
+        (f"{char_tag} solo {emotion_tag} rating:general", 1),
+        (f"{char_tag} solo rating:general", 0),
+    ]
 
-    try:
-        raw_index = await safe_dl.download(search_url)
-        posts = json.loads(raw_index.decode("utf-8"))
-    except (SafeDownloaderError, SSRFSecurityError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+    sanitizer = ImageSanitizer(max_pixels=cfg.max_image_pixels)
+    quality_gate = CQSQualityGate(cfg)
+
+    any_network_success = False
+    last_network_error: Exception | None = None
+    saw_any_posts = False
+    last_reason = "Không có ứng viên nào đạt chuẩn chất lượng."
+
+    for raw_tags, pid in search_queries:
+        tags_query = quote_plus(raw_tags)
+        search_url = (
+            f"https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=25&pid={pid}&tags={tags_query}"
+        )
+        try:
+            raw_index = await safe_dl.download(search_url)
+            posts = json.loads(raw_index.decode("utf-8"))
+            any_network_success = True
+        except (SafeDownloaderError, SSRFSecurityError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            last_network_error = exc
+            continue
+
+        if not isinstance(posts, list) or not posts:
+            continue
+        saw_any_posts = True
+
+        for post in posts:
+            if not isinstance(post, dict):
+                continue
+            raw_id = post.get("id")
+            post_id = str(raw_id).strip() if raw_id is not None else ""
+            if post_id and post_id in blocked_post_ids:
+                last_reason = "Ứng viên trùng ảnh đã sử dụng ở biểu cảm khác."
+                continue
+
+            file_url = post.get("file_url") or post.get("sample_url")
+            if not isinstance(file_url, str) or not file_url.startswith("https://"):
+                continue
+
+            try:
+                image_bytes = await safe_dl.download(file_url)
+                raw_hash = _sha256_bytes(image_bytes)
+                if raw_hash in blocked_hashes:
+                    last_reason = "Ứng viên trùng hash ảnh đã lưu."
+                    if post_id:
+                        blocked_post_ids.add(post_id)
+                    continue
+
+                clean_img = await asyncio.to_thread(sanitizer.sanitize_image, image_bytes)
+                qa_result = await asyncio.to_thread(quality_gate.evaluate, clean_img)
+                if not qa_result.passed:
+                    last_reason = qa_result.rejection_reason or last_reason
+                    if post_id:
+                        blocked_post_ids.add(post_id)
+                    blocked_hashes.add(raw_hash)
+                    continue
+
+                extra_tags = ["auto_discovered", f"source_sha256:{raw_hash}"]
+                if post_id:
+                    extra_tags.append(f"booru_post:{post_id}")
+
+                result = await import_custom_anime_asset(
+                    image_bytes,
+                    character_id=character_id,
+                    emotion=normalized_emotion,
+                    base_manifest=base_manifest,
+                    remove_background=remove_background,
+                    custom_store=store,
+                    config=cfg,
+                    bg_provider=bg_provider,
+                    bg_engine_override=bg_engine_override,
+                    extra_tags=extra_tags,
+                )
+
+                saved_resolved = await asyncio.to_thread(
+                    store.resolve_custom_asset_file,
+                    character_id,
+                    result.asset.asset_id,
+                )
+                saved_hash = await asyncio.to_thread(_sha256_file, saved_resolved[0]) if saved_resolved else None
+
+                if post_id:
+                    blocked_post_ids.add(post_id)
+                    if exclude_post_ids is not None:
+                        exclude_post_ids.add(post_id)
+                blocked_hashes.add(raw_hash)
+                if exclude_hashes is not None:
+                    exclude_hashes.add(raw_hash)
+                if saved_hash:
+                    blocked_hashes.add(saved_hash)
+                    if exclude_hashes is not None:
+                        exclude_hashes.add(saved_hash)
+
+                return result
+            except (SafeDownloaderError, SSRFSecurityError, CustomAssetImportError) as exc:
+                last_reason = str(exc)
+                continue
+
+    if not any_network_success and last_network_error is not None:
         raise CustomAssetImportError(
             "auto_discover_network_error",
-            f"Không thể tìm ảnh biểu cảm từ nguồn trực tuyến: {exc}",
+            f"Không thể tìm ảnh biểu cảm từ nguồn trực tuyến: {last_network_error}",
             status_code=502,
-        ) from exc
+        ) from last_network_error
 
-    if not isinstance(posts, list) or not posts:
+    if not saw_any_posts:
         raise CustomAssetImportError(
             "no_candidates_found",
             f"Không tìm thấy ảnh phù hợp cho '{character_id}' ({normalized_emotion}).",
             status_code=404,
         )
 
-    sanitizer = ImageSanitizer(max_pixels=cfg.max_image_pixels)
-    quality_gate = CQSQualityGate(cfg)
-
-    last_reason = "Không có ứng viên nào đạt chuẩn chất lượng."
-    for post in posts[:3]:
-        if not isinstance(post, dict):
-            continue
-        file_url = post.get("file_url") or post.get("sample_url")
-        if not isinstance(file_url, str) or not file_url.startswith("https://"):
-            continue
-        try:
-            image_bytes = await safe_dl.download(file_url)
-            clean_img = await asyncio.to_thread(sanitizer.sanitize_image, image_bytes)
-            qa_result = await asyncio.to_thread(quality_gate.evaluate, clean_img)
-            if not qa_result.passed:
-                last_reason = qa_result.rejection_reason or last_reason
-                continue
-
-            return await import_custom_anime_asset(
-                image_bytes,
-                character_id=character_id,
-                emotion=normalized_emotion,
-                base_manifest=base_manifest,
-                remove_background=remove_background,
-                custom_store=custom_store,
-                config=cfg,
-                bg_provider=bg_provider,
-                bg_engine_override=bg_engine_override,
-                extra_tags=["auto_discovered"],
-            )
-        except (SafeDownloaderError, SSRFSecurityError, CustomAssetImportError) as exc:
-            last_reason = str(exc)
-            continue
-
     raise CustomAssetImportError(
         "auto_discover_quality_rejected",
-        f"Không thể nạp ảnh tự tìm cho '{normalized_emotion}': {last_reason}",
+        f"Không thể nạp ảnh tự tìm mới (không trùng) cho '{normalized_emotion}': {last_reason}",
         status_code=422,
     )
 
@@ -377,7 +552,16 @@ class CharacterAssetBootstrapManager:
                     if asset.status == "ready" and asset.emotion in VALID_IMPORT_EMOTIONS
                 }
             )
-            missing = [e for e in BOOTSTRAP_EMOTION_ORDER if e not in existing_emotions]
+            duplicate_emotions = await asyncio.to_thread(
+                _find_duplicate_custom_emotions,
+                character_id,
+                store,
+            )
+            missing = [
+                e
+                for e in BOOTSTRAP_EMOTION_ORDER
+                if e not in existing_emotions or e in duplicate_emotions
+            ]
             if not missing:
                 return AutoBootstrapPlan(
                     character_id=character_id,
@@ -401,6 +585,7 @@ class CharacterAssetBootstrapManager:
                 self._run_loop(
                     character_id=character_id,
                     missing_emotions=missing,
+                    replace_emotions=duplicate_emotions,
                     base_manifest=base_manifest,
                     remove_background=remove_background,
                     store=store,
@@ -423,6 +608,7 @@ class CharacterAssetBootstrapManager:
         *,
         character_id: str,
         missing_emotions: list[str],
+        replace_emotions: set[str],
         base_manifest: CharacterManifest,
         remove_background: bool,
         store: CustomAssetStore,
@@ -431,11 +617,29 @@ class CharacterAssetBootstrapManager:
         discover_kwargs: dict[str, Any],
     ) -> None:
         current_task = asyncio.current_task()
+        session_excluded_post_ids: set[str] = set()
+        session_excluded_hashes: set[str] = set()
+        sig = inspect.signature(discover_fn)
+        accepts_exclude = (
+            "exclude_post_ids" in sig.parameters and "exclude_hashes" in sig.parameters
+        )
         try:
             for emotion in missing_emotions:
                 latest_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
-                if any(a.emotion == emotion and a.status == "ready" for a in latest_assets):
-                    continue
+                existing_for_emotion = next(
+                    (a for a in latest_assets if a.emotion == emotion and a.status == "ready"),
+                    None,
+                )
+                if existing_for_emotion is not None:
+                    if "user_uploaded" in existing_for_emotion.tags:
+                        continue
+                    if emotion not in replace_emotions:
+                        continue
+
+                call_kwargs = dict(discover_kwargs)
+                if accepts_exclude:
+                    call_kwargs["exclude_post_ids"] = session_excluded_post_ids
+                    call_kwargs["exclude_hashes"] = session_excluded_hashes
 
                 try:
                     result = await discover_fn(
@@ -444,7 +648,7 @@ class CharacterAssetBootstrapManager:
                         base_manifest=base_manifest,
                         remove_background=remove_background,
                         custom_store=store,
-                        **discover_kwargs,
+                        **call_kwargs,
                     )
                 except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
                     logger.warning(
