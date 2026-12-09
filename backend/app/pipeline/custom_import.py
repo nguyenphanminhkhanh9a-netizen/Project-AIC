@@ -12,9 +12,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from io import BytesIO
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote_plus
 
 from PIL import Image
@@ -56,7 +57,18 @@ _EMOTION_BOORU_TAGS: dict[str, str] = {
 
 _CHARACTER_BOORU_TAGS: dict[str, str] = {
     "miku_nakano": "nakano_miku",
+    "sora_kurosaki": "blue_hair school_uniform",
 }
+
+BOOTSTRAP_EMOTION_ORDER: tuple[str, ...] = (
+    "neutral",
+    "happy",
+    "shy",
+    "pout",
+    "comforting",
+)
+
+AutoBootstrapStatus = Literal["started", "already_running", "already_complete"]
 
 
 class CustomAssetImportError(Exception):
@@ -317,3 +329,160 @@ async def auto_discover_anime_asset(
         f"Không thể nạp ảnh tự tìm cho '{normalized_emotion}': {last_reason}",
         status_code=422,
     )
+
+
+class AutoBootstrapPlan(BaseModel):
+    """Summary returned when starting or checking background sprite auto-bootstrap."""
+
+    character_id: str
+    status: AutoBootstrapStatus
+    started: bool
+    missing_emotions: list[str]
+    existing_custom_emotions: list[str]
+
+
+class CharacterAssetBootstrapManager:
+    """Idempotent per-character background worker that auto-discovers missing anime sprites."""
+
+    def __init__(self) -> None:
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+
+    def _lock_for(self, character_id: str) -> asyncio.Lock:
+        lock = self._locks.get(character_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[character_id] = lock
+        return lock
+
+    async def start_bootstrap(
+        self,
+        *,
+        character_id: str,
+        base_manifest: CharacterManifest,
+        remove_background: bool = True,
+        custom_store: CustomAssetStore | None = None,
+        on_asset_ready: Callable[[str, CustomAssetImportResult], Awaitable[None]] | None = None,
+        discover_fn: Callable[..., Awaitable[CustomAssetImportResult]] = auto_discover_anime_asset,
+        discover_kwargs: dict[str, Any] | None = None,
+    ) -> AutoBootstrapPlan:
+        """Start background discovery for missing emotions in priority order (`neutral` first)."""
+        store = custom_store if custom_store is not None else CustomAssetStore()
+        async with self._lock_for(character_id):
+            existing_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
+            existing_emotions = sorted(
+                {
+                    asset.emotion
+                    for asset in existing_assets
+                    if asset.status == "ready" and asset.emotion in VALID_IMPORT_EMOTIONS
+                }
+            )
+            missing = [e for e in BOOTSTRAP_EMOTION_ORDER if e not in existing_emotions]
+            if not missing:
+                return AutoBootstrapPlan(
+                    character_id=character_id,
+                    status="already_complete",
+                    started=False,
+                    missing_emotions=[],
+                    existing_custom_emotions=existing_emotions,
+                )
+
+            existing_task = self._tasks.get(character_id)
+            if existing_task is not None and not existing_task.done():
+                return AutoBootstrapPlan(
+                    character_id=character_id,
+                    status="already_running",
+                    started=False,
+                    missing_emotions=missing,
+                    existing_custom_emotions=existing_emotions,
+                )
+
+            task = asyncio.create_task(
+                self._run_loop(
+                    character_id=character_id,
+                    missing_emotions=missing,
+                    base_manifest=base_manifest,
+                    remove_background=remove_background,
+                    store=store,
+                    on_asset_ready=on_asset_ready,
+                    discover_fn=discover_fn,
+                    discover_kwargs=discover_kwargs or {},
+                )
+            )
+            self._tasks[character_id] = task
+            return AutoBootstrapPlan(
+                character_id=character_id,
+                status="started",
+                started=True,
+                missing_emotions=missing,
+                existing_custom_emotions=existing_emotions,
+            )
+
+    async def _run_loop(
+        self,
+        *,
+        character_id: str,
+        missing_emotions: list[str],
+        base_manifest: CharacterManifest,
+        remove_background: bool,
+        store: CustomAssetStore,
+        on_asset_ready: Callable[[str, CustomAssetImportResult], Awaitable[None]] | None,
+        discover_fn: Callable[..., Awaitable[CustomAssetImportResult]],
+        discover_kwargs: dict[str, Any],
+    ) -> None:
+        current_task = asyncio.current_task()
+        try:
+            for emotion in missing_emotions:
+                latest_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
+                if any(a.emotion == emotion and a.status == "ready" for a in latest_assets):
+                    continue
+
+                try:
+                    result = await discover_fn(
+                        character_id=character_id,
+                        emotion=emotion,
+                        base_manifest=base_manifest,
+                        remove_background=remove_background,
+                        custom_store=store,
+                        **discover_kwargs,
+                    )
+                except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                    logger.warning(
+                        "Auto-bootstrap skipped '%s/%s' (keeping fallback sprite): %s",
+                        character_id,
+                        emotion,
+                        exc,
+                    )
+                    continue
+
+                if on_asset_ready is not None:
+                    try:
+                        await on_asset_ready(character_id, result)
+                    except (RuntimeError, OSError, ValueError) as cb_exc:
+                        logger.warning(
+                            "Auto-bootstrap callback failed for '%s/%s': %s",
+                            character_id,
+                            emotion,
+                            cb_exc,
+                        )
+        except asyncio.CancelledError:
+            logger.debug("Auto-bootstrap task cancelled for '%s'.", character_id)
+            raise
+        finally:
+            if self._tasks.get(character_id) is current_task:
+                self._tasks.pop(character_id, None)
+
+    async def wait_for_character(self, character_id: str) -> None:
+        """Await any active bootstrap task for `character_id` (primarily for tests)."""
+        task = self._tasks.get(character_id)
+        if task is not None:
+            await task
+
+    async def shutdown(self) -> None:
+        """Cancel and drain all active background bootstrap tasks cleanly."""
+        active_tasks = [task for task in self._tasks.values() if not task.done()]
+        for task in active_tasks:
+            task.cancel()
+        if active_tasks:
+            await asyncio.gather(*active_tasks, return_exceptions=True)
+        self._tasks.clear()

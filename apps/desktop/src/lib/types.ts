@@ -352,6 +352,16 @@ export interface DeleteCustomAssetResponse {
   asset_id: string;
 }
 
+export type AutoBootstrapStatus = 'started' | 'already_running' | 'already_complete';
+
+export interface AutoBootstrapAssetsResponse {
+  character_id: string;
+  status: AutoBootstrapStatus;
+  started: boolean;
+  missing_emotions: string[];
+  existing_custom_emotions: string[];
+}
+
 export type M4MemoryStatus =
   | 'active'
   | 'low_confidence'

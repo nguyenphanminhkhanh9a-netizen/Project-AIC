@@ -19,8 +19,11 @@ from app.domain.events import EventEnvelope, EventType
 from app.orchestrator.visual_engine import EmotionVisualEngine
 from app.pipeline.custom_import import (
     MAX_IMPORT_IMAGE_BYTES,
+    AutoBootstrapStatus,
     BgRemovalEngine,
+    CharacterAssetBootstrapManager,
     CustomAssetImportError,
+    CustomAssetImportResult,
     auto_discover_anime_asset,
     import_custom_anime_asset,
 )
@@ -122,6 +125,31 @@ class SetActiveCharacterRequest(BaseModel):
 def _get_db_manager(request: Request) -> DatabaseManager:
     manager = getattr(request.app.state, "db_manager", None)
     return manager if isinstance(manager, DatabaseManager) else db_manager
+
+
+def _get_bootstrap_manager(request: Request) -> CharacterAssetBootstrapManager:
+    manager = getattr(request.app.state, "asset_bootstrap_manager", None)
+    if not isinstance(manager, CharacterAssetBootstrapManager):
+        manager = CharacterAssetBootstrapManager()
+        request.app.state.asset_bootstrap_manager = manager
+    return manager
+
+
+class AutoBootstrapAssetsRequest(BaseModel):
+    """Request body for non-blocking per-character anime sprite auto-bootstrap."""
+
+    remove_background: bool = True
+    conversation_id: str | None = Field(default=None, max_length=128)
+
+
+class AutoBootstrapAssetsResponse(BaseModel):
+    """Response describing background auto-bootstrap status."""
+
+    character_id: str
+    status: AutoBootstrapStatus
+    started: bool
+    missing_emotions: list[str]
+    existing_custom_emotions: list[str]
 
 
 def resolve_characters_dir() -> Path:
@@ -421,6 +449,7 @@ async def _broadcast_updated_visual_state(
     base_manifest: CharacterManifest,
     emotion: str,
     conversation_id: str | None,
+    turn_id: str | None = None,
 ) -> None:
     """Broadcast updated VisualState over SessionHub so Main Window and Overlay refresh immediately."""
     session_hub = getattr(request.app.state, "session_hub", None)
@@ -448,6 +477,7 @@ async def _broadcast_updated_visual_state(
             EventEnvelope.create(
                 event_type=EventType.VISUAL_STATE,
                 conversation_id=conv_id,
+                turn_id=turn_id,
                 payload=payload,
             ),
         )
@@ -576,6 +606,62 @@ async def auto_discover_character_asset(
         bg_removal_engine=result.bg_removal_engine,
         width=result.width,
         height=result.height,
+    )
+
+
+@router.post(
+    "/{character_id}/assets/auto-bootstrap",
+    response_model=AutoBootstrapAssetsResponse,
+    summary="Auto-discover missing anime sprites in the background",
+)
+async def auto_bootstrap_character_assets(
+    request: Request,
+    character_id: str,
+    body: AutoBootstrapAssetsRequest | None = None,
+    _token: str = Depends(verify_session_token),
+) -> AutoBootstrapAssetsResponse:
+    """Idempotently schedule background discovery (`neutral` first) for missing custom sprites."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+
+    opts = body if body is not None else AutoBootstrapAssetsRequest()
+    manager = _get_bootstrap_manager(request)
+
+    async def _on_asset_ready(char_id: str, result: CustomAssetImportResult) -> None:
+        await _broadcast_updated_visual_state(
+            request,
+            character_id=char_id,
+            base_manifest=base_manifest,
+            emotion=result.asset.emotion,
+            conversation_id=opts.conversation_id,
+            turn_id="auto-bootstrap",
+        )
+
+    plan = await manager.start_bootstrap(
+        character_id=character_id,
+        base_manifest=base_manifest,
+        remove_background=opts.remove_background,
+        on_asset_ready=_on_asset_ready,
+    )
+    return AutoBootstrapAssetsResponse(
+        character_id=plan.character_id,
+        status=plan.status,
+        started=plan.started,
+        missing_emotions=plan.missing_emotions,
+        existing_custom_emotions=plan.existing_custom_emotions,
     )
 
 
