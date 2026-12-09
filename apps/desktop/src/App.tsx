@@ -183,6 +183,7 @@ export function App() {
             profiles={providerSettings.profiles}
             accessModes={providerSettings.accessModes}
             ttsAccessModes={providerSettings.ttsAccessModes}
+            sttAccessModes={providerSettings.sttAccessModes}
             supportedModels={providerSettings.supportedModels}
             config={config}
             vaultAvailable={providerSettings.vaultAvailable}
@@ -193,6 +194,8 @@ export function App() {
             onSaveAndTest={providerSettings.saveAndTestProfile}
             onSaveAndTestTtsLocal={providerSettings.saveAndTestTtsLocal}
             onSaveAndTestTtsCloud={providerSettings.saveAndTestTtsCloud}
+            onSaveSttByok={providerSettings.saveSttByok}
+            onSaveAndTestSttLocal={providerSettings.saveAndTestSttLocal}
             onSaveModelOnly={providerSettings.saveModelOnly}
             onRefreshModels={providerSettings.refreshAvailableModels}
             onDeleteCredential={providerSettings.deleteCredential}

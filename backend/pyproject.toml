@@ -31,6 +31,9 @@ cpu = [
 directml = [
     "onnxruntime-directml>=1.19.0",
 ]
+stt-local = [
+    "faster-whisper>=1.1.0",
+]
 
 [dependency-groups]
 dev = [
@@ -44,6 +47,9 @@ cpu = [
 ]
 directml = [
     "onnxruntime-directml>=1.19.0",
+]
+stt-local = [
+    "faster-whisper>=1.1.0",
 ]
 
 [tool.uv]
@@ -97,4 +103,8 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "yaml"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["faster_whisper", "faster_whisper.*"]
 ignore_missing_imports = true

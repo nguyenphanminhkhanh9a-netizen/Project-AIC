@@ -43,6 +43,10 @@ from app.providers.gpt_sovits_tts import (
     probe_gpt_sovits_connection,
     validate_local_loopback_url,
 )
+from app.providers.local_whisper_stt import (
+    ALLOWED_WHISPER_MODELS,
+    probe_local_whisper_readiness,
+)
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
@@ -180,9 +184,9 @@ STT_ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
     ),
     AccessModeDescriptor(
         mode=AIAccessMode.LOCAL,
-        label="Local Whisper (faster-whisper)",
-        status="opt_in_planned",
-        description="Sẽ mở ở Milestone M2 Task 2.3 (chạy offline trên máy).",
+        label="Local (faster-whisper Offline)",
+        status="available",
+        description="Chạy offline trên CPU/GPU máy bạn (tùy chọn cài `uv sync --extra stt-local`).",
     ),
     AccessModeDescriptor(
         mode=AIAccessMode.MANAGED_GATEWAY,
@@ -262,12 +266,15 @@ def _enforce_supported_access_mode(
                 "message": "Managed Gateway (gói đám mây) chưa được mở theo ADR-014.",
             },
         )
-    if access_mode == AIAccessMode.LOCAL and capability != AICapability.TTS:
+    if access_mode == AIAccessMode.LOCAL and capability not in (
+        AICapability.TTS,
+        AICapability.STT,
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "error": "local_mode_not_yet_available",
-                "message": "Chế độ Local GPU hiện chỉ mở cho Local TTS (GPT-SoVITS).",
+                "message": "Chế độ Local hiện chỉ mở cho Local TTS (GPT-SoVITS) và Local STT (faster-whisper).",
             },
         )
 
@@ -314,6 +321,7 @@ async def list_provider_profiles(
     supported_models: dict[str, list[str]] = {
         "gemini": list(SUPPORTED_GEMINI_MODELS),
         "gpt_sovits": ["gpt-sovits-v2"],
+        "faster_whisper": list(ALLOWED_WHISPER_MODELS),
     }
     for provider_id, default_model in CLOUD_TTS_DEFAULT_MODELS.items():
         supported_models[provider_id] = [default_model]
@@ -347,16 +355,30 @@ async def upsert_provider_profile(
 
     sanitized_extra = _sanitize_extra_config(payload.extra_config)
 
-    if payload.capability in (AICapability.LLM, AICapability.STT):
+    if payload.capability == AICapability.LLM:
         if payload.provider != "gemini":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
                     "error": "unsupported_provider",
-                    "message": (
-                        f"Provider '{payload.provider}' chưa được hỗ trợ cho "
-                        f"{payload.capability.value.upper()}."
-                    ),
+                    "message": f"Provider '{payload.provider}' chưa được hỗ trợ cho LLM.",
+                },
+            )
+    elif payload.capability == AICapability.STT:
+        if payload.access_mode == AIAccessMode.LOCAL and payload.provider != "faster_whisper":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "unsupported_provider",
+                    "message": "Chế độ Local STT chỉ hỗ trợ provider 'faster_whisper'.",
+                },
+            )
+        if payload.access_mode == AIAccessMode.BYOK_DIRECT and payload.provider != "gemini":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "unsupported_provider",
+                    "message": f"Provider '{payload.provider}' chưa được hỗ trợ cho STT BYOK.",
                 },
             )
     elif payload.capability == AICapability.TTS:
@@ -399,7 +421,9 @@ async def upsert_provider_profile(
         )
 
     try:
-        if payload.access_mode == AIAccessMode.LOCAL:
+        if payload.access_mode == AIAccessMode.LOCAL and payload.capability == AICapability.STT:
+            normalized_base_url = "local://faster-whisper"
+        elif payload.access_mode == AIAccessMode.LOCAL:
             raw_local_url = payload.base_url.strip() or DEFAULT_GPT_SOVITS_BASE_URL
             normalized_base_url = validate_local_loopback_url(raw_local_url)
         else:
@@ -512,6 +536,17 @@ async def upsert_provider_profile(
                     sibling_extra["tts_enabled"] = False
                     sibling.extra_config_json = sibling_extra
                     await repo.upsert(sibling)
+        # Ensure at most one STT profile is active (stt_active=True) at a time
+        if payload.capability == AICapability.STT and sanitized_extra.get("stt_active", True):
+            sibling_stt = await repo.list_by_capability(AICapability.STT.value)
+            for sibling in sibling_stt:
+                if sibling.profile_id == saved.profile_id:
+                    continue
+                sibling_extra = dict(sibling.extra_config_json or {})
+                if sibling_extra.get("stt_active", True):
+                    sibling_extra["stt_active"] = False
+                    sibling.extra_config_json = sibling_extra
+                    await repo.upsert(sibling)
 
     return _to_public_profile(saved, has_credential=has_credential)
 
@@ -549,6 +584,28 @@ async def test_provider_profile(
     _enforce_supported_access_mode(access_mode, capability)
 
     if access_mode == AIAccessMode.LOCAL:
+        if capability == AICapability.STT:
+            extra = record.extra_config_json or {}
+            device = str(extra.get("device", "auto"))
+            installed_override = getattr(
+                request.app.state,
+                "faster_whisper_installed_override",
+                None,
+            )
+            probe = probe_local_whisper_readiness(
+                record.model_id,
+                device,
+                installed_override=installed_override,
+            )
+            async with db.get_connection() as conn:
+                repo = ProviderProfileRepository(conn)
+                updated = await repo.update_status(profile_id, probe.status)
+            assert updated is not None
+            return ProviderTestResponse(
+                profile=_to_public_profile(updated, has_credential=False),
+                probe=probe,
+            )
+
         try:
             normalized_local = validate_local_loopback_url(record.base_url)
         except SSRFSecurityError as exc:
