@@ -59,6 +59,7 @@ export function App() {
     spriteUrl,
     history,
     activeProactiveNotice,
+    isBootstrappingSprites,
     toastMessage,
     isLoading,
     dismissProactiveNotice,
@@ -236,6 +237,13 @@ export function App() {
           transitionMs={transitionMs}
           onPreviousUrlReleased={releaseSpriteUrl}
         />
+
+        {isBootstrappingSprites && activeTab === 'stage' && (
+          <div className="bootstrap-status-pill" role="status" aria-live="polite">
+            <span className="bootstrap-status-dot" aria-hidden="true" />
+            <span>Đang tự động tìm &amp; tách nền ảnh anime cho {characterName}…</span>
+          </div>
+        )}
 
         {activeProactiveNotice && (
           <div

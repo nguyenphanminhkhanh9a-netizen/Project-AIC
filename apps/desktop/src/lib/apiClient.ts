@@ -1,5 +1,6 @@
 import type {
   ActiveCharacterResponse,
+  AutoBootstrapAssetsResponse,
   AutoDiscoverAssetRequest,
   CharactersListResponse,
   ConversationMessagesResponse,
@@ -406,6 +407,36 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể tự tìm ảnh biểu cảm'));
     }
     return (await res.json()) as CustomAssetImportResponse;
+  }
+
+  async autoBootstrapCharacterAssets(
+    characterId: string,
+    options?: {
+      removeBackground?: boolean;
+      conversationId?: string;
+    },
+  ): Promise<AutoBootstrapAssetsResponse> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/auto-bootstrap`,
+      {
+        method: 'POST',
+        headers: {
+          ...this.authHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          remove_background: options?.removeBackground ?? true,
+          ...(options?.conversationId ? { conversation_id: options.conversationId } : {}),
+        }),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(
+        await this.extractErrorMessage(res, 'Không thể tự động nạp ảnh biểu cảm'),
+      );
+    }
+    return (await res.json()) as AutoBootstrapAssetsResponse;
   }
 
   async deleteCustomCharacterAsset(

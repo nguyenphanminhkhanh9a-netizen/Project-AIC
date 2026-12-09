@@ -207,6 +207,23 @@ export interface UseSidecarSessionOptions {
   enableAudioPlayback?: boolean;
 }
 
+const BOOTSTRAP_EMOTIONS: EmotionKey[] = ['neutral', 'happy', 'shy', 'pout', 'comforting'];
+
+function hasMissingCustomAssets(pack: CharacterSummary | null | undefined): boolean {
+  if (!pack || !Array.isArray(pack.assets) || pack.assets.length === 0) {
+    return false;
+  }
+  return BOOTSTRAP_EMOTIONS.some((emotion) => {
+    const hasCustom = pack.assets.some(
+      (asset) =>
+        asset.emotion === emotion &&
+        asset.status === 'ready' &&
+        (!asset.is_core || asset.tags.includes('custom') || asset.asset_id.startsWith('custom_')),
+    );
+    return !hasCustom;
+  });
+}
+
 export interface UseSidecarSessionResult {
   connection: SidecarConnectionInfo | null;
   conversationId: string;
@@ -235,6 +252,7 @@ export interface UseSidecarSessionResult {
   spriteUrl: string | null;
   history: DialogueHistoryEntry[];
   activeProactiveNotice: ActiveProactiveNotice | null;
+  isBootstrappingSprites: boolean;
   toastMessage: string | null;
   isLoading: boolean;
   dismissProactiveNotice: () => void;
@@ -305,6 +323,7 @@ export function useSidecarSession(
   const [spriteUrl, setSpriteUrl] = useState<string | null>(null);
   const [activeProactiveNotice, setActiveProactiveNotice] =
     useState<ActiveProactiveNotice | null>(null);
+  const [isBootstrappingSprites, setIsBootstrappingSprites] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [history, setHistory] = useState<DialogueHistoryEntry[]>([
@@ -332,6 +351,7 @@ export function useSidecarSession(
   const connectionRef = useRef<SidecarConnectionInfo | null>(null);
   const charactersRef = useRef<CharacterSummary[]>([]);
   const activeCharacterIdRef = useRef<string>('miku_nakano');
+  const activeEmotionRef = useRef<EmotionKey>('shy');
   const conversationIdRef = useRef<string>(DEFAULT_CONVERSATION_ID);
   const characterRef = useRef<CharacterSummary | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
@@ -342,6 +362,9 @@ export function useSidecarSession(
   const enableAudioPlaybackRef = useRef<boolean>(enableAudioPlayback);
   const toastTimerRef = useRef<number | null>(null);
   const pendingCharacterSwitchRef = useRef<string | null>(null);
+  const bootstrappedCharactersRef = useRef<Set<string>>(new Set());
+  const bootstrapTimeoutRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
   const connectSessionWsRef = useRef<
     ((conn: SidecarConnectionInfo, targetConversationId: string, characterDisplayName: string) => void) | null
   >(null);
@@ -349,10 +372,22 @@ export function useSidecarSession(
   connectionRef.current = connection;
   charactersRef.current = characters;
   activeCharacterIdRef.current = activeCharacterId;
+  activeEmotionRef.current = activeEmotion;
   conversationIdRef.current = conversationId;
   characterRef.current = character;
   enableAudioPlaybackRef.current = enableAudioPlayback;
   isMutedRef.current = isMuted;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (bootstrapTimeoutRef.current !== null) {
+        window.clearTimeout(bootstrapTimeoutRef.current);
+        bootstrapTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   const dismissProactiveNotice = useCallback(() => {
     setActiveProactiveNotice(null);
@@ -509,6 +544,25 @@ export function useSidecarSession(
           }
         },
         onVisualState: (payload, envelope) => {
+          if (envelope.turn_id === 'auto-bootstrap') {
+            void refreshCharacters();
+            if (payload.character_id && payload.character_id === activeCharacterIdRef.current) {
+              const readyEmotion = normalizeEmotionKey(payload.emotion);
+              if (readyEmotion === 'neutral') {
+                setIsBootstrappingSprites(false);
+                if (bootstrapTimeoutRef.current !== null) {
+                  window.clearTimeout(bootstrapTimeoutRef.current);
+                  bootstrapTimeoutRef.current = null;
+                }
+              }
+              if (payload.asset_id && readyEmotion === activeEmotionRef.current) {
+                setActiveAssetId(payload.asset_id);
+                setSpriteRefreshNonce((n) => n + 1);
+              }
+            }
+            return;
+          }
+
           const isPendingMainSwitch =
             enableAudioPlaybackRef.current &&
             !envelope.turn_id &&
@@ -786,6 +840,44 @@ export function useSidecarSession(
       }
 
       connectSessionWs(conn, effectiveConversationId, charDisplayName);
+
+      if (
+        enableAudioPlaybackRef.current &&
+        primaryCharacter &&
+        hasMissingCustomAssets(primaryCharacter) &&
+        !bootstrappedCharactersRef.current.has(resolvedCharId) &&
+        typeof api.autoBootstrapCharacterAssets === 'function'
+      ) {
+        bootstrappedCharactersRef.current.add(resolvedCharId);
+        void api
+          .autoBootstrapCharacterAssets(resolvedCharId, {
+            removeBackground: true,
+            conversationId: effectiveConversationId,
+          })
+          .then((res) => {
+            if (!isMountedRef.current || activeCharacterIdRef.current !== resolvedCharId) {
+              return;
+            }
+            if (
+              (res.status === 'started' || res.status === 'already_running') &&
+              res.missing_emotions.includes('neutral')
+            ) {
+              setIsBootstrappingSprites(true);
+              if (bootstrapTimeoutRef.current !== null) {
+                window.clearTimeout(bootstrapTimeoutRef.current);
+              }
+              bootstrapTimeoutRef.current = window.setTimeout(() => {
+                if (isMountedRef.current) {
+                  setIsBootstrappingSprites(false);
+                }
+                bootstrapTimeoutRef.current = null;
+              }, 20000);
+            }
+          })
+          .catch(() => {
+            // Non-fatal: keep fallback sprite if offline or unsupported
+          });
+      }
     },
     [connectSessionWs],
   );
@@ -946,6 +1038,11 @@ export function useSidecarSession(
       setSubtitleRevision((r) => r + 1);
       setHistory([]);
       setSpriteRefreshNonce((n) => n + 1);
+      setIsBootstrappingSprites(false);
+      if (bootstrapTimeoutRef.current !== null) {
+        window.clearTimeout(bootstrapTimeoutRef.current);
+        bootstrapTimeoutRef.current = null;
+      }
 
       const api = apiRef.current;
       let nextConvId =
@@ -1017,6 +1114,45 @@ export function useSidecarSession(
         notifyPlaceholder(`Không thể đồng bộ chuyển nhân vật: ${switchErrorMessage}`);
       } else {
         notifyPlaceholder(`Đã chuyển sang nhân vật ${charDisplayName}.`);
+      }
+
+      if (
+        enableAudioPlaybackRef.current &&
+        api &&
+        targetPack &&
+        hasMissingCustomAssets(targetPack) &&
+        !bootstrappedCharactersRef.current.has(characterId) &&
+        typeof api.autoBootstrapCharacterAssets === 'function'
+      ) {
+        bootstrappedCharactersRef.current.add(characterId);
+        void api
+          .autoBootstrapCharacterAssets(characterId, {
+            removeBackground: true,
+            conversationId: nextConvId,
+          })
+          .then((res) => {
+            if (!isMountedRef.current || activeCharacterIdRef.current !== characterId) {
+              return;
+            }
+            if (
+              (res.status === 'started' || res.status === 'already_running') &&
+              res.missing_emotions.includes('neutral')
+            ) {
+              setIsBootstrappingSprites(true);
+              if (bootstrapTimeoutRef.current !== null) {
+                window.clearTimeout(bootstrapTimeoutRef.current);
+              }
+              bootstrapTimeoutRef.current = window.setTimeout(() => {
+                if (isMountedRef.current) {
+                  setIsBootstrappingSprites(false);
+                }
+                bootstrapTimeoutRef.current = null;
+              }, 20000);
+            }
+          })
+          .catch(() => {
+            // Non-fatal: keep fallback sprite
+          });
       }
     },
     [connectSessionWs, notifyPlaceholder, stopAudio],
@@ -1372,6 +1508,7 @@ export function useSidecarSession(
     spriteUrl,
     history,
     activeProactiveNotice,
+    isBootstrappingSprites,
     toastMessage,
     isLoading,
     dismissProactiveNotice,

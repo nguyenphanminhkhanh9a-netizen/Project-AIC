@@ -498,7 +498,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                               void handleAutoDiscover(emotion);
                             }}
                           >
-                            Tự tìm ảnh biểu cảm
+                            {custom ? 'Tìm lại ảnh khác' : 'Tự tìm ảnh biểu cảm'}
                           </button>
                         )}
 

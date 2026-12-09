@@ -706,6 +706,33 @@ input {
   box-shadow: var(--shadow-dialogue);
 }
 
+.bootstrap-status-pill {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(27, 20, 36, 0.82);
+  border: 1px solid var(--border-pink-subtle);
+  backdrop-filter: var(--blur-glass);
+  color: var(--text-secondary);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.bootstrap-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-pink);
+  box-shadow: 0 0 8px var(--accent-pink);
+}
+
 @media (max-width: 1100px) {
   .vn-stage {
     left: 120px;
