@@ -197,3 +197,22 @@ Sau đó mở tab **Cài đặt → Nhận diện Giọng nói (STT)**, chọn *
 |---|---|---|
 | **3.1** `EmotionVisualEngine`, Crossfade, Overlay Auto-Fade & `Nhân vật` Tab | Hoàn thành | `EmotionVisualEngine` allowlist effects + `220..350ms` crossfade, `AnimatedCharacterSprite` 2 lớp + `.miku-breathe`, Overlay auto-fade `5s..12s`, `CharactersPanel` thật. |
 | **3.2** AI Anime Asset Import (`IS-Net DirectML`/CPU), Auto-Discover & Scenes | Hoàn thành | `CustomAssetStore` runtime overlay (`priority=200`), `POST /assets/import`, `POST /assets/auto-discover`, `DELETE /assets/custom/{id}`, 3 Scene presets trên Main Window. |
+
+---
+
+## 10. Ký ức Tự động & Hồ sơ Quan hệ (Milestone M4 — Automatic Memory & Relationship Profile)
+
+### A. Cơ chế Ghi nhớ Nền & Bộ lọc An toàn Zero-Echo
+- Sau mỗi lượt hội thoại hoàn tất (`turn.completed`), backend tự động trích xuất ký ức dài hạn (`preference`, `fact`, `goal`, `routine`, `relationship`), cập nhật độ tin cậy/xung đột và cộng điểm thân thiết (`bond_level`, `bond_xp`, `total_turns`, `preferred_topics`) vào SQLite.
+- `SensitivityFilter` chặn lưu và chặn xuất mọi thông tin nhạy cảm (API key, session token, mật khẩu/PIN/OTP, thẻ thanh toán, số định danh, tài khoản ngân hàng, đặc điểm nhạy cảm) theo cơ chế zero-echo (không lặp lại chuỗi nhạy cảm trong thông báo lỗi).
+
+### B. Tab "Ký ức" & Live Relationship HUD
+- **Floating Right HUD:** Hiển thị trực tiếp `Bond Lv.{bond_level}`, thanh tiến độ `bond_xp%` và top ký ức `active` mới nhất từ SQLite (tự làm mới sau mỗi lượt chat hoặc thao tác trong tab Ký ức).
+- **Tab Ký ức (`MemoryPanel`):** Cho phép bật/tắt ghi nhớ tự động (`PATCH /api/v1/memories/settings`), thêm ký ức thủ công, lọc theo trạng thái/loại, sửa inline, xóa mềm, hoàn tác từ Change Log (`POST /api/v1/memories/undo/{log_id}`), và xuất dữ liệu JSON an toàn (`GET /api/v1/memories/export`).
+
+### C. Bảng trạng thái hoàn thành Milestone M4 — Automatic Memory & Relationship Profile
+
+| Hạng mục M4 | Trạng thái | Ghi chú kiểm chứng |
+|---|---|---|
+| **4.1** Automatic Memory Engine, Sensitivity Filter & 8 `/api/v1/memories/*` APIs | Hoàn thành | `MemoryService`, `MemoryExtractor`, `SensitivityFilter` zero-echo, `RelationshipProfile` Bond Lv/XP, `memory_change_log` + Undo & Export an toàn. |
+| **4.2** Memory Dashboard UI, Live Relationship HUD & M4 Closeout | Hoàn thành | `MemoryPanel` (CRUD, filter, inline edit, soft delete, undo, toggle, JSON export), live `FloatingRightHud`, auto-refresh sau `turn.completed`. |

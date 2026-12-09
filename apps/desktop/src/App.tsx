@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { CharactersPanel, type OnnxVoicePackStatus } from './components/CharactersPanel';
 import { CompanionStage } from './components/CompanionStage';
-import { DockPlaceholderPanel } from './components/DockPlaceholderPanel';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
 import { FloatingRightHud } from './components/FloatingRightHud';
 import { JournalPanel } from './components/JournalPanel';
+import { MemoryPanel } from './components/MemoryPanel';
 import { ProviderSettingsPanel } from './components/ProviderSettingsPanel';
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
 import { TopGlassHeader } from './components/TopGlassHeader';
 import { VisualNovelDialogueBox } from './components/VisualNovelDialogueBox';
 import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
+import { useMemories } from './hooks/useMemories';
 import { useProviderSettings } from './hooks/useProviderSettings';
 import { useSidecarSession } from './hooks/useSidecarSession';
 import {
@@ -50,6 +51,7 @@ export function App() {
     isSpeakingAudio,
     isMuted,
     lastTurnLatency,
+    turnCompletedCount,
     missingKeyError,
     spriteUrl,
     history,
@@ -88,6 +90,14 @@ export function App() {
   });
 
   const providerSettings = useProviderSettings(connection);
+  const memoryState = useMemories(connection, character?.character_id ?? 'miku_nakano');
+  const { refresh: refreshMemories } = memoryState;
+
+  useEffect(() => {
+    if (turnCompletedCount > 0) {
+      void refreshMemories();
+    }
+  }, [turnCompletedCount, refreshMemories]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -257,10 +267,25 @@ export function App() {
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}
           />
-        ) : activeTab !== 'stage' ? (
-          <DockPlaceholderPanel
-            tab={activeTab}
-            character={character}
+        ) : activeTab === 'memory' ? (
+          <MemoryPanel
+            memories={memoryState.memories}
+            relationshipProfile={memoryState.relationshipProfile}
+            changelog={memoryState.changelog}
+            statusFilter={memoryState.statusFilter}
+            typeFilter={memoryState.typeFilter}
+            isLoading={memoryState.isLoading}
+            isSaving={memoryState.isSaving}
+            errorMessage={memoryState.errorMessage}
+            feedbackMessage={memoryState.feedbackMessage}
+            onStatusFilterChange={memoryState.setStatusFilter}
+            onTypeFilterChange={memoryState.setTypeFilter}
+            onCreateMemory={memoryState.createMemory}
+            onUpdateMemory={memoryState.updateMemory}
+            onDeleteMemory={memoryState.deleteMemory}
+            onUndoChange={memoryState.undoChange}
+            onToggleMemoryEnabled={memoryState.toggleMemoryEnabled}
+            onExportJson={memoryState.exportJson}
             onBackToStage={() => setActiveTab('stage')}
           />
         ) : (
@@ -297,6 +322,9 @@ export function App() {
           activeEmotion={activeEmotion}
           activePreset={activePreset}
           activeScene={activeScene}
+          relationshipProfile={memoryState.relationshipProfile}
+          memories={memoryState.topActiveMemories}
+          isMemoryLoading={memoryState.isLoading}
           onSelectEmotion={selectEmotion}
           onSelectScene={selectScene}
         />

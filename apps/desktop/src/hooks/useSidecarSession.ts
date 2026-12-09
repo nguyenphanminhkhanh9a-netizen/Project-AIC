@@ -204,6 +204,7 @@ export interface UseSidecarSessionResult {
   isSpeakingAudio: boolean;
   isMuted: boolean;
   lastTurnLatency: TurnLatencyMetrics | null;
+  turnCompletedCount: number;
   missingKeyError: string | null;
   spriteUrl: string | null;
   history: DialogueHistoryEntry[];
@@ -269,6 +270,7 @@ export function useSidecarSession(
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [lastTurnLatency, setLastTurnLatency] = useState<TurnLatencyMetrics | null>(null);
+  const [turnCompletedCount, setTurnCompletedCount] = useState<number>(0);
   const [missingKeyError, setMissingKeyError] = useState<string | null>(null);
   const [spriteUrl, setSpriteUrl] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -475,6 +477,7 @@ export function useSidecarSession(
             audioQueueRef.current?.cancelTurn(payload.turn_id ?? prevTurnId);
             return;
           }
+          setTurnCompletedCount((c) => c + 1);
           if (
             payload.llm_latency_ms !== undefined ||
             payload.tts_first_audio_ms !== undefined ||
@@ -934,6 +937,7 @@ export function useSidecarSession(
                 },
                 ...prev.slice(0, 49),
               ]);
+              setTurnCompletedCount((c) => c + 1);
             })
             .catch((err: unknown) => {
               const msg = err instanceof Error ? err.message : 'Không thể gửi tin nhắn.';
@@ -1040,6 +1044,7 @@ export function useSidecarSession(
     isSpeakingAudio,
     isMuted,
     lastTurnLatency,
+    turnCompletedCount,
     missingKeyError,
     spriteUrl,
     history,

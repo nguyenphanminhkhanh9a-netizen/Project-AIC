@@ -1,11 +1,20 @@
 import React from 'react';
 import { MOOD_PRESETS } from '../hooks/useSidecarSession';
-import type { EmotionKey, MoodPreset, ScenePresetId } from '../lib/types';
+import type {
+  EmotionKey,
+  MemoryPublic,
+  MoodPreset,
+  RelationshipProfilePublic,
+  ScenePresetId,
+} from '../lib/types';
 
 interface FloatingRightHudProps {
   activeEmotion: EmotionKey;
   activePreset: MoodPreset;
   activeScene?: ScenePresetId;
+  relationshipProfile?: RelationshipProfilePublic | null;
+  memories?: MemoryPublic[];
+  isMemoryLoading?: boolean;
   onSelectEmotion: (emotion: EmotionKey) => void;
   onSelectScene?: (scene: ScenePresetId) => void;
 }
@@ -22,9 +31,17 @@ export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
   activeEmotion,
   activePreset,
   activeScene = 'default',
+  relationshipProfile = null,
+  memories = [],
+  isMemoryLoading = false,
   onSelectEmotion,
   onSelectScene,
 }) => {
+  const bondLevel = relationshipProfile?.bond_level ?? 1;
+  const bondXp = Math.max(0, Math.min(100, Math.round(relationshipProfile?.bond_xp ?? 0)));
+  const memoryEnabled = relationshipProfile?.memory_enabled ?? true;
+  const activeMemories = memories.filter((item) => item.status === 'active').slice(0, 4);
+
   return (
     <aside className="right-hud" aria-label="Bảng trạng thái đồng hành">
       <section className="hud-card">
@@ -35,11 +52,17 @@ export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
 
         <div>
           <div className="bond-row">
-            <span>Độ thân thiết · Bond Lv.3</span>
-            <span className="bond-percent">78%</span>
+            <span>Độ thân thiết · Bond Lv.{bondLevel}</span>
+            <span className="bond-percent">{bondXp}%</span>
           </div>
-          <div className="bond-track" role="progressbar" aria-valuenow={78} aria-valuemin={0} aria-valuemax={100}>
-            <div className="bond-fill" style={{ width: '78%' }} />
+          <div
+            className="bond-track"
+            role="progressbar"
+            aria-valuenow={bondXp}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <div className="bond-fill" style={{ width: `${bondXp}%` }} />
           </div>
         </div>
 
@@ -90,10 +113,34 @@ export const FloatingRightHud: React.FC<FloatingRightHudProps> = ({
       <section className="hud-card">
         <div className="hud-card-header">
           <h2 className="hud-title">Ký ức Miku nhớ về bạn</h2>
-          <span className="preview-tag">M2 Preview</span>
+          {!memoryEnabled ? (
+            <span className="preview-tag hud-badge--paused">Đang tắt</span>
+          ) : (
+            <span className="preview-tag">
+              {activeMemories.length > 0 ? `${activeMemories.length} ký ức` : 'Live M4'}
+            </span>
+          )}
         </div>
-        <div className="memory-item">• Thích giao diện Dark Mode tông hồng</div>
-        <div className="memory-item">• Đang xây dựng Project AIC trên Windows 11</div>
+
+        {!memoryEnabled && (
+          <div className="memory-item memory-item--empty">
+            Ghi nhớ tự động đang tạm tắt. Bật lại trong tab Ký ức để Miku ghi nhận thêm.
+          </div>
+        )}
+
+        {activeMemories.length > 0 ? (
+          activeMemories.map((memory) => (
+            <div key={memory.id} className="memory-item">
+              • {memory.content}
+            </div>
+          ))
+        ) : memoryEnabled ? (
+          <div className="memory-item memory-item--empty">
+            {isMemoryLoading
+              ? 'Đang tải ký ức…'
+              : 'Chưa có ký ức nào được lưu. Hãy trò chuyện cùng Miku hoặc thêm trong tab Ký ức!'}
+          </div>
+        ) : null}
       </section>
     </aside>
   );
