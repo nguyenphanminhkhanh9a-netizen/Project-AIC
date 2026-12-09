@@ -6,6 +6,7 @@ Enforces strict path traversal defenses and magic bytes validation for WebP and 
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 
@@ -68,17 +69,31 @@ class CharacterPackLoader:
             logger.warning("Error reading file '%s' for validation: %s", path, e)
             return False
 
+    @staticmethod
+    def compute_file_sha256(path: Path) -> str:
+        """Compute lowercase SHA-256 hex digest for a file."""
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest().lower()
+
     @classmethod
     def load_manifest(cls, pack_dir: Path, verify_files: bool = True) -> CharacterManifest:
         """Loads and parses manifest.json from pack_dir with optional asset integrity check.
 
         Args:
             pack_dir: Directory containing manifest.json and assets/.
-            verify_files: If True, asserts every asset.path safely exists and has valid magic bytes.
+            verify_files: If True, asserts every asset.path safely exists, has valid magic bytes,
+                and matches `asset.sha256` when declared.
 
         Raises:
             FileNotFoundError: If manifest.json or an asset file does not exist.
-            ValueError: If manifest schema is invalid, path traversal occurs, or image is corrupt.
+            ValueError: If manifest schema is invalid, path traversal occurs, checksum mismatches,
+                or image is corrupt.
         """
         manifest_path = pack_dir / "manifest.json"
         if not manifest_path.is_file():
@@ -102,6 +117,12 @@ class CharacterPackLoader:
                     raise ValueError(
                         f"Asset file '{asset.path}' declared for '{asset.asset_id}' has invalid magic bytes or is corrupt"
                     )
+                if asset.sha256 is not None:
+                    actual_sha256 = cls.compute_file_sha256(resolved_path)
+                    if actual_sha256 != asset.sha256:
+                        raise ValueError(
+                            f"Asset file '{asset.path}' declared for '{asset.asset_id}' failed SHA-256 checksum verification"
+                        )
 
         return manifest
 

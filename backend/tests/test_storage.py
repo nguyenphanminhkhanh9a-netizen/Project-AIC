@@ -134,8 +134,8 @@ class TestMigrations:
     async def test_run_migrations_creates_tables(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             version = await run_migrations(conn)
-            assert version == 5
-            assert await get_current_version(conn) == 5
+            assert version == 6
+            assert await get_current_version(conn) == 6
 
             cursor = await conn.execute(
                 """
@@ -150,7 +150,8 @@ class TestMigrations:
                     'relationship_profiles',
                     'proactive_rules',
                     'reminders',
-                    'proactive_events'
+                    'proactive_events',
+                    'app_settings'
                 );
                 """
             )
@@ -167,6 +168,7 @@ class TestMigrations:
                 "proactive_rules",
                 "reminders",
                 "proactive_events",
+                "app_settings",
             }
 
     async def test_run_migrations_is_idempotent(self, memory_db: DatabaseManager) -> None:
@@ -174,12 +176,12 @@ class TestMigrations:
             v1 = await run_migrations(conn)
             v2 = await run_migrations(conn)
             v3 = await run_migrations(conn)
-            assert v1 == 5
-            assert v2 == 5
-            assert v3 == 5
+            assert v1 == 6
+            assert v2 == 6
+            assert v3 == 6
 
             versions = await get_applied_versions(conn)
-            assert versions == {1, 2, 3, 4, 5}
+            assert versions == {1, 2, 3, 4, 5, 6}
 
 
 class TestRepositoriesCRUD:

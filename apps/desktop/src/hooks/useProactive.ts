@@ -60,6 +60,7 @@ export function useProactive(
 
   const requestSeqRef = useRef(0);
   const isMountedRef = useRef(true);
+  const prevCharacterIdRef = useRef(characterId);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -67,6 +68,19 @@ export function useProactive(
       isMountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (prevCharacterIdRef.current !== characterId) {
+      prevCharacterIdRef.current = characterId;
+      requestSeqRef.current += 1;
+      setSettings(null);
+      setReminders([]);
+      setEvents([]);
+      setLastEvaluateResult(null);
+      setErrorMessage(null);
+      setFeedbackMessage(null);
+    }
+  }, [characterId]);
 
   const client = useMemo(
     () => (connection ? new SidecarApiClient(connection) : null),

@@ -38,6 +38,8 @@ export function App() {
     sidecarStatus,
     health,
     config,
+    characters,
+    activeCharacterId,
     character,
     wsConnected,
     activeEmotion,
@@ -63,6 +65,7 @@ export function App() {
     selectEmotion,
     selectScene,
     previewAsset,
+    switchCharacter,
     importCustomAsset,
     autoDiscoverAsset,
     deleteCustomAsset,
@@ -92,10 +95,11 @@ export function App() {
     onUtteranceReady: submitVoiceTurn,
   });
 
+  const currentCharacterId = character?.character_id ?? activeCharacterId;
   const providerSettings = useProviderSettings(connection);
-  const memoryState = useMemories(connection, character?.character_id ?? 'miku_nakano');
+  const memoryState = useMemories(connection, currentCharacterId);
   const { refresh: refreshMemories } = memoryState;
-  const proactiveState = useProactive(connection, character?.character_id ?? 'miku_nakano');
+  const proactiveState = useProactive(connection, currentCharacterId);
   const { refresh: refreshProactive } = proactiveState;
 
   useEffect(() => {
@@ -174,12 +178,21 @@ export function App() {
   const onnxProfile = providerSettings.profiles.find(
     (profile) => profile.capability === 'tts' && profile.provider === 'onnx_sbv2',
   );
+  const onnxAssignedCharacterId =
+    typeof onnxProfile?.extra_config?.character_id === 'string' &&
+    onnxProfile.extra_config.character_id.trim().length > 0
+      ? onnxProfile.extra_config.character_id.trim()
+      : null;
+  const onnxMatchesActiveCharacter =
+    !onnxAssignedCharacterId || onnxAssignedCharacterId === currentCharacterId;
   const onnxVoicePackStatus: OnnxVoicePackStatus =
-    onnxProfile?.status === 'configured'
-      ? 'configured'
-      : onnxProfile?.status === 'connection_failed' || onnxProfile?.status === 'needs_reauth'
-        ? 'failed'
-        : 'unconfigured';
+    !onnxMatchesActiveCharacter
+      ? 'unconfigured'
+      : onnxProfile?.status === 'configured'
+        ? 'configured'
+        : onnxProfile?.status === 'connection_failed' || onnxProfile?.status === 'needs_reauth'
+          ? 'failed'
+          : 'unconfigured';
 
   return (
     <div className="app-shell">
@@ -306,7 +319,7 @@ export function App() {
             onSaveAndTestTtsLocal={providerSettings.saveAndTestTtsLocal}
             onSaveAndTestTtsOnnx={providerSettings.saveAndTestTtsOnnx}
             onSaveAndTestTtsCloud={providerSettings.saveAndTestTtsCloud}
-            characterId={character?.character_id ?? 'miku_nakano'}
+            characterId={currentCharacterId}
             onSaveSttByok={providerSettings.saveSttByok}
             onSaveAndTestSttLocal={providerSettings.saveAndTestSttLocal}
             onSaveModelOnly={providerSettings.saveModelOnly}
@@ -330,11 +343,14 @@ export function App() {
         ) : activeTab === 'character' ? (
           <CharactersPanel
             character={character}
+            characters={characters}
+            activeCharacterId={currentCharacterId}
             activeEmotion={activeEmotion}
             activeAssetId={activeAssetId}
             activeScene={activeScene}
             onnxVoicePackStatus={onnxVoicePackStatus}
             onPreviewAsset={previewAsset}
+            onSwitchCharacter={switchCharacter}
             onSelectScene={selectScene}
             onImportCustomAsset={importCustomAsset}
             onAutoDiscoverAsset={autoDiscoverAsset}
@@ -395,6 +411,7 @@ export function App() {
         )}
 
         <FloatingRightHud
+          characterName={characterName}
           activeEmotion={activeEmotion}
           activePreset={activePreset}
           activeScene={activeScene}

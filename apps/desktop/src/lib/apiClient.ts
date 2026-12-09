@@ -1,4 +1,5 @@
 import type {
+  ActiveCharacterResponse,
   AutoDiscoverAssetRequest,
   CharactersListResponse,
   ConversationMessagesResponse,
@@ -105,6 +106,38 @@ export class SidecarApiClient {
       throw new Error(`Characters fetch failed with status ${res.status}`);
     }
     return (await res.json()) as CharactersListResponse;
+  }
+
+  async getActiveCharacter(): Promise<ActiveCharacterResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/active`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải nhân vật đang hoạt động');
+    }
+    return (await res.json()) as ActiveCharacterResponse;
+  }
+
+  async setActiveCharacter(
+    characterId: string,
+    conversationId?: string,
+  ): Promise<ActiveCharacterResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/active`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        character_id: characterId,
+        ...(conversationId ? { conversation_id: conversationId } : {}),
+      }),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể chuyển nhân vật');
+    }
+    return (await res.json()) as ActiveCharacterResponse;
   }
 
   async fetchCharacterAssetBlob(characterId: string, assetId: string): Promise<Blob> {

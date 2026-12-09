@@ -1,0 +1,8 @@
+# Sora Kurosaki Voice Profile Configuration (M6 Task 6.1)
+character_id: "sora_kurosaki"
+voice_profile_id: "sora_ja_default"
+locale: "ja-JP"
+engine: "onnx_sbv2"
+onnx_model_path: "voice/voice.onnx"
+speaker_id: 0
+default_style: "Neutral"

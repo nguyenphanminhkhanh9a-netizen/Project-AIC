@@ -118,6 +118,11 @@ class AssetDefinition(BaseModel):
         default="ready",
         description="Readiness status for resolver consumption",
     )
+    sha256: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        description="Optional lowercase SHA-256 hex checksum for asset file integrity verification",
+    )
     tags: list[str] = Field(default_factory=list, description="Categorization tags")
     priority: int = Field(default=100, description="Higher priority selected when matching")
 

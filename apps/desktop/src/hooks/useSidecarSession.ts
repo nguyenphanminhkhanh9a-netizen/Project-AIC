@@ -180,6 +180,29 @@ function mapStoredMessageToHistoryEntry(
   };
 }
 
+async function resolveConversationForCharacter(
+  api: SidecarApiClient,
+  characterId: string,
+): Promise<string> {
+  if (characterId === 'miku_nakano') {
+    return DEFAULT_CONVERSATION_ID;
+  }
+  const listRes = await api.getConversations().catch(() => null);
+  const existing = listRes?.conversations?.find(
+    (conv) => conv.character_id === characterId && conv.status !== 'archived',
+  );
+  if (existing?.id) {
+    return existing.id;
+  }
+  const created = await api
+    .createConversation(characterId, `Trò chuyện cùng ${characterId}`)
+    .catch(() => null);
+  if (created?.id) {
+    return created.id;
+  }
+  return `conv-${characterId}`;
+}
+
 export interface UseSidecarSessionOptions {
   enableAudioPlayback?: boolean;
 }
@@ -190,6 +213,8 @@ export interface UseSidecarSessionResult {
   sidecarStatus: SidecarStatus;
   health: HealthResponse | null;
   config: PublicConfigResponse | null;
+  characters: CharacterSummary[];
+  activeCharacterId: string;
   character: CharacterSummary | null;
   wsConnected: boolean;
   activeEmotion: EmotionKey;
@@ -217,6 +242,7 @@ export interface UseSidecarSessionResult {
   selectScene: (scene: ScenePresetId) => void;
   previewAsset: (asset: CharacterAssetSummary) => void;
   refreshCharacters: () => Promise<void>;
+  switchCharacter: (characterId: string) => Promise<void>;
   importCustomAsset: (
     emotion: EmotionKey,
     file: File,
@@ -256,7 +282,8 @@ export function useSidecarSession(
   });
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [config, setConfig] = useState<PublicConfigResponse | null>(null);
-  const [character, setCharacter] = useState<CharacterSummary | null>(null);
+  const [characters, setCharacters] = useState<CharacterSummary[]>([]);
+  const [activeCharacterId, setActiveCharacterId] = useState<string>('miku_nakano');
   const [wsConnected, setWsConnected] = useState(false);
   const [activeEmotion, setActiveEmotion] = useState<EmotionKey>('shy');
   const [activeScene, setActiveScene] = useState<ScenePresetId>('default');
@@ -292,8 +319,20 @@ export function useSidecarSession(
     },
   ]);
 
+  const character = useMemo(
+    () =>
+      characters.find((item) => item.character_id === activeCharacterId) ??
+      characters[0] ??
+      null,
+    [characters, activeCharacterId],
+  );
+
   const wsRef = useRef<SidecarWsClient | null>(null);
   const apiRef = useRef<SidecarApiClient | null>(null);
+  const connectionRef = useRef<SidecarConnectionInfo | null>(null);
+  const charactersRef = useRef<CharacterSummary[]>([]);
+  const activeCharacterIdRef = useRef<string>('miku_nakano');
+  const conversationIdRef = useRef<string>(DEFAULT_CONVERSATION_ID);
   const characterRef = useRef<CharacterSummary | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
   const allocatedBlobUrlsRef = useRef<Set<string>>(new Set());
@@ -302,7 +341,14 @@ export function useSidecarSession(
   const isMutedRef = useRef<boolean>(false);
   const enableAudioPlaybackRef = useRef<boolean>(enableAudioPlayback);
   const toastTimerRef = useRef<number | null>(null);
+  const connectSessionWsRef = useRef<
+    ((conn: SidecarConnectionInfo, targetConversationId: string, characterDisplayName: string) => void) | null
+  >(null);
 
+  connectionRef.current = connection;
+  charactersRef.current = characters;
+  activeCharacterIdRef.current = activeCharacterId;
+  conversationIdRef.current = conversationId;
   characterRef.current = character;
   enableAudioPlaybackRef.current = enableAudioPlayback;
   isMutedRef.current = isMuted;
@@ -368,6 +414,26 @@ export function useSidecarSession(
     }, 3800);
   }, []);
 
+  const refreshCharacters = useCallback(async () => {
+    const api = apiRef.current;
+    if (!api) {
+      return;
+    }
+    const charsRes = await api.getCharacters();
+    charactersRef.current = charsRes.characters;
+    setCharacters(charsRes.characters);
+    const nextChar =
+      charsRes.characters.find((item) => item.character_id === activeCharacterIdRef.current) ??
+      charsRes.characters[0] ??
+      null;
+    characterRef.current = nextChar;
+    if (nextChar && nextChar.character_id !== activeCharacterIdRef.current) {
+      activeCharacterIdRef.current = nextChar.character_id;
+      setActiveCharacterId(nextChar.character_id);
+    }
+    setSpriteRefreshNonce((n) => n + 1);
+  }, []);
+
   const connectSessionWs = useCallback(
     (
       conn: SidecarConnectionInfo,
@@ -410,6 +476,7 @@ export function useSidecarSession(
           setIsThinking(false);
           const nextEmotion = normalizeEmotionKey(payload.emotion?.label);
           const subVi = payload.subtitle_translations?.['vi-VN'] ?? payload.text;
+          const activeSpeaker = characterRef.current?.display_name ?? characterDisplayName;
           setActiveEmotion(nextEmotion);
           if (payload.asset_id) {
             setActiveAssetId(payload.asset_id);
@@ -426,7 +493,7 @@ export function useSidecarSession(
                 second: '2-digit',
               }),
               role: 'assistant',
-              speaker: characterDisplayName,
+              speaker: activeSpeaker,
               textJa: payload.text,
               textVi: subVi,
               emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
@@ -441,6 +508,44 @@ export function useSidecarSession(
           }
         },
         onVisualState: (payload, envelope) => {
+          if (payload.character_id && payload.character_id !== characterRef.current?.character_id) {
+            const matched = charactersRef.current.find(
+              (item) => item.character_id === payload.character_id,
+            );
+            activeCharacterIdRef.current = payload.character_id;
+            setActiveCharacterId(payload.character_id);
+            if (matched) {
+              characterRef.current = matched;
+            } else {
+              void refreshCharacters();
+            }
+            if (!enableAudioPlaybackRef.current && apiRef.current && connectionRef.current) {
+              const targetCharId = payload.character_id;
+              const activeConn = connectionRef.current;
+              void apiRef.current
+                .getConversations()
+                .then((listRes) => {
+                  const nextConv = listRes?.conversations?.find(
+                    (conv) => conv.character_id === targetCharId && conv.status !== 'archived',
+                  );
+                  if (
+                    nextConv?.id &&
+                    nextConv.id !== conversationIdRef.current &&
+                    activeCharacterIdRef.current === targetCharId
+                  ) {
+                    conversationIdRef.current = nextConv.id;
+                    setConversationId(nextConv.id);
+                    connectSessionWsRef.current?.(
+                      activeConn,
+                      nextConv.id,
+                      matched?.display_name ?? targetCharId,
+                    );
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+
           const nextEmotion = normalizeEmotionKey(payload.emotion);
           setActiveEmotion(nextEmotion);
           if (payload.scene) {
@@ -459,6 +564,7 @@ export function useSidecarSession(
           // Preserve M0 manual mood-button synchronization when turn_id is null
           if (!envelope.turn_id) {
             const preset = MOOD_PRESETS[nextEmotion];
+            const activeSpeaker = characterRef.current?.display_name ?? characterDisplayName;
             setDialogueJa(preset.dialogueJa);
             setDialogueVi(preset.dialogueVi);
             setSubtitleRevision((r) => r + 1);
@@ -471,7 +577,7 @@ export function useSidecarSession(
                   second: '2-digit',
                 }),
                 role: 'assistant',
-                speaker: characterDisplayName,
+                speaker: activeSpeaker,
                 textJa: preset.dialogueJa,
                 textVi: preset.dialogueVi,
                 emotionLabel: preset.labelVi,
@@ -486,6 +592,7 @@ export function useSidecarSession(
           const subtitleVi = payload.subtitle_vi?.trim() || replyJa;
           const eventId = payload.event_id || envelope.event_id;
           const intensity = typeof payload.intensity === 'number' ? payload.intensity : 0.65;
+          const activeSpeaker = characterRef.current?.display_name ?? characterDisplayName;
 
           setActiveProactiveNotice({
             event_id: eventId,
@@ -515,7 +622,7 @@ export function useSidecarSession(
                 second: '2-digit',
               }),
               role: 'assistant',
-              speaker: characterDisplayName,
+              speaker: activeSpeaker,
               textJa: replyJa,
               textVi: subtitleVi,
               emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
@@ -574,27 +681,60 @@ export function useSidecarSession(
       wsRef.current = wsClient;
       wsClient.connect();
     },
-    [enqueueEphemeralAudioChunk, notifyPlaceholder],
+    [enqueueEphemeralAudioChunk, notifyPlaceholder, refreshCharacters],
   );
+
+  connectSessionWsRef.current = connectSessionWs;
 
   const hydrateFromConnection = useCallback(
     async (conn: SidecarConnectionInfo, targetConversationId: string) => {
       const api = new SidecarApiClient(conn);
       apiRef.current = api;
 
-      const [healthRes, configRes, charactersRes, messagesRes] = await Promise.all([
+      const [healthRes, configRes, charactersRes, activeCharRes] = await Promise.all([
         api.getHealth(),
         api.getPublicConfig(),
         api.getCharacters(),
-        api.getConversationMessages(targetConversationId).catch(() => null),
+        api.getActiveCharacter().catch(() => null),
       ]);
 
       setHealth(healthRes);
       setConfig(configRes);
-      const primaryCharacter = charactersRes.characters[0] ?? null;
+      charactersRef.current = charactersRes.characters;
+      setCharacters(charactersRes.characters);
+
+      const backendActiveId =
+        activeCharRes &&
+        typeof activeCharRes.character_id === 'string' &&
+        activeCharRes.character_id.trim()
+          ? activeCharRes.character_id.trim()
+          : null;
+      const primaryCharacter =
+        (backendActiveId
+          ? charactersRes.characters.find((c) => c.character_id === backendActiveId)
+          : undefined) ??
+        charactersRes.characters[0] ??
+        null;
+      const resolvedCharId = primaryCharacter?.character_id ?? 'miku_nakano';
+
+      activeCharacterIdRef.current = resolvedCharId;
+      setActiveCharacterId(resolvedCharId);
       characterRef.current = primaryCharacter;
-      setCharacter(primaryCharacter);
       const charDisplayName = primaryCharacter?.display_name ?? 'Nakano Miku';
+
+      const effectiveConversationId =
+        resolvedCharId === 'miku_nakano'
+          ? targetConversationId
+          : targetConversationId === DEFAULT_CONVERSATION_ID
+            ? await resolveConversationForCharacter(api, resolvedCharId)
+            : targetConversationId;
+
+      conversationIdRef.current = effectiveConversationId;
+      setConversationId(effectiveConversationId);
+
+      const messagesRes = await api
+        .getConversationMessages(effectiveConversationId)
+        .catch(() => null);
 
       if (messagesRes && messagesRes.messages.length > 0) {
         const mapped = messagesRes.messages
@@ -617,9 +757,16 @@ export function useSidecarSession(
             setActiveAssetId(meta.asset_id);
           }
         }
+      } else if (resolvedCharId !== 'miku_nakano') {
+        setActiveEmotion('neutral');
+        setActiveEffects([]);
+        setActiveAssetId(primaryCharacter?.default_asset_id ?? null);
+        setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
+        setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+        setHistory([]);
       }
 
-      connectSessionWs(conn, targetConversationId, charDisplayName);
+      connectSessionWs(conn, effectiveConversationId, charDisplayName);
     },
     [connectSessionWs],
   );
@@ -751,17 +898,91 @@ export function useSidecarSession(
     };
   }, [character, activeEmotion, activeAssetId, spriteRefreshNonce]);
 
-  const refreshCharacters = useCallback(async () => {
-    const api = apiRef.current;
-    if (!api) {
-      return;
-    }
-    const charsRes = await api.getCharacters();
-    const nextChar = charsRes.characters[0] ?? null;
-    characterRef.current = nextChar;
-    setCharacter(nextChar);
-    setSpriteRefreshNonce((n) => n + 1);
-  }, []);
+  const switchCharacter = useCallback(
+    async (characterId: string): Promise<void> => {
+      if (!characterId || characterId === activeCharacterIdRef.current) {
+        return;
+      }
+      const prevConversationId = conversationIdRef.current;
+      stopAudio();
+      activeTurnIdRef.current = null;
+      setIsThinking(false);
+      setMissingKeyError(null);
+      setActiveProactiveNotice(null);
+      setLastTurnLatency(null);
+
+      const targetPack = charactersRef.current.find((item) => item.character_id === characterId);
+      const charDisplayName = targetPack?.display_name ?? characterId;
+
+      activeCharacterIdRef.current = characterId;
+      setActiveCharacterId(characterId);
+      if (targetPack) {
+        characterRef.current = targetPack;
+      }
+      setActiveEmotion('neutral');
+      setActiveEffects([]);
+      setActiveAssetId(targetPack?.default_asset_id ?? null);
+      setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
+      setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+      setSubtitleRevision((r) => r + 1);
+      setHistory([]);
+      setSpriteRefreshNonce((n) => n + 1);
+
+      const api = apiRef.current;
+      let nextConvId =
+        characterId === 'miku_nakano' ? DEFAULT_CONVERSATION_ID : `conv-${characterId}`;
+
+      if (api) {
+        nextConvId = await resolveConversationForCharacter(api, characterId);
+        if (activeCharacterIdRef.current !== characterId) {
+          return;
+        }
+        conversationIdRef.current = nextConvId;
+        setConversationId(nextConvId);
+
+        const messagesRes = await api.getConversationMessages(nextConvId).catch(() => null);
+        if (activeCharacterIdRef.current !== characterId) {
+          return;
+        }
+        if (messagesRes && messagesRes.messages.length > 0) {
+          const mapped = messagesRes.messages
+            .map((m) => mapStoredMessageToHistoryEntry(m, charDisplayName))
+            .reverse();
+          setHistory(mapped);
+          const latestAssistant = [...messagesRes.messages]
+            .reverse()
+            .find((m) => m.role === 'assistant');
+          if (latestAssistant) {
+            const meta = latestAssistant.metadata_json ?? {};
+            setDialogueJa(latestAssistant.text);
+            if (typeof meta.subtitle_vi === 'string' && meta.subtitle_vi.trim()) {
+              setDialogueVi(meta.subtitle_vi);
+            }
+            if (typeof meta.emotion === 'string') {
+              setActiveEmotion(normalizeEmotionKey(meta.emotion));
+            }
+            if (typeof meta.asset_id === 'string') {
+              setActiveAssetId(meta.asset_id);
+            }
+          }
+        }
+
+        await api.setActiveCharacter(characterId, prevConversationId).catch(() => null);
+        if (activeCharacterIdRef.current !== characterId) {
+          return;
+        }
+      } else {
+        conversationIdRef.current = nextConvId;
+        setConversationId(nextConvId);
+      }
+
+      if (connectionRef.current) {
+        connectSessionWs(connectionRef.current, nextConvId, charDisplayName);
+      }
+      notifyPlaceholder(`Đã chuyển sang nhân vật ${charDisplayName}.`);
+    },
+    [connectSessionWs, notifyPlaceholder, stopAudio],
+  );
 
   const importCustomAsset = useCallback(
     async (
@@ -1086,6 +1307,8 @@ export function useSidecarSession(
     sidecarStatus,
     health,
     config,
+    characters,
+    activeCharacterId,
     character,
     wsConnected,
     activeEmotion,
@@ -1113,6 +1336,7 @@ export function useSidecarSession(
     selectScene,
     previewAsset,
     refreshCharacters,
+    switchCharacter,
     importCustomAsset,
     autoDiscoverAsset,
     deleteCustomAsset,

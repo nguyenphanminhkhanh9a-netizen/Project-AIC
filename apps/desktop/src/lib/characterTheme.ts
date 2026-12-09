@@ -5,6 +5,7 @@
  */
 export const CHARACTER_SUBTITLE_COLORS: Record<string, string> = {
   miku_nakano: '#ffe8f0',
+  sora_kurosaki: '#e6f6ff',
 };
 
 export function resolveOverlaySubtitleColor(

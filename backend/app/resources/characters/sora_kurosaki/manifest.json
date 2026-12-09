@@ -1,0 +1,192 @@
+{
+  "schema_version": "1.0",
+  "character_id": "sora_kurosaki",
+  "display_name": "Sora Kurosaki",
+  "default_locale": "ja-JP",
+  "default_outfit": "autumn_coat",
+  "description": "Sora Kurosaki (黒崎 蒼) — a calm, warm, and attentive companion with silver-blue hair and a navy autumn coat, fond of astronomy, pour-over coffee, and quiet night walks.",
+  "compatibility_groups": {
+    "autumn_coat": {
+      "display_name": "Navy Autumn Coat & Silver Scarf",
+      "allowed_poses": ["standing", "sitting", "half_body"],
+      "fallback_outfit": null
+    },
+    "casual": {
+      "display_name": "Evening Stargazing Knitwear",
+      "allowed_poses": ["standing", "sitting"],
+      "fallback_outfit": "autumn_coat"
+    }
+  },
+  "fallbacks": {
+    "default_asset_id": "sora_core_idle_neutral",
+    "emotion_fallbacks": {
+      "pout": "neutral",
+      "shy": "neutral",
+      "comforting": "happy",
+      "sad": "neutral",
+      "angry": "pout",
+      "surprised": "neutral"
+    },
+    "state_fallbacks": {
+      "speaking": "idle",
+      "listening": "idle"
+    }
+  },
+  "assets": [
+    {
+      "asset_id": "sora_core_idle_neutral",
+      "path": "assets/core/idle_neutral.webp",
+      "format": "webp",
+      "state": "idle",
+      "emotion": "neutral",
+      "intensity": 0.5,
+      "outfit": "autumn_coat",
+      "pose": "standing",
+      "action": "idle",
+      "asset_type": "sprite_full",
+      "resolution": {
+        "width": 1024,
+        "height": 1536
+      },
+      "anchor": {
+        "anchor_type": "bottom_center",
+        "anchor_x": 0.5,
+        "anchor_y": 1.0,
+        "focal_x": 0.5,
+        "focal_y": 0.35,
+        "display_scale": 1.0,
+        "viewport_offset_x": 0,
+        "viewport_offset_y": 0
+      },
+      "is_core": true,
+      "status": "ready",
+      "sha256": "20703ae7babfd41c3480a9d4d17ac1770befcb905e5155f0de2c267482773fb3",
+      "tags": ["core", "sora", "idle", "neutral"],
+      "priority": 100
+    },
+    {
+      "asset_id": "sora_core_happy",
+      "path": "assets/core/happy.webp",
+      "format": "webp",
+      "state": "speaking",
+      "emotion": "happy",
+      "intensity": 0.7,
+      "outfit": "autumn_coat",
+      "pose": "standing",
+      "action": "idle",
+      "asset_type": "sprite_full",
+      "resolution": {
+        "width": 1024,
+        "height": 1536
+      },
+      "anchor": {
+        "anchor_type": "bottom_center",
+        "anchor_x": 0.5,
+        "anchor_y": 1.0,
+        "focal_x": 0.5,
+        "focal_y": 0.35,
+        "display_scale": 1.0,
+        "viewport_offset_x": 0,
+        "viewport_offset_y": 0
+      },
+      "is_core": true,
+      "status": "ready",
+      "sha256": "528c76793962e3d36b3dfe55285406ed36c37c9712b30c1479003ebbce9a11d9",
+      "tags": ["core", "sora", "speaking", "happy"],
+      "priority": 100
+    },
+    {
+      "asset_id": "sora_core_pout",
+      "path": "assets/core/pout.webp",
+      "format": "webp",
+      "state": "idle",
+      "emotion": "pout",
+      "intensity": 0.8,
+      "outfit": "autumn_coat",
+      "pose": "standing",
+      "action": "idle",
+      "asset_type": "sprite_full",
+      "resolution": {
+        "width": 1024,
+        "height": 1536
+      },
+      "anchor": {
+        "anchor_type": "bottom_center",
+        "anchor_x": 0.5,
+        "anchor_y": 1.0,
+        "focal_x": 0.5,
+        "focal_y": 0.35,
+        "display_scale": 1.0,
+        "viewport_offset_x": 0,
+        "viewport_offset_y": 0
+      },
+      "is_core": true,
+      "status": "ready",
+      "sha256": "d1c61ce764284479b9c927e315f74477931fe73975804fd64f02dd3c9c13a093",
+      "tags": ["core", "sora", "idle", "pout"],
+      "priority": 100
+    },
+    {
+      "asset_id": "sora_core_blush_shy",
+      "path": "assets/core/blush_shy.webp",
+      "format": "webp",
+      "state": "speaking",
+      "emotion": "shy",
+      "intensity": 0.75,
+      "outfit": "autumn_coat",
+      "pose": "standing",
+      "action": "idle",
+      "asset_type": "sprite_full",
+      "resolution": {
+        "width": 1024,
+        "height": 1536
+      },
+      "anchor": {
+        "anchor_type": "bottom_center",
+        "anchor_x": 0.5,
+        "anchor_y": 1.0,
+        "focal_x": 0.5,
+        "focal_y": 0.35,
+        "display_scale": 1.0,
+        "viewport_offset_x": 0,
+        "viewport_offset_y": 0
+      },
+      "is_core": true,
+      "status": "ready",
+      "sha256": "e9f4d586d4a334ab2de759266a7a7479d617d01058002b3ba97738b605979ca3",
+      "tags": ["core", "sora", "speaking", "shy"],
+      "priority": 100
+    },
+    {
+      "asset_id": "sora_core_comforting",
+      "path": "assets/core/comforting.webp",
+      "format": "webp",
+      "state": "speaking",
+      "emotion": "comforting",
+      "intensity": 0.65,
+      "outfit": "autumn_coat",
+      "pose": "standing",
+      "action": "idle",
+      "asset_type": "sprite_full",
+      "resolution": {
+        "width": 1024,
+        "height": 1536
+      },
+      "anchor": {
+        "anchor_type": "bottom_center",
+        "anchor_x": 0.5,
+        "anchor_y": 1.0,
+        "focal_x": 0.5,
+        "focal_y": 0.35,
+        "display_scale": 1.0,
+        "viewport_offset_x": 0,
+        "viewport_offset_y": 0
+      },
+      "is_core": true,
+      "status": "ready",
+      "sha256": "a73c8fd5d2568620b1b7081e22b7a2280a6842971afabc0eec052ddb416fab80",
+      "tags": ["core", "sora", "speaking", "comforting"],
+      "priority": 100
+    }
+  ]
+}

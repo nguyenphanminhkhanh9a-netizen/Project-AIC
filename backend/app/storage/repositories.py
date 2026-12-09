@@ -1837,3 +1837,42 @@ class ProactiveEventRepository:
             if start_dt <= created_dt < end_dt:
                 count += 1
         return count
+
+
+class AppSettingRepository:
+    """Repository for non-secret `app_settings` key-value configuration table."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self.conn = conn
+
+    async def get(self, key: str) -> str | None:
+        """Fetch a persisted setting value by `key`, or None if unset."""
+        cursor = await self.conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?;",
+            (key,),
+        )
+        row = await cursor.fetchone()
+        return str(row["value"]) if row is not None else None
+
+    async def set(
+        self,
+        key: str,
+        value: str,
+        *,
+        commit: bool = True,
+    ) -> str:
+        """Insert or update a setting value for `key`."""
+        now_iso = datetime.now(UTC).isoformat()
+        await self.conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                updated_at = excluded.updated_at;
+            """,
+            (key, value, now_iso),
+        )
+        if commit:
+            await self.conn.commit()
+        return value
