@@ -32,8 +32,14 @@ from app.storage.repositories import (
     MemoryRepository,
     MessageRecord,
     MessageRepository,
+    ProactiveEventRecord,
+    ProactiveEventRepository,
+    ProactiveRuleRecord,
+    ProactiveRuleRepository,
     RelationshipProfileRecord,
     RelationshipProfileRepository,
+    ReminderRecord,
+    ReminderRepository,
 )
 
 
@@ -128,8 +134,8 @@ class TestMigrations:
     async def test_run_migrations_creates_tables(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             version = await run_migrations(conn)
-            assert version == 4
-            assert await get_current_version(conn) == 4
+            assert version == 5
+            assert await get_current_version(conn) == 5
 
             cursor = await conn.execute(
                 """
@@ -141,7 +147,10 @@ class TestMigrations:
                     'provider_profiles',
                     'memories',
                     'memory_change_log',
-                    'relationship_profiles'
+                    'relationship_profiles',
+                    'proactive_rules',
+                    'reminders',
+                    'proactive_events'
                 );
                 """
             )
@@ -155,6 +164,9 @@ class TestMigrations:
                 "memories",
                 "memory_change_log",
                 "relationship_profiles",
+                "proactive_rules",
+                "reminders",
+                "proactive_events",
             }
 
     async def test_run_migrations_is_idempotent(self, memory_db: DatabaseManager) -> None:
@@ -162,12 +174,12 @@ class TestMigrations:
             v1 = await run_migrations(conn)
             v2 = await run_migrations(conn)
             v3 = await run_migrations(conn)
-            assert v1 == 4
-            assert v2 == 4
-            assert v3 == 4
+            assert v1 == 5
+            assert v2 == 5
+            assert v3 == 5
 
             versions = await get_applied_versions(conn)
-            assert versions == {1, 2, 3, 4}
+            assert versions == {1, 2, 3, 4, 5}
 
 
 class TestRepositoriesCRUD:
@@ -921,4 +933,200 @@ class TestMemoryAndRelationshipRepositories:
                 assert await MemoryRepository(conn).get("tx_mem_2") is not None
                 assert await MemoryChangeLogRepository(conn).get("tx_log_2") is not None
                 assert await RelationshipProfileRepository(conn).get("miku_nakano") is not None
+
+
+class TestProactiveRepositories:
+    """Tests for V5 ProactiveRuleRepository, ReminderRepository, and ProactiveEventRepository."""
+
+    async def test_proactive_rule_defaults_upsert_and_constraints(
+        self, migrated_db: aiosqlite.Connection
+    ) -> None:
+        repo = ProactiveRuleRepository(migrated_db)
+        assert await repo.get("miku_nakano") is None
+
+        rule = await repo.get_or_create_default("miku_nakano")
+        assert rule.enabled is False
+        assert rule.timezone == "Asia/Ho_Chi_Minh"
+        assert rule.quiet_hours_start == "22:00"
+        assert rule.quiet_hours_end == "08:00"
+        assert rule.max_messages_per_day == 2
+        assert rule.cooldown_minutes == 240
+        assert rule.inactivity_enabled is False
+        assert rule.inactivity_minutes == 120
+        assert rule.reminders_enabled is False
+        assert rule.bedtime_enabled is False
+        assert rule.bedtime_time == "23:00"
+
+        rule.enabled = True
+        rule.reminders_enabled = True
+        rule.max_messages_per_day = 5
+        saved = await repo.upsert(rule)
+        assert saved.enabled is True
+        assert saved.reminders_enabled is True
+        assert saved.max_messages_per_day == 5
+
+        with pytest.raises(sqlite3.IntegrityError):
+            await repo.upsert(ProactiveRuleRecord(character_id="bad_cap", max_messages_per_day=-1))
+        with pytest.raises(sqlite3.IntegrityError):
+            await repo.upsert(ProactiveRuleRecord(character_id="bad_cd", cooldown_minutes=-1))
+        with pytest.raises(sqlite3.IntegrityError):
+            await repo.upsert(ProactiveRuleRecord(character_id="bad_inact", inactivity_minutes=0))
+
+    async def test_reminder_crud_list_due_and_constraints(
+        self, migrated_db: aiosqlite.Connection
+    ) -> None:
+        repo = ReminderRepository(migrated_db)
+        due = ReminderRecord(
+            id="rem_1",
+            character_id="miku_nakano",
+            title="Uống nước",
+            reminder_type="break",
+            due_at="2026-12-09T10:00:00+00:00",
+            repeat_rule="daily",
+            status="pending",
+        )
+        future = ReminderRecord(
+            id="rem_2",
+            character_id="miku_nakano",
+            title="Học tiếng Nhật",
+            reminder_type="scheduled",
+            due_at="2026-12-09T12:00:00+00:00",
+            status="pending",
+        )
+        completed = ReminderRecord(
+            id="rem_3",
+            character_id="miku_nakano",
+            title="Đã xong",
+            reminder_type="custom",
+            due_at="2026-12-09T09:00:00+00:00",
+            status="completed",
+        )
+        for rec in (due, future, completed):
+            await repo.create(rec)
+
+        due_list = await repo.list_due("miku_nakano", "2026-12-09T10:30:00+00:00")
+        assert [r.id for r in due_list] == ["rem_1"]
+
+        all_rems = await repo.list_by_character("miku_nakano")
+        assert [r.id for r in all_rems] == ["rem_3", "rem_1", "rem_2"]
+
+        due.status = "snoozed"
+        due.snoozed_until = "2026-12-09T10:45:00+00:00"
+        updated = await repo.update(due)
+        assert updated is not None
+        assert updated.status == "snoozed"
+        assert updated.snoozed_until == "2026-12-09T10:45:00+00:00"
+
+        assert await repo.delete("rem_2") is True
+        assert await repo.delete("missing") is False
+
+        with pytest.raises(sqlite3.IntegrityError):
+            await repo.create(
+                ReminderRecord(
+                    id="bad_type",
+                    character_id="miku_nakano",
+                    title="x",
+                    reminder_type="invalid",
+                )
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            await repo.create(
+                ReminderRecord(
+                    id="bad_status",
+                    character_id="miku_nakano",
+                    title="x",
+                    status="invalid",
+                )
+            )
+
+    async def test_proactive_event_repository_and_commit_false_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "proactive_tx.db")
+            db = DatabaseManager(db_path=db_path)
+
+            async with db.get_connection() as conn:
+                await run_migrations(conn)
+
+            with pytest.raises(RuntimeError, match="tx_abort"):
+                async with db.transaction() as conn:
+                    await ProactiveRuleRepository(conn).get_or_create_default(
+                        "miku_nakano", commit=False
+                    )
+                    await ProactiveEventRepository(conn).append(
+                        ProactiveEventRecord(
+                            id="ev_rollback",
+                            character_id="miku_nakano",
+                            trigger_type="reminder",
+                            dedupe_key="k1",
+                            decision="delivered",
+                            reason_code="allowed",
+                            created_at="2026-12-09T10:00:00+00:00",
+                        ),
+                        commit=False,
+                    )
+                    raise RuntimeError("tx_abort")
+
+            async with db.get_connection() as conn:
+                assert await ProactiveRuleRepository(conn).get("miku_nakano") is None
+                assert await ProactiveEventRepository(conn).get("ev_rollback") is None
+
+            async with db.get_connection() as conn:
+                repo = ProactiveEventRepository(conn)
+                await repo.append(
+                    ProactiveEventRecord(
+                        id="ev_1",
+                        character_id="miku_nakano",
+                        trigger_type="reminder",
+                        dedupe_key="k1",
+                        decision="delivered",
+                        reason_code="allowed",
+                        message_ja="テスト",
+                        subtitle_vi="Kiểm tra",
+                        emotion="happy",
+                        created_at="2026-12-09T10:00:00+00:00",
+                    )
+                )
+                await repo.append(
+                    ProactiveEventRecord(
+                        id="ev_2",
+                        character_id="miku_nakano",
+                        trigger_type="bedtime",
+                        dedupe_key="k2",
+                        decision="deferred",
+                        reason_code="quiet_hours",
+                        created_at="2026-12-09T15:30:00+00:00",
+                    )
+                )
+                assert await repo.has_delivered_dedupe_key("miku_nakano", "k1") is True
+                assert await repo.has_delivered_dedupe_key("miku_nakano", "k2") is False
+                assert (
+                    await repo.has_logged_decision(
+                        "miku_nakano", "k2", "deferred", "quiet_hours"
+                    )
+                    is True
+                )
+                last = await repo.get_last_delivered("miku_nakano")
+                assert last is not None
+                assert last.id == "ev_1"
+                assert (
+                    await repo.count_delivered_between(
+                        "miku_nakano",
+                        "2026-12-09T00:00:00+00:00",
+                        "2026-12-09T17:00:00+00:00",
+                    )
+                    == 1
+                )
+
+                with pytest.raises(sqlite3.IntegrityError):
+                    await repo.append(
+                        ProactiveEventRecord(
+                            id="bad_dec",
+                            character_id="miku_nakano",
+                            trigger_type="reminder",
+                            dedupe_key="k3",
+                            decision="sent",
+                            reason_code="allowed",
+                        )
+                    )
+
 

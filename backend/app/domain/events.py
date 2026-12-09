@@ -39,6 +39,7 @@ class EventType(str, Enum):
     TTS_AUDIO_CHUNK = "tts.audio.chunk"
     TTS_AUDIO_COMPLETED = "tts.audio.completed"
     TURN_COMPLETED = "turn.completed"
+    PROACTIVE_MESSAGE = "proactive.message"
     ERROR = "error"
 
 
