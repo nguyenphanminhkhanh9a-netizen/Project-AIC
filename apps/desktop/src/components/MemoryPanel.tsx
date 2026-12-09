@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { CreateMemoryInput } from '../hooks/useMemories';
 import type {
   M4MemoryStatus,
@@ -18,6 +18,7 @@ interface MemoryPanelProps {
   isLoading: boolean;
   isSaving: boolean;
   errorMessage: string | null;
+  lastErrorCode?: string | null;
   feedbackMessage: string | null;
   onStatusFilterChange: (status: M4MemoryStatus | 'all') => void;
   onTypeFilterChange: (type: M4MemoryType | 'all') => void;
@@ -68,6 +69,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
   isLoading,
   isSaving,
   errorMessage,
+  lastErrorCode = null,
   feedbackMessage,
   onStatusFilterChange,
   onTypeFilterChange,
@@ -87,6 +89,17 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
   const [editImportance, setEditImportance] = useState<number>(0.7);
+
+  // Zero-echo privacy: clear sensitive text from input boxes immediately if blocked
+  useEffect(() => {
+    if (
+      lastErrorCode === 'sensitive_content_blocked' ||
+      (errorMessage && errorMessage.includes('bộ lọc an toàn'))
+    ) {
+      setNewContent('');
+      setEditContent('');
+    }
+  }, [errorMessage, lastErrorCode]);
 
   const bondLevel = relationshipProfile?.bond_level ?? 1;
   const bondXp = Math.max(0, Math.min(100, Math.round(relationshipProfile?.bond_xp ?? 0)));

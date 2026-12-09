@@ -71,7 +71,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     vi.unstubAllGlobals();
   });
 
-  it('renders 3 access modes with Managed Gateway locked and Local planned for Task 1.4', async () => {
+  it('renders 3 access modes with Managed Gateway locked and Local TTS/STT ready copy', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -121,7 +121,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     expect(localBtn).toBeEnabled();
     await userEvent.click(localBtn);
     expect(
-      screen.getAllByText(/Sẽ mở cho Local TTS \(GPT-SoVITS\) ở Task 1\.4/i).length,
+      screen.getAllByText(/Local TTS & STT đã sẵn sàng|Đã hỗ trợ Local TTS/i).length,
     ).toBeGreaterThanOrEqual(2);
   });
 

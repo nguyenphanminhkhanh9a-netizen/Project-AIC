@@ -61,6 +61,7 @@ export function useMemories(
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [lastErrorCode, setLastErrorCode] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const requestSeqRef = useRef(0);
@@ -83,6 +84,7 @@ export function useMemories(
       setRelationshipProfile(null);
       setChangelog([]);
       setErrorMessage(null);
+      setLastErrorCode(null);
       setFeedbackMessage(null);
     }
   }, [characterId]);
@@ -94,6 +96,7 @@ export function useMemories(
 
   const clearMessages = useCallback(() => {
     setErrorMessage(null);
+    setLastErrorCode(null);
     setFeedbackMessage(null);
   }, []);
 
@@ -186,6 +189,7 @@ export function useMemories(
       }
       setIsSaving(true);
       setErrorMessage(null);
+      setLastErrorCode(null);
       setFeedbackMessage(null);
       try {
         await client.createMemory({
@@ -204,6 +208,7 @@ export function useMemories(
         return true;
       } catch (err) {
         if (isMountedRef.current) {
+          setLastErrorCode(err instanceof SidecarApiError ? (err.errorCode ?? null) : null);
           setErrorMessage(formatMemoryError(err, 'Không thể lưu ký ức mới.'));
         }
         return false;
@@ -224,6 +229,7 @@ export function useMemories(
       }
       setIsSaving(true);
       setErrorMessage(null);
+      setLastErrorCode(null);
       setFeedbackMessage(null);
       try {
         await client.updateMemory(memoryId, {
@@ -238,6 +244,7 @@ export function useMemories(
         return true;
       } catch (err) {
         if (isMountedRef.current) {
+          setLastErrorCode(err instanceof SidecarApiError ? (err.errorCode ?? null) : null);
           setErrorMessage(formatMemoryError(err, 'Không thể cập nhật ký ức.'));
         }
         return false;
@@ -401,6 +408,7 @@ export function useMemories(
     isLoading,
     isSaving,
     errorMessage,
+    lastErrorCode,
     feedbackMessage,
     refresh,
     setStatusFilter,

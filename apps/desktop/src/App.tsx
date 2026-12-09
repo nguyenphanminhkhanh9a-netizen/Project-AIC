@@ -369,6 +369,7 @@ export function App() {
             isLoading={memoryState.isLoading}
             isSaving={memoryState.isSaving}
             errorMessage={memoryState.errorMessage}
+            lastErrorCode={memoryState.lastErrorCode}
             feedbackMessage={memoryState.feedbackMessage}
             onStatusFilterChange={memoryState.setStatusFilter}
             onTypeFilterChange={memoryState.setTypeFilter}

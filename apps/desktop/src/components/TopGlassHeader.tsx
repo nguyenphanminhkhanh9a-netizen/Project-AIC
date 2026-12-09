@@ -58,9 +58,14 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
       ? 'Đang khởi chạy Sidecar…'
       : 'Sidecar Offline';
 
+  const langParts = config
+    ? Array.from(
+        new Set([config.default_output_language, ...config.default_subtitle_languages]),
+      )
+    : ['ja-JP', 'vi-VN'];
   const configLabel = config
-    ? `${config.default_output_language} · ${config.default_subtitle_languages.join(' / ')}  |  ${formatAccessMode(config.ai_access_mode)}`
-    : 'ja-JP · vi-VN  |  BYOK Direct';
+    ? `${langParts.join(' / ')}  |  ${formatAccessMode(config.ai_access_mode)}`
+    : 'ja-JP / vi-VN  |  BYOK Direct';
 
   return (
     <header className="top-header">
