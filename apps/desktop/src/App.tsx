@@ -11,6 +11,7 @@ import { TopGlassHeader } from './components/TopGlassHeader';
 import { VisualNovelDialogueBox } from './components/VisualNovelDialogueBox';
 import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
 import { useMemories } from './hooks/useMemories';
+import { useProactive } from './hooks/useProactive';
 import { useProviderSettings } from './hooks/useProviderSettings';
 import { useSidecarSession } from './hooks/useSidecarSession';
 import {
@@ -55,8 +56,10 @@ export function App() {
     missingKeyError,
     spriteUrl,
     history,
+    activeProactiveNotice,
     toastMessage,
     isLoading,
+    dismissProactiveNotice,
     selectEmotion,
     selectScene,
     previewAsset,
@@ -92,12 +95,21 @@ export function App() {
   const providerSettings = useProviderSettings(connection);
   const memoryState = useMemories(connection, character?.character_id ?? 'miku_nakano');
   const { refresh: refreshMemories } = memoryState;
+  const proactiveState = useProactive(connection, character?.character_id ?? 'miku_nakano');
+  const { refresh: refreshProactive } = proactiveState;
 
   useEffect(() => {
     if (turnCompletedCount > 0) {
       void refreshMemories();
     }
   }, [turnCompletedCount, refreshMemories]);
+
+  const activeProactiveEventId = activeProactiveNotice?.event_id ?? null;
+  useEffect(() => {
+    if (activeProactiveEventId) {
+      void refreshProactive();
+    }
+  }, [activeProactiveEventId, refreshProactive]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -212,6 +224,69 @@ export function App() {
           onPreviousUrlReleased={releaseSpriteUrl}
         />
 
+        {activeProactiveNotice && (
+          <div
+            className="proactive-notice-banner"
+            role="region"
+            aria-label="Thông báo đồng hành chủ động"
+          >
+            <div className="proactive-notice-content">
+              <span className="proactive-notice-tag">{characterName} · Nhắc nhẹ</span>
+              <p className="proactive-notice-text">{activeProactiveNotice.subtitle_vi}</p>
+            </div>
+            <div className="proactive-notice-actions">
+              <button
+                type="button"
+                className="settings-primary-btn proactive-notice-btn"
+                onClick={() => {
+                  setActiveTab('stage');
+                  dismissProactiveNotice();
+                }}
+              >
+                Trả lời / Đã xem
+              </button>
+              {activeProactiveNotice.reminder_id && (
+                <>
+                  <button
+                    type="button"
+                    className="btn-glass-subtle"
+                    disabled={proactiveState.isSaving}
+                    onClick={() => {
+                      const reminderId = activeProactiveNotice.reminder_id;
+                      if (reminderId) {
+                        void proactiveState.snoozeReminder(reminderId, 15).then((ok) => {
+                          if (ok) {
+                            dismissProactiveNotice();
+                          }
+                        });
+                      }
+                    }}
+                  >
+                    Hoãn 15 phút
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-glass-subtle"
+                    disabled={proactiveState.isSaving}
+                    onClick={() => {
+                      const reminderId = activeProactiveNotice.reminder_id;
+                      if (reminderId) {
+                        void proactiveState.completeReminder(reminderId).then((ok) => {
+                          if (ok) {
+                            dismissProactiveNotice();
+                          }
+                        });
+                      }
+                    }}
+                  >
+                    Hoàn tất
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         <FloatingLeftDock activeTab={activeTab} onSelectTab={setActiveTab} />
 
         {activeTab === 'settings' ? (
@@ -237,6 +312,7 @@ export function App() {
             onSaveModelOnly={providerSettings.saveModelOnly}
             onRefreshModels={providerSettings.refreshAvailableModels}
             onDeleteCredential={providerSettings.deleteCredential}
+            proactive={proactiveState}
             onBackToStage={() => {
               clearMissingKeyError();
               setActiveTab('stage');

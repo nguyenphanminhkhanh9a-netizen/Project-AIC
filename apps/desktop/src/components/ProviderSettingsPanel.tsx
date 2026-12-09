@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import type { UseProactiveResult } from '../hooks/useProactive';
 import type {
   ProviderFeedback,
   SaveAndTestParams,
@@ -14,6 +15,7 @@ import type {
   ProviderProfileStatus,
   PublicConfigResponse,
 } from '../lib/types';
+import { ProactivePanel } from './ProactivePanel';
 
 interface ProviderSettingsPanelProps {
   profiles: ProviderProfilePublic[];
@@ -41,6 +43,7 @@ interface ProviderSettingsPanelProps {
   }) => Promise<boolean>;
   onRefreshModels?: (profileId: string) => Promise<boolean>;
   onDeleteCredential: (profileId: string) => Promise<boolean>;
+  proactive?: UseProactiveResult;
   onBackToStage: () => void;
 }
 
@@ -75,6 +78,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onSaveModelOnly,
   onRefreshModels,
   onDeleteCredential,
+  proactive,
   onBackToStage,
 }) => {
   const activeProfile =
@@ -828,6 +832,25 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {proactive && (
+        <ProactivePanel
+          settings={proactive.settings}
+          reminders={proactive.reminders}
+          events={proactive.events}
+          lastEvaluateResult={proactive.lastEvaluateResult}
+          isLoading={proactive.isLoading}
+          isSaving={proactive.isSaving}
+          errorMessage={proactive.errorMessage}
+          feedbackMessage={proactive.feedbackMessage}
+          onSaveSettings={proactive.saveSettings}
+          onCreateReminder={proactive.createReminder}
+          onCompleteReminder={proactive.completeReminder}
+          onSnoozeReminder={proactive.snoozeReminder}
+          onDeleteReminder={proactive.deleteReminder}
+          onEvaluateTriggers={proactive.evaluateTriggers}
+        />
       )}
 
       {config && (

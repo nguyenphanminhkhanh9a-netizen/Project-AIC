@@ -216,3 +216,31 @@ Sau đó mở tab **Cài đặt → Nhận diện Giọng nói (STT)**, chọn *
 |---|---|---|
 | **4.1** Automatic Memory Engine, Sensitivity Filter & 8 `/api/v1/memories/*` APIs | Hoàn thành | `MemoryService`, `MemoryExtractor`, `SensitivityFilter` zero-echo, `RelationshipProfile` Bond Lv/XP, `memory_change_log` + Undo & Export an toàn. |
 | **4.2** Memory Dashboard UI, Live Relationship HUD & M4 Closeout | Hoàn thành | `MemoryPanel` (CRUD, filter, inline edit, soft delete, undo, toggle, JSON export), live `FloatingRightHud`, auto-refresh sau `turn.completed`. |
+
+---
+
+## 11. Đồng hành Chủ động & Quản lý Lời nhắc (Milestone M5 — Proactive Companion)
+
+### A. Cơ chế Policy Engine 7 bước (ADR-009 / NFR-21) & An toàn Opt-in
+- Mặc định tính năng **Đồng hành chủ động đang TẮT (`enabled = false`)** theo nguyên tắc opt-in an toàn; người dùng chủ động bật và tùy chỉnh trong tab **Cài đặt → Đồng hành chủ động & Lời nhắc**.
+- Mọi kích hoạt (`inactivity`, `reminder`, `bedtime`) đều đi qua `ProactivePolicyEngine` 7 bước **trước khi** sinh thoại và phát WebSocket `proactive.message`:
+  1. Công tắc tổng (`enabled`)
+  2. Công tắc theo loại (`inactivity_enabled`, `reminders_enabled`, `bedtime_enabled`)
+  3. Trạng thái hoãn (`snoozed_until`)
+  4. Khung Giờ yên tĩnh theo múi giờ IANA của người dùng (`quiet_hours_start` – `quiet_hours_end`)
+  5. Chống trùng lặp (`dedupe_key`)
+  6. Khoảng nghỉ giữa 2 lần nhắc (`cooldown_minutes`)
+  7. Giới hạn tin nhắn chủ động mỗi ngày theo ngày địa phương (`max_messages_per_day`)
+- `ProactiveScheduler` chạy nền an toàn (`asyncio.Task`, không sinh lời thoại khi bị policy chặn, chống log trùng lặp) và phát sự kiện `proactive.message` qua `SessionHub`.
+
+### B. Giao diện Quản lý Lời nhắc, Thông báo Chủ động & Bất biến Overlay
+- **Tab Cài đặt (`ProactivePanel`):** Cho phép bật/tắt công tắc tổng, 3 công tắc theo loại, cấu hình Giờ yên tĩnh, múi giờ IANA, giờ đi ngủ, cooldown, giới hạn ngày; thêm/hoàn tất/hoãn 15 phút/xóa lời nhắc; bấm **Kiểm tra kích hoạt ngay**; và xem lịch sử quyết định (`delivered` / `deferred` / `dropped`) kèm lý do tiếng Việt dễ hiểu.
+- **Main Window (`App.tsx`):** Hiển thị dải thông báo kính mờ Velvet Sakura nhẹ nhàng phía trên sân khấu khi nhận `proactive.message` kèm các nút nhanh **Trả lời / Đã xem**, **Hoãn 15 phút**, và **Hoàn tất**, đồng thời đồng bộ biểu cảm & sprite nhân vật.
+- **Character Overlay:** Giữ nguyên bất biến chỉ hiển thị sprite trong suốt + 1 dòng phụ đề tiếng Việt tự động ẩn (`auto-fade`), tuyệt đối không hiển thị hộp thoại hay nút bấm.
+
+### C. Bảng trạng thái hoàn thành Milestone M5 — Proactive Companion
+
+| Hạng mục M5 | Trạng thái | Ghi chú kiểm chứng |
+|---|---|---|
+| **5.1** Proactive Policy Engine, Reminders, Scheduler & 10 `/api/v1/proactive/*` APIs | Hoàn thành | SQLite V5 (`proactive_rules`, `reminders`, `proactive_events`), `ProactivePolicyEngine` 7-step guard, `ProactiveService` + `ProactiveScheduler`, `proactive.message` WS broadcast. |
+| **5.2** Proactive Companion UI, Reminder Management, Live Delivery & M5 Closeout | Hoàn thành | 10 API client methods, `useProactive` + `useSidecarSession` `proactive.message` sync, `ProactivePanel` trong Settings, banner thông báo Main Window, Overlay VI-only invariant verified. |

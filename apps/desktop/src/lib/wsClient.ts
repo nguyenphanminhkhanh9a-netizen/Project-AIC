@@ -2,6 +2,7 @@ import type {
   AssistantResponsePayload,
   AssistantThinkingPayload,
   EventEnvelope,
+  ProactiveMessagePayload,
   SidecarConnectionInfo,
   SttFinalPayload,
   SubtitleSegmentPayload,
@@ -18,6 +19,7 @@ export interface SessionWsCallbacks {
   onAssistantResponse?: (payload: AssistantResponsePayload, envelope: EventEnvelope) => void;
   onSubtitleSegment?: (payload: SubtitleSegmentPayload, envelope: EventEnvelope) => void;
   onVisualState?: (payload: VisualStatePayload, envelope: EventEnvelope) => void;
+  onProactiveMessage?: (payload: ProactiveMessagePayload, envelope: EventEnvelope) => void;
   onTtsAudioChunk?: (payload: TtsAudioChunkPayload, envelope: EventEnvelope) => void;
   onTtsAudioCompleted?: (payload: TtsAudioCompletedPayload, envelope: EventEnvelope) => void;
   onTurnCompleted?: (payload: TurnCompletedPayload, envelope: EventEnvelope) => void;
@@ -105,6 +107,12 @@ export class SidecarWsClient {
         case 'visual.state':
           this.callbacks.onVisualState?.(
             envelope.payload as unknown as VisualStatePayload,
+            envelope,
+          );
+          break;
+        case 'proactive.message':
+          this.callbacks.onProactiveMessage?.(
+            envelope.payload as unknown as ProactiveMessagePayload,
             envelope,
           );
           break;
