@@ -151,6 +151,46 @@ export function resolveCharacterAssetForEmotion(
   );
 }
 
+function isCustomAsset(asset: CharacterAssetSummary | null | undefined): boolean {
+  if (!asset) {
+    return false;
+  }
+  return !asset.is_core || asset.asset_id.startsWith('custom_') || asset.priority >= 200;
+}
+
+export function resolvePreferredAssetId(
+  character: CharacterSummary | null,
+  emotion: EmotionKey,
+  historicalAssetId?: string | null,
+): string | null {
+  if (!character) {
+    return historicalAssetId ?? null;
+  }
+
+  const resolved = resolveCharacterAssetForEmotion(character, emotion);
+  if (!resolved) {
+    return historicalAssetId ?? character.default_asset_id ?? null;
+  }
+
+  if (!historicalAssetId) {
+    return resolved.asset_id;
+  }
+
+  const historical = character.assets.find((asset) => asset.asset_id === historicalAssetId);
+  if (!historical) {
+    return resolved.asset_id;
+  }
+
+  if (
+    resolved.priority > historical.priority ||
+    (isCustomAsset(resolved) && !isCustomAsset(historical))
+  ) {
+    return resolved.asset_id;
+  }
+
+  return historical.asset_id;
+}
+
 function mapStoredMessageToHistoryEntry(
   msg: StoredMessage,
   characterDisplayName: string,
@@ -205,23 +245,6 @@ async function resolveConversationForCharacter(
 
 export interface UseSidecarSessionOptions {
   enableAudioPlayback?: boolean;
-}
-
-const BOOTSTRAP_EMOTIONS: EmotionKey[] = ['neutral', 'happy', 'shy', 'pout', 'comforting'];
-
-function hasMissingCustomAssets(pack: CharacterSummary | null | undefined): boolean {
-  if (!pack || !Array.isArray(pack.assets) || pack.assets.length === 0) {
-    return false;
-  }
-  return BOOTSTRAP_EMOTIONS.some((emotion) => {
-    const hasCustom = pack.assets.some(
-      (asset) =>
-        asset.emotion === emotion &&
-        asset.status === 'ready' &&
-        (!asset.is_core || asset.tags.includes('custom') || asset.asset_id.startsWith('custom_')),
-    );
-    return !hasCustom;
-  });
 }
 
 export interface UseSidecarSessionResult {
@@ -467,6 +490,21 @@ export function useSidecarSession(
       activeCharacterIdRef.current = nextChar.character_id;
       setActiveCharacterId(nextChar.character_id);
     }
+    if (nextChar) {
+      const preferred = resolveCharacterAssetForEmotion(nextChar, activeEmotionRef.current);
+      if (preferred && isCustomAsset(preferred)) {
+        setActiveAssetId((currentId) => {
+          if (!currentId) {
+            return preferred.asset_id;
+          }
+          const currentAsset = nextChar.assets.find((asset) => asset.asset_id === currentId);
+          if (!currentAsset || !isCustomAsset(currentAsset)) {
+            return preferred.asset_id;
+          }
+          return currentId;
+        });
+      }
+    }
     setSpriteRefreshNonce((n) => n + 1);
   }, []);
 
@@ -548,7 +586,7 @@ export function useSidecarSession(
             void refreshCharacters();
             if (payload.character_id && payload.character_id === activeCharacterIdRef.current) {
               const readyEmotion = normalizeEmotionKey(payload.emotion);
-              if (readyEmotion === 'neutral') {
+              if (readyEmotion === 'neutral' || readyEmotion === activeEmotionRef.current) {
                 setIsBootstrappingSprites(false);
                 if (bootstrapTimeoutRef.current !== null) {
                   window.clearTimeout(bootstrapTimeoutRef.current);
@@ -823,11 +861,20 @@ export function useSidecarSession(
           if (typeof meta.subtitle_vi === 'string' && meta.subtitle_vi.trim()) {
             setDialogueVi(meta.subtitle_vi);
           }
+          const restoredEmotion =
+            typeof meta.emotion === 'string'
+              ? normalizeEmotionKey(meta.emotion)
+              : activeEmotionRef.current;
           if (typeof meta.emotion === 'string') {
-            setActiveEmotion(normalizeEmotionKey(meta.emotion));
+            setActiveEmotion(restoredEmotion);
           }
-          if (typeof meta.asset_id === 'string') {
-            setActiveAssetId(meta.asset_id);
+          const preferredAssetId = resolvePreferredAssetId(
+            primaryCharacter,
+            restoredEmotion,
+            typeof meta.asset_id === 'string' ? meta.asset_id : null,
+          );
+          if (preferredAssetId) {
+            setActiveAssetId(preferredAssetId);
           }
         }
       } else if (resolvedCharId !== 'miku_nakano') {
@@ -844,7 +891,6 @@ export function useSidecarSession(
       if (
         enableAudioPlaybackRef.current &&
         primaryCharacter &&
-        hasMissingCustomAssets(primaryCharacter) &&
         !bootstrappedCharactersRef.current.has(resolvedCharId) &&
         typeof api.autoBootstrapCharacterAssets === 'function'
       ) {
@@ -860,7 +906,8 @@ export function useSidecarSession(
             }
             if (
               (res.status === 'started' || res.status === 'already_running') &&
-              res.missing_emotions.includes('neutral')
+              (res.missing_emotions.includes('neutral') ||
+                res.missing_emotions.includes(activeEmotionRef.current))
             ) {
               setIsBootstrappingSprites(true);
               if (bootstrapTimeoutRef.current !== null) {
@@ -1075,11 +1122,20 @@ export function useSidecarSession(
             if (typeof meta.subtitle_vi === 'string' && meta.subtitle_vi.trim()) {
               setDialogueVi(meta.subtitle_vi);
             }
+            const restoredEmotion =
+              typeof meta.emotion === 'string'
+                ? normalizeEmotionKey(meta.emotion)
+                : activeEmotionRef.current;
             if (typeof meta.emotion === 'string') {
-              setActiveEmotion(normalizeEmotionKey(meta.emotion));
+              setActiveEmotion(restoredEmotion);
             }
-            if (typeof meta.asset_id === 'string') {
-              setActiveAssetId(meta.asset_id);
+            const preferredAssetId = resolvePreferredAssetId(
+              targetPack,
+              restoredEmotion,
+              typeof meta.asset_id === 'string' ? meta.asset_id : null,
+            );
+            if (preferredAssetId) {
+              setActiveAssetId(preferredAssetId);
             }
           }
         }
@@ -1120,7 +1176,6 @@ export function useSidecarSession(
         enableAudioPlaybackRef.current &&
         api &&
         targetPack &&
-        hasMissingCustomAssets(targetPack) &&
         !bootstrappedCharactersRef.current.has(characterId) &&
         typeof api.autoBootstrapCharacterAssets === 'function'
       ) {
@@ -1136,7 +1191,8 @@ export function useSidecarSession(
             }
             if (
               (res.status === 'started' || res.status === 'already_running') &&
-              res.missing_emotions.includes('neutral')
+              (res.missing_emotions.includes('neutral') ||
+                res.missing_emotions.includes(activeEmotionRef.current))
             ) {
               setIsBootstrappingSprites(true);
               if (bootstrapTimeoutRef.current !== null) {
