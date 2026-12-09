@@ -45,6 +45,7 @@ STTErrorCode = Literal[
     "audio_too_large",
     "audio_too_long",
     "unsupported_audio_format",
+    "local_stt_not_installed",
 ]
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)

@@ -151,3 +151,29 @@ M1 hỗ trợ phối trộn độc lập **LLM = BYOK Direct** với một trong
 | **1.1** BYOK OS Credential Vault & Settings UI | Hoàn thành | `OSKeyringCredentialStore` fail-closed (`WinVaultKeyring`), SQLite V2 `provider_profiles`, SSRF guard, `/api/v1/providers/*`, log redaction. |
 | **1.2** Gemini LLM Adapter, Persona Miku & Live Chat | Hoàn thành | `GeminiLLMProvider` (`x-goog-api-key`), `ByokDirectStrategy`, `PromptComposer` (`persona.yaml`), `ConversationOrchestrator`, WS `user.text.submit`, REST `/conversations`, Journal UI + Overlay VI sync. |
 | **1.3** Japanese TTS (`GPT-SoVITS` + `Cloud TTS`) & Single-Owner Audio | Hoàn thành | Loopback-locked `LocalGPTSoVitsTTSProvider`, `CloudTTSProvider`, `LocalAccessStrategy`, `EphemeralAudioStore`, `GET /api/v1/audio/{audio_id}`, Main-only playback + speaking waveform. |
+
+---
+
+## 8. Giao tiếp Giọng nói Rảnh tay (Milestone M2 — Voice I/O)
+
+### A. Chế độ Rảnh tay (Hands-Free VAD), Barge-in & Chống vọng loa
+- Bấm **`Rảnh tay: BẬT`** ngay trên thanh nhập liệu để Miku lắng nghe liên tục không cần bấm giữ nút (tự lọc tiếng gõ phím/thở ngắn `< 300ms`, tự ngắt câu sau `750ms` im lặng).
+- **Cắt lời tức thì (Barge-in):** Khi Miku đang đọc hoặc đang xử lý, chỉ cần bạn nói xen vào, Main Window sẽ lập tức dừng phát âm thanh, hủy hàng đợi audio, xóa sạch blob RAM và gửi `user.turn.cancel` để hủy các câu TTS còn lại ở backend.
+- **Chống vọng loa (Echo Guard):** Mặc định nâng ngưỡng VAD lên `2.2x` khi Miku đang nói; có thêm công tắc **`Chống vọng loa`** tạm ngưng thu VAD trong lúc Miku nói + `250ms` nhả tiếng khi dùng loa ngoài lớn.
+- **Báo cáo độ trễ NFR-03:** Nhãn gọn `STT · LLM · TTS` hiển thị ngay cạnh trạng thái hội thoại.
+
+### B. Cài đặt tùy chọn Local STT (`faster-whisper` Offline)
+Mặc định Project AIC dùng luôn **Google Gemini Audio STT (BYOK)** từ API Key đã lưu. Nếu muốn nhận diện giọng nói hoàn toàn offline trên CPU/GPU máy bạn:
+```powershell
+cd "d:\Project AIC\backend"
+uv sync --extra stt-local
+```
+Sau đó mở tab **Cài đặt → Nhận diện Giọng nói (STT)**, chọn **Local (faster-whisper Offline)** (`tiny` / `base` / `small`, `auto` / `cpu` / `cuda`) và bấm **Kiểm tra Local STT**.
+
+### C. Bảng trạng thái hoàn thành Milestone M2 — Voice I/O
+
+| Hạng mục M2 | Trạng thái | Ghi chú kiểm chứng |
+|---|---|---|
+| **2.1** Hands-Free VAD, Barge-in & Gemini Audio STT (BYOK) | Hoàn thành | `GeminiSTTProvider` (`x-goog-api-key`, 10 MB/60s cap), `POST /voice-turn` RAM-only, Web Audio `VoiceActivityDetector` + Barge-in `user.turn.cancel`. |
+| **2.2** Sentence-Level Streaming TTS, Audio Queue & NFR-03 Latency | Hoàn thành | `split_japanese_sentences`, phát từng câu `tts.audio.chunk`, `AudioQueuePlayer` Single-Owner, Echo Guard (`2.2x` + `250ms` release), latency pill. |
+| **2.3** Local `faster-whisper` STT (Opt-in) & Laptop Responsive UI | Hoàn thành | Optional extra `stt-local`, `LocalWhisperSTTProvider` lazy-load + `asyncio.to_thread` + idle eviction, `LocalAccessStrategy` STT, STT Settings UI + responsive stage `680px–800px`. |

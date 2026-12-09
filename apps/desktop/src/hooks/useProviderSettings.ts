@@ -32,6 +32,11 @@ export interface SaveTtsCloudParams {
   disclosureAccepted: boolean;
 }
 
+export interface SaveSttLocalParams {
+  modelSize: 'tiny' | 'base' | 'small';
+  device: 'auto' | 'cpu' | 'cuda';
+}
+
 const DEFAULT_ACCESS_MODES: AccessModeDescriptor[] = [
   {
     mode: 'byok_direct',
@@ -77,6 +82,28 @@ const DEFAULT_TTS_ACCESS_MODES: AccessModeDescriptor[] = [
   },
 ];
 
+const DEFAULT_STT_ACCESS_MODES: AccessModeDescriptor[] = [
+  {
+    mode: 'byok_direct',
+    label: 'BYOK Direct (Google Gemini Audio STT)',
+    status: 'available',
+    description:
+      'Dùng luôn API Key Google Gemini đã lưu để nhận diện Việt/Anh/Nhật (không cần GPU).',
+  },
+  {
+    mode: 'local',
+    label: 'Local (faster-whisper Offline)',
+    status: 'available',
+    description: 'Chạy offline trên CPU/GPU máy bạn (tùy chọn cài `uv sync --extra stt-local`).',
+  },
+  {
+    mode: 'managed_gateway',
+    label: 'Managed Gateway (Gói đám mây)',
+    status: 'disabled',
+    description: 'Tương lai · Chưa mở (ADR-014).',
+  },
+];
+
 const CLOUD_TTS_MODELS: Record<string, { modelId: string; baseUrl: string }> = {
   openai_tts: { modelId: 'gpt-4o-mini-tts', baseUrl: 'https://api.openai.com' },
   fish_audio: { modelId: 'speech-1.5', baseUrl: 'https://api.fish.audio' },
@@ -91,6 +118,9 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [accessModes, setAccessModes] = useState<AccessModeDescriptor[]>(DEFAULT_ACCESS_MODES);
   const [ttsAccessModes, setTtsAccessModes] = useState<AccessModeDescriptor[]>(
     DEFAULT_TTS_ACCESS_MODES,
+  );
+  const [sttAccessModes, setSttAccessModes] = useState<AccessModeDescriptor[]>(
+    DEFAULT_STT_ACCESS_MODES,
   );
   const [supportedModels, setSupportedModels] = useState<Record<string, string[]>>({
     gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
@@ -118,6 +148,10 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       const nextTtsModes = data.capability_access_modes?.tts;
       setTtsAccessModes(
         nextTtsModes && nextTtsModes.length > 0 ? nextTtsModes : DEFAULT_TTS_ACCESS_MODES,
+      );
+      const nextSttModes = data.capability_access_modes?.stt;
+      setSttAccessModes(
+        nextSttModes && nextSttModes.length > 0 ? nextSttModes : DEFAULT_STT_ACCESS_MODES,
       );
       if (data.supported_models && Object.keys(data.supported_models).length > 0) {
         setSupportedModels(data.supported_models);
@@ -418,10 +452,82 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client, upsertLocalProfile],
   );
 
+  const saveSttByok = useCallback(async (): Promise<boolean> => {
+    if (!client) {
+      setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+      return false;
+    }
+    setIsSubmitting(true);
+    setFeedback(null);
+    try {
+      const saved = await client.upsertProviderProfile({
+        profile_id: 'stt_gemini_default',
+        capability: 'stt',
+        provider: 'gemini',
+        model_id: 'gemini-2.5-flash',
+        access_mode: 'byok_direct',
+        base_url: 'https://generativelanguage.googleapis.com',
+        disclosure_accepted: true,
+        extra_config: { stt_active: true, stt_shared_with_gemini: true },
+      });
+      upsertLocalProfile(saved);
+      setFeedback({
+        kind: 'success',
+        message: 'Đã chuyển STT sang Google Gemini Audio STT (BYOK).',
+      });
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình STT BYOK.';
+      setFeedback({ kind: 'error', message: msg });
+      return false;
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [client, upsertLocalProfile]);
+
+  const saveAndTestSttLocal = useCallback(
+    async ({ modelSize, device }: SaveSttLocalParams): Promise<boolean> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return false;
+      }
+      setIsSubmitting(true);
+      setFeedback(null);
+      try {
+        const saved = await client.upsertProviderProfile({
+          profile_id: 'stt_local_default',
+          capability: 'stt',
+          provider: 'faster_whisper',
+          model_id: modelSize,
+          access_mode: 'local',
+          base_url: 'local://faster-whisper',
+          disclosure_accepted: true,
+          extra_config: { device, stt_active: true },
+        });
+        upsertLocalProfile(saved);
+        const tested = await client.testProviderProfile(saved.profile_id);
+        upsertLocalProfile(tested.profile);
+        setFeedback({
+          kind: tested.probe.ok ? 'success' : 'error',
+          message: tested.probe.message,
+        });
+        return tested.probe.ok;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Kiểm tra Local STT thất bại.';
+        setFeedback({ kind: 'error', message: msg });
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [client, upsertLocalProfile],
+  );
+
   return {
     profiles,
     accessModes,
     ttsAccessModes,
+    sttAccessModes,
     supportedModels,
     vaultAvailable,
     vaultError,
@@ -432,6 +538,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     saveAndTestProfile,
     saveAndTestTtsLocal,
     saveAndTestTtsCloud,
+    saveSttByok,
+    saveAndTestSttLocal,
     saveModelOnly,
     refreshAvailableModels,
     deleteCredential,

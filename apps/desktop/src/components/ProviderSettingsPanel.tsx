@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type {
   ProviderFeedback,
   SaveAndTestParams,
+  SaveSttLocalParams,
   SaveTtsCloudParams,
   SaveTtsLocalParams,
 } from '../hooks/useProviderSettings';
@@ -17,6 +18,7 @@ interface ProviderSettingsPanelProps {
   profiles: ProviderProfilePublic[];
   accessModes: AccessModeDescriptor[];
   ttsAccessModes?: AccessModeDescriptor[];
+  sttAccessModes?: AccessModeDescriptor[];
   supportedModels: Record<string, string[]>;
   config: PublicConfigResponse | null;
   vaultAvailable: boolean;
@@ -27,6 +29,8 @@ interface ProviderSettingsPanelProps {
   onSaveAndTest: (params: SaveAndTestParams) => Promise<boolean>;
   onSaveAndTestTtsLocal?: (params: SaveTtsLocalParams) => Promise<boolean>;
   onSaveAndTestTtsCloud?: (params: SaveTtsCloudParams) => Promise<boolean>;
+  onSaveSttByok?: () => Promise<boolean>;
+  onSaveAndTestSttLocal?: (params: SaveSttLocalParams) => Promise<boolean>;
   onSaveModelOnly?: (params: {
     profileId: string;
     modelId: string;
@@ -50,6 +54,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   profiles,
   accessModes,
   ttsAccessModes = [],
+  sttAccessModes = [],
   supportedModels,
   config,
   vaultAvailable,
@@ -60,6 +65,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onSaveAndTest,
   onSaveAndTestTtsLocal,
   onSaveAndTestTtsCloud,
+  onSaveSttByok,
+  onSaveAndTestSttLocal,
   onSaveModelOnly,
   onRefreshModels,
   onDeleteCredential,
@@ -81,6 +88,27 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     ttsLocalProfile ??
     ttsCloudProfile ??
     null;
+
+  const sttLocalProfile = profiles.find((p) => p.profile_id === 'stt_local_default') ?? null;
+  const sttByokProfile = profiles.find((p) => p.profile_id === 'stt_gemini_default') ?? null;
+  const activeSttProfile =
+    profiles.find(
+      (p) =>
+        p.capability === 'stt' &&
+        (p.extra_config as { stt_active?: boolean } | undefined)?.stt_active !== false,
+    ) ??
+    sttLocalProfile ??
+    sttByokProfile ??
+    null;
+
+  const [sttMode, setSttMode] = useState<AIAccessMode>(activeSttProfile?.access_mode ?? 'byok_direct');
+  const [sttModelSize, setSttModelSize] = useState<'tiny' | 'base' | 'small'>(
+    ((sttLocalProfile?.model_id as 'tiny' | 'base' | 'small' | undefined) ?? 'small'),
+  );
+  const [sttDevice, setSttDevice] = useState<'auto' | 'cpu' | 'cuda'>(
+    ((sttLocalProfile?.extra_config as { device?: 'auto' | 'cpu' | 'cuda' } | undefined)?.device ??
+      'auto'),
+  );
 
   const geminiModels = supportedModels.gemini ?? ['gemini-2.5-flash', 'gemini-2.5-pro'];
 
@@ -585,6 +613,118 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                   }}
                 >
                   Xóa API Key TTS
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {onSaveSttByok && onSaveAndTestSttLocal && sttAccessModes.length > 0 && (
+        <div className="settings-section" aria-label="Cấu hình Nhận diện Giọng nói STT">
+          <div className="settings-section-head">
+            <div>
+              <h3 className="settings-section-title">
+                Nhận diện Giọng nói (STT · Đa ngôn ngữ Việt/Anh/Nhật)
+              </h3>
+              <p className="settings-section-subtitle">
+                Mặc định dùng chung API Key Gemini (BYOK) hoặc chạy offline qua Local faster-whisper.
+              </p>
+            </div>
+          </div>
+
+          <div className="access-mode-grid" role="radiogroup" aria-label="Chế độ kết nối STT">
+            {sttAccessModes.map((descriptor) => {
+              const isSelected = sttMode === descriptor.mode;
+              const isDisabled = descriptor.status === 'disabled';
+              return (
+                <button
+                  key={`stt-${descriptor.mode}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  disabled={isDisabled}
+                  className={`access-mode-card ${isSelected ? 'active' : ''} ${
+                    isDisabled ? 'locked' : ''
+                  }`}
+                  onClick={() => {
+                    if (!isDisabled) {
+                      setSttMode(descriptor.mode);
+                    }
+                  }}
+                >
+                  <div className="access-mode-top">
+                    <span className="access-mode-label">{descriptor.label}</span>
+                    <span className="access-mode-badge">
+                      {descriptor.status === 'available' ? 'Sẵn sàng' : 'Tương lai · Chưa mở'}
+                    </span>
+                  </div>
+                  <p className="access-mode-desc">{descriptor.description}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          {sttMode === 'local' ? (
+            <div className="settings-byok-form">
+              <div className="settings-field-row">
+                <label className="settings-field">
+                  <span className="settings-field-label">Kích thước Model Whisper</span>
+                  <select
+                    className="settings-input"
+                    aria-label="Kích thước Model Whisper"
+                    value={sttModelSize}
+                    onChange={(e) => setSttModelSize(e.target.value as 'tiny' | 'base' | 'small')}
+                  >
+                    <option value="tiny">tiny (siêu nhẹ)</option>
+                    <option value="base">base (cân bằng)</option>
+                    <option value="small">small (khuyên dùng · chính xác)</option>
+                  </select>
+                </label>
+
+                <label className="settings-field">
+                  <span className="settings-field-label">Thiết bị chạy Local STT</span>
+                  <select
+                    className="settings-input"
+                    aria-label="Thiết bị chạy Local STT"
+                    value={sttDevice}
+                    onChange={(e) => setSttDevice(e.target.value as 'auto' | 'cpu' | 'cuda')}
+                  >
+                    <option value="auto">auto (tự chọn)</option>
+                    <option value="cpu">cpu (int8)</option>
+                    <option value="cuda">cuda (GPU float16)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  className="settings-primary-btn"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    void onSaveAndTestSttLocal({ modelSize: sttModelSize, device: sttDevice });
+                  }}
+                >
+                  {isSubmitting ? 'Đang kiểm tra…' : 'Kiểm tra Local STT'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="settings-byok-form">
+              <p className="settings-section-subtitle">
+                Dùng chung Google Gemini API Key đã lưu cho LLM (không cần cài thêm GPU hay model nặng).
+              </p>
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  className="settings-primary-btn"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    void onSaveSttByok();
+                  }}
+                >
+                  {isSubmitting ? 'Đang lưu…' : 'Dùng Gemini Audio STT (BYOK)'}
                 </button>
               </div>
             </div>

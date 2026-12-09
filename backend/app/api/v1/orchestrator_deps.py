@@ -32,6 +32,18 @@ async def _resolve_tts_route(db: DatabaseManager) -> AIAccessMode | None:
         return None
 
 
+async def _resolve_stt_route(db: DatabaseManager) -> AIAccessMode | None:
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        profiles = await repo.list_by_capability(AICapability.STT.value)
+        for profile in profiles:
+            extra = profile.extra_config_json or {}
+            if extra.get("stt_active", True):
+                return AIAccessMode(profile.access_mode)
+        return None
+
+
 async def build_orchestrator_from_state(
     state: Any,
     session_hub: SessionHub,
@@ -74,15 +86,20 @@ async def build_orchestrator_from_state(
                 resolve_dns=resolve_dns,
             )
         )
+        whisper_model_factory = getattr(state, "whisper_model_factory", None)
         ai_router.register_strategy(
             LocalAccessStrategy(
                 db_manager=resolved_db,
                 transport=tts_transport,
+                whisper_model_factory=whisper_model_factory,
             )
         )
         tts_route = await _resolve_tts_route(resolved_db)
         if tts_route is not None and tts_route != AIAccessMode.MANAGED_GATEWAY:
             ai_router.set_route(AICapability.TTS, tts_route)
+        stt_route = await _resolve_stt_route(resolved_db)
+        if stt_route is not None and stt_route != AIAccessMode.MANAGED_GATEWAY:
+            ai_router.set_route(AICapability.STT, stt_route)
 
     chars_dir_override = getattr(state, "characters_dir", None)
     characters_dir = (
