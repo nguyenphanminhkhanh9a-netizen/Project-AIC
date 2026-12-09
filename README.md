@@ -177,3 +177,23 @@ Sau đó mở tab **Cài đặt → Nhận diện Giọng nói (STT)**, chọn *
 | **2.1** Hands-Free VAD, Barge-in & Gemini Audio STT (BYOK) | Hoàn thành | `GeminiSTTProvider` (`x-goog-api-key`, 10 MB/60s cap), `POST /voice-turn` RAM-only, Web Audio `VoiceActivityDetector` + Barge-in `user.turn.cancel`. |
 | **2.2** Sentence-Level Streaming TTS, Audio Queue & NFR-03 Latency | Hoàn thành | `split_japanese_sentences`, phát từng câu `tts.audio.chunk`, `AudioQueuePlayer` Single-Owner, Echo Guard (`2.2x` + `250ms` release), latency pill. |
 | **2.3** Local `faster-whisper` STT (Opt-in) & Laptop Responsive UI | Hoàn thành | Optional extra `stt-local`, `LocalWhisperSTTProvider` lazy-load + `asyncio.to_thread` + idle eviction, `LocalAccessStrategy` STT, STT Settings UI + responsive stage `680px–800px`. |
+
+---
+
+## 9. Biểu cảm Sân khấu & Nâng cấp Ảnh Anime AI (Milestone M3 — Expressive Visuals)
+
+### A. Nâng cấp ảnh nhân vật Placeholder thành Ảnh Anime tách nền (IS-Net DirectML / CPU)
+1. Mở tab **Nhân vật** ở thanh điều hướng bên trái.
+2. Tại mục **Nâng cấp Ảnh Anime AI (IS-Net · 1024×1536)**, giữ tick **`Tự động tách nền AI (IS-Net)`** (mặc định bật).
+3. Bấm **`Tải ảnh anime (AI tự tách nền)`** ở từng biểu cảm (`Bình tĩnh`, `Vui vẻ`, `Ngại ngùng`, `Giận dỗi`, `An ủi`) để chọn ảnh PNG/JPG/WebP từ máy, hoặc bấm **`Tự tìm ảnh biểu cảm`** để tìm ảnh an toàn qua pipeline.
+4. Ảnh được kiểm tra an toàn qua `ImageSanitizer`, tách nền bằng `IS-Net DirectML` (hoặc CPU / fallback nếu chưa có weights `isnet-anime.onnx`), chuẩn hóa căn chân giữa `1024×1536` WebP và lưu vào `data/characters/{character_id}/custom_assets/` (đã gitignore, không ghi đè file core trong Git). Cả **Main Window & Overlay** tự động đổi sang ảnh mới ngay lập tức; có thể bấm **`Xóa ảnh custom`** bất cứ lúc nào để quay về mặc định.
+
+### B. Đổi Cảnh nền Sân khấu (`VisualState.scene`)
+- Chọn nhanh 1 trong 3 cảnh nền ngay trên **Floating Right HUD** hoặc tab **Nhân vật**: `Đêm Anh Đào` (`default`), `Góc Học Tập Đêm` (`cozy_study`), `Hoàng Hôn Ấm` (`sunset_warm`). Cảnh nền chỉ áp dụng trên Main Window; **Character Overlay** vẫn giữ trong suốt 100%.
+
+### C. Bảng trạng thái hoàn thành Milestone M3 — Expressive Visuals
+
+| Hạng mục M3 | Trạng thái | Ghi chú kiểm chứng |
+|---|---|---|
+| **3.1** `EmotionVisualEngine`, Crossfade, Overlay Auto-Fade & `Nhân vật` Tab | Hoàn thành | `EmotionVisualEngine` allowlist effects + `220..350ms` crossfade, `AnimatedCharacterSprite` 2 lớp + `.miku-breathe`, Overlay auto-fade `5s..12s`, `CharactersPanel` thật. |
+| **3.2** AI Anime Asset Import (`IS-Net DirectML`/CPU), Auto-Discover & Scenes | Hoàn thành | `CustomAssetStore` runtime overlay (`priority=200`), `POST /assets/import`, `POST /assets/auto-discover`, `DELETE /assets/custom/{id}`, 3 Scene presets trên Main Window. |

@@ -9,11 +9,13 @@ import {
 import type {
   CharacterAssetSummary,
   CharacterSummary,
+  CustomAssetImportResponse,
   DialogueHistoryEntry,
   EmotionKey,
   HealthResponse,
   MoodPreset,
   PublicConfigResponse,
+  ScenePresetId,
   SidecarConnectionInfo,
   SidecarStatus,
   StoredMessage,
@@ -102,6 +104,19 @@ function computePreviewEffectsForEmotion(emotion: EmotionKey): string[] {
   }
 }
 
+const VALID_SCENES: ReadonlySet<string> = new Set([
+  'default',
+  'cozy_study',
+  'sunset_warm',
+]);
+
+function normalizeScenePreset(raw: string | undefined): ScenePresetId {
+  if (raw && VALID_SCENES.has(raw)) {
+    return raw as ScenePresetId;
+  }
+  return 'default';
+}
+
 export function resolveCharacterAssetForEmotion(
   character: CharacterSummary | null,
   emotion: EmotionKey,
@@ -110,25 +125,26 @@ export function resolveCharacterAssetForEmotion(
     return null;
   }
 
-  const direct = character.assets.find(
-    (asset) => asset.emotion === emotion && asset.status === 'ready',
-  );
+  const readyByPriority = character.assets
+    .filter((asset) => asset.status === 'ready')
+    .sort((a, b) => b.priority - a.priority);
+
+  const direct = readyByPriority.find((asset) => asset.emotion === emotion);
   if (direct) {
     return direct;
   }
 
   const fallbackEmotion = character.fallbacks?.emotion_fallbacks?.[emotion];
   if (fallbackEmotion) {
-    const viaFallback = character.assets.find(
-      (asset) => asset.emotion === fallbackEmotion && asset.status === 'ready',
-    );
+    const viaFallback = readyByPriority.find((asset) => asset.emotion === fallbackEmotion);
     if (viaFallback) {
       return viaFallback;
     }
   }
 
   return (
-    character.assets.find((asset) => asset.asset_id === character.default_asset_id) ??
+    readyByPriority.find((asset) => asset.asset_id === character.default_asset_id) ??
+    readyByPriority[0] ??
     character.assets[0] ??
     null
   );
@@ -176,6 +192,7 @@ export interface UseSidecarSessionResult {
   character: CharacterSummary | null;
   wsConnected: boolean;
   activeEmotion: EmotionKey;
+  activeScene: ScenePresetId;
   activeEffects: string[];
   transitionMs: number;
   activeAssetId: string | null;
@@ -193,7 +210,20 @@ export interface UseSidecarSessionResult {
   toastMessage: string | null;
   isLoading: boolean;
   selectEmotion: (emotion: EmotionKey) => void;
+  selectScene: (scene: ScenePresetId) => void;
   previewAsset: (asset: CharacterAssetSummary) => void;
+  refreshCharacters: () => Promise<void>;
+  importCustomAsset: (
+    emotion: EmotionKey,
+    file: File,
+    removeBackground: boolean,
+  ) => Promise<CustomAssetImportResponse>;
+  autoDiscoverAsset: (
+    emotion: EmotionKey,
+    removeBackground: boolean,
+  ) => Promise<CustomAssetImportResponse>;
+  deleteCustomAsset: (assetId: string) => Promise<void>;
+  loadAssetThumbnail: (characterId: string, assetId: string) => Promise<string | null>;
   releaseSpriteUrl: (url: string) => void;
   sendMessage: (text: string) => void;
   submitVoiceTurn: (audioBlob: Blob, durationMs: number) => Promise<void>;
@@ -225,6 +255,8 @@ export function useSidecarSession(
   const [character, setCharacter] = useState<CharacterSummary | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [activeEmotion, setActiveEmotion] = useState<EmotionKey>('shy');
+  const [activeScene, setActiveScene] = useState<ScenePresetId>('default');
+  const [spriteRefreshNonce, setSpriteRefreshNonce] = useState<number>(0);
   const [activeEffects, setActiveEffects] = useState<string[]>(() =>
     computePreviewEffectsForEmotion('shy'),
   );
@@ -398,6 +430,9 @@ export function useSidecarSession(
         onVisualState: (payload, envelope) => {
           const nextEmotion = normalizeEmotionKey(payload.emotion);
           setActiveEmotion(nextEmotion);
+          if (payload.scene) {
+            setActiveScene(normalizeScenePreset(payload.scene));
+          }
           setActiveEffects(Array.isArray(payload.effects) ? payload.effects : []);
           setTransitionMs(
             typeof payload.transition_ms === 'number' && payload.transition_ms > 0
@@ -406,6 +441,7 @@ export function useSidecarSession(
           );
           if (payload.asset_id) {
             setActiveAssetId(payload.asset_id);
+            setSpriteRefreshNonce((n) => n + 1);
           }
           // Preserve M0 manual mood-button synchronization when turn_id is null
           if (!envelope.turn_id) {
@@ -654,7 +690,126 @@ export function useSidecarSession(
     return () => {
       cancelled = true;
     };
-  }, [character, activeEmotion, activeAssetId]);
+  }, [character, activeEmotion, activeAssetId, spriteRefreshNonce]);
+
+  const refreshCharacters = useCallback(async () => {
+    const api = apiRef.current;
+    if (!api) {
+      return;
+    }
+    const charsRes = await api.getCharacters();
+    const nextChar = charsRes.characters[0] ?? null;
+    setCharacter(nextChar);
+    setSpriteRefreshNonce((n) => n + 1);
+  }, []);
+
+  const importCustomAsset = useCallback(
+    async (
+      emotion: EmotionKey,
+      file: File,
+      removeBackground: boolean,
+    ): Promise<CustomAssetImportResponse> => {
+      const api = apiRef.current;
+      if (!api) {
+        throw new Error('Backend sidecar chưa sẵn sàng.');
+      }
+      const targetCharId = character?.character_id ?? 'miku_nakano';
+      const result = await api.importCharacterAsset(
+        targetCharId,
+        file,
+        emotion,
+        removeBackground,
+        conversationId,
+      );
+      await refreshCharacters();
+      setActiveEmotion(emotion);
+      setActiveAssetId(result.asset.asset_id);
+      setSpriteRefreshNonce((n) => n + 1);
+      return result;
+    },
+    [character, conversationId, refreshCharacters],
+  );
+
+  const autoDiscoverAsset = useCallback(
+    async (emotion: EmotionKey, removeBackground: boolean): Promise<CustomAssetImportResponse> => {
+      const api = apiRef.current;
+      if (!api) {
+        throw new Error('Backend sidecar chưa sẵn sàng.');
+      }
+      const targetCharId = character?.character_id ?? 'miku_nakano';
+      const result = await api.autoDiscoverCharacterAsset(targetCharId, {
+        emotion,
+        remove_background: removeBackground,
+        conversation_id: conversationId,
+      });
+      await refreshCharacters();
+      setActiveEmotion(emotion);
+      setActiveAssetId(result.asset.asset_id);
+      setSpriteRefreshNonce((n) => n + 1);
+      return result;
+    },
+    [character, conversationId, refreshCharacters],
+  );
+
+  const deleteCustomAsset = useCallback(
+    async (assetId: string): Promise<void> => {
+      const api = apiRef.current;
+      if (!api) {
+        throw new Error('Backend sidecar chưa sẵn sàng.');
+      }
+      const targetCharId = character?.character_id ?? 'miku_nakano';
+      await api.deleteCustomCharacterAsset(targetCharId, assetId);
+      setActiveAssetId((prev) => (prev === assetId ? null : prev));
+      await refreshCharacters();
+    },
+    [character, refreshCharacters],
+  );
+
+  const loadAssetThumbnail = useCallback(
+    async (characterId: string, assetId: string): Promise<string | null> => {
+      const api = apiRef.current;
+      if (!api) {
+        return null;
+      }
+      try {
+        const blob = await api.fetchCharacterAssetBlob(characterId, assetId);
+        return URL.createObjectURL(blob);
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const selectScene = useCallback(
+    (scene: ScenePresetId) => {
+      const preset = MOOD_PRESETS[activeEmotion];
+      const targetCharacterId = character?.character_id ?? 'miku_nakano';
+      const resolvedAsset =
+        (activeAssetId
+          ? character?.assets.find((a) => a.asset_id === activeAssetId && a.status === 'ready')
+          : null) ?? resolveCharacterAssetForEmotion(character, activeEmotion);
+
+      const payload: VisualStatePayload = {
+        character_id: targetCharacterId,
+        state: preset.state,
+        emotion: activeEmotion,
+        intensity: preset.intensity,
+        scene,
+        asset_id:
+          resolvedAsset?.asset_id ?? character?.default_asset_id ?? 'miku_core_idle_neutral',
+        effects: activeEffects,
+        transition_ms: 280,
+      };
+
+      setActiveScene(scene);
+      const sent = wsRef.current?.sendVisualState(payload) ?? false;
+      if (!sent) {
+        notifyPlaceholder('Đã đổi cảnh nền Sân khấu cục bộ.');
+      }
+    },
+    [activeAssetId, activeEffects, activeEmotion, character, notifyPlaceholder],
+  );
 
   const selectEmotion = useCallback(
     (emotion: EmotionKey) => {
@@ -666,7 +821,7 @@ export function useSidecarSession(
         state: preset.state,
         emotion: preset.emotion,
         intensity: preset.intensity,
-        scene: 'default',
+        scene: activeScene,
         asset_id:
           resolvedAsset?.asset_id ?? character?.default_asset_id ?? 'miku_core_idle_neutral',
         effects: computePreviewEffectsForEmotion(emotion),
@@ -676,6 +831,7 @@ export function useSidecarSession(
       const sent = wsRef.current?.sendVisualState(payload) ?? false;
       if (!sent) {
         setActiveEmotion(emotion);
+        setActiveAssetId(payload.asset_id);
         setActiveEffects(payload.effects ?? []);
         setTransitionMs(payload.transition_ms ?? 280);
         setDialogueJa(preset.dialogueJa);
@@ -684,7 +840,7 @@ export function useSidecarSession(
         notifyPlaceholder('Chưa kết nối SessionHub WebSocket — đang hiển thị trạng thái cục bộ.');
       }
     },
-    [character, notifyPlaceholder],
+    [activeScene, character, notifyPlaceholder],
   );
 
   const previewAsset = useCallback(
@@ -871,6 +1027,7 @@ export function useSidecarSession(
     character,
     wsConnected,
     activeEmotion,
+    activeScene,
     activeEffects,
     transitionMs,
     activeAssetId,
@@ -888,7 +1045,13 @@ export function useSidecarSession(
     toastMessage,
     isLoading,
     selectEmotion,
+    selectScene,
     previewAsset,
+    refreshCharacters,
+    importCustomAsset,
+    autoDiscoverAsset,
+    deleteCustomAsset,
+    loadAssetThumbnail,
     releaseSpriteUrl,
     sendMessage,
     submitVoiceTurn,

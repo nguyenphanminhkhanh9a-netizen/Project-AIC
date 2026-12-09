@@ -5,15 +5,27 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.core import config as app_config
 from app.core.security import verify_session_token
-from app.domain.character import AssetStatus, FallbackConfig
+from app.domain.asset_resolver import CharacterAssetResolver
+from app.domain.character import AssetDefinition, AssetStatus, CharacterManifest, FallbackConfig
+from app.domain.events import EventEnvelope, EventType
+from app.orchestrator.visual_engine import EmotionVisualEngine
+from app.pipeline.custom_import import (
+    MAX_IMPORT_IMAGE_BYTES,
+    BgRemovalEngine,
+    CustomAssetImportError,
+    auto_discover_anime_asset,
+    import_custom_anime_asset,
+)
 from app.storage.character_pack import CharacterPackLoader
+from app.storage.custom_asset_store import CustomAssetStore, validate_safe_identifier
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +77,30 @@ class CharactersListResponse(BaseModel):
     total: int = Field(ge=0, description="Number of valid character packs returned")
 
 
+class CustomAssetImportResponse(BaseModel):
+    """Response returned after importing or auto-discovering a custom anime sprite."""
+
+    asset: CharacterAssetSummary
+    bg_removal_engine: BgRemovalEngine
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+
+
+class AutoDiscoverAssetRequest(BaseModel):
+    """Request body for POST /api/v1/characters/{character_id}/assets/auto-discover."""
+
+    emotion: str = Field(min_length=1, max_length=32)
+    remove_background: bool = True
+    conversation_id: str | None = Field(default=None, max_length=128)
+
+
+class DeleteCustomAssetResponse(BaseModel):
+    """Response returned after deleting a custom character asset."""
+
+    deleted: bool
+    asset_id: str
+
+
 def resolve_characters_dir() -> Path:
     """Resolve the characters directory from settings or default bundled resources."""
     configured = app_config.settings.characters_dir
@@ -93,7 +129,8 @@ def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSumma
         if not (pack_dir / "manifest.json").is_file():
             continue
         try:
-            manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+            base_manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+            manifest = CustomAssetStore().overlay_manifest(base_manifest)
         except (OSError, ValueError, KeyError) as exc:
             logger.warning("Skipping invalid character pack '%s': %s", pack_dir.name, exc)
             continue
@@ -173,8 +210,12 @@ def _resolve_character_asset_file(
     characters_dir: Path,
     character_id: str,
     asset_id: str,
-) -> tuple[Path, str] | None:
-    """Resolve and validate a declared character asset file inside a valid pack."""
+) -> tuple[Path, str, bool] | None:
+    """Resolve and validate a declared character asset file inside custom store or core pack."""
+    custom_resolved = CustomAssetStore().resolve_custom_asset_file(character_id, asset_id)
+    if custom_resolved is not None:
+        return custom_resolved[0], custom_resolved[1], True
+
     if not characters_dir.is_dir():
         return None
 
@@ -205,11 +246,244 @@ def _resolve_character_asset_file(
             if not CharacterPackLoader.validate_image_file(resolved_path):
                 return None
             media_type = _ASSET_MEDIA_TYPES.get(asset.format.lower(), "application/octet-stream")
-            return resolved_path, media_type
+            return resolved_path, media_type, False
 
         return None
 
     return None
+
+
+def _load_base_manifest(characters_dir: Path, character_id: str) -> CharacterManifest | None:
+    """Safely find and load the base manifest for `character_id`."""
+    validate_safe_identifier(character_id, "character_id")
+    if not characters_dir.is_dir():
+        return None
+    for pack_dir in sorted(
+        (child for child in characters_dir.iterdir() if child.is_dir()),
+        key=lambda p: p.name,
+    ):
+        if not (pack_dir / "manifest.json").is_file():
+            continue
+        try:
+            manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+        except (OSError, ValueError, KeyError):
+            continue
+        if manifest.character_id == character_id:
+            return manifest
+    return None
+
+
+def _to_asset_summary(asset: AssetDefinition) -> CharacterAssetSummary:
+    return CharacterAssetSummary(
+        asset_id=asset.asset_id,
+        path=asset.path,
+        format=asset.format,
+        state=asset.state,
+        emotion=asset.emotion,
+        intensity=asset.intensity,
+        outfit=asset.outfit,
+        pose=asset.pose,
+        action=asset.action,
+        asset_type=asset.asset_type,
+        is_core=asset.is_core,
+        status=asset.status,
+        tags=list(asset.tags),
+        priority=asset.priority,
+    )
+
+
+async def _broadcast_updated_visual_state(
+    request: Request,
+    *,
+    character_id: str,
+    base_manifest: CharacterManifest,
+    emotion: str,
+    conversation_id: str | None,
+) -> None:
+    """Broadcast updated VisualState over SessionHub so Main Window and Overlay refresh immediately."""
+    session_hub = getattr(request.app.state, "session_hub", None)
+    if session_hub is None:
+        return
+
+    merged_manifest = await asyncio.to_thread(CustomAssetStore().overlay_manifest, base_manifest)
+    visual_engine = EmotionVisualEngine(CharacterAssetResolver(merged_manifest))
+    visual_state = visual_engine.resolve_visual_state(
+        character_id=character_id,
+        emotion=emotion,
+        intensity=0.7,
+    )
+    payload: dict[str, Any] = visual_state.model_dump(mode="json")
+
+    target_conversations: list[str]
+    if conversation_id and conversation_id.strip():
+        target_conversations = [conversation_id.strip()]
+    else:
+        target_conversations = await session_hub.list_active_conversation_ids()
+
+    for conv_id in target_conversations:
+        await session_hub.broadcast(
+            conv_id,
+            EventEnvelope.create(
+                event_type=EventType.VISUAL_STATE,
+                conversation_id=conv_id,
+                payload=payload,
+            ),
+        )
+
+
+@router.post(
+    "/{character_id}/assets/import",
+    response_model=CustomAssetImportResponse,
+    summary="Import and AI-mat a custom anime sprite",
+)
+async def import_character_asset(
+    request: Request,
+    character_id: str,
+    file: Annotated[UploadFile, File(...)],
+    emotion: Annotated[str, Form(...)],
+    remove_background: Annotated[bool, Form()] = True,
+    conversation_id: Annotated[str | None, Form()] = None,
+    _token: str = Depends(verify_session_token),
+) -> CustomAssetImportResponse:
+    """Upload a PNG/JPG/WebP anime image, run IS-Net/fallback matting + 1024x1536 normalization, and save."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+
+    raw_bytes = await file.read(MAX_IMPORT_IMAGE_BYTES + 1)
+    if len(raw_bytes) > MAX_IMPORT_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail={
+                "code": "payload_too_large",
+                "message": "Kích thước ảnh vượt quá giới hạn 15 MB.",
+            },
+        )
+
+    try:
+        result = await import_custom_anime_asset(
+            raw_bytes,
+            character_id=character_id,
+            emotion=emotion,
+            base_manifest=base_manifest,
+            remove_background=remove_background,
+        )
+    except CustomAssetImportError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    await _broadcast_updated_visual_state(
+        request,
+        character_id=character_id,
+        base_manifest=base_manifest,
+        emotion=result.asset.emotion,
+        conversation_id=conversation_id,
+    )
+    return CustomAssetImportResponse(
+        asset=_to_asset_summary(result.asset),
+        bg_removal_engine=result.bg_removal_engine,
+        width=result.width,
+        height=result.height,
+    )
+
+
+@router.post(
+    "/{character_id}/assets/auto-discover",
+    response_model=CustomAssetImportResponse,
+    summary="Auto-discover and import an anime expression sprite",
+)
+async def auto_discover_character_asset(
+    request: Request,
+    character_id: str,
+    body: AutoDiscoverAssetRequest,
+    _token: str = Depends(verify_session_token),
+) -> CustomAssetImportResponse:
+    """Discover a safe anime image for `emotion`, run quality gate + matting, and save to custom store."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+
+    try:
+        result = await auto_discover_anime_asset(
+            character_id=character_id,
+            emotion=body.emotion,
+            base_manifest=base_manifest,
+            remove_background=body.remove_background,
+        )
+    except CustomAssetImportError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    await _broadcast_updated_visual_state(
+        request,
+        character_id=character_id,
+        base_manifest=base_manifest,
+        emotion=result.asset.emotion,
+        conversation_id=body.conversation_id,
+    )
+    return CustomAssetImportResponse(
+        asset=_to_asset_summary(result.asset),
+        bg_removal_engine=result.bg_removal_engine,
+        width=result.width,
+        height=result.height,
+    )
+
+
+@router.delete(
+    "/{character_id}/assets/custom/{asset_id}",
+    response_model=DeleteCustomAssetResponse,
+    summary="Delete a custom anime sprite and revert to default placeholder",
+)
+async def delete_custom_character_asset(
+    character_id: str,
+    asset_id: str,
+    _token: str = Depends(verify_session_token),
+) -> DeleteCustomAssetResponse:
+    """Delete a runtime custom asset for `character_id` without touching core pack files."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+        validate_safe_identifier(asset_id, "asset_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_identifier", "message": str(exc)},
+        ) from exc
+
+    deleted = await asyncio.to_thread(CustomAssetStore().delete_custom_asset, character_id, asset_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "custom_asset_not_found", "message": "Custom asset not found."},
+        )
+    return DeleteCustomAssetResponse(deleted=True, asset_id=asset_id)
 
 
 @router.get(
@@ -239,9 +513,10 @@ async def get_character_asset(
             detail="Character or asset not found.",
         )
 
-    asset_path, media_type = resolved
+    asset_path, media_type, is_custom = resolved
+    cache_control = "no-store" if is_custom else "private, max-age=300"
     return FileResponse(
         path=asset_path,
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=300"},
+        headers={"Cache-Control": cache_control},
     )

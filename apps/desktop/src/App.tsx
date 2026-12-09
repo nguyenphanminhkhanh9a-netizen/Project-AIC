@@ -39,6 +39,7 @@ export function App() {
     character,
     wsConnected,
     activeEmotion,
+    activeScene,
     activeEffects,
     transitionMs,
     activeAssetId,
@@ -55,7 +56,12 @@ export function App() {
     toastMessage,
     isLoading,
     selectEmotion,
+    selectScene,
     previewAsset,
+    importCustomAsset,
+    autoDiscoverAsset,
+    deleteCustomAsset,
+    loadAssetThumbnail,
     releaseSpriteUrl,
     sendMessage,
     submitVoiceTurn,
@@ -190,6 +196,7 @@ export function App() {
           characterName={characterName}
           spriteUrl={spriteUrl}
           emotionLabel={activePreset.labelVi}
+          scene={activeScene}
           effects={activeEffects}
           transitionMs={transitionMs}
           onPreviousUrlReleased={releaseSpriteUrl}
@@ -239,8 +246,14 @@ export function App() {
             character={character}
             activeEmotion={activeEmotion}
             activeAssetId={activeAssetId}
+            activeScene={activeScene}
             onnxVoicePackStatus={onnxVoicePackStatus}
             onPreviewAsset={previewAsset}
+            onSelectScene={selectScene}
+            onImportCustomAsset={importCustomAsset}
+            onAutoDiscoverAsset={autoDiscoverAsset}
+            onDeleteCustomAsset={deleteCustomAsset}
+            onLoadThumbnail={loadAssetThumbnail}
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}
           />
@@ -283,7 +296,9 @@ export function App() {
         <FloatingRightHud
           activeEmotion={activeEmotion}
           activePreset={activePreset}
+          activeScene={activeScene}
           onSelectEmotion={selectEmotion}
+          onSelectScene={selectScene}
         />
       </main>
     </div>

@@ -319,3 +319,29 @@ export type VoicePipelineState =
   | 'hearing_speech'
   | 'transcribing'
   | 'error';
+
+export type ScenePresetId = 'default' | 'cozy_study' | 'sunset_warm';
+
+export type BgRemovalEngine =
+  | 'isnet_directml'
+  | 'isnet_cpu'
+  | 'heuristic_fallback'
+  | 'skipped';
+
+export interface CustomAssetImportResponse {
+  asset: CharacterAssetSummary;
+  bg_removal_engine: BgRemovalEngine;
+  width: number;
+  height: number;
+}
+
+export interface AutoDiscoverAssetRequest {
+  emotion: EmotionKey;
+  remove_background: boolean;
+  conversation_id?: string | null;
+}
+
+export interface DeleteCustomAssetResponse {
+  deleted: boolean;
+  asset_id: string;
+}

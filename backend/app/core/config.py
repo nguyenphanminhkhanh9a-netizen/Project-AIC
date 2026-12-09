@@ -75,6 +75,10 @@ class Settings(BaseSettings):
         default=None,
         description="Optional override path for character packs directory",
     )
+    custom_characters_dir: str | None = Field(
+        default=None,
+        description="Optional override path for runtime custom character assets",
+    )
 
     # Database Storage: Local SQLite database file (Section 3.5 / Architecture Section 9)
     database_path: str = Field(

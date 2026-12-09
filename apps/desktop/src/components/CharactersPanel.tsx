@@ -1,5 +1,12 @@
-import React from 'react';
-import type { CharacterAssetSummary, CharacterSummary, EmotionKey } from '../lib/types';
+import React, { useEffect, useRef, useState } from 'react';
+import type {
+  BgRemovalEngine,
+  CharacterAssetSummary,
+  CharacterSummary,
+  CustomAssetImportResponse,
+  EmotionKey,
+  ScenePresetId,
+} from '../lib/types';
 
 export type OnnxVoicePackStatus = 'configured' | 'failed' | 'unconfigured';
 
@@ -7,11 +14,26 @@ export interface CharactersPanelProps {
   character: CharacterSummary | null;
   activeEmotion: EmotionKey;
   activeAssetId: string | null;
+  activeScene?: ScenePresetId;
   onnxVoicePackStatus: OnnxVoicePackStatus;
   onPreviewAsset: (asset: CharacterAssetSummary) => void;
+  onSelectScene?: (scene: ScenePresetId) => void;
+  onImportCustomAsset?: (
+    emotion: EmotionKey,
+    file: File,
+    removeBackground: boolean,
+  ) => Promise<CustomAssetImportResponse>;
+  onAutoDiscoverAsset?: (
+    emotion: EmotionKey,
+    removeBackground: boolean,
+  ) => Promise<CustomAssetImportResponse>;
+  onDeleteCustomAsset?: (assetId: string) => Promise<void>;
+  onLoadThumbnail?: (characterId: string, assetId: string) => Promise<string | null>;
   onOpenSettings: () => void;
   onBackToStage: () => void;
 }
+
+const EMOTION_SLOTS: EmotionKey[] = ['neutral', 'happy', 'shy', 'pout', 'comforting'];
 
 const EMOTION_LABELS_VI: Record<string, string> = {
   neutral: 'Bình tĩnh',
@@ -20,6 +42,12 @@ const EMOTION_LABELS_VI: Record<string, string> = {
   pout: 'Giận dỗi',
   comforting: 'An ủi',
 };
+
+const SCENE_OPTIONS: Array<{ id: ScenePresetId; label: string }> = [
+  { id: 'default', label: 'Đêm Anh Đào' },
+  { id: 'cozy_study', label: 'Góc Học Tập Đêm' },
+  { id: 'sunset_warm', label: 'Hoàng Hôn Ấm' },
+];
 
 function formatOnnxStatusLabel(status: OnnxVoicePackStatus): string {
   switch (status) {
@@ -32,16 +60,168 @@ function formatOnnxStatusLabel(status: OnnxVoicePackStatus): string {
   }
 }
 
+function formatEngineLabel(engine: BgRemovalEngine): string {
+  switch (engine) {
+    case 'isnet_directml':
+      return 'IS-Net DirectML (GPU)';
+    case 'isnet_cpu':
+      return 'IS-Net CPU';
+    case 'heuristic_fallback':
+      return 'Heuristic Fallback (chưa có weights ONNX)';
+    case 'skipped':
+      return 'Bỏ qua tách nền';
+  }
+}
+
+function resolveHighestPriorityAssetForEmotion(
+  assets: CharacterAssetSummary[],
+  emotion: EmotionKey,
+): CharacterAssetSummary | null {
+  const matching = assets
+    .filter((asset) => asset.emotion === emotion && asset.status === 'ready')
+    .sort((a, b) => b.priority - a.priority);
+  return matching[0] ?? null;
+}
+
+function isCustomAsset(asset: CharacterAssetSummary | null): boolean {
+  if (!asset) {
+    return false;
+  }
+  return !asset.is_core || asset.tags.includes('custom') || asset.asset_id.startsWith('custom_');
+}
+
 export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   character,
   activeEmotion,
   activeAssetId,
+  activeScene = 'default',
   onnxVoicePackStatus,
   onPreviewAsset,
+  onSelectScene,
+  onImportCustomAsset,
+  onAutoDiscoverAsset,
+  onDeleteCustomAsset,
+  onLoadThumbnail,
   onOpenSettings,
   onBackToStage,
 }) => {
   const assets = character?.assets ?? [];
+  const [removeBackground, setRemoveBackground] = useState(true);
+  const [busyEmotion, setBusyEmotion] = useState<EmotionKey | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  useEffect(() => {
+    if (!character || !onLoadThumbnail) {
+      setThumbnails({});
+      return;
+    }
+
+    let cancelled = false;
+    const createdUrls: string[] = [];
+
+    const loadAll = async () => {
+      const nextMap: Record<string, string> = {};
+      for (const emotion of EMOTION_SLOTS) {
+        const asset = resolveHighestPriorityAssetForEmotion(character.assets, emotion);
+        if (!asset) {
+          continue;
+        }
+        const url = await onLoadThumbnail(character.character_id, asset.asset_id);
+        if (url) {
+          createdUrls.push(url);
+          nextMap[asset.asset_id] = url;
+        }
+      }
+      if (cancelled) {
+        for (const url of createdUrls) {
+          URL.revokeObjectURL(url);
+        }
+        return;
+      }
+      setThumbnails(nextMap);
+    };
+
+    void loadAll();
+
+    return () => {
+      cancelled = true;
+      for (const url of createdUrls) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [character, onLoadThumbnail]);
+
+  const handleFileChange = async (
+    emotion: EmotionKey,
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !onImportCustomAsset) {
+      return;
+    }
+
+    setBusyEmotion(emotion);
+    setErrorMessage(null);
+    setStatusMessage(
+      removeBackground
+        ? `Đang tách nền AI & chuẩn hóa 1024×1536 cho biểu cảm "${EMOTION_LABELS_VI[emotion]}"…`
+        : `Đang chuẩn hóa 1024×1536 cho biểu cảm "${EMOTION_LABELS_VI[emotion]}"…`,
+    );
+
+    try {
+      const result = await onImportCustomAsset(emotion, file, removeBackground);
+      setStatusMessage(
+        `Đã nạp ảnh anime cho "${EMOTION_LABELS_VI[emotion]}" (${result.width}×${result.height} · Engine: ${formatEngineLabel(result.bg_removal_engine)}).`,
+      );
+    } catch (err) {
+      setStatusMessage(null);
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể nạp ảnh anime.');
+    } finally {
+      setBusyEmotion(null);
+    }
+  };
+
+  const handleAutoDiscover = async (emotion: EmotionKey) => {
+    if (!onAutoDiscoverAsset) {
+      return;
+    }
+    setBusyEmotion(emotion);
+    setErrorMessage(null);
+    setStatusMessage(`Đang tự tìm & tách nền ảnh "${EMOTION_LABELS_VI[emotion]}"…`);
+    try {
+      const result = await onAutoDiscoverAsset(emotion, removeBackground);
+      setStatusMessage(
+        `Đã tự tìm & nạp ảnh "${EMOTION_LABELS_VI[emotion]}" (Engine: ${formatEngineLabel(result.bg_removal_engine)}).`,
+      );
+    } catch (err) {
+      setStatusMessage(null);
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể tự tìm ảnh biểu cảm.');
+    } finally {
+      setBusyEmotion(null);
+    }
+  };
+
+  const handleDeleteCustom = async (emotion: EmotionKey, assetId: string) => {
+    if (!onDeleteCustomAsset) {
+      return;
+    }
+    setBusyEmotion(emotion);
+    setErrorMessage(null);
+    try {
+      await onDeleteCustomAsset(assetId);
+      setStatusMessage(
+        `Đã xóa ảnh custom "${EMOTION_LABELS_VI[emotion]}" và quay về placeholder mặc định.`,
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể xóa ảnh custom.');
+    } finally {
+      setBusyEmotion(null);
+    }
+  };
 
   return (
     <section
@@ -98,6 +278,147 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
             </button>
           </div>
 
+          {onSelectScene && (
+            <div className="character-scene-section">
+              <div className="expression-gallery-head">
+                <h3>Cảnh nền Sân khấu (Main Window)</h3>
+                <span className="gallery-hint">Overlay luôn giữ trong suốt</span>
+              </div>
+              <div className="scene-grid">
+                {SCENE_OPTIONS.map((sceneOpt) => (
+                  <button
+                    key={sceneOpt.id}
+                    type="button"
+                    className={`scene-btn ${activeScene === sceneOpt.id ? 'scene-btn--active' : ''}`}
+                    aria-pressed={activeScene === sceneOpt.id}
+                    onClick={() => onSelectScene(sceneOpt.id)}
+                  >
+                    {sceneOpt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(onImportCustomAsset || onAutoDiscoverAsset) && (
+            <div className="custom-import-section">
+              <div className="expression-gallery-head">
+                <h3>Nâng cấp Ảnh Anime AI (IS-Net · 1024×1536)</h3>
+                <label className="remove-bg-toggle">
+                  <input
+                    type="checkbox"
+                    checked={removeBackground}
+                    onChange={(e) => setRemoveBackground(e.target.checked)}
+                  />
+                  <span>Tự động tách nền AI (IS-Net)</span>
+                </label>
+              </div>
+
+              {statusMessage && (
+                <p className="import-status-banner" role="status">
+                  {statusMessage}
+                </p>
+              )}
+              {errorMessage && (
+                <p className="import-error-banner" role="alert">
+                  {errorMessage}
+                </p>
+              )}
+
+              <div className="custom-slots-grid">
+                {EMOTION_SLOTS.map((emotion) => {
+                  const resolved = resolveHighestPriorityAssetForEmotion(assets, emotion);
+                  const custom = isCustomAsset(resolved);
+                  const thumbUrl = resolved ? thumbnails[resolved.asset_id] : undefined;
+                  const isBusy = busyEmotion === emotion;
+
+                  return (
+                    <div key={emotion} className="custom-slot-card">
+                      <div className="custom-slot-top">
+                        <div className="custom-slot-thumb">
+                          {thumbUrl ? (
+                            <img
+                              src={thumbUrl}
+                              alt={`${EMOTION_LABELS_VI[emotion]} thumbnail`}
+                              className="custom-slot-thumb-img"
+                            />
+                          ) : (
+                            <span className="custom-slot-thumb-fallback">三玖</span>
+                          )}
+                        </div>
+                        <div className="custom-slot-info">
+                          <span className="expression-emotion-pill">
+                            {EMOTION_LABELS_VI[emotion]}
+                          </span>
+                          <span
+                            className={`source-badge ${
+                              custom ? 'source-badge--custom' : 'source-badge--core'
+                            }`}
+                          >
+                            {custom ? 'Ảnh Anime Custom' : 'Placeholder mặc định'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="custom-slot-actions">
+                        {onImportCustomAsset && (
+                          <>
+                            <input
+                              ref={(el) => {
+                                fileInputRefs.current[emotion] = el;
+                              }}
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              aria-label={`Chọn file ảnh anime cho ${EMOTION_LABELS_VI[emotion]}`}
+                              className="sr-only-file-input"
+                              onChange={(e) => {
+                                void handleFileChange(emotion, e);
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn-glass-pink btn-slot-action"
+                              disabled={busyEmotion !== null}
+                              onClick={() => fileInputRefs.current[emotion]?.click()}
+                            >
+                              {isBusy ? 'Đang xử lý…' : 'Tải ảnh anime (AI tự tách nền)'}
+                            </button>
+                          </>
+                        )}
+
+                        {onAutoDiscoverAsset && (
+                          <button
+                            type="button"
+                            className="btn-glass-subtle btn-slot-action"
+                            disabled={busyEmotion !== null}
+                            onClick={() => {
+                              void handleAutoDiscover(emotion);
+                            }}
+                          >
+                            Tự tìm ảnh biểu cảm
+                          </button>
+                        )}
+
+                        {custom && resolved && onDeleteCustomAsset && (
+                          <button
+                            type="button"
+                            className="btn-glass-danger btn-slot-action"
+                            disabled={busyEmotion !== null}
+                            onClick={() => {
+                              void handleDeleteCustom(emotion, resolved.asset_id);
+                            }}
+                          >
+                            Xóa ảnh custom
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="expression-gallery-section">
             <div className="expression-gallery-head">
               <h3>Bộ sưu tập Biểu cảm (Expression Gallery)</h3>
@@ -129,7 +450,11 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                     >
                       <div className="expression-card-top">
                         <span className="expression-emotion-pill">{emotionVi}</span>
-                        {asset.is_core && <span className="expression-core-tag">Core</span>}
+                        {asset.is_core ? (
+                          <span className="expression-core-tag">Core</span>
+                        ) : (
+                          <span className="expression-core-tag">Custom</span>
+                        )}
                       </div>
                       <strong className="expression-asset-id">{asset.asset_id}</strong>
                       <span className="expression-card-meta">
