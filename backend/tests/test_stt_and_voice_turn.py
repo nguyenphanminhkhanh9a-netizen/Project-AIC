@@ -414,6 +414,7 @@ class TestVoiceTurnOrchestratorAndApi:
             EventType.SUBTITLE_SEGMENT.value,
             EventType.VISUAL_STATE.value,
             EventType.TTS_AUDIO_CHUNK.value,
+            EventType.TTS_AUDIO_CHUNK.value,
             EventType.TTS_AUDIO_COMPLETED.value,
             EventType.TURN_COMPLETED.value,
         ]

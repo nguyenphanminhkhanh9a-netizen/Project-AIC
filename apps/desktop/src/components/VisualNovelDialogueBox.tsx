@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { DialogueHistoryEntry, VoicePipelineState } from '../lib/types';
+import type { DialogueHistoryEntry, TurnLatencyMetrics, VoicePipelineState } from '../lib/types';
 
 interface VisualNovelDialogueBoxProps {
   characterDisplayName: string;
@@ -9,19 +9,39 @@ interface VisualNovelDialogueBoxProps {
   isSpeakingAudio?: boolean;
   isMuted?: boolean;
   handsFreeEnabled?: boolean;
+  echoGuardEnabled?: boolean;
   voiceState?: VoicePipelineState;
   micLevel?: number;
   voiceError?: string | null;
+  lastTurnLatency?: TurnLatencyMetrics | null;
   missingKeyError: string | null;
   history: DialogueHistoryEntry[];
   onSendMessage: (text: string) => void;
   onToggleHandsFree?: () => void;
+  onToggleEchoGuard?: () => void;
   onToggleMute?: () => void;
   onOpenSettings: () => void;
   onPlaceholderAction: (message: string) => void;
 }
 
 const WAVE_HEIGHTS = [6, 14, 20, 12, 18, 8, 14];
+
+function formatLatencyBadge(metrics: TurnLatencyMetrics | null | undefined): string | null {
+  if (!metrics) {
+    return null;
+  }
+  const parts: string[] = [];
+  if (metrics.sttMs !== null && metrics.sttMs >= 0) {
+    parts.push(`STT ${(metrics.sttMs / 1000).toFixed(1)}s`);
+  }
+  if (metrics.llmMs !== null && metrics.llmMs >= 0) {
+    parts.push(`LLM ${(metrics.llmMs / 1000).toFixed(1)}s`);
+  }
+  if (metrics.ttsFirstAudioMs !== null && metrics.ttsFirstAudioMs >= 0) {
+    parts.push(`TTS ${(metrics.ttsFirstAudioMs / 1000).toFixed(1)}s`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
 
 function resolveVoiceStatusLabel(
   voiceState: VoicePipelineState,
@@ -54,13 +74,16 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
   isSpeakingAudio = false,
   isMuted = false,
   handsFreeEnabled = false,
+  echoGuardEnabled = false,
   voiceState = 'off',
   micLevel = 0,
   voiceError = null,
+  lastTurnLatency = null,
   missingKeyError,
   history,
   onSendMessage,
   onToggleHandsFree,
+  onToggleEchoGuard,
   onToggleMute,
   onOpenSettings,
   onPlaceholderAction,
@@ -68,6 +91,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [draftText, setDraftText] = useState('');
   const liveStatusLabel = resolveVoiceStatusLabel(voiceState, isThinking, isSpeakingAudio);
+  const latencyLabel = formatLatencyBadge(lastTurnLatency);
   const waveActive = isSpeakingAudio || voiceState === 'hearing_speech';
   const ringScale = 1 + Math.min(0.35, micLevel * 0.35);
 
@@ -105,9 +129,25 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
                 {liveStatusLabel}
               </span>
             )}
+            {latencyLabel && (
+              <span className="vn-latency-pill" data-testid="latency-pill" title="Độ trễ phản hồi (NFR-03)">
+                {latencyLabel}
+              </span>
+            )}
           </div>
 
           <div className="vn-header-actions">
+            {onToggleEchoGuard && (
+              <button
+                type="button"
+                className={`history-toggle ${echoGuardEnabled ? 'echo-guard-btn--active' : ''}`}
+                aria-pressed={echoGuardEnabled}
+                title="Tạm ngưng mic khi Miku đang nói để chống vọng loa ngoài (+250ms nhả tiếng)"
+                onClick={onToggleEchoGuard}
+              >
+                {echoGuardEnabled ? 'Chống vọng loa: BẬT' : 'Chống vọng loa'}
+              </button>
+            )}
             {onToggleMute && (
               <button
                 type="button"

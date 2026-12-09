@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import deque
 from typing import Any, Protocol
 
 from fastapi import FastAPI, WebSocketDisconnect
@@ -44,6 +45,7 @@ class SessionHub:
         self._lock = asyncio.Lock()
         self._conversations: dict[str, set[WebSocketTransport]] = {}
         self._active_turn_tasks: dict[str, list[tuple[str | None, asyncio.Task[Any]]]] = {}
+        self._cancelled_turns: dict[str, deque[str]] = {}
         self._closing: bool = False
 
     @property
@@ -161,17 +163,39 @@ class SessionHub:
 
         task.add_done_callback(_cleanup)
 
+    def mark_turn_cancelled(self, conversation_id: str, turn_id: str | None) -> None:
+        """Record a cancelled `turn_id` so streaming loops can abort between awaits."""
+        if not turn_id:
+            return
+        history = self._cancelled_turns.get(conversation_id)
+        if history is None:
+            history = deque(maxlen=64)
+            self._cancelled_turns[conversation_id] = history
+        if turn_id not in history:
+            history.append(turn_id)
+
+    def is_turn_cancelled(self, conversation_id: str, turn_id: str | None) -> bool:
+        """Return whether `turn_id` was cancelled by barge-in (`user.turn.cancel`)."""
+        if not turn_id:
+            return False
+        history = self._cancelled_turns.get(conversation_id)
+        return history is not None and turn_id in history
+
     def cancel_active_turns(
         self,
         conversation_id: str,
         turn_id: str | None = None,
     ) -> int:
         """Cancel active turn tasks for `conversation_id` (optionally matching `turn_id`)."""
+        if turn_id is not None:
+            self.mark_turn_cancelled(conversation_id, turn_id)
         bucket = list(self._active_turn_tasks.get(conversation_id, []))
         cancelled = 0
         for entry_turn_id, task in bucket:
             if turn_id is not None and entry_turn_id is not None and entry_turn_id != turn_id:
                 continue
+            if entry_turn_id is not None:
+                self.mark_turn_cancelled(conversation_id, entry_turn_id)
             if not task.done():
                 task.cancel()
                 cancelled += 1
@@ -199,6 +223,7 @@ class SessionHub:
                     if not task.done():
                         task.cancel()
             self._active_turn_tasks.clear()
+            self._cancelled_turns.clear()
 
         closed_count = 0
         for ws in sockets:

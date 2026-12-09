@@ -63,9 +63,12 @@ export class VoiceActivityDetector {
     this.lastVoiceMs = 0;
   }
 
-  processFrame(rms: number, nowMs: number): VadStepResult {
+  processFrame(rms: number, nowMs: number, thresholdMultiplier = 1.0): VadStepResult {
+    const effectiveStartThreshold = this.startThreshold * thresholdMultiplier;
+    const effectiveStopThreshold = this.stopThreshold * thresholdMultiplier;
+
     if (!this.speaking) {
-      if (rms >= this.startThreshold) {
+      if (rms >= effectiveStartThreshold) {
         this.speaking = true;
         this.speechStartMs = nowMs;
         this.lastVoiceMs = nowMs;
@@ -75,7 +78,7 @@ export class VoiceActivityDetector {
     }
 
     const totalDuration = Math.max(0, nowMs - this.speechStartMs);
-    if (rms >= this.stopThreshold) {
+    if (rms >= effectiveStopThreshold) {
       this.lastVoiceMs = nowMs;
     }
 
