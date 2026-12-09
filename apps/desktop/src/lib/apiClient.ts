@@ -5,9 +5,11 @@ import type {
   ConversationsListResponse,
   ConversationSummary,
   CreateMemoryRequest,
+  CreateReminderRequest,
   CustomAssetImportResponse,
   DeleteCustomAssetResponse,
   DeleteMemoryResponse,
+  DeleteReminderResponse,
   EmotionKey,
   HealthResponse,
   M4MemoryStatus,
@@ -16,13 +18,23 @@ import type {
   MemoryChangelogResponse,
   MemoryExportResponse,
   MemoryPublic,
+  ProactiveDecisionKind,
+  ProactiveEvaluateResponse,
+  ProactiveEventsListResponse,
+  ProactiveSettingsPublic,
+  ProactiveTriggerKind,
   ProviderProfilePublic,
   ProviderProfilesResponse,
   ProviderTestResponse,
   PublicConfigResponse,
   RelationshipProfilePublic,
+  ReminderPublic,
+  RemindersListResponse,
+  ReminderStatus,
   SidecarConnectionInfo,
   UpdateMemoryRequest,
+  UpdateProactiveSettingsRequest,
+  UpdateReminderRequest,
   UpsertProviderProfileRequest,
   VoiceTurnResponse,
 } from './types';
@@ -531,5 +543,189 @@ export class SidecarApiClient {
       throw await this.buildApiError(res, 'Không thể xuất dữ liệu ký ức');
     }
     return (await res.json()) as MemoryExportResponse;
+  }
+
+  async getProactiveSettings(characterId = 'miku_nakano'): Promise<ProactiveSettingsPublic> {
+    const params = new URLSearchParams({ character_id: characterId });
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/settings?${params.toString()}`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải cài đặt đồng hành chủ động');
+    }
+    return (await res.json()) as ProactiveSettingsPublic;
+  }
+
+  async updateProactiveSettings(
+    payload: UpdateProactiveSettingsRequest,
+  ): Promise<ProactiveSettingsPublic> {
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/settings`, {
+      method: 'PATCH',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể lưu cài đặt đồng hành chủ động');
+    }
+    return (await res.json()) as ProactiveSettingsPublic;
+  }
+
+  async listReminders(
+    characterId = 'miku_nakano',
+    options?: {
+      status?: ReminderStatus;
+      limit?: number;
+      offset?: number;
+    },
+  ): Promise<RemindersListResponse> {
+    const params = new URLSearchParams({ character_id: characterId });
+    if (options?.status) {
+      params.set('status', options.status);
+    }
+    if (options?.limit !== undefined) {
+      params.set('limit', String(options.limit));
+    }
+    if (options?.offset !== undefined) {
+      params.set('offset', String(options.offset));
+    }
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/reminders?${params.toString()}`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải danh sách lời nhắc');
+    }
+    return (await res.json()) as RemindersListResponse;
+  }
+
+  async createReminder(payload: CreateReminderRequest): Promise<ReminderPublic> {
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/reminders`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tạo lời nhắc mới');
+    }
+    return (await res.json()) as ReminderPublic;
+  }
+
+  async updateReminder(
+    reminderId: string,
+    payload: UpdateReminderRequest,
+  ): Promise<ReminderPublic> {
+    const encodedId = encodeURIComponent(reminderId);
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/reminders/${encodedId}`, {
+      method: 'PATCH',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể cập nhật lời nhắc');
+    }
+    return (await res.json()) as ReminderPublic;
+  }
+
+  async deleteReminder(reminderId: string): Promise<DeleteReminderResponse> {
+    const encodedId = encodeURIComponent(reminderId);
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/reminders/${encodedId}`, {
+      method: 'DELETE',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể xóa lời nhắc');
+    }
+    return (await res.json()) as DeleteReminderResponse;
+  }
+
+  async completeReminder(reminderId: string): Promise<ReminderPublic> {
+    const encodedId = encodeURIComponent(reminderId);
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/reminders/${encodedId}/complete`, {
+      method: 'POST',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể hoàn tất lời nhắc');
+    }
+    return (await res.json()) as ReminderPublic;
+  }
+
+  async snoozeReminder(reminderId: string, minutes = 30): Promise<ReminderPublic> {
+    const encodedId = encodeURIComponent(reminderId);
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/reminders/${encodedId}/snooze`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ minutes }),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể hoãn lời nhắc');
+    }
+    return (await res.json()) as ReminderPublic;
+  }
+
+  async listProactiveEvents(
+    characterId = 'miku_nakano',
+    options?: {
+      decision?: ProactiveDecisionKind;
+      triggerType?: ProactiveTriggerKind;
+      limit?: number;
+      offset?: number;
+    },
+  ): Promise<ProactiveEventsListResponse> {
+    const params = new URLSearchParams({ character_id: characterId });
+    if (options?.decision) {
+      params.set('decision', options.decision);
+    }
+    if (options?.triggerType) {
+      params.set('trigger_type', options.triggerType);
+    }
+    if (options?.limit !== undefined) {
+      params.set('limit', String(options.limit));
+    }
+    if (options?.offset !== undefined) {
+      params.set('offset', String(options.offset));
+    }
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/events?${params.toString()}`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải lịch sử sự kiện chủ động');
+    }
+    return (await res.json()) as ProactiveEventsListResponse;
+  }
+
+  async evaluateProactiveTriggers(
+    characterId = 'miku_nakano',
+    now?: string,
+  ): Promise<ProactiveEvaluateResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/proactive/evaluate`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        character_id: characterId,
+        ...(now ? { now } : {}),
+      }),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể kiểm tra kích hoạt chủ động');
+    }
+    return (await res.json()) as ProactiveEvaluateResponse;
   }
 }

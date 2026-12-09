@@ -7,6 +7,7 @@ import {
   restartSidecar,
 } from '../lib/tauriBridge';
 import type {
+  ActiveProactiveNotice,
   CharacterAssetSummary,
   CharacterSummary,
   CustomAssetImportResponse,
@@ -208,8 +209,10 @@ export interface UseSidecarSessionResult {
   missingKeyError: string | null;
   spriteUrl: string | null;
   history: DialogueHistoryEntry[];
+  activeProactiveNotice: ActiveProactiveNotice | null;
   toastMessage: string | null;
   isLoading: boolean;
+  dismissProactiveNotice: () => void;
   selectEmotion: (emotion: EmotionKey) => void;
   selectScene: (scene: ScenePresetId) => void;
   previewAsset: (asset: CharacterAssetSummary) => void;
@@ -273,6 +276,8 @@ export function useSidecarSession(
   const [turnCompletedCount, setTurnCompletedCount] = useState<number>(0);
   const [missingKeyError, setMissingKeyError] = useState<string | null>(null);
   const [spriteUrl, setSpriteUrl] = useState<string | null>(null);
+  const [activeProactiveNotice, setActiveProactiveNotice] =
+    useState<ActiveProactiveNotice | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [history, setHistory] = useState<DialogueHistoryEntry[]>([
@@ -289,6 +294,7 @@ export function useSidecarSession(
 
   const wsRef = useRef<SidecarWsClient | null>(null);
   const apiRef = useRef<SidecarApiClient | null>(null);
+  const characterRef = useRef<CharacterSummary | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
   const allocatedBlobUrlsRef = useRef<Set<string>>(new Set());
   const audioQueueRef = useRef<AudioQueuePlayer | null>(null);
@@ -297,8 +303,13 @@ export function useSidecarSession(
   const enableAudioPlaybackRef = useRef<boolean>(enableAudioPlayback);
   const toastTimerRef = useRef<number | null>(null);
 
+  characterRef.current = character;
   enableAudioPlaybackRef.current = enableAudioPlayback;
   isMutedRef.current = isMuted;
+
+  const dismissProactiveNotice = useCallback(() => {
+    setActiveProactiveNotice(null);
+  }, []);
 
   const ensureAudioQueue = useCallback((): AudioQueuePlayer | null => {
     if (!enableAudioPlaybackRef.current) {
@@ -469,6 +480,49 @@ export function useSidecarSession(
             ]);
           }
         },
+        onProactiveMessage: (payload, envelope) => {
+          const nextEmotion = normalizeEmotionKey(payload.emotion);
+          const replyJa = payload.reply_ja?.trim() || MOOD_PRESETS[nextEmotion].dialogueJa;
+          const subtitleVi = payload.subtitle_vi?.trim() || replyJa;
+          const eventId = payload.event_id || envelope.event_id;
+          const intensity = typeof payload.intensity === 'number' ? payload.intensity : 0.65;
+
+          setActiveProactiveNotice({
+            event_id: eventId,
+            character_id: payload.character_id || characterRef.current?.character_id || 'miku_nakano',
+            trigger_type: payload.trigger_type,
+            reminder_id: payload.reminder_id ?? null,
+            reply_ja: replyJa,
+            subtitle_vi: subtitleVi,
+            emotion: nextEmotion,
+            intensity,
+          });
+          setActiveEmotion(nextEmotion);
+          const resolvedAsset = resolveCharacterAssetForEmotion(characterRef.current, nextEmotion);
+          if (resolvedAsset) {
+            setActiveAssetId(resolvedAsset.asset_id);
+          }
+          setActiveEffects(computePreviewEffectsForEmotion(nextEmotion));
+          setDialogueJa(replyJa);
+          setDialogueVi(subtitleVi);
+          setSubtitleRevision((r) => r + 1);
+          setHistory((prev) => [
+            {
+              id: `proactive-${eventId}`,
+              timestamp: new Date().toLocaleTimeString('vi-VN', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              }),
+              role: 'assistant',
+              speaker: characterDisplayName,
+              textJa: replyJa,
+              textVi: subtitleVi,
+              emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
+            },
+            ...prev.slice(0, 49),
+          ]);
+        },
         onTurnCompleted: (payload) => {
           const prevTurnId = activeTurnIdRef.current;
           activeTurnIdRef.current = null;
@@ -538,6 +592,7 @@ export function useSidecarSession(
       setHealth(healthRes);
       setConfig(configRes);
       const primaryCharacter = charactersRes.characters[0] ?? null;
+      characterRef.current = primaryCharacter;
       setCharacter(primaryCharacter);
       const charDisplayName = primaryCharacter?.display_name ?? 'Nakano Miku';
 
@@ -703,6 +758,7 @@ export function useSidecarSession(
     }
     const charsRes = await api.getCharacters();
     const nextChar = charsRes.characters[0] ?? null;
+    characterRef.current = nextChar;
     setCharacter(nextChar);
     setSpriteRefreshNonce((n) => n + 1);
   }, []);
@@ -1010,6 +1066,7 @@ export function useSidecarSession(
     setDialogueVi(MOOD_PRESETS.shy.dialogueVi);
     setIsThinking(false);
     setMissingKeyError(null);
+    setActiveProactiveNotice(null);
     setHistory([]);
     if (connection) {
       connectSessionWs(connection, nextConvId, charName);
@@ -1048,8 +1105,10 @@ export function useSidecarSession(
     missingKeyError,
     spriteUrl,
     history,
+    activeProactiveNotice,
     toastMessage,
     isLoading,
+    dismissProactiveNotice,
     selectEmotion,
     selectScene,
     previewAsset,

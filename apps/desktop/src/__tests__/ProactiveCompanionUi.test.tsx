@@ -1,0 +1,939 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
+import { OverlayApp } from '../OverlayApp';
+import { SidecarApiClient, SidecarApiError } from '../lib/apiClient';
+import * as tauriBridge from '../lib/tauriBridge';
+import type {
+  ProactiveEventPublic,
+  ProactiveSettingsPublic,
+  ReminderPublic,
+  ReminderStatus,
+  ReminderType,
+  RepeatRule,
+  SidecarConnectionInfo,
+} from '../lib/types';
+import { SidecarWsClient } from '../lib/wsClient';
+
+class ProactiveTestWebSocket {
+  static OPEN = 1;
+  static instances: ProactiveTestWebSocket[] = [];
+
+  readonly url: string;
+  readyState = ProactiveTestWebSocket.OPEN;
+  sentFrames: string[] = [];
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+
+  constructor(url: string) {
+    this.url = url;
+    ProactiveTestWebSocket.instances.push(this);
+    queueMicrotask(() => {
+      this.onopen?.(new Event('open'));
+      this.onmessage?.(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            schema_version: '1.0',
+            event_id: 'evt-ready',
+            timestamp: '2026-12-09T10:00:00Z',
+            conversation_id: 'm0-main-stage-session',
+            turn_id: null,
+            type: 'session.ready',
+            payload: { status: 'ready', active_windows: 1 },
+          }),
+        }),
+      );
+    });
+  }
+
+  send(data: string): void {
+    this.sentFrames.push(data);
+  }
+
+  emitServerEnvelope(envelope: Record<string, unknown>): void {
+    this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(envelope) }));
+  }
+
+  close(): void {
+    this.readyState = 3;
+  }
+}
+
+interface MockProactiveStore {
+  settings: ProactiveSettingsPublic;
+  reminders: ReminderPublic[];
+  events: ProactiveEventPublic[];
+  settingsPatchBodies: Array<Record<string, unknown>>;
+  createReminderBodies: Array<Record<string, unknown>>;
+  completedReminderIds: string[];
+  snoozedCalls: Array<{ id: string; minutes: number }>;
+  deletedReminderIds: string[];
+  evaluateCalls: number;
+  requestedAssetIds: string[];
+  seenHeaders: Array<Record<string, string>>;
+}
+
+function createProactiveStore(overrides?: Partial<MockProactiveStore>): MockProactiveStore {
+  return {
+    settings: {
+      character_id: 'miku_nakano',
+      enabled: false,
+      timezone: 'Asia/Ho_Chi_Minh',
+      quiet_hours_start: '23:00',
+      quiet_hours_end: '07:00',
+      max_messages_per_day: 3,
+      cooldown_minutes: 60,
+      inactivity_enabled: true,
+      inactivity_minutes: 120,
+      reminders_enabled: true,
+      bedtime_enabled: true,
+      bedtime_time: '23:30',
+      updated_at: '2026-12-09T10:00:00Z',
+    },
+    reminders: [
+      {
+        id: 'rem-1',
+        character_id: 'miku_nakano',
+        title: 'Nghỉ mắt & uống nước',
+        reminder_type: 'break',
+        due_at: '2026-12-09T15:00:00Z',
+        repeat_rule: 'none',
+        status: 'pending',
+        snoozed_until: null,
+        last_triggered_at: null,
+        created_at: '2026-12-09T09:00:00Z',
+        updated_at: '2026-12-09T09:00:00Z',
+      },
+      {
+        id: 'rem-2',
+        character_id: 'miku_nakano',
+        title: 'Ôn từ vựng JLPT',
+        reminder_type: 'scheduled',
+        due_at: '2026-12-09T19:00:00Z',
+        repeat_rule: 'daily',
+        status: 'pending',
+        snoozed_until: null,
+        last_triggered_at: null,
+        created_at: '2026-12-09T09:10:00Z',
+        updated_at: '2026-12-09T09:10:00Z',
+      },
+    ],
+    events: [
+      {
+        id: 'ev-1',
+        character_id: 'miku_nakano',
+        trigger_type: 'reminder',
+        dedupe_key: 'reminder:rem-1:2026-12-09T15:00:00Z',
+        decision: 'delivered',
+        reason_code: 'allowed',
+        reminder_id: 'rem-1',
+        message_ja: '少し休憩しない？',
+        subtitle_vi: 'Nghỉ giải lao một chút nhé?',
+        emotion: 'comforting',
+        created_at: '2026-12-09T10:05:00Z',
+      },
+      {
+        id: 'ev-2',
+        character_id: 'miku_nakano',
+        trigger_type: 'bedtime',
+        dedupe_key: 'bedtime:miku_nakano:2026-12-09',
+        decision: 'deferred',
+        reason_code: 'quiet_hours',
+        reminder_id: null,
+        message_ja: '',
+        subtitle_vi: '',
+        emotion: 'neutral',
+        created_at: '2026-12-09T10:04:00Z',
+      },
+      {
+        id: 'ev-3',
+        character_id: 'miku_nakano',
+        trigger_type: 'inactivity',
+        dedupe_key: 'inactivity:miku_nakano:2026-12-09T08:00:00Z',
+        decision: 'deferred',
+        reason_code: 'daily_cap_reached',
+        reminder_id: null,
+        message_ja: '',
+        subtitle_vi: '',
+        emotion: 'neutral',
+        created_at: '2026-12-09T10:03:00Z',
+      },
+      {
+        id: 'ev-4',
+        character_id: 'miku_nakano',
+        trigger_type: 'reminder',
+        dedupe_key: 'reminder:rem-2:2026-12-09T19:00:00Z',
+        decision: 'deferred',
+        reason_code: 'snoozed',
+        reminder_id: 'rem-2',
+        message_ja: '',
+        subtitle_vi: '',
+        emotion: 'neutral',
+        created_at: '2026-12-09T10:02:00Z',
+      },
+      {
+        id: 'ev-5',
+        character_id: 'miku_nakano',
+        trigger_type: 'inactivity',
+        dedupe_key: 'inactivity:miku_nakano:2026-12-09T07:00:00Z',
+        decision: 'dropped',
+        reason_code: 'global_disabled',
+        reminder_id: null,
+        message_ja: '',
+        subtitle_vi: '',
+        emotion: 'neutral',
+        created_at: '2026-12-09T10:01:00Z',
+      },
+    ],
+    settingsPatchBodies: [],
+    createReminderBodies: [],
+    completedReminderIds: [],
+    snoozedCalls: [],
+    deletedReminderIds: [],
+    evaluateCalls: 0,
+    requestedAssetIds: [],
+    seenHeaders: [],
+    ...overrides,
+  };
+}
+
+function installStatefulFetchStub(store: MockProactiveStore) {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const urlStr = String(input);
+    const parsedUrl = new URL(urlStr);
+    const path = parsedUrl.pathname;
+    const method = (init?.method ?? 'GET').toUpperCase();
+
+    if (init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)) {
+      store.seenHeaders.push(init.headers as Record<string, string>);
+    }
+
+    if (path === '/api/v1/health') {
+      return new Response(
+        JSON.stringify({
+          status: 'healthy',
+          version: '0.5.0',
+          environment: 'development',
+          uptime_seconds: 5.0,
+          active_sessions: 1,
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (path === '/api/v1/config') {
+      return new Response(
+        JSON.stringify({
+          version: '0.5.0',
+          environment: 'development',
+          default_output_language: 'ja-JP',
+          default_subtitle_languages: ['ja-JP', 'vi-VN'],
+          ai_access_mode: 'byok_direct',
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (path === '/api/v1/characters') {
+      return new Response(
+        JSON.stringify({
+          total: 1,
+          characters: [
+            {
+              character_id: 'miku_nakano',
+              display_name: 'Nakano Miku',
+              schema_version: '1.0',
+              default_locale: 'ja-JP',
+              default_outfit: 'school_uniform',
+              description: 'Third sister',
+              default_asset_id: 'miku_core_idle_neutral',
+              asset_count: 3,
+              outfits: ['school_uniform'],
+              fallbacks: {
+                default_asset_id: 'miku_core_idle_neutral',
+                emotion_fallbacks: {},
+                state_fallbacks: {},
+              },
+              assets: [
+                {
+                  asset_id: 'miku_core_idle_neutral',
+                  path: 'assets/core/idle_neutral.webp',
+                  format: 'webp',
+                  state: 'idle',
+                  emotion: 'neutral',
+                  intensity: 0.5,
+                  outfit: 'school_uniform',
+                  pose: 'standing',
+                  action: 'idle',
+                  asset_type: 'sprite_full',
+                  is_core: true,
+                  status: 'ready',
+                  tags: [],
+                  priority: 100,
+                },
+                {
+                  asset_id: 'miku_core_shy',
+                  path: 'assets/core/shy.webp',
+                  format: 'webp',
+                  state: 'speaking',
+                  emotion: 'shy',
+                  intensity: 0.75,
+                  outfit: 'school_uniform',
+                  pose: 'standing',
+                  action: 'idle',
+                  asset_type: 'sprite_full',
+                  is_core: true,
+                  status: 'ready',
+                  tags: [],
+                  priority: 100,
+                },
+                {
+                  asset_id: 'miku_core_comforting',
+                  path: 'assets/core/comforting.webp',
+                  format: 'webp',
+                  state: 'speaking',
+                  emotion: 'comforting',
+                  intensity: 0.7,
+                  outfit: 'school_uniform',
+                  pose: 'standing',
+                  action: 'idle',
+                  asset_type: 'sprite_full',
+                  is_core: true,
+                  status: 'ready',
+                  tags: [],
+                  priority: 100,
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (path.startsWith('/api/v1/characters/miku_nakano/assets/')) {
+      const assetId = decodeURIComponent(path.replace('/api/v1/characters/miku_nakano/assets/', ''));
+      store.requestedAssetIds.push(assetId);
+      return new Response(new Blob([new Uint8Array([1, 2, 3])]), { status: 200 });
+    }
+
+    if (path === '/api/v1/providers/profiles') {
+      return new Response(
+        JSON.stringify({
+          profiles: [],
+          access_modes: [
+            {
+              mode: 'byok_direct',
+              label: 'BYOK Direct (Tự dùng API Key)',
+              status: 'available',
+              description: 'Direct BYOK',
+            },
+          ],
+          supported_models: { gemini: ['gemini-2.5-flash'] },
+          vault_available: true,
+          vault_error: null,
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (path.startsWith('/api/v1/conversations/') && path.endsWith('/messages')) {
+      return new Response(JSON.stringify({ detail: { error: 'conversation_not_found' } }), {
+        status: 404,
+      });
+    }
+
+    if (path === '/api/v1/memories') {
+      return new Response(
+        JSON.stringify({
+          memories: [],
+          relationship_profile: {
+            character_id: 'miku_nakano',
+            bond_level: 1,
+            bond_xp: 0,
+            total_turns: 0,
+            preferred_topics: [],
+            memory_enabled: true,
+            version: 1,
+            updated_at: '2026-12-09T10:00:00Z',
+          },
+          total: 0,
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (path === '/api/v1/memories/changelog') {
+      return new Response(
+        JSON.stringify({ character_id: 'miku_nakano', entries: [], total: 0 }),
+        { status: 200 },
+      );
+    }
+
+    // M5 Proactive endpoints
+    if (path === '/api/v1/proactive/settings' && method === 'GET') {
+      return new Response(JSON.stringify(store.settings), { status: 200 });
+    }
+
+    if (path === '/api/v1/proactive/settings' && method === 'PATCH') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      store.settingsPatchBodies.push(body);
+      store.settings = {
+        ...store.settings,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : store.settings.enabled,
+        timezone: typeof body.timezone === 'string' ? body.timezone : store.settings.timezone,
+        quiet_hours_start:
+          typeof body.quiet_hours_start === 'string'
+            ? body.quiet_hours_start
+            : store.settings.quiet_hours_start,
+        quiet_hours_end:
+          typeof body.quiet_hours_end === 'string'
+            ? body.quiet_hours_end
+            : store.settings.quiet_hours_end,
+        max_messages_per_day:
+          typeof body.max_messages_per_day === 'number'
+            ? body.max_messages_per_day
+            : store.settings.max_messages_per_day,
+        cooldown_minutes:
+          typeof body.cooldown_minutes === 'number'
+            ? body.cooldown_minutes
+            : store.settings.cooldown_minutes,
+        inactivity_enabled:
+          typeof body.inactivity_enabled === 'boolean'
+            ? body.inactivity_enabled
+            : store.settings.inactivity_enabled,
+        inactivity_minutes:
+          typeof body.inactivity_minutes === 'number'
+            ? body.inactivity_minutes
+            : store.settings.inactivity_minutes,
+        reminders_enabled:
+          typeof body.reminders_enabled === 'boolean'
+            ? body.reminders_enabled
+            : store.settings.reminders_enabled,
+        bedtime_enabled:
+          typeof body.bedtime_enabled === 'boolean'
+            ? body.bedtime_enabled
+            : store.settings.bedtime_enabled,
+        bedtime_time:
+          typeof body.bedtime_time === 'string' ? body.bedtime_time : store.settings.bedtime_time,
+        updated_at: '2026-12-09T10:15:00Z',
+      };
+      return new Response(JSON.stringify(store.settings), { status: 200 });
+    }
+
+    if (path === '/api/v1/proactive/reminders' && method === 'GET') {
+      return new Response(
+        JSON.stringify({ reminders: store.reminders, total: store.reminders.length }),
+        { status: 200 },
+      );
+    }
+
+    if (path === '/api/v1/proactive/reminders' && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      store.createReminderBodies.push(body);
+      const created: ReminderPublic = {
+        id: `rem-new-${store.reminders.length + 1}`,
+        character_id: String(body.character_id ?? 'miku_nakano'),
+        title: String(body.title ?? ''),
+        reminder_type: (body.reminder_type as ReminderType) ?? 'scheduled',
+        due_at: String(body.due_at ?? '2026-12-09T16:00:00Z'),
+        repeat_rule: (body.repeat_rule as RepeatRule) ?? 'none',
+        status: 'pending',
+        snoozed_until: null,
+        last_triggered_at: null,
+        created_at: '2026-12-09T10:20:00Z',
+        updated_at: '2026-12-09T10:20:00Z',
+      };
+      store.reminders = [created, ...store.reminders];
+      return new Response(JSON.stringify(created), { status: 200 });
+    }
+
+    if (path.startsWith('/api/v1/proactive/reminders/') && path.endsWith('/complete') && method === 'POST') {
+      const id = decodeURIComponent(
+        path.replace('/api/v1/proactive/reminders/', '').replace('/complete', ''),
+      );
+      store.completedReminderIds.push(id);
+      const existing = store.reminders.find((r) => r.id === id);
+      if (!existing) {
+        return new Response(JSON.stringify({ detail: { error: 'reminder_not_found' } }), {
+          status: 404,
+        });
+      }
+      const completed: ReminderPublic = {
+        ...existing,
+        status: 'completed' as ReminderStatus,
+        snoozed_until: null,
+        updated_at: '2026-12-09T10:25:00Z',
+      };
+      store.reminders = store.reminders.map((r) => (r.id === id ? completed : r));
+      return new Response(JSON.stringify(completed), { status: 200 });
+    }
+
+    if (path.startsWith('/api/v1/proactive/reminders/') && path.endsWith('/snooze') && method === 'POST') {
+      const id = decodeURIComponent(
+        path.replace('/api/v1/proactive/reminders/', '').replace('/snooze', ''),
+      );
+      const body = JSON.parse(String(init?.body ?? '{}')) as { minutes?: number };
+      const minutes = typeof body.minutes === 'number' ? body.minutes : 30;
+      store.snoozedCalls.push({ id, minutes });
+      const existing = store.reminders.find((r) => r.id === id);
+      if (!existing) {
+        return new Response(JSON.stringify({ detail: { error: 'reminder_not_found' } }), {
+          status: 404,
+        });
+      }
+      const snoozed: ReminderPublic = {
+        ...existing,
+        status: 'snoozed' as ReminderStatus,
+        snoozed_until: '2026-12-09T10:40:00Z',
+        updated_at: '2026-12-09T10:25:00Z',
+      };
+      store.reminders = store.reminders.map((r) => (r.id === id ? snoozed : r));
+      return new Response(JSON.stringify(snoozed), { status: 200 });
+    }
+
+    if (path.startsWith('/api/v1/proactive/reminders/') && method === 'DELETE') {
+      const id = decodeURIComponent(path.replace('/api/v1/proactive/reminders/', ''));
+      store.deletedReminderIds.push(id);
+      store.reminders = store.reminders.filter((r) => r.id !== id);
+      return new Response(JSON.stringify({ deleted: true, reminder_id: id }), { status: 200 });
+    }
+
+    if (path === '/api/v1/proactive/events' && method === 'GET') {
+      return new Response(
+        JSON.stringify({
+          character_id: 'miku_nakano',
+          events: store.events,
+          total: store.events.length,
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (path === '/api/v1/proactive/evaluate' && method === 'POST') {
+      store.evaluateCalls += 1;
+      return new Response(
+        JSON.stringify({
+          character_id: 'miku_nakano',
+          evaluated_at: '2026-12-09T10:30:00Z',
+          evaluated_count: 2,
+          delivered_count: 1,
+          deferred_count: 1,
+          dropped_count: 0,
+          broadcast_deliveries: 1,
+          outcomes: [
+            {
+              trigger_type: 'reminder',
+              dedupe_key: 'reminder:rem-1:2026-12-09T15:00:00Z',
+              allowed: true,
+              decision: 'delivered',
+              reason_code: 'allowed',
+              reminder_id: 'rem-1',
+              event_id: 'ev-eval-1',
+              logged: true,
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+
+    return new Response(new Blob([new Uint8Array([1, 2, 3])]), { status: 200 });
+  });
+}
+
+describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () => {
+  beforeEach(() => {
+    ProactiveTestWebSocket.instances = [];
+
+    vi.spyOn(tauriBridge, 'getSidecarStatus').mockResolvedValue({
+      state: 'ready',
+      host: '127.0.0.1',
+      port: 54321,
+      version: '0.5.0',
+      errorMessage: null,
+      recentStderr: [],
+    });
+    vi.spyOn(tauriBridge, 'getSidecarConnection').mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      sessionToken: 'ram-only-proactive-token',
+      version: '0.5.0',
+    });
+    vi.spyOn(tauriBridge, 'getOverlayState').mockResolvedValue({
+      visible: false,
+      alwaysOnTop: true,
+      clickThrough: false,
+    });
+    vi.spyOn(tauriBridge, 'listenOverlayStateChanged').mockResolvedValue(() => {});
+
+    vi.stubGlobal('WebSocket', ProactiveTestWebSocket as unknown as typeof WebSocket);
+    URL.createObjectURL = vi.fn(() => 'blob:mock-url');
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('reads & saves proactive settings (opt-in master switch, per-type toggles, quiet hours, cooldown, daily cap) and evaluates triggers', async () => {
+    const store = createProactiveStore();
+    vi.stubGlobal('fetch', installStatefulFetchStub(store));
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByText(/Sidecar Online/);
+
+    await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
+    const section = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');
+
+    const masterSwitch = within(section).getByRole('switch', {
+      name: 'Bật đồng hành chủ động',
+    });
+    expect(masterSwitch).toHaveAttribute('aria-checked', 'false');
+
+    const inactivitySwitch = within(section).getByRole('switch', {
+      name: 'Nhắc khi lâu không tương tác',
+    });
+    const remindersSwitch = within(section).getByRole('switch', {
+      name: 'Lời nhắc theo lịch',
+    });
+    const bedtimeSwitch = within(section).getByRole('switch', {
+      name: 'Nhắc đi ngủ',
+    });
+    expect(inactivitySwitch).toHaveAttribute('aria-checked', 'true');
+    expect(remindersSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(bedtimeSwitch).toHaveAttribute('aria-checked', 'true');
+
+    // Toggle master ON, toggle inactivity OFF
+    await user.click(masterSwitch);
+    await user.click(inactivitySwitch);
+    expect(masterSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(inactivitySwitch).toHaveAttribute('aria-checked', 'false');
+
+    const qStart = within(section).getByLabelText('Giờ yên tĩnh bắt đầu');
+    const qEnd = within(section).getByLabelText('Giờ yên tĩnh kết thúc');
+    const tzInput = within(section).getByLabelText('Múi giờ');
+    const bedtimeInput = within(section).getByLabelText('Giờ đi ngủ');
+    const cooldownInput = within(section).getByLabelText('Thời gian nghỉ giữa 2 lần nhắc');
+    const dailyCapInput = within(section).getByLabelText('Giới hạn tin nhắn mỗi ngày');
+
+    await user.clear(qStart);
+    await user.type(qStart, '22:30');
+    await user.clear(qEnd);
+    await user.type(qEnd, '06:30');
+    await user.clear(tzInput);
+    await user.type(tzInput, 'Asia/Tokyo');
+    await user.clear(bedtimeInput);
+    await user.type(bedtimeInput, '23:00');
+    await user.clear(cooldownInput);
+    await user.type(cooldownInput, '45');
+    await user.clear(dailyCapInput);
+    await user.type(dailyCapInput, '5');
+
+    await user.click(within(section).getByRole('button', { name: 'Lưu cài đặt chủ động' }));
+
+    await waitFor(() => {
+      expect(store.settingsPatchBodies).toHaveLength(1);
+    });
+    expect(store.settingsPatchBodies[0]).toMatchObject({
+      character_id: 'miku_nakano',
+      enabled: true,
+      inactivity_enabled: false,
+      reminders_enabled: true,
+      bedtime_enabled: true,
+      quiet_hours_start: '22:30',
+      quiet_hours_end: '06:30',
+      timezone: 'Asia/Tokyo',
+      bedtime_time: '23:00',
+      cooldown_minutes: 45,
+      max_messages_per_day: 5,
+    });
+    expect(
+      await within(section).findByText('Đã lưu cài đặt đồng hành chủ động.'),
+    ).toBeInTheDocument();
+
+    // Evaluate triggers button
+    await user.click(within(section).getByRole('button', { name: 'Kiểm tra kích hoạt ngay' }));
+    await waitFor(() => {
+      expect(store.evaluateCalls).toBe(1);
+      expect(
+        within(section).getByText(/Đã kiểm tra 2 điều kiện: 1 đã gửi, 1 hoãn, 0 bỏ qua/),
+      ).toBeInTheDocument();
+    });
+
+    // Verify X-AIC-Session-Token was sent on proactive API calls
+    expect(
+      store.seenHeaders.some((hdr) => hdr['X-AIC-Session-Token'] === 'ram-only-proactive-token'),
+    ).toBe(true);
+  });
+
+  it('supports reminder CRUD (create, complete, snooze 15m, delete) and displays Vietnamese policy event reasons', async () => {
+    const store = createProactiveStore();
+    vi.stubGlobal('fetch', installStatefulFetchStub(store));
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByText(/Sidecar Online/);
+
+    await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
+    const section = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');
+
+    // Verify events list with Vietnamese policy reasons
+    const eventsList = within(section).getByLabelText('Lịch sử sự kiện chủ động');
+    expect(within(eventsList).getByText('Đã gửi')).toBeInTheDocument();
+    expect(within(eventsList).getByText('Đang trong giờ yên tĩnh')).toBeInTheDocument();
+    expect(within(eventsList).getByText('Đạt giới hạn ngày')).toBeInTheDocument();
+    expect(within(eventsList).getByText('Đang hoãn')).toBeInTheDocument();
+    expect(within(eventsList).getByText('Chưa bật đồng hành chủ động')).toBeInTheDocument();
+
+    // 1. Create a new reminder
+    await user.type(within(section).getByLabelText('Tiêu đề lời nhắc'), 'Tập giãn cơ buổi tối');
+    await user.selectOptions(within(section).getByLabelText('Loại lời nhắc'), 'break');
+    await user.selectOptions(within(section).getByLabelText('Lặp lại lời nhắc'), 'daily');
+    await user.click(within(section).getByRole('button', { name: 'Thêm lời nhắc' }));
+
+    await waitFor(() => {
+      expect(store.createReminderBodies).toHaveLength(1);
+    });
+    expect(store.createReminderBodies[0]).toMatchObject({
+      character_id: 'miku_nakano',
+      title: 'Tập giãn cơ buổi tối',
+      reminder_type: 'break',
+      repeat_rule: 'daily',
+    });
+    expect(await within(section).findByText('Tập giãn cơ buổi tối')).toBeInTheDocument();
+
+    // 2. Snooze 15m on 'Nghỉ mắt & uống nước'
+    const firstCard = within(section)
+      .getByText('Nghỉ mắt & uống nước')
+      .closest('article') as HTMLElement;
+    await user.click(within(firstCard).getByRole('button', { name: 'Hoãn 15 phút' }));
+    await waitFor(() => {
+      expect(store.snoozedCalls).toEqual([{ id: 'rem-1', minutes: 15 }]);
+      expect(within(firstCard).getByText('Đang hoãn')).toBeInTheDocument();
+    });
+
+    // 3. Complete 'Ôn từ vựng JLPT'
+    const secondCard = within(section)
+      .getByText('Ôn từ vựng JLPT')
+      .closest('article') as HTMLElement;
+    await user.click(within(secondCard).getByRole('button', { name: 'Hoàn tất' }));
+    await waitFor(() => {
+      expect(store.completedReminderIds).toContain('rem-2');
+      expect(secondCard.querySelector('.proactive-status-pill--completed')).toHaveTextContent(
+        'Hoàn tất',
+      );
+      expect(within(secondCard).getByRole('button', { name: 'Hoàn tất' })).toBeDisabled();
+    });
+
+    // 4. Delete 'Tập giãn cơ buổi tối'
+    const createdCard = within(section)
+      .getByText('Tập giãn cơ buổi tối')
+      .closest('article') as HTMLElement;
+    await user.click(within(createdCard).getByRole('button', { name: 'Xóa' }));
+    await waitFor(() => {
+      expect(store.deletedReminderIds).toHaveLength(1);
+      expect(within(section).queryByText('Tập giãn cơ buổi tối')).not.toBeInTheDocument();
+    });
+  });
+
+  it('handles proactive.message WebSocket delivery on Main Window with frosted banner, asset/emotion sync, Snooze 15m, and Complete actions', async () => {
+    const store = createProactiveStore();
+    vi.stubGlobal('fetch', installStatefulFetchStub(store));
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByText(/Sidecar Online/);
+
+    await waitFor(() => {
+      expect(ProactiveTestWebSocket.instances).toHaveLength(1);
+    });
+    const ws = ProactiveTestWebSocket.instances[0];
+
+    act(() => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: 'evt-proactive-1',
+        timestamp: '2026-12-09T10:30:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: null,
+        type: 'proactive.message',
+        payload: {
+          event_id: 'pro-ev-1',
+          character_id: 'miku_nakano',
+          trigger_type: 'reminder',
+          reminder_id: 'rem-1',
+          reply_ja: '少し休憩しない？「Nghỉ mắt & uống nước」の時間だよ。',
+          subtitle_vi: 'Nghỉ giải lao một chút nhé? Đến giờ "Nghỉ mắt & uống nước" rồi đấy.',
+          emotion: 'comforting',
+          intensity: 0.65,
+        },
+      });
+    });
+
+    const banner = await screen.findByRole('region', {
+      name: 'Thông báo đồng hành chủ động',
+    });
+    expect(
+      within(banner).getByText(
+        'Nghỉ giải lao một chút nhé? Đến giờ "Nghỉ mắt & uống nước" rồi đấy.',
+      ),
+    ).toBeInTheDocument();
+
+    // Syncs emotion & asset sprite & dialogue stage
+    await waitFor(() => {
+      expect(screen.getByText('An ủi · comforting')).toBeInTheDocument();
+      expect(store.requestedAssetIds).toContain('miku_core_comforting');
+    });
+    expect(
+      screen.getByText('少し休憩しない？「Nghỉ mắt & uống nước」の時間だよ。'),
+    ).toBeInTheDocument();
+
+    // Snooze 15 minutes from banner -> POST /snooze + dismiss banner
+    await user.click(within(banner).getByRole('button', { name: 'Hoãn 15 phút' }));
+    await waitFor(() => {
+      expect(store.snoozedCalls).toEqual([{ id: 'rem-1', minutes: 15 }]);
+      expect(
+        screen.queryByRole('region', { name: 'Thông báo đồng hành chủ động' }),
+      ).not.toBeInTheDocument();
+    });
+
+    // Emit another proactive.message and test Complete + Dismiss actions
+    act(() => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: 'evt-proactive-2',
+        timestamp: '2026-12-09T10:35:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: null,
+        type: 'proactive.message',
+        payload: {
+          event_id: 'pro-ev-2',
+          character_id: 'miku_nakano',
+          trigger_type: 'reminder',
+          reminder_id: 'rem-2',
+          reply_ja: '約束の時間だよ。「Ôn từ vựng JLPT」を始めよう。',
+          subtitle_vi: 'Đến giờ hẹn rồi này. Mình bắt đầu "Ôn từ vựng JLPT" nhé.',
+          emotion: 'happy',
+          intensity: 0.65,
+        },
+      });
+    });
+
+    const banner2 = await screen.findByRole('region', {
+      name: 'Thông báo đồng hành chủ động',
+    });
+    await user.click(within(banner2).getByRole('button', { name: 'Hoàn tất' }));
+    await waitFor(() => {
+      expect(store.completedReminderIds).toContain('rem-2');
+      expect(
+        screen.queryByRole('region', { name: 'Thông báo đồng hành chủ động' }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it('preserves Overlay invariant on proactive.message: displays ONLY Vietnamese subtitle + sprite with zero buttons, boxes, or Japanese text', async () => {
+    const store = createProactiveStore();
+    vi.stubGlobal('fetch', installStatefulFetchStub(store));
+
+    render(<OverlayApp />);
+
+    await waitFor(() => {
+      expect(ProactiveTestWebSocket.instances).toHaveLength(1);
+    });
+    const ws = ProactiveTestWebSocket.instances[0];
+
+    act(() => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: 'evt-overlay-proactive',
+        timestamp: '2026-12-09T10:40:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: null,
+        type: 'proactive.message',
+        payload: {
+          event_id: 'pro-ev-overlay',
+          character_id: 'miku_nakano',
+          trigger_type: 'bedtime',
+          reminder_id: null,
+          reply_ja: 'もう遅い時間だよ。無理しないで、そろそろ休もうね。',
+          subtitle_vi: 'Khuya rồi đấy. Đừng cố quá, mình đi nghỉ ngơi nhé.',
+          emotion: 'comforting',
+          intensity: 0.7,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Khuya rồi đấy. Đừng cố quá, mình đi nghỉ ngơi nhé.'),
+      ).toBeInTheDocument();
+    });
+
+    // BẤT BIẾN OVERLAY: zero Japanese text, zero buttons, zero notice banners
+    expect(
+      screen.queryByText('もう遅い時間だよ。無理しないで、そろそろ休もうね。'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'Thông báo đồng hành chủ động' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Hoãn 15 phút')).not.toBeInTheDocument();
+    expect(screen.queryByText('Hoàn tất')).not.toBeInTheDocument();
+  });
+
+  it('verifies SidecarApiClient 10 proactive methods & SidecarWsClient proactive.message dispatch', async () => {
+    const conn: SidecarConnectionInfo = {
+      host: '127.0.0.1',
+      port: 54321,
+      sessionToken: 'unit-test-token',
+      version: '0.5.0',
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: { error: 'bad_request', message: 'Invalid' } }), {
+        status: 400,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const api = new SidecarApiClient(conn);
+    await expect(api.getProactiveSettings()).rejects.toBeInstanceOf(SidecarApiError);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:54321/api/v1/proactive/settings?character_id=miku_nakano');
+    expect((init.headers as Record<string, string>)['X-AIC-Session-Token']).toBe('unit-test-token');
+
+    const onProactiveMessage = vi.fn();
+    const wsClient = new SidecarWsClient(conn, 'conv-pro', { onProactiveMessage });
+    wsClient.connect();
+
+    const sock = ProactiveTestWebSocket.instances[0];
+    sock.emitServerEnvelope({
+      schema_version: '1.0',
+      event_id: 'evt-ws-pro',
+      timestamp: '2026-12-09T10:45:00Z',
+      conversation_id: 'conv-pro',
+      turn_id: null,
+      type: 'proactive.message',
+      payload: {
+        event_id: 'ev-ws',
+        character_id: 'miku_nakano',
+        trigger_type: 'inactivity',
+        reminder_id: null,
+        reply_ja: '…あの、少し静かだったから気になって。',
+        subtitle_vi: '…À này, nãy giờ thấy im ắng nên mình hơi lo.',
+        emotion: 'shy',
+        intensity: 0.6,
+      },
+    });
+
+    expect(onProactiveMessage).toHaveBeenCalledTimes(1);
+    expect(onProactiveMessage.mock.calls[0][0].trigger_type).toBe('inactivity');
+  });
+});

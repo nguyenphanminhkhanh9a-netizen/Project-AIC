@@ -441,3 +441,149 @@ export interface MemoryExportResponse {
   memories: Array<Record<string, unknown>>;
   change_log: Array<Record<string, unknown>>;
 }
+
+export type ReminderType = 'scheduled' | 'bedtime' | 'break' | 'custom';
+
+export type RepeatRule = 'none' | 'daily';
+
+export type ReminderStatus = 'pending' | 'snoozed' | 'completed' | 'dismissed';
+
+export type ProactiveTriggerKind = 'inactivity' | 'reminder' | 'bedtime';
+
+export type ProactiveDecisionKind = 'delivered' | 'deferred' | 'dropped';
+
+export interface ProactiveSettingsPublic {
+  character_id: string;
+  enabled: boolean;
+  timezone: string;
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+  max_messages_per_day: number;
+  cooldown_minutes: number;
+  inactivity_enabled: boolean;
+  inactivity_minutes: number;
+  reminders_enabled: boolean;
+  bedtime_enabled: boolean;
+  bedtime_time: string;
+  updated_at: string;
+}
+
+export interface UpdateProactiveSettingsRequest {
+  character_id?: string;
+  enabled?: boolean;
+  timezone?: string;
+  quiet_hours_start?: string;
+  quiet_hours_end?: string;
+  max_messages_per_day?: number;
+  cooldown_minutes?: number;
+  inactivity_enabled?: boolean;
+  inactivity_minutes?: number;
+  reminders_enabled?: boolean;
+  bedtime_enabled?: boolean;
+  bedtime_time?: string;
+}
+
+export interface ReminderPublic {
+  id: string;
+  character_id: string;
+  title: string;
+  reminder_type: ReminderType;
+  due_at: string;
+  repeat_rule: RepeatRule;
+  status: ReminderStatus;
+  snoozed_until: string | null;
+  last_triggered_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RemindersListResponse {
+  reminders: ReminderPublic[];
+  total: number;
+}
+
+export interface CreateReminderRequest {
+  character_id?: string;
+  title: string;
+  reminder_type?: ReminderType;
+  due_at: string;
+  repeat_rule?: RepeatRule;
+}
+
+export interface UpdateReminderRequest {
+  title?: string | null;
+  reminder_type?: ReminderType | null;
+  due_at?: string | null;
+  repeat_rule?: RepeatRule | null;
+  status?: ReminderStatus | null;
+  snoozed_until?: string | null;
+}
+
+export interface DeleteReminderResponse {
+  deleted: boolean;
+  reminder_id: string;
+}
+
+export interface ProactiveEventPublic {
+  id: string;
+  character_id: string;
+  trigger_type: ProactiveTriggerKind;
+  dedupe_key: string;
+  decision: ProactiveDecisionKind;
+  reason_code: string;
+  reminder_id: string | null;
+  message_ja: string;
+  subtitle_vi: string;
+  emotion: string;
+  created_at: string;
+}
+
+export interface ProactiveEventsListResponse {
+  character_id: string;
+  events: ProactiveEventPublic[];
+  total: number;
+}
+
+export interface EvaluatedTriggerOutcomePublic {
+  trigger_type: string;
+  dedupe_key: string;
+  allowed: boolean;
+  decision: string;
+  reason_code: string;
+  reminder_id: string | null;
+  event_id: string | null;
+  logged: boolean;
+}
+
+export interface ProactiveEvaluateResponse {
+  character_id: string;
+  evaluated_at: string;
+  evaluated_count: number;
+  delivered_count: number;
+  deferred_count: number;
+  dropped_count: number;
+  broadcast_deliveries: number;
+  outcomes: EvaluatedTriggerOutcomePublic[];
+}
+
+export interface ProactiveMessagePayload {
+  event_id: string;
+  character_id: string;
+  trigger_type: ProactiveTriggerKind;
+  reminder_id: string | null;
+  reply_ja: string;
+  subtitle_vi: string;
+  emotion: string;
+  intensity: number;
+}
+
+export interface ActiveProactiveNotice {
+  event_id: string;
+  character_id: string;
+  trigger_type: ProactiveTriggerKind;
+  reminder_id: string | null;
+  reply_ja: string;
+  subtitle_vi: string;
+  emotion: EmotionKey;
+  intensity: number;
+}
