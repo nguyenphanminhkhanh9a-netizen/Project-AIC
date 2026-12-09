@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 _SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 CUSTOM_ASSET_PRIORITY = 200
+_MANIFEST_WRITE_LOCK = threading.Lock()
 
 
 class _CustomManifestFile(BaseModel):
@@ -149,45 +151,46 @@ class CustomAssetStore:
         char_dir = self._character_dir(safe_char_id)
         rel_path = f"custom_assets/{asset_id}.webp"
         target_image_path = CharacterPackLoader.safe_resolve_path(char_dir, rel_path)
-        _atomic_write_bytes(target_image_path, webp_bytes)
+        with _MANIFEST_WRITE_LOCK:
+            _atomic_write_bytes(target_image_path, webp_bytes)
 
-        if not CharacterPackLoader.validate_image_file(target_image_path):
-            target_image_path.unlink(missing_ok=True)
-            raise ValueError("Saved custom asset failed WebP magic byte validation.")
+            if not CharacterPackLoader.validate_image_file(target_image_path):
+                target_image_path.unlink(missing_ok=True)
+                raise ValueError("Saved custom asset failed WebP magic byte validation.")
 
-        existing = [a for a in self.load_custom_assets(safe_char_id) if a.asset_id != asset_id]
-        merged_tags = ["custom", safe_emotion]
-        if tags:
-            for tag in tags:
-                if tag not in merged_tags:
-                    merged_tags.append(tag)
+            existing = [a for a in self.load_custom_assets(safe_char_id) if a.asset_id != asset_id]
+            merged_tags = ["custom", safe_emotion]
+            if tags:
+                for tag in tags:
+                    if tag not in merged_tags:
+                        merged_tags.append(tag)
 
-        new_asset = AssetDefinition(
-            asset_id=asset_id,
-            path=rel_path,
-            format="webp",
-            state=state,
-            emotion=safe_emotion,
-            intensity=0.7,
-            outfit=outfit,
-            pose="standing",
-            action=state,
-            asset_type="sprite_full",
-            resolution=Resolution(width=width, height=height),
-            anchor=alignment if alignment is not None else SpriteAlignment(),
-            is_core=False,
-            status="ready",
-            tags=merged_tags,
-            priority=CUSTOM_ASSET_PRIORITY,
-        )
-        existing.append(new_asset)
+            new_asset = AssetDefinition(
+                asset_id=asset_id,
+                path=rel_path,
+                format="webp",
+                state=state,
+                emotion=safe_emotion,
+                intensity=0.7,
+                outfit=outfit,
+                pose="standing",
+                action=state,
+                asset_type="sprite_full",
+                resolution=Resolution(width=width, height=height),
+                anchor=alignment if alignment is not None else SpriteAlignment(),
+                is_core=False,
+                status="ready",
+                tags=merged_tags,
+                priority=CUSTOM_ASSET_PRIORITY,
+            )
+            existing.append(new_asset)
 
-        manifest_payload = _CustomManifestFile(character_id=safe_char_id, assets=existing)
-        manifest_path = self._manifest_path(safe_char_id)
-        _atomic_write_bytes(
-            manifest_path,
-            json.dumps(manifest_payload.model_dump(mode="json"), indent=2).encode("utf-8"),
-        )
+            manifest_payload = _CustomManifestFile(character_id=safe_char_id, assets=existing)
+            manifest_path = self._manifest_path(safe_char_id)
+            _atomic_write_bytes(
+                manifest_path,
+                json.dumps(manifest_payload.model_dump(mode="json"), indent=2).encode("utf-8"),
+            )
         return new_asset
 
     def delete_custom_asset(self, character_id: str, asset_id: str) -> bool:
@@ -196,24 +199,25 @@ class CustomAssetStore:
         safe_asset_id = validate_safe_identifier(asset_id, "asset_id")
         char_dir = self._character_dir(safe_char_id)
 
-        existing = self.load_custom_assets(safe_char_id)
-        target_asset = next((a for a in existing if a.asset_id == safe_asset_id), None)
-        if target_asset is None:
-            return False
+        with _MANIFEST_WRITE_LOCK:
+            existing = self.load_custom_assets(safe_char_id)
+            target_asset = next((a for a in existing if a.asset_id == safe_asset_id), None)
+            if target_asset is None:
+                return False
 
-        try:
-            target_path = CharacterPackLoader.safe_resolve_path(char_dir, target_asset.path)
-            target_path.unlink(missing_ok=True)
-        except (ValueError, OSError) as exc:
-            logger.warning("Failed to unlink custom asset '%s': %s", safe_asset_id, exc)
+            try:
+                target_path = CharacterPackLoader.safe_resolve_path(char_dir, target_asset.path)
+                target_path.unlink(missing_ok=True)
+            except (ValueError, OSError) as exc:
+                logger.warning("Failed to unlink custom asset '%s': %s", safe_asset_id, exc)
 
-        remaining = [a for a in existing if a.asset_id != safe_asset_id]
-        manifest_payload = _CustomManifestFile(character_id=safe_char_id, assets=remaining)
-        manifest_path = self._manifest_path(safe_char_id)
-        _atomic_write_bytes(
-            manifest_path,
-            json.dumps(manifest_payload.model_dump(mode="json"), indent=2).encode("utf-8"),
-        )
+            remaining = [a for a in existing if a.asset_id != safe_asset_id]
+            manifest_payload = _CustomManifestFile(character_id=safe_char_id, assets=remaining)
+            manifest_path = self._manifest_path(safe_char_id)
+            _atomic_write_bytes(
+                manifest_path,
+                json.dumps(manifest_payload.model_dump(mode="json"), indent=2).encode("utf-8"),
+            )
         return True
 
     def resolve_custom_asset_file(self, character_id: str, asset_id: str) -> tuple[Path, str] | None:

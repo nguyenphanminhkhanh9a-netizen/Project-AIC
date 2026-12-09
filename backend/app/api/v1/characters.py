@@ -463,8 +463,10 @@ async def auto_discover_character_asset(
     summary="Delete a custom anime sprite and revert to default placeholder",
 )
 async def delete_custom_character_asset(
+    request: Request,
     character_id: str,
     asset_id: str,
+    conversation_id: str | None = None,
     _token: str = Depends(verify_session_token),
 ) -> DeleteCustomAssetResponse:
     """Delete a runtime custom asset for `character_id` without touching core pack files."""
@@ -483,6 +485,19 @@ async def delete_custom_character_asset(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "custom_asset_not_found", "message": "Custom asset not found."},
         )
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is not None:
+        reverted_emotion = asset_id.removeprefix("custom_") or "neutral"
+        await _broadcast_updated_visual_state(
+            request,
+            character_id=character_id,
+            base_manifest=base_manifest,
+            emotion=reverted_emotion,
+            conversation_id=conversation_id,
+        )
+
     return DeleteCustomAssetResponse(deleted=True, asset_id=asset_id)
 
 

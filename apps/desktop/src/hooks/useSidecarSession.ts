@@ -667,13 +667,14 @@ export function useSidecarSession(
     const exactById = activeAssetId
       ? character.assets.find((a) => a.asset_id === activeAssetId && a.status === 'ready')
       : null;
-    const asset = exactById ?? resolveCharacterAssetForEmotion(character, activeEmotion);
-    if (!asset) {
+    const fallbackAsset = resolveCharacterAssetForEmotion(character, activeEmotion);
+    const targetAssetId = exactById?.asset_id ?? activeAssetId ?? fallbackAsset?.asset_id;
+    if (!targetAssetId) {
       return;
     }
 
     void api
-      .fetchCharacterAssetBlob(character.character_id, asset.asset_id)
+      .fetchCharacterAssetBlob(character.character_id, targetAssetId)
       .then((blob) => {
         if (cancelled) {
           return;
@@ -854,7 +855,7 @@ export function useSidecarSession(
         state: asset.state || preset.state,
         emotion: emotionKey,
         intensity: preset.intensity,
-        scene: 'default',
+        scene: activeScene,
         asset_id: asset.asset_id,
         effects,
         transition_ms: 280,
@@ -872,7 +873,7 @@ export function useSidecarSession(
         notifyPlaceholder('Chưa kết nối SessionHub WebSocket — đang xem trước cục bộ.');
       }
     },
-    [character, notifyPlaceholder],
+    [activeScene, character, notifyPlaceholder],
   );
 
   const sendMessage = useCallback(

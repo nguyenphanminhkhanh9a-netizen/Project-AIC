@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 from io import BytesIO
+from pathlib import Path
 from typing import Literal
 from urllib.parse import quote_plus
 
@@ -77,12 +78,21 @@ class CustomAssetImportResult(BaseModel):
     height: int
 
 
+def _has_isnet_model_file(config: PipelineConfig) -> bool:
+    """Check primary and fallback model locations matching ISNet*Provider._resolve_model_path."""
+    candidates = (
+        config.isnet_anime_model_path,
+        Path("data/models/isnetis.onnx"),
+        Path("data/models/isnet-anime.onnx"),
+    )
+    return any(path.is_file() for path in candidates)
+
+
 def _select_bg_provider(
     config: PipelineConfig,
 ) -> tuple[BackgroundRemovalProvider, Literal["isnet_directml", "isnet_cpu", "heuristic_fallback"]]:
     """Select the best available background removal provider without crashing if weights are absent."""
-    model_path = config.isnet_anime_model_path
-    if not model_path.is_file():
+    if not _has_isnet_model_file(config):
         return MockBackgroundRemovalProvider(), "heuristic_fallback"
 
     try:
@@ -160,6 +170,7 @@ async def import_custom_anime_asset(
     working_img = clean_img
 
     if remove_background:
+        owns_provider = bg_provider is None
         if bg_provider is not None:
             provider = bg_provider
             used_engine = bg_engine_override or "heuristic_fallback"
@@ -183,6 +194,12 @@ async def import_custom_anime_asset(
             fallback_bytes, _meta = await fallback_provider.remove_background(clean_png_bytes)
             working_img = await asyncio.to_thread(_decode_rgba_bytes, fallback_bytes)
             used_engine = "heuristic_fallback"
+        finally:
+            if owns_provider:
+                try:
+                    await asyncio.to_thread(provider.release)
+                except (RuntimeError, OSError) as release_exc:
+                    logger.debug("Ignoring error releasing bg provider: %s", release_exc)
 
     normalizer = SpriteNormalizer(
         canvas_width=cfg.target_canvas_width,
