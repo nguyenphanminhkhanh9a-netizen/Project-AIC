@@ -240,8 +240,9 @@ export class SidecarApiClient {
     return (await res.json()) as ProviderProfilePublic;
   }
 
-  async getConversations(): Promise<ConversationsListResponse> {
-    const res = await fetch(`${this.baseUrl}/api/v1/conversations`, {
+  async getConversations(characterId?: string): Promise<ConversationsListResponse> {
+    const query = characterId ? `?character_id=${encodeURIComponent(characterId)}` : '';
+    const res = await fetch(`${this.baseUrl}/api/v1/conversations${query}`, {
       method: 'GET',
       headers: this.authHeaders(),
     });

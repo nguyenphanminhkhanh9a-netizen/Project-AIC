@@ -187,9 +187,19 @@ const SORA_CHARACTER: CharacterSummary = {
 interface IsolatedBackendState {
   activeCharacterId: string;
   activeSwitchCalls: Array<{ character_id: string; conversation_id?: string }>;
+  conversationQueries: string[];
   memoryQueries: string[];
   proactiveQueries: string[];
   requestedAssets: string[];
+  emitVisualStateOnActiveSwitch?: boolean;
+  soraPersistedMessages?: Array<{
+    id: string;
+    role: 'user' | 'assistant';
+    text: string;
+    subtitle_vi?: string;
+    emotion?: string;
+    asset_id?: string;
+  }>;
 }
 
 function createFetchStub(state: IsolatedBackendState) {
@@ -391,6 +401,13 @@ function createFetchStub(state: IsolatedBackendState) {
       state.activeSwitchCalls.push(body);
       const pack =
         body.character_id === 'sora_kurosaki' ? SORA_CHARACTER : MIKU_CHARACTER;
+      if (state.emitVisualStateOnActiveSwitch) {
+        for (const ws of MultiCharFakeWebSocket.instances) {
+          if (ws.readyState === MultiCharFakeWebSocket.OPEN) {
+            ws.emitVisualState(pack.character_id, 'neutral', pack.default_asset_id);
+          }
+        }
+      }
       return new Response(
         JSON.stringify({
           character_id: pack.character_id,
@@ -407,11 +424,39 @@ function createFetchStub(state: IsolatedBackendState) {
     }
 
     if (path === '/api/v1/conversations' && method === 'GET') {
+      state.conversationQueries.push(`${path}${parsedUrl.search}`);
+      const filterCharId = parsedUrl.searchParams.get('character_id');
+      const allConversations = [
+        {
+          id: 'conv-sora-isolated',
+          character_id: 'sora_kurosaki',
+          title: 'Trò chuyện cùng Sora',
+          status: 'active',
+          created_at: '2026-12-09T10:30:00Z',
+          updated_at: '2026-12-09T10:30:00Z',
+        },
+      ];
+      const filtered = filterCharId
+        ? allConversations.filter((conv) => conv.character_id === filterCharId)
+        : allConversations;
       return new Response(
         JSON.stringify({
-          total: 1,
-          conversations: [
-            {
+          total: filtered.length,
+          conversations: filtered,
+        }),
+        { status: 200 },
+      );
+    }
+
+    if (path.startsWith('/api/v1/conversations/') && path.endsWith('/messages')) {
+      if (
+        path.includes('/conv-sora-isolated/') &&
+        state.soraPersistedMessages &&
+        state.soraPersistedMessages.length > 0
+      ) {
+        return new Response(
+          JSON.stringify({
+            conversation: {
               id: 'conv-sora-isolated',
               character_id: 'sora_kurosaki',
               title: 'Trò chuyện cùng Sora',
@@ -419,13 +464,24 @@ function createFetchStub(state: IsolatedBackendState) {
               created_at: '2026-12-09T10:30:00Z',
               updated_at: '2026-12-09T10:30:00Z',
             },
-          ],
-        }),
-        { status: 200 },
-      );
-    }
-
-    if (path.startsWith('/api/v1/conversations/') && path.endsWith('/messages')) {
+            messages: state.soraPersistedMessages.map((msg) => ({
+              id: msg.id,
+              conversation_id: 'conv-sora-isolated',
+              role: msg.role,
+              text: msg.text,
+              locale: 'ja-JP',
+              metadata_json: {
+                subtitle_vi: msg.subtitle_vi,
+                emotion: msg.emotion,
+                asset_id: msg.asset_id,
+              },
+              created_at: '2026-12-09T10:31:00Z',
+            })),
+            total: state.soraPersistedMessages.length,
+          }),
+          { status: 200 },
+        );
+      }
       return new Response(JSON.stringify({ detail: { error: 'conversation_not_found' } }), {
         status: 404,
       });
@@ -563,6 +619,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     const state: IsolatedBackendState = {
       activeCharacterId: 'miku_nakano',
       activeSwitchCalls: [],
+      conversationQueries: [],
       memoryQueries: [],
       proactiveQueries: [],
       requestedAssets: [],
@@ -660,6 +717,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     const state: IsolatedBackendState = {
       activeCharacterId: 'miku_nakano',
       activeSwitchCalls: [],
+      conversationQueries: [],
       memoryQueries: [],
       proactiveQueries: [],
       requestedAssets: [],
@@ -699,5 +757,113 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     // Minimal design remains strictly preserved after character switch
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(container.querySelector('.emotion-effects-layer')).toBeNull();
+  });
+
+  it('preserves restored Sora dialogue, emotion, and history when POST /characters/active emits neutral visual.state over WebSocket (Medium-1 & Low-1)', async () => {
+    const state: IsolatedBackendState = {
+      activeCharacterId: 'miku_nakano',
+      activeSwitchCalls: [],
+      conversationQueries: [],
+      memoryQueries: [],
+      proactiveQueries: [],
+      requestedAssets: [],
+      emitVisualStateOnActiveSwitch: true,
+      soraPersistedMessages: [
+        {
+          id: 'sora-msg-1',
+          role: 'user',
+          text: 'Chào Sora tối nay trời nhiều sao quá',
+        },
+        {
+          id: 'sora-msg-2',
+          role: 'assistant',
+          text: '「星がきれいだね。珈琲でも飲みながら見ようか。」',
+          subtitle_vi: 'Bầu trời đêm nay nhiều sao đẹp quá nhỉ. Mình vừa uống cà phê vừa ngắm nhé.',
+          emotion: 'happy',
+          asset_id: 'sora_core_happy',
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', createFetchStub(state));
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Nakano Miku · Companion Stage')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
+    const soraCard = await screen.findByLabelText('Thẻ nhân vật Sora Kurosaki');
+    await user.click(within(soraCard).getByRole('button', { name: 'Chọn nhân vật' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Sora Kurosaki · Companion Stage')).toBeInTheDocument();
+    });
+
+    // Low-1: conversations lookup must filter by character_id
+    expect(state.conversationQueries).toContain('/api/v1/conversations?character_id=sora_kurosaki');
+
+    // Return to Stage and verify restored Sora state was NOT clobbered by MOOD_PRESETS.neutral
+    const dock = screen.getByLabelText('Điều hướng chính');
+    await user.click(within(dock).getByRole('button', { name: 'Sân khấu' }));
+
+    expect(
+      screen.getByText('Bầu trời đêm nay nhiều sao đẹp quá nhỉ. Mình vừa uống cà phê vừa ngắm nhé.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Vui vẻ · happy')).toBeInTheDocument();
+    expect(screen.queryByText('Bình tĩnh · neutral')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('“…Ừm, mình sẵn sàng rồi. Hôm nay mình cứ làm từ từ nhé.”'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('reconnects OverlayApp back to m0-main-stage-session when switching back to miku_nakano with no persisted SQLite conversation row (Medium-2)', async () => {
+    const state: IsolatedBackendState = {
+      activeCharacterId: 'miku_nakano',
+      activeSwitchCalls: [],
+      conversationQueries: [],
+      memoryQueries: [],
+      proactiveQueries: [],
+      requestedAssets: [],
+    };
+    vi.stubGlobal('fetch', createFetchStub(state));
+
+    const { container } = render(<OverlayApp />);
+
+    await waitFor(() => {
+      expect(MultiCharFakeWebSocket.instances).toHaveLength(1);
+    });
+    expect(MultiCharFakeWebSocket.instances[0].url).toBe(
+      'ws://127.0.0.1:54321/api/v1/ws/conversations/m0-main-stage-session',
+    );
+
+    // 1. Switch Overlay to sora_kurosaki -> should reconnect WS to conv-sora-isolated
+    act(() => {
+      MultiCharFakeWebSocket.instances[0].emitVisualState('sora_kurosaki', 'happy', 'sora_core_happy');
+    });
+
+    await waitFor(() => {
+      expect(MultiCharFakeWebSocket.instances).toHaveLength(2);
+    });
+    expect(MultiCharFakeWebSocket.instances[1].url).toBe(
+      'ws://127.0.0.1:54321/api/v1/ws/conversations/conv-sora-isolated',
+    );
+    const overlayRoot = container.querySelector('.overlay-root') as HTMLElement;
+    expect(overlayRoot.style.getPropertyValue('--overlay-subtitle-color')).toBe('#e6f6ff');
+
+    // 2. Switch Overlay back to miku_nakano -> getConversations('miku_nakano') returns [] -> must fall back to m0-main-stage-session
+    act(() => {
+      MultiCharFakeWebSocket.instances[1].emitVisualState('miku_nakano', 'shy', 'miku_core_blush_shy');
+    });
+
+    await waitFor(() => {
+      expect(MultiCharFakeWebSocket.instances).toHaveLength(3);
+    });
+    expect(MultiCharFakeWebSocket.instances[2].url).toBe(
+      'ws://127.0.0.1:54321/api/v1/ws/conversations/m0-main-stage-session',
+    );
+    expect(overlayRoot.style.getPropertyValue('--overlay-subtitle-color')).toBe('#ffe8f0');
+    expect(state.conversationQueries).toContain('/api/v1/conversations?character_id=miku_nakano');
   });
 });

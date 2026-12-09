@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SidecarApiClient } from '../lib/apiClient';
+import { SidecarApiClient, SidecarApiError } from '../lib/apiClient';
 import { AudioQueuePlayer } from '../lib/audioQueue';
 import {
   getSidecarConnection,
@@ -187,7 +187,7 @@ async function resolveConversationForCharacter(
   if (characterId === 'miku_nakano') {
     return DEFAULT_CONVERSATION_ID;
   }
-  const listRes = await api.getConversations().catch(() => null);
+  const listRes = await api.getConversations(characterId).catch(() => null);
   const existing = listRes?.conversations?.find(
     (conv) => conv.character_id === characterId && conv.status !== 'archived',
   );
@@ -341,6 +341,7 @@ export function useSidecarSession(
   const isMutedRef = useRef<boolean>(false);
   const enableAudioPlaybackRef = useRef<boolean>(enableAudioPlayback);
   const toastTimerRef = useRef<number | null>(null);
+  const pendingCharacterSwitchRef = useRef<string | null>(null);
   const connectSessionWsRef = useRef<
     ((conn: SidecarConnectionInfo, targetConversationId: string, characterDisplayName: string) => void) | null
   >(null);
@@ -508,6 +509,18 @@ export function useSidecarSession(
           }
         },
         onVisualState: (payload, envelope) => {
+          const isPendingMainSwitch =
+            enableAudioPlaybackRef.current &&
+            !envelope.turn_id &&
+            pendingCharacterSwitchRef.current !== null &&
+            payload.character_id === pendingCharacterSwitchRef.current &&
+            normalizeEmotionKey(payload.emotion) === 'neutral';
+
+          if (isPendingMainSwitch) {
+            pendingCharacterSwitchRef.current = null;
+            return;
+          }
+
           if (payload.character_id && payload.character_id !== characterRef.current?.character_id) {
             const matched = charactersRef.current.find(
               (item) => item.character_id === payload.character_id,
@@ -523,26 +536,29 @@ export function useSidecarSession(
               const targetCharId = payload.character_id;
               const activeConn = connectionRef.current;
               void apiRef.current
-                .getConversations()
+                .getConversations(targetCharId)
+                .catch(() => null)
                 .then((listRes) => {
                   const nextConv = listRes?.conversations?.find(
                     (conv) => conv.character_id === targetCharId && conv.status !== 'archived',
                   );
+                  const targetConvId =
+                    nextConv?.id ??
+                    (targetCharId === 'miku_nakano' ? DEFAULT_CONVERSATION_ID : null);
                   if (
-                    nextConv?.id &&
-                    nextConv.id !== conversationIdRef.current &&
+                    targetConvId &&
+                    targetConvId !== conversationIdRef.current &&
                     activeCharacterIdRef.current === targetCharId
                   ) {
-                    conversationIdRef.current = nextConv.id;
-                    setConversationId(nextConv.id);
+                    conversationIdRef.current = targetConvId;
+                    setConversationId(targetConvId);
                     connectSessionWsRef.current?.(
                       activeConn,
-                      nextConv.id,
+                      targetConvId,
                       matched?.display_name ?? targetCharId,
                     );
                   }
-                })
-                .catch(() => {});
+                });
             }
           }
 
@@ -596,7 +612,10 @@ export function useSidecarSession(
 
           setActiveProactiveNotice({
             event_id: eventId,
-            character_id: payload.character_id || characterRef.current?.character_id || 'miku_nakano',
+            character_id:
+              payload.character_id ||
+              characterRef.current?.character_id ||
+              activeCharacterIdRef.current,
             trigger_type: payload.trigger_type,
             reminder_id: payload.reminder_id ?? null,
             reply_ja: replyJa,
@@ -931,6 +950,7 @@ export function useSidecarSession(
       const api = apiRef.current;
       let nextConvId =
         characterId === 'miku_nakano' ? DEFAULT_CONVERSATION_ID : `conv-${characterId}`;
+      let switchErrorMessage: string | null = null;
 
       if (api) {
         nextConvId = await resolveConversationForCharacter(api, characterId);
@@ -967,19 +987,37 @@ export function useSidecarSession(
           }
         }
 
-        await api.setActiveCharacter(characterId, prevConversationId).catch(() => null);
+        if (connectionRef.current) {
+          connectSessionWs(connectionRef.current, nextConvId, charDisplayName);
+        }
+
+        pendingCharacterSwitchRef.current = characterId;
+        try {
+          await api.setActiveCharacter(characterId, prevConversationId);
+        } catch (err) {
+          if (err instanceof SidecarApiError && (err.errorCode || err.status >= 400)) {
+            switchErrorMessage = err.message;
+          } else if (err instanceof Error && !/json/i.test(err.message)) {
+            switchErrorMessage = err.message;
+          }
+        }
         if (activeCharacterIdRef.current !== characterId) {
           return;
         }
       } else {
         conversationIdRef.current = nextConvId;
         setConversationId(nextConvId);
+        if (connectionRef.current) {
+          connectSessionWs(connectionRef.current, nextConvId, charDisplayName);
+        }
       }
 
-      if (connectionRef.current) {
-        connectSessionWs(connectionRef.current, nextConvId, charDisplayName);
+      if (switchErrorMessage) {
+        pendingCharacterSwitchRef.current = null;
+        notifyPlaceholder(`Không thể đồng bộ chuyển nhân vật: ${switchErrorMessage}`);
+      } else {
+        notifyPlaceholder(`Đã chuyển sang nhân vật ${charDisplayName}.`);
       }
-      notifyPlaceholder(`Đã chuyển sang nhân vật ${charDisplayName}.`);
     },
     [connectSessionWs, notifyPlaceholder, stopAudio],
   );
@@ -994,7 +1032,7 @@ export function useSidecarSession(
       if (!api) {
         throw new Error('Backend sidecar chưa sẵn sàng.');
       }
-      const targetCharId = character?.character_id ?? 'miku_nakano';
+      const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
       const result = await api.importCharacterAsset(
         targetCharId,
         file,
@@ -1017,7 +1055,7 @@ export function useSidecarSession(
       if (!api) {
         throw new Error('Backend sidecar chưa sẵn sàng.');
       }
-      const targetCharId = character?.character_id ?? 'miku_nakano';
+      const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
       const result = await api.autoDiscoverCharacterAsset(targetCharId, {
         emotion,
         remove_background: removeBackground,
@@ -1038,7 +1076,7 @@ export function useSidecarSession(
       if (!api) {
         throw new Error('Backend sidecar chưa sẵn sàng.');
       }
-      const targetCharId = character?.character_id ?? 'miku_nakano';
+      const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
       await api.deleteCustomCharacterAsset(targetCharId, assetId);
       setActiveAssetId((prev) => (prev === assetId ? null : prev));
       await refreshCharacters();
@@ -1064,8 +1102,9 @@ export function useSidecarSession(
 
   const selectScene = useCallback(
     (scene: ScenePresetId) => {
+      pendingCharacterSwitchRef.current = null;
       const preset = MOOD_PRESETS[activeEmotion];
-      const targetCharacterId = character?.character_id ?? 'miku_nakano';
+      const targetCharacterId = character?.character_id ?? activeCharacterIdRef.current;
       const resolvedAsset =
         (activeAssetId
           ? character?.assets.find((a) => a.asset_id === activeAssetId && a.status === 'ready')
@@ -1094,8 +1133,9 @@ export function useSidecarSession(
 
   const selectEmotion = useCallback(
     (emotion: EmotionKey) => {
+      pendingCharacterSwitchRef.current = null;
       const preset = MOOD_PRESETS[emotion];
-      const targetCharacterId = character?.character_id ?? 'miku_nakano';
+      const targetCharacterId = character?.character_id ?? activeCharacterIdRef.current;
       const resolvedAsset = resolveCharacterAssetForEmotion(character, emotion);
       const payload: VisualStatePayload = {
         character_id: targetCharacterId,
@@ -1126,9 +1166,10 @@ export function useSidecarSession(
 
   const previewAsset = useCallback(
     (asset: CharacterAssetSummary) => {
+      pendingCharacterSwitchRef.current = null;
       const emotionKey = normalizeEmotionKey(asset.emotion);
       const preset = MOOD_PRESETS[emotionKey];
-      const targetCharacterId = character?.character_id ?? 'miku_nakano';
+      const targetCharacterId = character?.character_id ?? activeCharacterIdRef.current;
       const effects = computePreviewEffectsForEmotion(emotionKey);
       const payload: VisualStatePayload = {
         character_id: targetCharacterId,
@@ -1163,9 +1204,10 @@ export function useSidecarSession(
         return;
       }
       stopAudio();
+      pendingCharacterSwitchRef.current = null;
       activeTurnIdRef.current = null;
       setMissingKeyError(null);
-      const charId = character?.character_id ?? 'miku_nakano';
+      const charId = character?.character_id ?? activeCharacterIdRef.current;
 
       setHistory((prev) => [
         {
@@ -1250,7 +1292,7 @@ export function useSidecarSession(
         return;
       }
       setMissingKeyError(null);
-      const charId = character?.character_id ?? 'miku_nakano';
+      const charId = character?.character_id ?? activeCharacterIdRef.current;
       try {
         await apiRef.current.submitVoiceTurn(conversationId, audioBlob, charId, durationMs);
       } catch (err: unknown) {
@@ -1267,9 +1309,10 @@ export function useSidecarSession(
 
   const startNewConversation = useCallback(async () => {
     stopAudio();
+    pendingCharacterSwitchRef.current = null;
     activeTurnIdRef.current = null;
     setLastTurnLatency(null);
-    const charId = character?.character_id ?? 'miku_nakano';
+    const charId = character?.character_id ?? activeCharacterIdRef.current;
     const charName = character?.display_name ?? 'Nakano Miku';
     let nextConvId = crypto.randomUUID();
     if (apiRef.current) {

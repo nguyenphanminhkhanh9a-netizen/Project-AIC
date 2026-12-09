@@ -322,6 +322,46 @@ class TestActiveCharacterEndpointsAndWsSync:
             assert get_reloaded.status_code == 200
             assert get_reloaded.json()["character_id"] == "sora_kurosaki"
 
+    @pytest.mark.asyncio
+    async def test_set_active_character_broadcasts_to_all_active_conversations_even_when_conversation_id_passed(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        app, _db = _create_isolated_app(tmp_path, monkeypatch)
+        with (
+            TestClient(app) as client,
+            client.websocket_connect(
+                "/api/v1/ws/conversations/conv-main-window",
+                headers=_auth_headers(),
+            ) as ws_main,
+            client.websocket_connect(
+                "/api/v1/ws/conversations/m0-main-stage-session",
+                headers=_auth_headers(),
+            ) as ws_overlay,
+        ):
+            assert ws_main.receive_json()["type"] == EventType.SESSION_READY.value
+            assert ws_overlay.receive_json()["type"] == EventType.SESSION_READY.value
+
+            switch_resp = client.post(
+                "/api/v1/characters/active",
+                headers=_auth_headers(),
+                json={
+                    "character_id": "sora_kurosaki",
+                    "conversation_id": "conv-main-window",
+                },
+            )
+            assert switch_resp.status_code == 200
+
+            main_evt = ws_main.receive_json()
+            overlay_evt = ws_overlay.receive_json()
+            assert main_evt["type"] == EventType.VISUAL_STATE.value
+            assert main_evt["payload"]["character_id"] == "sora_kurosaki"
+            assert main_evt["payload"]["asset_id"] == "sora_core_idle_neutral"
+            assert overlay_evt["type"] == EventType.VISUAL_STATE.value
+            assert overlay_evt["payload"]["character_id"] == "sora_kurosaki"
+            assert overlay_evt["payload"]["asset_id"] == "sora_core_idle_neutral"
+
 
 class TestFullMultiCharacterIsolation:
     """Verify strict per-character isolation across PromptComposer, Orchestrator, Memory, Proactive, CustomAssets."""

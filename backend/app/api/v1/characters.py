@@ -312,7 +312,7 @@ async def set_active_character(
         character_id=base_manifest.character_id,
         base_manifest=base_manifest,
         emotion="neutral",
-        conversation_id=body.conversation_id,
+        conversation_id=None,
     )
 
     return ActiveCharacterResponse(
