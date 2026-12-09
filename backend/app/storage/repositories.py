@@ -579,3 +579,636 @@ class ProviderProfileRepository:
         )
         await self.conn.commit()
         return cursor.rowcount > 0
+
+
+def _parse_str_list(raw: Any) -> list[str]:
+    if not isinstance(raw, str):
+        return []
+    try:
+        loaded = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(loaded, list):
+        return []
+    return [str(item) for item in loaded]
+
+
+def _parse_optional_dict(raw: Any) -> dict[str, Any] | None:
+    if raw is None or not isinstance(raw, str):
+        return None
+    try:
+        loaded = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if isinstance(loaded, dict):
+        return {str(k): v for k, v in loaded.items()}
+    return None
+
+
+@dataclass
+class MemoryRecord:
+    """Database representation of an automatic or manual long-term user memory."""
+
+    id: str
+    character_id: str
+    memory_type: str
+    memory_key: str
+    content: str
+    source_message_ids_json: list[str] = field(default_factory=list)
+    confidence: float = 0.8
+    importance: float = 0.5
+    status: str = "active"
+    sensitivity: str = "non_sensitive"
+    version: int = 1
+    updated_by: str = "automation"
+    change_reason: str = ""
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+    def to_snapshot_dict(self) -> dict[str, Any]:
+        """Serialize this memory record to an audit/undo snapshot dictionary."""
+        return {
+            "id": self.id,
+            "character_id": self.character_id,
+            "memory_type": self.memory_type,
+            "memory_key": self.memory_key,
+            "content": self.content,
+            "source_message_ids_json": list(self.source_message_ids_json),
+            "confidence": float(self.confidence),
+            "importance": float(self.importance),
+            "status": self.status,
+            "sensitivity": self.sensitivity,
+            "version": int(self.version),
+            "updated_by": self.updated_by,
+            "change_reason": self.change_reason,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_snapshot_dict(cls, data: dict[str, Any]) -> MemoryRecord:
+        """Reconstruct a MemoryRecord from a serialized snapshot dictionary."""
+        raw_sources = data.get("source_message_ids_json", [])
+        sources = [str(item) for item in raw_sources] if isinstance(raw_sources, list) else []
+        now_iso = datetime.now(UTC).isoformat()
+        return cls(
+            id=str(data["id"]),
+            character_id=str(data["character_id"]),
+            memory_type=str(data["memory_type"]),
+            memory_key=str(data["memory_key"]),
+            content=str(data["content"]),
+            source_message_ids_json=sources,
+            confidence=float(data.get("confidence", 0.8)),
+            importance=float(data.get("importance", 0.5)),
+            status=str(data.get("status", "active")),
+            sensitivity=str(data.get("sensitivity", "non_sensitive")),
+            version=int(data.get("version", 1)),
+            updated_by=str(data.get("updated_by", "automation")),
+            change_reason=str(data.get("change_reason", "")),
+            created_at=str(data.get("created_at", now_iso)),
+            updated_at=str(data.get("updated_at", now_iso)),
+        )
+
+
+@dataclass
+class MemoryChangeLogRecord:
+    """Append-only audit log entry for memory mutations and undo operations."""
+
+    log_id: str
+    memory_id: str
+    action: str
+    actor: str
+    version: int
+    reason: str = ""
+    previous_snapshot_json: dict[str, Any] | None = None
+    new_snapshot_json: dict[str, Any] | None = None
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+@dataclass
+class RelationshipProfileRecord:
+    """Adaptive relationship profile per character (strictly separate from persona.yaml)."""
+
+    character_id: str
+    bond_level: int = 1
+    bond_xp: int = 0
+    total_turns: int = 0
+    preferred_topics_json: list[str] = field(default_factory=list)
+    memory_enabled: bool = True
+    version: int = 1
+    updated_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+class MemoryRepository:
+    """Repository for `memories` table with explicit transaction commit control."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self.conn = conn
+
+    @staticmethod
+    def _row_to_record(row: aiosqlite.Row) -> MemoryRecord:
+        return MemoryRecord(
+            id=str(row["id"]),
+            character_id=str(row["character_id"]),
+            memory_type=str(row["memory_type"]),
+            memory_key=str(row["memory_key"]),
+            content=str(row["content"]),
+            source_message_ids_json=_parse_str_list(row["source_message_ids_json"]),
+            confidence=float(row["confidence"]),
+            importance=float(row["importance"]),
+            status=str(row["status"]),
+            sensitivity=str(row["sensitivity"]),
+            version=int(row["version"]),
+            updated_by=str(row["updated_by"]),
+            change_reason=str(row["change_reason"]),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    async def create(self, record: MemoryRecord, *, commit: bool = True) -> MemoryRecord:
+        """Insert a new memory record."""
+        await self.conn.execute(
+            """
+            INSERT INTO memories (
+                id,
+                character_id,
+                memory_type,
+                memory_key,
+                content,
+                source_message_ids_json,
+                confidence,
+                importance,
+                status,
+                sensitivity,
+                version,
+                updated_by,
+                change_reason,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                record.id,
+                record.character_id,
+                record.memory_type,
+                record.memory_key,
+                record.content,
+                json.dumps(record.source_message_ids_json, ensure_ascii=False),
+                record.confidence,
+                record.importance,
+                record.status,
+                record.sensitivity,
+                record.version,
+                record.updated_by,
+                record.change_reason,
+                record.created_at,
+                record.updated_at,
+            ),
+        )
+        if commit:
+            await self.conn.commit()
+        return record
+
+    async def get(self, memory_id: str) -> MemoryRecord | None:
+        """Fetch a memory record by ID."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                id, character_id, memory_type, memory_key, content,
+                source_message_ids_json, confidence, importance, status,
+                sensitivity, version, updated_by, change_reason,
+                created_at, updated_at
+            FROM memories
+            WHERE id = ?;
+            """,
+            (memory_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_record(row) if row is not None else None
+
+    async def update(self, record: MemoryRecord, *, commit: bool = True) -> MemoryRecord | None:
+        """Update an existing memory record by ID. Returns None if not found."""
+        cursor = await self.conn.execute(
+            """
+            UPDATE memories
+            SET
+                character_id = ?,
+                memory_type = ?,
+                memory_key = ?,
+                content = ?,
+                source_message_ids_json = ?,
+                confidence = ?,
+                importance = ?,
+                status = ?,
+                sensitivity = ?,
+                version = ?,
+                updated_by = ?,
+                change_reason = ?,
+                updated_at = ?
+            WHERE id = ?;
+            """,
+            (
+                record.character_id,
+                record.memory_type,
+                record.memory_key,
+                record.content,
+                json.dumps(record.source_message_ids_json, ensure_ascii=False),
+                record.confidence,
+                record.importance,
+                record.status,
+                record.sensitivity,
+                record.version,
+                record.updated_by,
+                record.change_reason,
+                record.updated_at,
+                record.id,
+            ),
+        )
+        if cursor.rowcount == 0:
+            return None
+        if commit:
+            await self.conn.commit()
+        return await self.get(record.id)
+
+    async def list_by_character(
+        self,
+        character_id: str,
+        *,
+        status: str | None = None,
+        memory_type: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> list[MemoryRecord]:
+        """List memories for a character with optional status/type filters and pagination."""
+        if limit <= 0:
+            return []
+
+        conditions = ["character_id = ?"]
+        params: list[Any] = [character_id]
+        if status is not None:
+            conditions.append("status = ?")
+            params.append(status)
+        if memory_type is not None:
+            conditions.append("memory_type = ?")
+            params.append(memory_type)
+
+        where_clause = " AND ".join(conditions)
+        params.extend([limit, offset])
+
+        cursor = await self.conn.execute(
+            f"""
+            SELECT
+                id, character_id, memory_type, memory_key, content,
+                source_message_ids_json, confidence, importance, status,
+                sensitivity, version, updated_by, change_reason,
+                created_at, updated_at
+            FROM memories
+            WHERE {where_clause}
+            ORDER BY importance DESC, updated_at DESC, rowid DESC
+            LIMIT ? OFFSET ?;
+            """,
+            tuple(params),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+    async def list_by_key(self, character_id: str, memory_key: str) -> list[MemoryRecord]:
+        """List all memory records (across statuses/versions) for a `(character_id, memory_key)`."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                id, character_id, memory_type, memory_key, content,
+                source_message_ids_json, confidence, importance, status,
+                sensitivity, version, updated_by, change_reason,
+                created_at, updated_at
+            FROM memories
+            WHERE character_id = ? AND memory_key = ?
+            ORDER BY version DESC, updated_at DESC, rowid DESC;
+            """,
+            (character_id, memory_key),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+    async def list_active_for_retrieval(
+        self,
+        character_id: str,
+        *,
+        min_confidence: float = 0.65,
+        limit: int = 6,
+    ) -> list[MemoryRecord]:
+        """Fetch top active non-sensitive memories meeting minimum confidence."""
+        if limit <= 0:
+            return []
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                id, character_id, memory_type, memory_key, content,
+                source_message_ids_json, confidence, importance, status,
+                sensitivity, version, updated_by, change_reason,
+                created_at, updated_at
+            FROM memories
+            WHERE character_id = ?
+              AND status = 'active'
+              AND sensitivity = 'non_sensitive'
+              AND confidence >= ?
+            ORDER BY importance DESC, updated_at DESC, rowid DESC
+            LIMIT ?;
+            """,
+            (character_id, min_confidence, limit),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+    async def has_user_owned_key(self, character_id: str, memory_key: str) -> bool:
+        """Return True if any row for `(character_id, memory_key)` has `updated_by = 'user'`."""
+        cursor = await self.conn.execute(
+            """
+            SELECT 1
+            FROM memories
+            WHERE character_id = ?
+              AND memory_key = ?
+              AND updated_by = 'user'
+            LIMIT 1;
+            """,
+            (character_id, memory_key),
+        )
+        row = await cursor.fetchone()
+        return row is not None
+
+
+class MemoryChangeLogRepository:
+    """Append-only repository for `memory_change_log` audit entries."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self.conn = conn
+
+    @staticmethod
+    def _row_to_record(row: aiosqlite.Row) -> MemoryChangeLogRecord:
+        return MemoryChangeLogRecord(
+            log_id=str(row["log_id"]),
+            memory_id=str(row["memory_id"]),
+            action=str(row["action"]),
+            actor=str(row["actor"]),
+            version=int(row["version"]),
+            reason=str(row["reason"]),
+            previous_snapshot_json=_parse_optional_dict(row["previous_snapshot_json"]),
+            new_snapshot_json=_parse_optional_dict(row["new_snapshot_json"]),
+            created_at=str(row["created_at"]),
+        )
+
+    async def append(
+        self,
+        record: MemoryChangeLogRecord,
+        *,
+        commit: bool = True,
+    ) -> MemoryChangeLogRecord:
+        """Append a new immutable change log entry."""
+        prev_json = (
+            json.dumps(record.previous_snapshot_json, ensure_ascii=False)
+            if record.previous_snapshot_json is not None
+            else None
+        )
+        new_json = (
+            json.dumps(record.new_snapshot_json, ensure_ascii=False)
+            if record.new_snapshot_json is not None
+            else None
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO memory_change_log (
+                log_id,
+                memory_id,
+                action,
+                actor,
+                version,
+                reason,
+                previous_snapshot_json,
+                new_snapshot_json,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """,
+            (
+                record.log_id,
+                record.memory_id,
+                record.action,
+                record.actor,
+                record.version,
+                record.reason,
+                prev_json,
+                new_json,
+                record.created_at,
+            ),
+        )
+        if commit:
+            await self.conn.commit()
+        return record
+
+    async def get(self, log_id: str) -> MemoryChangeLogRecord | None:
+        """Fetch a single change log entry by `log_id`."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                log_id, memory_id, action, actor, version, reason,
+                previous_snapshot_json, new_snapshot_json, created_at
+            FROM memory_change_log
+            WHERE log_id = ?;
+            """,
+            (log_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_record(row) if row is not None else None
+
+    async def list_by_character(
+        self,
+        character_id: str,
+        *,
+        memory_id: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[MemoryChangeLogRecord]:
+        """List change log entries for a character, optionally filtered by `memory_id`."""
+        if limit <= 0:
+            return []
+
+        if memory_id is not None:
+            cursor = await self.conn.execute(
+                """
+                SELECT
+                    l.log_id, l.memory_id, l.action, l.actor, l.version, l.reason,
+                    l.previous_snapshot_json, l.new_snapshot_json, l.created_at
+                FROM memory_change_log l
+                JOIN memories m ON m.id = l.memory_id
+                WHERE m.character_id = ? AND l.memory_id = ?
+                ORDER BY l.created_at DESC, l.rowid DESC
+                LIMIT ? OFFSET ?;
+                """,
+                (character_id, memory_id, limit, offset),
+            )
+        else:
+            cursor = await self.conn.execute(
+                """
+                SELECT
+                    l.log_id, l.memory_id, l.action, l.actor, l.version, l.reason,
+                    l.previous_snapshot_json, l.new_snapshot_json, l.created_at
+                FROM memory_change_log l
+                JOIN memories m ON m.id = l.memory_id
+                WHERE m.character_id = ?
+                ORDER BY l.created_at DESC, l.rowid DESC
+                LIMIT ? OFFSET ?;
+                """,
+                (character_id, limit, offset),
+            )
+        rows = await cursor.fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+    async def list_by_memory(
+        self,
+        memory_id: str,
+        *,
+        limit: int = 100,
+    ) -> list[MemoryChangeLogRecord]:
+        """List change log entries for a specific `memory_id`."""
+        if limit <= 0:
+            return []
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                log_id, memory_id, action, actor, version, reason,
+                previous_snapshot_json, new_snapshot_json, created_at
+            FROM memory_change_log
+            WHERE memory_id = ?
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?;
+            """,
+            (memory_id, limit),
+        )
+        rows = await cursor.fetchall()
+        return [self._row_to_record(r) for r in rows]
+
+
+class RelationshipProfileRepository:
+    """Repository for `relationship_profiles` table."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self.conn = conn
+
+    @staticmethod
+    def _row_to_record(row: aiosqlite.Row) -> RelationshipProfileRecord:
+        return RelationshipProfileRecord(
+            character_id=str(row["character_id"]),
+            bond_level=int(row["bond_level"]),
+            bond_xp=int(row["bond_xp"]),
+            total_turns=int(row["total_turns"]),
+            preferred_topics_json=_parse_str_list(row["preferred_topics_json"]),
+            memory_enabled=bool(row["memory_enabled"]),
+            version=int(row["version"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    async def get(self, character_id: str) -> RelationshipProfileRecord | None:
+        """Fetch relationship profile for a character."""
+        cursor = await self.conn.execute(
+            """
+            SELECT
+                character_id, bond_level, bond_xp, total_turns,
+                preferred_topics_json, memory_enabled, version, updated_at
+            FROM relationship_profiles
+            WHERE character_id = ?;
+            """,
+            (character_id,),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_record(row) if row is not None else None
+
+    async def get_or_create_default(
+        self,
+        character_id: str,
+        *,
+        commit: bool = True,
+    ) -> RelationshipProfileRecord:
+        """Fetch existing profile or idempotently insert and return default profile."""
+        now_iso = datetime.now(UTC).isoformat()
+        await self.conn.execute(
+            """
+            INSERT OR IGNORE INTO relationship_profiles (
+                character_id,
+                bond_level,
+                bond_xp,
+                total_turns,
+                preferred_topics_json,
+                memory_enabled,
+                version,
+                updated_at
+            )
+            VALUES (?, 1, 0, 0, '[]', 1, 1, ?);
+            """,
+            (character_id, now_iso),
+        )
+        if commit:
+            await self.conn.commit()
+        profile = await self.get(character_id)
+        assert profile is not None
+        return profile
+
+    async def upsert(
+        self,
+        profile: RelationshipProfileRecord,
+        *,
+        commit: bool = True,
+    ) -> RelationshipProfileRecord:
+        """Insert or update a relationship profile record."""
+        await self.conn.execute(
+            """
+            INSERT INTO relationship_profiles (
+                character_id,
+                bond_level,
+                bond_xp,
+                total_turns,
+                preferred_topics_json,
+                memory_enabled,
+                version,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(character_id) DO UPDATE SET
+                bond_level = excluded.bond_level,
+                bond_xp = excluded.bond_xp,
+                total_turns = excluded.total_turns,
+                preferred_topics_json = excluded.preferred_topics_json,
+                memory_enabled = excluded.memory_enabled,
+                version = excluded.version,
+                updated_at = excluded.updated_at;
+            """,
+            (
+                profile.character_id,
+                profile.bond_level,
+                profile.bond_xp,
+                profile.total_turns,
+                json.dumps(profile.preferred_topics_json, ensure_ascii=False),
+                1 if profile.memory_enabled else 0,
+                profile.version,
+                profile.updated_at,
+            ),
+        )
+        if commit:
+            await self.conn.commit()
+        saved = await self.get(profile.character_id)
+        assert saved is not None
+        return saved
+
+    async def set_memory_enabled(
+        self,
+        character_id: str,
+        enabled: bool,
+        *,
+        commit: bool = True,
+    ) -> RelationshipProfileRecord:
+        """Toggle `memory_enabled`, increment `version`, and refresh `updated_at`."""
+        profile = await self.get_or_create_default(character_id, commit=False)
+        profile.memory_enabled = enabled
+        profile.version += 1
+        profile.updated_at = datetime.now(UTC).isoformat()
+        return await self.upsert(profile, commit=commit)

@@ -26,8 +26,14 @@ from app.storage.repositories import (
     CharacterRepository,
     ConversationRecord,
     ConversationRepository,
+    MemoryChangeLogRecord,
+    MemoryChangeLogRepository,
+    MemoryRecord,
+    MemoryRepository,
     MessageRecord,
     MessageRepository,
+    RelationshipProfileRecord,
+    RelationshipProfileRepository,
 )
 
 
@@ -122,27 +128,46 @@ class TestMigrations:
     async def test_run_migrations_creates_tables(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             version = await run_migrations(conn)
-            assert version == 3
-            assert await get_current_version(conn) == 3
+            assert version == 4
+            assert await get_current_version(conn) == 4
 
             cursor = await conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('characters', 'conversations', 'messages', 'provider_profiles');"
+                """
+                SELECT name FROM sqlite_master
+                WHERE type='table' AND name IN (
+                    'characters',
+                    'conversations',
+                    'messages',
+                    'provider_profiles',
+                    'memories',
+                    'memory_change_log',
+                    'relationship_profiles'
+                );
+                """
             )
             rows = await cursor.fetchall()
             table_names = {r[0] for r in rows}
-            assert table_names == {"characters", "conversations", "messages", "provider_profiles"}
+            assert table_names == {
+                "characters",
+                "conversations",
+                "messages",
+                "provider_profiles",
+                "memories",
+                "memory_change_log",
+                "relationship_profiles",
+            }
 
     async def test_run_migrations_is_idempotent(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             v1 = await run_migrations(conn)
             v2 = await run_migrations(conn)
             v3 = await run_migrations(conn)
-            assert v1 == 3
-            assert v2 == 3
-            assert v3 == 3
+            assert v1 == 4
+            assert v2 == 4
+            assert v3 == 4
 
             versions = await get_applied_versions(conn)
-            assert versions == {1, 2, 3}
+            assert versions == {1, 2, 3, 4}
 
 
 class TestRepositoriesCRUD:
@@ -320,3 +345,580 @@ class TestRepositoriesCRUD:
         # Verify child message was automatically deleted via CASCADE
         assert await msg_repo.get(msg_id) is None
         assert await msg_repo.count_by_conversation(conv_id) == 0
+
+
+class TestMemoryAndRelationshipRepositories:
+    """Tests for V4 MemoryRepository, MemoryChangeLogRepository, and RelationshipProfileRepository."""
+
+    async def test_memory_record_snapshot_roundtrip(self) -> None:
+        record = MemoryRecord(
+            id="mem_1",
+            character_id="miku_nakano",
+            memory_type="preference",
+            memory_key="favorite_drink",
+            content="Thích uống matcha latte ít đường",
+            source_message_ids_json=["msg_1", "msg_2"],
+            confidence=0.9,
+            importance=0.85,
+            status="active",
+            sensitivity="non_sensitive",
+            version=2,
+            updated_by="user",
+            change_reason="user_edit",
+            created_at="2026-12-01T10:00:00+00:00",
+            updated_at="2026-12-01T11:00:00+00:00",
+        )
+        snapshot = record.to_snapshot_dict()
+        # Mutating original list must not affect snapshot
+        record.source_message_ids_json.append("msg_3")
+        assert snapshot["source_message_ids_json"] == ["msg_1", "msg_2"]
+
+        restored = MemoryRecord.from_snapshot_dict(snapshot)
+        assert restored.id == "mem_1"
+        assert restored.character_id == "miku_nakano"
+        assert restored.memory_type == "preference"
+        assert restored.memory_key == "favorite_drink"
+        assert restored.content == "Thích uống matcha latte ít đường"
+        assert restored.source_message_ids_json == ["msg_1", "msg_2"]
+        assert restored.confidence == 0.9
+        assert restored.importance == 0.85
+        assert restored.status == "active"
+        assert restored.sensitivity == "non_sensitive"
+        assert restored.version == 2
+        assert restored.updated_by == "user"
+        assert restored.change_reason == "user_edit"
+        assert restored.created_at == "2026-12-01T10:00:00+00:00"
+        assert restored.updated_at == "2026-12-01T11:00:00+00:00"
+
+    async def test_memory_crud_filtering_ordering_and_retrieval(
+        self, migrated_db: aiosqlite.Connection
+    ) -> None:
+        repo = MemoryRepository(migrated_db)
+
+        m_low_conf = MemoryRecord(
+            id="mem_low_conf",
+            character_id="miku_nakano",
+            memory_type="preference",
+            memory_key="favorite_tea",
+            content="Có lẽ thích trà ô long",
+            confidence=0.50,
+            importance=0.95,
+            status="low_confidence",
+            updated_at="2026-12-01T10:00:00+00:00",
+        )
+        m_below_thresh_active = MemoryRecord(
+            id="mem_active_low",
+            character_id="miku_nakano",
+            memory_type="fact",
+            memory_key="user_city_guess",
+            content="Ở Đà Nẵng",
+            confidence=0.60,
+            importance=0.99,
+            status="active",
+            updated_at="2026-12-01T10:01:00+00:00",
+        )
+        m_high_imp = MemoryRecord(
+            id="mem_high_imp",
+            character_id="miku_nakano",
+            memory_type="fact",
+            memory_key="user_name",
+            content="Tên là Khánh",
+            source_message_ids_json=["msg_10"],
+            confidence=0.92,
+            importance=0.90,
+            status="active",
+            updated_at="2026-12-01T10:02:00+00:00",
+        )
+        m_med_imp = MemoryRecord(
+            id="mem_med_imp",
+            character_id="miku_nakano",
+            memory_type="preference",
+            memory_key="favorite_drink",
+            content="Thích cà phê đen",
+            confidence=0.85,
+            importance=0.75,
+            status="active",
+            updated_at="2026-12-01T10:03:00+00:00",
+        )
+        m_superseded = MemoryRecord(
+            id="mem_sup",
+            character_id="miku_nakano",
+            memory_type="preference",
+            memory_key="favorite_drink",
+            content="Thích trà sữa",
+            confidence=0.80,
+            importance=0.70,
+            status="superseded",
+            version=1,
+            updated_at="2026-12-01T09:00:00+00:00",
+        )
+        m_other_char = MemoryRecord(
+            id="mem_other",
+            character_id="other_char",
+            memory_type="fact",
+            memory_key="user_name",
+            content="Other",
+            confidence=0.95,
+            importance=0.95,
+            status="active",
+        )
+
+        for rec in (
+            m_low_conf,
+            m_below_thresh_active,
+            m_high_imp,
+            m_med_imp,
+            m_superseded,
+            m_other_char,
+        ):
+            await repo.create(rec)
+
+        # Get & update
+        fetched = await repo.get("mem_high_imp")
+        assert fetched is not None
+        assert fetched.source_message_ids_json == ["msg_10"]
+
+        fetched.content = "Tên là Minh Khánh"
+        fetched.version = 2
+        fetched.updated_by = "user"
+        fetched.change_reason = "user_edit"
+        updated = await repo.update(fetched)
+        assert updated is not None
+        assert updated.content == "Tên là Minh Khánh"
+        assert updated.version == 2
+        assert updated.updated_by == "user"
+
+        missing = MemoryRecord(
+            id="does_not_exist",
+            character_id="miku_nakano",
+            memory_type="fact",
+            memory_key="k",
+            content="c",
+        )
+        assert await repo.update(missing) is None
+
+        # list_by_character filters + pagination
+        all_miku = await repo.list_by_character("miku_nakano")
+        assert len(all_miku) == 5
+        assert [m.id for m in all_miku] == [
+            "mem_active_low",
+            "mem_low_conf",
+            "mem_high_imp",
+            "mem_med_imp",
+            "mem_sup",
+        ]
+
+        paged = await repo.list_by_character("miku_nakano", limit=2, offset=1)
+        assert [m.id for m in paged] == ["mem_low_conf", "mem_high_imp"]
+
+        active_prefs = await repo.list_by_character(
+            "miku_nakano", status="active", memory_type="preference"
+        )
+        assert [m.id for m in active_prefs] == ["mem_med_imp"]
+
+        assert await repo.list_by_character("miku_nakano", limit=0) == []
+
+        # list_by_key ordering (version DESC, updated_at DESC, rowid DESC)
+        by_key = await repo.list_by_key("miku_nakano", "favorite_drink")
+        assert [m.id for m in by_key] == ["mem_med_imp", "mem_sup"]
+
+        # list_active_for_retrieval strictly enforces active + non_sensitive + confidence >= 0.65
+        retrieved = await repo.list_active_for_retrieval("miku_nakano", min_confidence=0.65, limit=6)
+        assert [m.id for m in retrieved] == ["mem_high_imp", "mem_med_imp"]
+        assert await repo.list_active_for_retrieval("miku_nakano", limit=1) == [retrieved[0]]
+        assert await repo.list_active_for_retrieval("miku_nakano", limit=0) == []
+
+    async def test_memories_check_constraints_and_partial_unique_index(
+        self, migrated_db: aiosqlite.Connection
+    ) -> None:
+        repo = MemoryRepository(migrated_db)
+
+        invalid_cases = [
+            MemoryRecord(
+                id="bad_type",
+                character_id="c1",
+                memory_type="secret",
+                memory_key="k1",
+                content="x",
+            ),
+            MemoryRecord(
+                id="bad_conf_high",
+                character_id="c1",
+                memory_type="fact",
+                memory_key="k1",
+                content="x",
+                confidence=1.1,
+            ),
+            MemoryRecord(
+                id="bad_conf_low",
+                character_id="c1",
+                memory_type="fact",
+                memory_key="k1",
+                content="x",
+                confidence=-0.01,
+            ),
+            MemoryRecord(
+                id="bad_imp",
+                character_id="c1",
+                memory_type="fact",
+                memory_key="k1",
+                content="x",
+                importance=1.5,
+            ),
+            MemoryRecord(
+                id="bad_status",
+                character_id="c1",
+                memory_type="fact",
+                memory_key="k1",
+                content="x",
+                status="archived",
+            ),
+            MemoryRecord(
+                id="bad_sens",
+                character_id="c1",
+                memory_type="fact",
+                memory_key="k1",
+                content="x",
+                sensitivity="sensitive",
+            ),
+            MemoryRecord(
+                id="bad_ver",
+                character_id="c1",
+                memory_type="fact",
+                memory_key="k1",
+                content="x",
+                version=0,
+            ),
+            MemoryRecord(
+                id="bad_actor",
+                character_id="c1",
+                memory_type="fact",
+                memory_key="k1",
+                content="x",
+                updated_by="admin",
+            ),
+        ]
+
+        for bad in invalid_cases:
+            with pytest.raises(sqlite3.IntegrityError):
+                await repo.create(bad)
+
+        # Partial unique index: allows multiple non-active rows for same (character_id, memory_key)
+        await repo.create(
+            MemoryRecord(
+                id="hist_1",
+                character_id="c1",
+                memory_type="preference",
+                memory_key="favorite_drink",
+                content="Trà đá",
+                status="superseded",
+            )
+        )
+        await repo.create(
+            MemoryRecord(
+                id="hist_2",
+                character_id="c1",
+                memory_type="preference",
+                memory_key="favorite_drink",
+                content="Nước cam",
+                status="deleted",
+            )
+        )
+        await repo.create(
+            MemoryRecord(
+                id="active_1",
+                character_id="c1",
+                memory_type="preference",
+                memory_key="favorite_drink",
+                content="Matcha",
+                status="active",
+            )
+        )
+
+        # Second active row for same (character_id, memory_key) must fail idx_memories_active_unique
+        with pytest.raises(sqlite3.IntegrityError):
+            await repo.create(
+                MemoryRecord(
+                    id="active_2",
+                    character_id="c1",
+                    memory_type="preference",
+                    memory_key="favorite_drink",
+                    content="Cà phê",
+                    status="active",
+                )
+            )
+
+    async def test_soft_delete_and_has_user_owned_key(
+        self, migrated_db: aiosqlite.Connection
+    ) -> None:
+        repo = MemoryRepository(migrated_db)
+
+        await repo.create(
+            MemoryRecord(
+                id="auto_mem",
+                character_id="miku_nakano",
+                memory_type="fact",
+                memory_key="user_job",
+                content="Sinh viên",
+                updated_by="automation",
+                status="active",
+            )
+        )
+        assert await repo.has_user_owned_key("miku_nakano", "user_job") is False
+
+        # Soft delete by user marks status='deleted' and updated_by='user'
+        rec = await repo.get("auto_mem")
+        assert rec is not None
+        rec.status = "deleted"
+        rec.updated_by = "user"
+        rec.version += 1
+        rec.change_reason = "user_deleted"
+        await repo.update(rec)
+
+        assert await repo.list_active_for_retrieval("miku_nakano") == []
+        # User precedence MUST remain True even when row is soft-deleted
+        assert await repo.has_user_owned_key("miku_nakano", "user_job") is True
+
+    async def test_changelog_repository_and_cascade(
+        self, migrated_db: aiosqlite.Connection
+    ) -> None:
+        mem_repo = MemoryRepository(migrated_db)
+        log_repo = MemoryChangeLogRepository(migrated_db)
+
+        m1 = MemoryRecord(
+            id="m1",
+            character_id="miku_nakano",
+            memory_type="fact",
+            memory_key="user_name",
+            content="An",
+            created_at="2026-12-01T08:00:00+00:00",
+            updated_at="2026-12-01T08:00:00+00:00",
+        )
+        m2 = MemoryRecord(
+            id="m2",
+            character_id="miku_nakano",
+            memory_type="goal",
+            memory_key="user_goal_jlpt",
+            content="Thi N2",
+            created_at="2026-12-01T08:01:00+00:00",
+            updated_at="2026-12-01T08:01:00+00:00",
+        )
+        m3 = MemoryRecord(
+            id="m3",
+            character_id="other_char",
+            memory_type="fact",
+            memory_key="user_name",
+            content="Bình",
+        )
+        await mem_repo.create(m1)
+        await mem_repo.create(m2)
+        await mem_repo.create(m3)
+
+        log1 = MemoryChangeLogRecord(
+            log_id="log_1",
+            memory_id="m1",
+            action="create",
+            actor="automation",
+            version=1,
+            reason="extracted_from_turn",
+            previous_snapshot_json=None,
+            new_snapshot_json=m1.to_snapshot_dict(),
+            created_at="2026-12-01T08:00:00+00:00",
+        )
+        log2 = MemoryChangeLogRecord(
+            log_id="log_2",
+            memory_id="m2",
+            action="create",
+            actor="user",
+            version=1,
+            reason="manual_create",
+            previous_snapshot_json=None,
+            new_snapshot_json=m2.to_snapshot_dict(),
+            created_at="2026-12-01T08:01:00+00:00",
+        )
+        log3 = MemoryChangeLogRecord(
+            log_id="log_3",
+            memory_id="m3",
+            action="create",
+            actor="automation",
+            version=1,
+            reason="extracted_from_turn",
+            previous_snapshot_json=None,
+            new_snapshot_json=m3.to_snapshot_dict(),
+            created_at="2026-12-01T08:02:00+00:00",
+        )
+        await log_repo.append(log1)
+        await log_repo.append(log2)
+        await log_repo.append(log3)
+
+        fetched = await log_repo.get("log_1")
+        assert fetched is not None
+        assert fetched.previous_snapshot_json is None
+        assert fetched.new_snapshot_json is not None
+        assert fetched.new_snapshot_json["content"] == "An"
+        assert await log_repo.get("missing_log") is None
+
+        miku_logs = await log_repo.list_by_character("miku_nakano")
+        assert [entry.log_id for entry in miku_logs] == ["log_2", "log_1"]
+
+        m1_filtered = await log_repo.list_by_character("miku_nakano", memory_id="m1")
+        assert [entry.log_id for entry in m1_filtered] == ["log_1"]
+
+        by_mem = await log_repo.list_by_memory("m2")
+        assert [entry.log_id for entry in by_mem] == ["log_2"]
+
+        # CHECK constraint on invalid action / actor
+        with pytest.raises(sqlite3.IntegrityError):
+            await log_repo.append(
+                MemoryChangeLogRecord(
+                    log_id="bad_action",
+                    memory_id="m1",
+                    action="hard_delete",
+                    actor="user",
+                    version=1,
+                )
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            await log_repo.append(
+                MemoryChangeLogRecord(
+                    log_id="bad_actor",
+                    memory_id="m1",
+                    action="create",
+                    actor="system",
+                    version=1,
+                )
+            )
+
+    async def test_relationship_profile_repository_and_constraints(
+        self, migrated_db: aiosqlite.Connection
+    ) -> None:
+        repo = RelationshipProfileRepository(migrated_db)
+
+        assert await repo.get("miku_nakano") is None
+
+        # get_or_create_default is idempotent
+        p1 = await repo.get_or_create_default("miku_nakano")
+        assert p1.character_id == "miku_nakano"
+        assert p1.bond_level == 1
+        assert p1.bond_xp == 0
+        assert p1.total_turns == 0
+        assert p1.preferred_topics_json == []
+        assert p1.memory_enabled is True
+        assert p1.version == 1
+
+        p2 = await repo.get_or_create_default("miku_nakano")
+        assert p2.version == 1
+        assert p2.updated_at == p1.updated_at
+
+        # set_memory_enabled updates existing profile & increments version
+        toggled_off = await repo.set_memory_enabled("miku_nakano", False)
+        assert toggled_off.memory_enabled is False
+        assert toggled_off.version == 2
+
+        # set_memory_enabled creates default first if missing
+        created_off = await repo.set_memory_enabled("nino_nakano", False)
+        assert created_off.character_id == "nino_nakano"
+        assert created_off.memory_enabled is False
+        assert created_off.version == 2
+
+        # upsert updates bond stats & topics
+        toggled_off.bond_level = 3
+        toggled_off.bond_xp = 40
+        toggled_off.total_turns = 24
+        toggled_off.preferred_topics_json = ["sengoku_history", "matcha"]
+        toggled_off.version = 3
+        saved = await repo.upsert(toggled_off)
+        assert saved.bond_level == 3
+        assert saved.bond_xp == 40
+        assert saved.total_turns == 24
+        assert saved.preferred_topics_json == ["sengoku_history", "matcha"]
+        assert saved.version == 3
+
+        # CHECK constraint enforcement
+        with pytest.raises(sqlite3.IntegrityError):
+            await repo.upsert(
+                RelationshipProfileRecord(character_id="bad_xp", bond_xp=101)
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            await repo.upsert(
+                RelationshipProfileRecord(character_id="bad_level", bond_level=0)
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            await repo.upsert(
+                RelationshipProfileRecord(character_id="bad_turns", total_turns=-1)
+            )
+
+    async def test_commit_false_transaction_atomic_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "tx_test.db")
+            db = DatabaseManager(db_path=db_path)
+
+            async with db.get_connection() as conn:
+                await run_migrations(conn)
+
+            # Simulated failure mid-transaction must roll back all commit=False writes
+            with pytest.raises(RuntimeError, match="boom"):
+                async with db.transaction() as conn:
+                    mem_repo = MemoryRepository(conn)
+                    log_repo = MemoryChangeLogRepository(conn)
+                    prof_repo = RelationshipProfileRepository(conn)
+
+                    mem = MemoryRecord(
+                        id="tx_mem_1",
+                        character_id="miku_nakano",
+                        memory_type="fact",
+                        memory_key="user_name",
+                        content="Khánh",
+                    )
+                    await mem_repo.create(mem, commit=False)
+                    await log_repo.append(
+                        MemoryChangeLogRecord(
+                            log_id="tx_log_1",
+                            memory_id="tx_mem_1",
+                            action="create",
+                            actor="automation",
+                            version=1,
+                            new_snapshot_json=mem.to_snapshot_dict(),
+                        ),
+                        commit=False,
+                    )
+                    await prof_repo.get_or_create_default("miku_nakano", commit=False)
+                    raise RuntimeError("boom")
+
+            async with db.get_connection() as conn:
+                assert await MemoryRepository(conn).get("tx_mem_1") is None
+                assert await MemoryChangeLogRepository(conn).get("tx_log_1") is None
+                assert await RelationshipProfileRepository(conn).get("miku_nakano") is None
+
+            # Successful transaction commits all writes atomically
+            async with db.transaction() as conn:
+                mem_repo = MemoryRepository(conn)
+                log_repo = MemoryChangeLogRepository(conn)
+                prof_repo = RelationshipProfileRepository(conn)
+
+                mem = MemoryRecord(
+                    id="tx_mem_2",
+                    character_id="miku_nakano",
+                    memory_type="fact",
+                    memory_key="user_name",
+                    content="Khánh",
+                )
+                await mem_repo.create(mem, commit=False)
+                await log_repo.append(
+                    MemoryChangeLogRecord(
+                        log_id="tx_log_2",
+                        memory_id="tx_mem_2",
+                        action="create",
+                        actor="automation",
+                        version=1,
+                        new_snapshot_json=mem.to_snapshot_dict(),
+                    ),
+                    commit=False,
+                )
+                await prof_repo.get_or_create_default("miku_nakano", commit=False)
+
+            async with db.get_connection() as conn:
+                assert await MemoryRepository(conn).get("tx_mem_2") is not None
+                assert await MemoryChangeLogRepository(conn).get("tx_log_2") is not None
+                assert await RelationshipProfileRepository(conn).get("miku_nakano") is not None
+

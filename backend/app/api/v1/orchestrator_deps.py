@@ -12,6 +12,7 @@ from app.core.audio_store import EphemeralAudioStore
 from app.core.credential_store import CredentialStore, OSKeyringCredentialStore
 from app.core.session_hub import SessionHub
 from app.domain.contracts import AIAccessMode, AIAccessRouter, AICapability
+from app.memory.service import MemoryService
 from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
 from app.providers.byok_strategy import ByokDirectStrategy
 from app.providers.local_strategy import LocalAccessStrategy
@@ -42,6 +43,22 @@ async def _resolve_stt_route(db: DatabaseManager) -> AIAccessMode | None:
             if extra.get("stt_active", True):
                 return AIAccessMode(profile.access_mode)
         return None
+
+
+def get_memory_service_from_state(
+    state: Any,
+    resolved_db: DatabaseManager | None = None,
+) -> MemoryService:
+    """Return or lazily attach a shared `MemoryService` matching `resolved_db`."""
+    if resolved_db is None:
+        active_db = getattr(state, "db_manager", None)
+        resolved_db = active_db if isinstance(active_db, DatabaseManager) else db_manager
+    existing = getattr(state, "memory_service", None)
+    if isinstance(existing, MemoryService) and existing._db_manager is resolved_db:
+        return existing
+    service = MemoryService(db_manager=resolved_db)
+    state.memory_service = service
+    return service
 
 
 async def build_orchestrator_from_state(
@@ -123,10 +140,13 @@ async def build_orchestrator_from_state(
         if stt_route is not None and stt_route != AIAccessMode.MANAGED_GATEWAY:
             ai_router.set_route(AICapability.STT, stt_route)
 
+    memory_service = get_memory_service_from_state(state, resolved_db=resolved_db)
+
     return ConversationOrchestrator(
         db_manager=resolved_db,
         ai_router=ai_router,
         session_hub=session_hub,
         characters_dir=characters_dir,
         audio_store=audio_store,
+        memory_service=memory_service,
     )

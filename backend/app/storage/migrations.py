@@ -85,11 +85,89 @@ MIGRATION_V3_SQL = """
 ALTER TABLE provider_profiles ADD COLUMN extra_config_json TEXT NOT NULL DEFAULT '{}';
 """
 
+MIGRATION_V4_SQL = """
+-- M4 Task 4.1: Automatic long-term memories (never stores secrets or credentials)
+CREATE TABLE IF NOT EXISTS memories (
+    id TEXT PRIMARY KEY,
+    character_id TEXT NOT NULL,
+    memory_type TEXT NOT NULL
+        CHECK (memory_type IN ('preference', 'fact', 'goal', 'routine', 'relationship')),
+    memory_key TEXT NOT NULL,
+    content TEXT NOT NULL,
+    source_message_ids_json TEXT NOT NULL DEFAULT '[]',
+    confidence REAL NOT NULL
+        CHECK (confidence >= 0.0 AND confidence <= 1.0),
+    importance REAL NOT NULL DEFAULT 0.5
+        CHECK (importance >= 0.0 AND importance <= 1.0),
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'low_confidence', 'conflict', 'superseded', 'deleted')),
+    sensitivity TEXT NOT NULL DEFAULT 'non_sensitive'
+        CHECK (sensitivity IN ('non_sensitive')),
+    version INTEGER NOT NULL DEFAULT 1
+        CHECK (version >= 1),
+    updated_by TEXT NOT NULL DEFAULT 'automation'
+        CHECK (updated_by IN ('automation', 'user')),
+    change_reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_memories_character_status
+    ON memories (character_id, status);
+CREATE INDEX IF NOT EXISTS idx_memories_character_key
+    ON memories (character_id, memory_key);
+CREATE INDEX IF NOT EXISTS idx_memories_retrieval
+    ON memories (character_id, status, sensitivity, importance DESC, updated_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_active_unique
+    ON memories (character_id, memory_key)
+    WHERE status = 'active';
+
+-- Append-only audit log for every memory mutation and undo
+CREATE TABLE IF NOT EXISTS memory_change_log (
+    log_id TEXT PRIMARY KEY,
+    memory_id TEXT NOT NULL,
+    action TEXT NOT NULL
+        CHECK (action IN ('create', 'update', 'supersede', 'delete', 'undo')),
+    actor TEXT NOT NULL
+        CHECK (actor IN ('automation', 'user')),
+    version INTEGER NOT NULL
+        CHECK (version >= 1),
+    reason TEXT NOT NULL DEFAULT '',
+    previous_snapshot_json TEXT,
+    new_snapshot_json TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (memory_id) REFERENCES memories (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_change_log_memory_id
+    ON memory_change_log (memory_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_memory_change_log_created_at
+    ON memory_change_log (created_at DESC);
+
+-- Adaptive relationship profile per character (strictly separate from immutable persona.yaml)
+CREATE TABLE IF NOT EXISTS relationship_profiles (
+    character_id TEXT PRIMARY KEY,
+    bond_level INTEGER NOT NULL DEFAULT 1
+        CHECK (bond_level >= 1),
+    bond_xp INTEGER NOT NULL DEFAULT 0
+        CHECK (bond_xp >= 0 AND bond_xp <= 100),
+    total_turns INTEGER NOT NULL DEFAULT 0
+        CHECK (total_turns >= 0),
+    preferred_topics_json TEXT NOT NULL DEFAULT '[]',
+    memory_enabled INTEGER NOT NULL DEFAULT 1
+        CHECK (memory_enabled IN (0, 1)),
+    version INTEGER NOT NULL DEFAULT 1
+        CHECK (version >= 1),
+    updated_at TEXT NOT NULL
+);
+"""
+
 
 MIGRATIONS: list[tuple[int, str, str]] = [
     (1, "001_initial_schema", MIGRATION_V1_SQL),
     (2, "002_provider_profiles", MIGRATION_V2_SQL),
     (3, "003_provider_profile_extra_config", MIGRATION_V3_SQL),
+    (4, "004_automatic_memory_and_relationship_profiles", MIGRATION_V4_SQL),
 ]
 
 

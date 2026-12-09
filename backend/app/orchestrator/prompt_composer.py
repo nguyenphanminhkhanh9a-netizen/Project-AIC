@@ -6,6 +6,7 @@ instead of hardcoding character traits inside the orchestrator.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from typing import Any
 import yaml
 
 from app.storage.character_pack import CharacterPackLoader
-from app.storage.repositories import MessageRecord
+from app.storage.repositories import MemoryRecord, MessageRecord
 
 
 @dataclass(frozen=True)
@@ -74,14 +75,17 @@ class PromptComposer:
         )
 
     @staticmethod
-    def build_system_instruction(persona: CharacterPersona) -> str:
+    def build_system_instruction(
+        persona: CharacterPersona,
+        memories: Sequence[MemoryRecord] | None = None,
+    ) -> str:
         """Combine immutable character persona with structured bilingual JSON output rules."""
         topics_line = (
             f"Favorite topics: {', '.join(persona.favorite_topics)}."
             if persona.favorite_topics
             else ""
         )
-        return (
+        base = (
             f"{persona.system_prompt_intro}\n"
             f"Default tone: {persona.default_tone}. {topics_line}\n\n"
             "Response Output Contract (STRICT JSON ONLY):\n"
@@ -91,6 +95,24 @@ class PromptComposer:
             "- Set `intensity` as a float between 0.0 and 1.0.\n"
             "- Never output file paths, asset paths, or system metadata."
         ).strip()
+
+        if not memories:
+            return base
+
+        memory_lines: list[str] = []
+        for mem in list(memories)[:6]:
+            if mem.status != "active" or mem.sensitivity != "non_sensitive":
+                continue
+            sanitized_content = " ".join(mem.content.split())[:240].strip()
+            if not sanitized_content:
+                continue
+            safe_type = " ".join(mem.memory_type.split()) or "fact"
+            memory_lines.append(f"- [{safe_type}] {sanitized_content}")
+
+        if not memory_lines:
+            return base
+
+        return f"{base}\n\n[Long-Term User Memories]\n" + "\n".join(memory_lines)
 
     def build_context_window(
         self,
