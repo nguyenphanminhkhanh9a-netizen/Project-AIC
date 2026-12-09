@@ -36,6 +36,7 @@ from app.domain.contracts import (
 from app.domain.events import EventEnvelope, EventType
 from app.orchestrator.prompt_composer import PromptComposer
 from app.orchestrator.sentence_splitter import split_japanese_sentences
+from app.orchestrator.visual_engine import EmotionVisualEngine
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
@@ -274,19 +275,14 @@ class ConversationOrchestrator:
         turn = AssistantTurn.model_validate(raw_turn)
         turn.turn_id = resolved_turn_id
 
-        resolver = CharacterAssetResolver(manifest)
-        resolved_asset = resolver.resolve(
-            state=turn.animation or "speaking",
-            emotion=turn.emotion.label,
-        )
-        visual_state = VisualState(
+        visual_engine = EmotionVisualEngine(CharacterAssetResolver(manifest))
+        visual_state = visual_engine.resolve_visual_state(
             character_id=character_id,
-            state=turn.animation or "speaking",
             emotion=turn.emotion.label,
             intensity=turn.emotion.intensity,
             scene=turn.scene,
-            asset_id=resolved_asset.asset.asset_id,
-            effects=list(turn.effects),
+            animation=turn.animation or "speaking",
+            requested_effects=turn.effects,
         )
 
         subtitle_vi = turn.subtitle_translations.get("vi-VN", turn.text)

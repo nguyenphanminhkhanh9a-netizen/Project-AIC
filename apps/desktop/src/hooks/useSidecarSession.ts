@@ -87,6 +87,21 @@ function normalizeEmotionKey(raw: string | undefined): EmotionKey {
   return 'neutral';
 }
 
+function computePreviewEffectsForEmotion(emotion: EmotionKey): string[] {
+  switch (emotion) {
+    case 'shy':
+      return ['blush_glow', 'soft_sparkle'];
+    case 'happy':
+      return ['sakura_petals', 'warm_glow'];
+    case 'pout':
+      return ['pout_pulse'];
+    case 'comforting':
+      return ['gentle_aura'];
+    default:
+      return [];
+  }
+}
+
 export function resolveCharacterAssetForEmotion(
   character: CharacterSummary | null,
   emotion: EmotionKey,
@@ -161,9 +176,13 @@ export interface UseSidecarSessionResult {
   character: CharacterSummary | null;
   wsConnected: boolean;
   activeEmotion: EmotionKey;
+  activeEffects: string[];
+  transitionMs: number;
+  activeAssetId: string | null;
   activePreset: MoodPreset;
   dialogueJa: string;
   dialogueVi: string;
+  subtitleRevision: number;
   isThinking: boolean;
   isSpeakingAudio: boolean;
   isMuted: boolean;
@@ -174,6 +193,8 @@ export interface UseSidecarSessionResult {
   toastMessage: string | null;
   isLoading: boolean;
   selectEmotion: (emotion: EmotionKey) => void;
+  previewAsset: (asset: CharacterAssetSummary) => void;
+  releaseSpriteUrl: (url: string) => void;
   sendMessage: (text: string) => void;
   submitVoiceTurn: (audioBlob: Blob, durationMs: number) => Promise<void>;
   cancelActiveTurn: () => void;
@@ -204,9 +225,14 @@ export function useSidecarSession(
   const [character, setCharacter] = useState<CharacterSummary | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [activeEmotion, setActiveEmotion] = useState<EmotionKey>('shy');
+  const [activeEffects, setActiveEffects] = useState<string[]>(() =>
+    computePreviewEffectsForEmotion('shy'),
+  );
+  const [transitionMs, setTransitionMs] = useState<number>(280);
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [dialogueJa, setDialogueJa] = useState<string>(MOOD_PRESETS.shy.dialogueJa);
   const [dialogueVi, setDialogueVi] = useState<string>(MOOD_PRESETS.shy.dialogueVi);
+  const [subtitleRevision, setSubtitleRevision] = useState<number>(0);
   const [isThinking, setIsThinking] = useState(false);
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -230,6 +256,7 @@ export function useSidecarSession(
   const wsRef = useRef<SidecarWsClient | null>(null);
   const apiRef = useRef<SidecarApiClient | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
+  const allocatedBlobUrlsRef = useRef<Set<string>>(new Set());
   const audioQueueRef = useRef<AudioQueuePlayer | null>(null);
   const activeTurnIdRef = useRef<string | null>(null);
   const isMutedRef = useRef<boolean>(false);
@@ -344,6 +371,7 @@ export function useSidecarSession(
           }
           setDialogueJa(payload.text);
           setDialogueVi(subVi);
+          setSubtitleRevision((r) => r + 1);
           setHistory((prev) => [
             {
               id: envelope.turn_id ?? envelope.event_id,
@@ -364,11 +392,18 @@ export function useSidecarSession(
         onSubtitleSegment: (payload) => {
           if (payload.locale === 'vi-VN' && payload.text) {
             setDialogueVi(payload.text);
+            setSubtitleRevision((r) => r + 1);
           }
         },
         onVisualState: (payload, envelope) => {
           const nextEmotion = normalizeEmotionKey(payload.emotion);
           setActiveEmotion(nextEmotion);
+          setActiveEffects(Array.isArray(payload.effects) ? payload.effects : []);
+          setTransitionMs(
+            typeof payload.transition_ms === 'number' && payload.transition_ms > 0
+              ? payload.transition_ms
+              : 250,
+          );
           if (payload.asset_id) {
             setActiveAssetId(payload.asset_id);
           }
@@ -377,6 +412,7 @@ export function useSidecarSession(
             const preset = MOOD_PRESETS[nextEmotion];
             setDialogueJa(preset.dialogueJa);
             setDialogueVi(preset.dialogueVi);
+            setSubtitleRevision((r) => r + 1);
             setHistory((prev) => [
               {
                 id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
@@ -559,18 +595,31 @@ export function useSidecarSession(
   }, [conversationId, hydrateFromConnection, notifyPlaceholder]);
 
   useEffect(() => {
+    const allocatedUrls = allocatedBlobUrlsRef.current;
     void initializeSession();
     return () => {
       wsRef.current?.disconnect();
       stopAudio();
-      if (spriteUrlRef.current) {
-        URL.revokeObjectURL(spriteUrlRef.current);
+      for (const blobUrl of allocatedUrls) {
+        URL.revokeObjectURL(blobUrl);
       }
+      allocatedUrls.clear();
+      spriteUrlRef.current = null;
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
     };
   }, [initializeSession, stopAudio]);
+
+  const releaseSpriteUrl = useCallback((url: string) => {
+    if (!url || url === spriteUrlRef.current) {
+      return;
+    }
+    if (allocatedBlobUrlsRef.current.has(url)) {
+      URL.revokeObjectURL(url);
+      allocatedBlobUrlsRef.current.delete(url);
+    }
+  }, []);
 
   // Fetch authenticated sprite image whenever active character, emotion, or asset_id changes.
   useEffect(() => {
@@ -594,9 +643,7 @@ export function useSidecarSession(
           return;
         }
         const nextUrl = URL.createObjectURL(blob);
-        if (spriteUrlRef.current) {
-          URL.revokeObjectURL(spriteUrlRef.current);
-        }
+        allocatedBlobUrlsRef.current.add(nextUrl);
         spriteUrlRef.current = nextUrl;
         setSpriteUrl(nextUrl);
       })
@@ -622,16 +669,51 @@ export function useSidecarSession(
         scene: 'default',
         asset_id:
           resolvedAsset?.asset_id ?? character?.default_asset_id ?? 'miku_core_idle_neutral',
-        effects: [],
-        transition_ms: 250,
+        effects: computePreviewEffectsForEmotion(emotion),
+        transition_ms: 280,
       };
 
       const sent = wsRef.current?.sendVisualState(payload) ?? false;
       if (!sent) {
         setActiveEmotion(emotion);
+        setActiveEffects(payload.effects ?? []);
+        setTransitionMs(payload.transition_ms ?? 280);
         setDialogueJa(preset.dialogueJa);
         setDialogueVi(preset.dialogueVi);
+        setSubtitleRevision((r) => r + 1);
         notifyPlaceholder('Chưa kết nối SessionHub WebSocket — đang hiển thị trạng thái cục bộ.');
+      }
+    },
+    [character, notifyPlaceholder],
+  );
+
+  const previewAsset = useCallback(
+    (asset: CharacterAssetSummary) => {
+      const emotionKey = normalizeEmotionKey(asset.emotion);
+      const preset = MOOD_PRESETS[emotionKey];
+      const targetCharacterId = character?.character_id ?? 'miku_nakano';
+      const effects = computePreviewEffectsForEmotion(emotionKey);
+      const payload: VisualStatePayload = {
+        character_id: targetCharacterId,
+        state: asset.state || preset.state,
+        emotion: emotionKey,
+        intensity: preset.intensity,
+        scene: 'default',
+        asset_id: asset.asset_id,
+        effects,
+        transition_ms: 280,
+      };
+
+      const sent = wsRef.current?.sendVisualState(payload) ?? false;
+      if (!sent) {
+        setActiveEmotion(emotionKey);
+        setActiveAssetId(asset.asset_id);
+        setActiveEffects(effects);
+        setTransitionMs(280);
+        setDialogueJa(preset.dialogueJa);
+        setDialogueVi(preset.dialogueVi);
+        setSubtitleRevision((r) => r + 1);
+        notifyPlaceholder('Chưa kết nối SessionHub WebSocket — đang xem trước cục bộ.');
       }
     },
     [character, notifyPlaceholder],
@@ -789,9 +871,13 @@ export function useSidecarSession(
     character,
     wsConnected,
     activeEmotion,
+    activeEffects,
+    transitionMs,
+    activeAssetId,
     activePreset,
     dialogueJa,
     dialogueVi,
+    subtitleRevision,
     isThinking,
     isSpeakingAudio,
     isMuted,
@@ -802,6 +888,8 @@ export function useSidecarSession(
     toastMessage,
     isLoading,
     selectEmotion,
+    previewAsset,
+    releaseSpriteUrl,
     sendMessage,
     submitVoiceTurn,
     cancelActiveTurn,

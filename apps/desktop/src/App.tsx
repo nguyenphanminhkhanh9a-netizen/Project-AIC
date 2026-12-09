@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { CharactersPanel, type OnnxVoicePackStatus } from './components/CharactersPanel';
 import { CompanionStage } from './components/CompanionStage';
 import { DockPlaceholderPanel } from './components/DockPlaceholderPanel';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
@@ -38,6 +39,9 @@ export function App() {
     character,
     wsConnected,
     activeEmotion,
+    activeEffects,
+    transitionMs,
+    activeAssetId,
     activePreset,
     dialogueJa,
     dialogueVi,
@@ -51,6 +55,8 @@ export function App() {
     toastMessage,
     isLoading,
     selectEmotion,
+    previewAsset,
+    releaseSpriteUrl,
     sendMessage,
     submitVoiceTurn,
     cancelActiveTurn,
@@ -137,6 +143,16 @@ export function App() {
 
   const characterName = character?.display_name ?? 'Nakano Miku';
 
+  const onnxProfile = providerSettings.profiles.find(
+    (profile) => profile.capability === 'tts' && profile.provider === 'onnx_sbv2',
+  );
+  const onnxVoicePackStatus: OnnxVoicePackStatus =
+    onnxProfile?.status === 'configured'
+      ? 'configured'
+      : onnxProfile?.status === 'connection_failed' || onnxProfile?.status === 'needs_reauth'
+        ? 'failed'
+        : 'unconfigured';
+
   return (
     <div className="app-shell">
       <TopGlassHeader
@@ -174,6 +190,9 @@ export function App() {
           characterName={characterName}
           spriteUrl={spriteUrl}
           emotionLabel={activePreset.labelVi}
+          effects={activeEffects}
+          transitionMs={transitionMs}
+          onPreviousUrlReleased={releaseSpriteUrl}
         />
 
         <FloatingLeftDock activeTab={activeTab} onSelectTab={setActiveTab} />
@@ -213,6 +232,16 @@ export function App() {
             onNewConversation={() => {
               void startNewConversation();
             }}
+            onBackToStage={() => setActiveTab('stage')}
+          />
+        ) : activeTab === 'character' ? (
+          <CharactersPanel
+            character={character}
+            activeEmotion={activeEmotion}
+            activeAssetId={activeAssetId}
+            onnxVoicePackStatus={onnxVoicePackStatus}
+            onPreviewAsset={previewAsset}
+            onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}
           />
         ) : activeTab !== 'stage' ? (

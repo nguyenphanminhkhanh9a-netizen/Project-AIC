@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
+import { AnimatedCharacterSprite } from './AnimatedCharacterSprite';
 
 export interface CharacterOverlayProps {
   characterName: string;
   spriteUrl: string | null;
   emotionLabel: string;
   subtitleVi: string;
+  subtitleVisible?: boolean;
   subtitleColor?: string;
+  transitionMs?: number;
   alwaysOnTop: boolean;
+  onPreviousUrlReleased?: (url: string) => void;
   onFocusMainWindow: () => void;
   onToggleAlwaysOnTop: () => void;
   onHideOverlay: () => void;
@@ -22,8 +26,11 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
   spriteUrl,
   emotionLabel,
   subtitleVi,
+  subtitleVisible = true,
   subtitleColor,
+  transitionMs = 260,
   alwaysOnTop,
+  onPreviousUrlReleased,
   onFocusMainWindow,
   onToggleAlwaysOnTop,
   onHideOverlay,
@@ -74,18 +81,20 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
         aria-label={characterName}
       >
         {spriteUrl ? (
-          <img
-            src={spriteUrl}
+          <AnimatedCharacterSprite
+            spriteUrl={spriteUrl}
             alt={`${characterName} (${emotionLabel})`}
             className="overlay-sprite-img"
+            transitionMs={transitionMs}
             draggable={false}
+            onPreviousUrlReleased={onPreviousUrlReleased}
           />
         ) : (
           <span className="overlay-sprite-minimal-fallback">中野 三玖</span>
         )}
       </div>
 
-      {trimmedSubtitle.length > 0 && (
+      {trimmedSubtitle.length > 0 && subtitleVisible && (
         <p className="overlay-subtitle">{trimmedSubtitle}</p>
       )}
 
