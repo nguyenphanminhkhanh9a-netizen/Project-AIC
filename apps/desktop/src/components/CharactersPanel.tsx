@@ -93,6 +93,17 @@ function isCustomAsset(asset: CharacterAssetSummary | null): boolean {
   return !asset.is_core || asset.tags.includes('custom') || asset.asset_id.startsWith('custom_');
 }
 
+function countEmotionVariants(assets: CharacterAssetSummary[], emotion: EmotionKey): number {
+  return assets.filter(
+    (asset) =>
+      asset.emotion === emotion &&
+      asset.status === 'ready' &&
+      (asset.tags.includes('variant') ||
+        asset.asset_id.endsWith('_v1') ||
+        asset.asset_id.endsWith('_v2')),
+  ).length;
+}
+
 function resolveCharacterShortKanji(characterId?: string, displayName?: string): string {
   if (characterId === 'miku_nakano') {
     return '三玖';
@@ -432,6 +443,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                 {EMOTION_SLOTS.map((emotion) => {
                   const resolved = resolveHighestPriorityAssetForEmotion(assets, emotion);
                   const custom = isCustomAsset(resolved);
+                  const variantCount = countEmotionVariants(assets, emotion);
                   const thumbUrl = resolved ? thumbnails[resolved.asset_id] : undefined;
                   const isBusy = busyEmotion === emotion;
 
@@ -459,6 +471,9 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                             }`}
                           >
                             {custom ? 'Ảnh Anime Custom' : 'Placeholder mặc định'}
+                          </span>
+                          <span className="variant-pool-badge">
+                            {`1 mặc định + ${variantCount} biến thể`}
                           </span>
                         </div>
                       </div>

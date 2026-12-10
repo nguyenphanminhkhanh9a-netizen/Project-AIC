@@ -362,6 +362,15 @@ export interface AutoBootstrapAssetsResponse {
   existing_custom_emotions: string[];
 }
 
+export interface RotateVariantsResponse {
+  character_id: string;
+  rotated: boolean;
+  emotion?: string | null;
+  slot?: string | null;
+  asset_id?: string | null;
+  reason: string;
+}
+
 export type M4MemoryStatus =
   | 'active'
   | 'low_confidence'

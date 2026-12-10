@@ -33,6 +33,7 @@ import type {
   ReminderPublic,
   RemindersListResponse,
   ReminderStatus,
+  RotateVariantsResponse,
   SidecarConnectionInfo,
   UpdateMemoryRequest,
   UpdateProactiveSettingsRequest,
@@ -437,6 +438,38 @@ export class SidecarApiClient {
       );
     }
     return (await res.json()) as AutoBootstrapAssetsResponse;
+  }
+
+  async rotateCharacterVariants(
+    characterId: string,
+    options?: {
+      maxAgeHours?: number;
+      removeBackground?: boolean;
+      conversationId?: string;
+    },
+  ): Promise<RotateVariantsResponse> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/rotate-variants`,
+      {
+        method: 'POST',
+        headers: {
+          ...this.authHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          max_age_hours: options?.maxAgeHours ?? 24.0,
+          remove_background: options?.removeBackground ?? true,
+          ...(options?.conversationId ? { conversation_id: options.conversationId } : {}),
+        }),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(
+        await this.extractErrorMessage(res, 'Không thể làm mới biến thể biểu cảm'),
+      );
+    }
+    return (await res.json()) as RotateVariantsResponse;
   }
 
   async deleteCustomCharacterAsset(

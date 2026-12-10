@@ -126,6 +126,7 @@ class ConversationOrchestrator:
             if memory_service is not None
             else MemoryService(db_manager=self._db_manager)
         )
+        self._last_visual_asset_by_conversation: dict[str, str] = {}
 
     async def _process_turn_memory_nonfatal(
         self,
@@ -360,7 +361,9 @@ class ConversationOrchestrator:
             scene=turn.scene,
             animation=turn.animation or "speaking",
             requested_effects=turn.effects,
+            previous_asset_id=self._last_visual_asset_by_conversation.get(conversation_id),
         )
+        self._last_visual_asset_by_conversation[conversation_id] = visual_state.asset_id
 
         subtitle_vi = turn.subtitle_translations.get("vi-VN", turn.text)
         assistant_message_id = str(uuid4())

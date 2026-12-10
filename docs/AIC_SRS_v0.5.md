@@ -297,6 +297,10 @@ Mức ưu tiên: **P0** = bắt buộc cho MVP; **P1** = quan trọng sau MVP; *
 - LLM chỉ được trả emotion/scene/action ID thuộc schema; không được tự tạo đường dẫn file.
 - Visual Engine kiểm tra asset tồn tại trong manifest trước khi hiển thị.
 - Phải có fallback: emotion không có asset → neutral; scene không có background → default; effect không hợp lệ → bỏ qua.
+- **Multi-Variant Emotion Pool (1 Mặc định cố định + 2 Biến thể luân phiên):**
+  - Mỗi biểu cảm (`neutral`, `happy`, `shy`, `pout`, `comforting`) duy trì tối đa **3 ảnh cục bộ**: **1 ảnh mặc định cố định** (luôn sẵn sàng, ưu tiên dùng ngay nếu biến thể chưa tải xong hoặc mất mạng) và **2 ảnh biến thể phụ** được tự động tìm & tách nền ở chế độ nền lúc rảnh (idle) và luân phiên làm mới định kỳ (chống trùng lặp giữa tất cả các ô).
+  - Trong lúc đang hội thoại: **KHÔNG** tải hay tách nền thời gian thực trong lượt nói; `Visual Engine` chỉ xoay vòng chống lặp từ các ảnh đã sẵn sàng trên đĩa (độ trễ 0ms).
+  - Ảnh do người dùng tự tải từ máy (`user_uploaded`) luôn được tôn trọng, không bị luân phiên ghi đè.
 - Tránh đổi hình quá nhanh; cần debounce/minimum display duration và transition.
 - GIF/PNG/WebP dùng cho MVP. Lip-sync chính xác chưa phải tiêu chí MVP; có thể dùng mouth overlays/sprite states đơn giản. Live2D là hướng nâng cấp.
 - Hiệu ứng nên chủ yếu được dựng bằng CSS/canvas/UI layer để có thể bật/tắt độc lập với ảnh nhân vật.

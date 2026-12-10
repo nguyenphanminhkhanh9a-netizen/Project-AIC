@@ -15,6 +15,7 @@ import inspect
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal
@@ -38,7 +39,11 @@ from app.pipeline.security.sanitizer import (
     SecurityViolationError,
 )
 from app.pipeline.security.ssrf_guard import SSRFSecurityError
-from app.storage.custom_asset_store import CustomAssetStore
+from app.storage.custom_asset_store import (
+    DEFAULT_CUSTOM_SLOT,
+    VARIANT_SLOTS,
+    CustomAssetStore,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +171,7 @@ async def import_custom_anime_asset(
     bg_provider: BackgroundRemovalProvider | None = None,
     bg_engine_override: BgRemovalEngine | None = None,
     extra_tags: list[str] | None = None,
+    slot: str = DEFAULT_CUSTOM_SLOT,
 ) -> CustomAssetImportResult:
     """Sanitize, optionally AI-mat, normalize to 1024x1536 WebP, and persist a custom sprite."""
     normalized_emotion = emotion.strip().lower()
@@ -246,6 +252,7 @@ async def import_custom_anime_asset(
         height=normalized_img.height,
         alignment=alignment,
         tags=extra_tags,
+        slot=slot,
     )
 
     return CustomAssetImportResult(
@@ -364,6 +371,7 @@ async def auto_discover_anime_asset(
     bg_engine_override: BgRemovalEngine | None = None,
     exclude_post_ids: set[str] | None = None,
     exclude_hashes: set[str] | None = None,
+    slot: str = DEFAULT_CUSTOM_SLOT,
 ) -> CustomAssetImportResult:
     """Discover a unique, safe anime sprite candidate via Safebooru, quality-gate it, and import it."""
     normalized_emotion = emotion.strip().lower()
@@ -470,6 +478,7 @@ async def auto_discover_anime_asset(
                     bg_provider=bg_provider,
                     bg_engine_override=bg_engine_override,
                     extra_tags=extra_tags,
+                    slot=slot,
                 )
 
                 saved_resolved = await asyncio.to_thread(
@@ -525,6 +534,35 @@ class AutoBootstrapPlan(BaseModel):
     started: bool
     missing_emotions: list[str]
     existing_custom_emotions: list[str]
+
+
+class RotateVariantsResult(BaseModel):
+    """Summary returned after an idle variant fill/rotation attempt."""
+
+    character_id: str
+    rotated: bool
+    emotion: str | None = None
+    slot: str | None = None
+    asset_id: str | None = None
+    reason: str
+
+
+def _parse_fetched_at(tags: list[str]) -> datetime | None:
+    """Parse `fetched_at:<iso>` tag into an aware UTC datetime."""
+    for tag in tags:
+        if not tag.startswith("fetched_at:"):
+            continue
+        raw = tag.removeprefix("fetched_at:").strip()
+        if not raw:
+            continue
+        try:
+            parsed = datetime.fromisoformat(raw)
+        except ValueError:
+            continue
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    return None
 
 
 class CharacterAssetBootstrapManager:
@@ -687,6 +725,122 @@ class CharacterAssetBootstrapManager:
         finally:
             if self._tasks.get(character_id) is current_task:
                 self._tasks.pop(character_id, None)
+
+    async def rotate_stale_variant(
+        self,
+        *,
+        character_id: str,
+        base_manifest: CharacterManifest,
+        max_age_hours: float = 24.0,
+        remove_background: bool = True,
+        custom_store: CustomAssetStore | None = None,
+        on_asset_ready: Callable[[str, CustomAssetImportResult], Awaitable[None]] | None = None,
+        discover_fn: Callable[..., Awaitable[CustomAssetImportResult]] = auto_discover_anime_asset,
+        discover_kwargs: dict[str, Any] | None = None,
+    ) -> RotateVariantsResult:
+        """Fill one missing variant slot (`v1`/`v2`) or refresh the oldest stale variant during idle."""
+        store = custom_store if custom_store is not None else CustomAssetStore()
+        async with self._lock_for(character_id):
+            existing_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
+            by_id = {
+                asset.asset_id: asset
+                for asset in existing_assets
+                if asset.status == "ready" and asset.emotion in VALID_IMPORT_EMOTIONS
+            }
+
+            target_emotion: str | None = None
+            target_slot: str | None = None
+            action_reason = "variant_pool_fresh"
+
+            # Priority 1: fill missing variant slots (`v1` then `v2`)
+            for slot_name in VARIANT_SLOTS:
+                for emotion in BOOTSTRAP_EMOTION_ORDER:
+                    expected_id = f"custom_{emotion}_{slot_name}"
+                    if expected_id not in by_id:
+                        target_emotion = emotion
+                        target_slot = slot_name
+                        action_reason = "filled_missing_variant"
+                        break
+                if target_emotion is not None:
+                    break
+
+            # Priority 2: rotate oldest non-user-uploaded variant exceeding max_age_hours
+            if target_emotion is None:
+                now = datetime.now(UTC)
+                threshold = timedelta(hours=max(0.0, max_age_hours))
+                stale_candidates: list[tuple[datetime, str, str]] = []
+                for emotion in BOOTSTRAP_EMOTION_ORDER:
+                    for slot_name in VARIANT_SLOTS:
+                        asset = by_id.get(f"custom_{emotion}_{slot_name}")
+                        if asset is None or "user_uploaded" in asset.tags:
+                            continue
+                        fetched_at = _parse_fetched_at(asset.tags)
+                        age_ok = fetched_at is None or (now - fetched_at) >= threshold
+                        if age_ok:
+                            sort_ts = fetched_at or datetime.min.replace(tzinfo=UTC)
+                            stale_candidates.append((sort_ts, emotion, slot_name))
+
+                if stale_candidates:
+                    stale_candidates.sort(key=lambda item: (item[0], item[2], item[1]))
+                    _, target_emotion, target_slot = stale_candidates[0]
+                    action_reason = "rotated_stale_variant"
+
+            if target_emotion is None or target_slot is None:
+                return RotateVariantsResult(
+                    character_id=character_id,
+                    rotated=False,
+                    reason=action_reason,
+                )
+
+            call_kwargs = dict(discover_kwargs or {})
+            sig = inspect.signature(discover_fn)
+            if "slot" in sig.parameters:
+                call_kwargs["slot"] = target_slot
+
+            try:
+                result = await discover_fn(
+                    character_id=character_id,
+                    emotion=target_emotion,
+                    base_manifest=base_manifest,
+                    remove_background=remove_background,
+                    custom_store=store,
+                    **call_kwargs,
+                )
+            except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                logger.warning(
+                    "Idle variant rotation skipped '%s/%s (%s)': %s",
+                    character_id,
+                    target_emotion,
+                    target_slot,
+                    exc,
+                )
+                return RotateVariantsResult(
+                    character_id=character_id,
+                    rotated=False,
+                    emotion=target_emotion,
+                    slot=target_slot,
+                    reason="discovery_failed",
+                )
+
+            if on_asset_ready is not None:
+                try:
+                    await on_asset_ready(character_id, result)
+                except (RuntimeError, OSError, ValueError) as cb_exc:
+                    logger.warning(
+                        "Idle variant callback failed for '%s/%s': %s",
+                        character_id,
+                        target_emotion,
+                        cb_exc,
+                    )
+
+            return RotateVariantsResult(
+                character_id=character_id,
+                rotated=True,
+                emotion=target_emotion,
+                slot=target_slot,
+                asset_id=result.asset.asset_id,
+                reason=action_reason,
+            )
 
     async def wait_for_character(self, character_id: str) -> None:
         """Await any active bootstrap task for `character_id` (primarily for tests)."""
