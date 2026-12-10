@@ -79,13 +79,17 @@ describe('STT Settings Section (M2 Task 2.3)', () => {
       />,
     );
 
-    // Default BYOK STT action
+    const langSelect = screen.getByLabelText('Ngôn ngữ nói ưu tiên') as HTMLSelectElement;
+    expect(langSelect.value).toBe('vi');
+
+    // Default BYOK STT action passes default 'vi'
     fireEvent.click(screen.getByRole('button', { name: /Dùng Gemini Audio STT \(BYOK\)/i }));
     await waitFor(() => {
-      expect(onSaveSttByok).toHaveBeenCalledTimes(1);
+      expect(onSaveSttByok).toHaveBeenCalledWith('vi');
     });
 
-    // Switch to Local faster-whisper Offline
+    // Change preferred language to 'ja' and switch to Local faster-whisper Offline
+    fireEvent.change(langSelect, { target: { value: 'ja' } });
     fireEvent.click(screen.getByRole('radio', { name: /Local \(faster-whisper Offline\)/i }));
     fireEvent.change(screen.getByLabelText('Kích thước Model Whisper'), {
       target: { value: 'base' },
@@ -99,6 +103,7 @@ describe('STT Settings Section (M2 Task 2.3)', () => {
       expect(onSaveAndTestSttLocal).toHaveBeenCalledWith({
         modelSize: 'base',
         device: 'cpu',
+        sttLanguage: 'ja',
       });
     });
 
