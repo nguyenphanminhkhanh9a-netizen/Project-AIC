@@ -107,3 +107,15 @@ export async function listenOverlayStateChanged(
     handler(event.payload);
   });
 }
+
+export async function startCurrentWindowDragging(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().startDragging();
+  } catch {
+    // Ignore outside native window drag contexts
+  }
+}

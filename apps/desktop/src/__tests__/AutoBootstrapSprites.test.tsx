@@ -313,8 +313,23 @@ function createFetchMock(options: {
       );
     }
     if (url.includes('/api/v1/conversations')) {
+      const hasHistory = (options.historicalMessages ?? []).length > 0;
       return new Response(
-        JSON.stringify({ conversations: [], messages: options.historicalMessages ?? [] }),
+        JSON.stringify({
+          conversations: hasHistory
+            ? [
+                {
+                  id: 'm0-main-stage-session',
+                  character_id: 'miku_nakano',
+                  title: 'Phiên cũ cần khôi phục',
+                  status: 'active',
+                  created_at: '2026-12-09T10:00:00Z',
+                  updated_at: '2026-12-09T10:00:00Z',
+                },
+              ]
+            : [],
+          messages: options.historicalMessages ?? [],
+        }),
         { status: 200 },
       );
     }
@@ -439,6 +454,14 @@ describe('Auto-Bootstrap Anime Sprites (Backend + Main Window + Overlay)', () =>
     URL.revokeObjectURL = vi.fn();
 
     render(<App />);
+
+    // Open Lịch sử and resume the historical conversation to verify custom_comforting overrides miku_core_comforting
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Lịch sử' })).toBeInTheDocument();
+    });
+    screen.getByRole('button', { name: 'Lịch sử' }).click();
+    const savedSessionBtn = await screen.findByRole('button', { name: /Phiên cũ cần khôi phục/i });
+    savedSessionBtn.click();
 
     await waitFor(() => {
       expect(

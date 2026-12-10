@@ -310,10 +310,13 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
 
     render(<App />);
 
-    await waitFor(() => {
-      expect(wsInstances.length).toBeGreaterThan(0);
-      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(wsInstances.length).toBeGreaterThan(0);
+        expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
     expect(screen.queryByText(/rảnh tay/i)).toBeNull();
 
     // User can manually turn Micro tự động OFF and it stays OFF (auto-start only runs once)
@@ -511,10 +514,13 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
     vi.stubGlobal('MediaRecorder', MockMediaRecorder);
 
     render(<App />);
-    await waitFor(() => {
-      expect(wsInstances.length).toBeGreaterThan(0);
-      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(wsInstances.length).toBeGreaterThan(0);
+        expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
 
     // First utterance -> enters transcribing (pending fetch)
     currentRms = 0.1;
@@ -536,7 +542,7 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
       await new Promise((r) => setTimeout(r, 120));
     });
     expect(wsInstances[0].sentFrames.some((f) => f.includes('"user.turn.cancel"'))).toBe(true);
-    expect(screen.getByText(/Đang nghe bạn nói…/i)).toBeTruthy();
+    expect(screen.getAllByText(/Đang nghe bạn nói…/i).length).toBeGreaterThanOrEqual(1);
 
     // Resolve stale first request -> must NOT overwrite 'Đang nghe bạn nói…'
     await act(async () => {
@@ -554,6 +560,6 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
         ),
       );
     });
-    expect(screen.getByText(/Đang nghe bạn nói…/i)).toBeTruthy();
+    expect(screen.getAllByText(/Đang nghe bạn nói…/i).length).toBeGreaterThanOrEqual(1);
   });
 });

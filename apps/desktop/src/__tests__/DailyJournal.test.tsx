@@ -1,11 +1,15 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import React from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { JournalPanel } from '../components/JournalPanel';
-import { groupJournalEntriesByDate } from '../lib/journalGrouping';
-import type { DialogueHistoryEntry } from '../lib/types';
+import { MessengerChatPanel } from '../components/MessengerChatPanel';
+import {
+  buildConversationSessionGroups,
+  formatEntryDayLabelVi,
+  getEntryLocalDateKey,
+  groupJournalEntriesByDate,
+} from '../lib/journalGrouping';
+import type { ConversationSummary, DialogueHistoryEntry } from '../lib/types';
 
-describe('Daily Journal Grouping & JournalPanel', () => {
+describe('Daily Journal Grouping & Messenger History', () => {
   afterEach(() => {
     cleanup();
   });
@@ -74,8 +78,27 @@ describe('Daily Journal Grouping & JournalPanel', () => {
     expect(groups[2].label).toContain('07/12/2026');
   });
 
-  it('supports collapsing/expanding day groups and renders clean eyebrow without Milestone M1', () => {
-    const todayIso = new Date().toISOString();
+  it('builds session groups by day and lets MessengerChatPanel switch sessions in Lịch sử view', () => {
+    const now = new Date();
+    const todayIso = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0, 0).toISOString();
+    const conversations: ConversationSummary[] = [
+      {
+        id: 'conv-1',
+        character_id: 'miku_nakano',
+        title: 'Cuộc trò chuyện mới',
+        status: 'active',
+        created_at: todayIso,
+        updated_at: todayIso,
+      },
+      {
+        id: 'conv-empty',
+        character_id: 'miku_nakano',
+        title: 'Phiên nháp rỗng',
+        status: 'active',
+        created_at: todayIso,
+        updated_at: todayIso,
+      },
+    ];
     const entries: DialogueHistoryEntry[] = [
       {
         id: 'e-1',
@@ -90,29 +113,41 @@ describe('Daily Journal Grouping & JournalPanel', () => {
       },
     ];
 
+    expect(getEntryLocalDateKey(entries[0], now)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(formatEntryDayLabelVi(entries[0], now)).toMatch(/^Hôm nay ·/);
+
+    const sessionGroups = buildConversationSessionGroups(conversations, entries, 'conv-1', now);
+    expect(sessionGroups).toHaveLength(1);
+    expect(sessionGroups[0].sessions).toHaveLength(1);
+    expect(sessionGroups[0].sessions[0].title).toBe('Xin chào Miku');
+    expect(sessionGroups[0].sessions[0].isCurrent).toBe(true);
+
+    const onSelectConversation = vi.fn();
     render(
-      <JournalPanel
-        conversationId="conv-1"
-        characterName="Nakano Miku"
+      <MessengerChatPanel
+        characterId="miku_nakano"
+        characterDisplayName="Nakano Miku"
+        dialogueVi="Xin chào!"
+        isThinking={false}
+        missingKeyError={null}
         history={entries}
-        onNewConversation={vi.fn()}
-        onBackToStage={vi.fn()}
+        journalEntries={entries}
+        conversations={conversations}
+        activeConversationId="conv-1"
+        onSendMessage={vi.fn()}
+        onSelectConversation={onSelectConversation}
+        onOpenSettings={vi.fn()}
+        onPlaceholderAction={vi.fn()}
       />,
     );
 
-    expect(screen.getByText('Nhật ký theo ngày · Lưu cục bộ trên SQLite')).toBeInTheDocument();
-    expect(screen.queryByText(/Milestone M1/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Lịch sử' }));
+    const historyView = screen.getByLabelText('Lịch sử phiên trò chuyện');
+    expect(screen.getByText('1 phiên đã lưu')).toBeInTheDocument();
+    expect(within(historyView).getByText('1 phiên')).toBeInTheDocument();
+    expect(within(historyView).queryByText('Phiên nháp rỗng')).toBeNull();
 
-    const dayToggle = screen.getByRole('button', { name: /Hôm nay/i });
-    expect(dayToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('Xin chào Miku')).toBeInTheDocument();
-
-    fireEvent.click(dayToggle);
-    expect(dayToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText('Xin chào Miku')).toBeNull();
-
-    fireEvent.click(dayToggle);
-    expect(dayToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('Xin chào Miku')).toBeInTheDocument();
+    fireEvent.click(within(historyView).getByRole('button', { name: /Xin chào Miku/i }));
+    expect(onSelectConversation).toHaveBeenCalledWith('conv-1');
   });
 });

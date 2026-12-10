@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CharacterOverlay } from './components/CharacterOverlay';
 import { useSidecarSession } from './hooks/useSidecarSession';
 import {
@@ -27,11 +27,15 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
     spriteUrl,
     transitionMs,
     releaseSpriteUrl,
+    requestStageSync,
   } = useSidecarSession({
     enableAudioPlayback: false,
   });
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [subtitleVisible, setSubtitleVisible] = useState(false);
+  const wasVisibleRef = useRef(false);
+  const dialogueViRef = useRef(dialogueVi);
+  dialogueViRef.current = dialogueVi;
 
   useEffect(() => {
     const trimmed = dialogueVi.trim();
@@ -54,9 +58,24 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     void getOverlayState()
-      .then((state) => setAlwaysOnTop(state.alwaysOnTop))
+      .then((state) => {
+        setAlwaysOnTop(state.alwaysOnTop);
+        wasVisibleRef.current = state.visible;
+        if (state.visible) {
+          requestStageSync();
+        }
+      })
       .catch(() => {});
-    void listenOverlayStateChanged((state) => setAlwaysOnTop(state.alwaysOnTop))
+    void listenOverlayStateChanged((state) => {
+      setAlwaysOnTop(state.alwaysOnTop);
+      if (state.visible && !wasVisibleRef.current) {
+        requestStageSync();
+        if (dialogueViRef.current.trim().length > 0) {
+          setSubtitleVisible(true);
+        }
+      }
+      wasVisibleRef.current = state.visible;
+    })
       .then((fn) => {
         unlisten = fn;
       })
@@ -64,7 +83,7 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
     return () => {
       unlisten?.();
     };
-  }, []);
+  }, [requestStageSync]);
 
   const characterName = character?.display_name ?? 'Nakano Miku';
   const subtitleColor = resolveOverlaySubtitleColor(

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CharactersPanel } from '../components/CharactersPanel';
-import { JournalPanel } from '../components/JournalPanel';
+import { MessengerChatPanel } from '../components/MessengerChatPanel';
 import { MemoryPanel } from '../components/MemoryPanel';
 import { ProviderSettingsPanel } from '../components/ProviderSettingsPanel';
 import { TopGlassHeader } from '../components/TopGlassHeader';
@@ -182,7 +182,7 @@ describe('v0.5.0 UI Polish regressions (PR #29)', () => {
     expect(textarea).toHaveValue('');
   });
 
-  it('deduplicates ja-JP in TopGlassHeader, deduplicates Bạn in JournalPanel, and removes Task 1.4 copy in Settings', () => {
+  it('deduplicates ja-JP in TopGlassHeader, deduplicates Bạn in MessengerChatPanel, and removes Task 1.4 copy in Settings', () => {
     render(
       <>
         <TopGlassHeader
@@ -210,8 +210,12 @@ describe('v0.5.0 UI Polish regressions (PR #29)', () => {
           onToggleAlwaysOnTop={vi.fn()}
           onToggleClickThrough={vi.fn()}
         />
-        <JournalPanel
-          conversationId="conv-1"
+        <MessengerChatPanel
+          characterId="miku_nakano"
+          characterDisplayName="Nakano Miku"
+          dialogueVi="Xin chào!"
+          isThinking={false}
+          missingKeyError={null}
           history={[
             {
               id: 'm1',
@@ -223,8 +227,9 @@ describe('v0.5.0 UI Polish regressions (PR #29)', () => {
               timestamp: '20:30',
             },
           ]}
-          onNewConversation={vi.fn()}
-          onBackToStage={vi.fn()}
+          onSendMessage={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onPlaceholderAction={vi.fn()}
         />
         <ProviderSettingsPanel
           profiles={[]}
@@ -259,7 +264,7 @@ describe('v0.5.0 UI Polish regressions (PR #29)', () => {
     expect(screen.getByText('ja-JP / vi-VN | BYOK Direct')).toBeInTheDocument();
     expect(screen.queryByText(/ja-JP · ja-JP/)).not.toBeInTheDocument();
 
-    expect(screen.getByText('Bạn')).toBeInTheDocument();
+    expect(screen.getAllByText('Xin chào Miku').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText('Bạn · Bạn')).not.toBeInTheDocument();
 
     expect(screen.queryByText(/Task 1\.4/)).not.toBeInTheDocument();

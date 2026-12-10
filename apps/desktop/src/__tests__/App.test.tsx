@@ -257,6 +257,9 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(sessionSetSpy).not.toHaveBeenCalled();
 
+    await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
+    expect(screen.getByText('miku_nakano')).toBeInTheDocument();
+
     await user.click(screen.getByRole('button', { name: 'Vui vẻ' }));
     await waitFor(() => {
       expect(screen.getByText('Vui vẻ · happy')).toBeInTheDocument();
@@ -278,10 +281,8 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
       expect(screen.getByRole('button', { name: /Xuyên chuột: BẬT/i })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
-    expect(screen.getByText('miku_nakano')).toBeInTheDocument();
-
     await user.click(screen.getByRole('button', { name: /Quay lại Sân khấu/i }));
-    expect(screen.getByText(/中野 三玖 · Nakano Miku/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Khung nhắn tin với Nakano Miku')).toBeInTheDocument();
+    expect(screen.getByLabelText('Phụ đề sân khấu')).toBeInTheDocument();
   });
 });

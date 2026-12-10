@@ -157,6 +157,65 @@ function stubBaseApis(options?: { withHistory?: boolean; createConversationFn?: 
         { status: 200 },
       );
     }
+    if (url.includes('/api/v1/conversations/journal')) {
+      return new Response(
+        JSON.stringify({
+          character_id: 'miku_nakano',
+          messages: options?.withHistory
+            ? [
+                {
+                  id: 'm-1',
+                  conversation_id: 'm0-main-stage-session',
+                  role: 'user',
+                  text: 'Hôm nay cậu thế nào?',
+                  locale: 'vi-VN',
+                  metadata_json: {},
+                  created_at: '2026-12-08T00:00:00Z',
+                },
+                {
+                  id: 'm-2',
+                  conversation_id: 'm0-main-stage-session',
+                  role: 'assistant',
+                  text: '「元気だよ。」',
+                  locale: 'ja-JP',
+                  metadata_json: {
+                    subtitle_vi: '“Mình khỏe lắm.”',
+                    emotion: 'happy',
+                    asset_id: 'miku_core_happy',
+                  },
+                  created_at: '2026-12-08T00:00:01Z',
+                },
+              ]
+            : [],
+          total: options?.withHistory ? 2 : 0,
+          conversation_count: options?.withHistory ? 1 : 0,
+        }),
+        { status: 200 },
+      );
+    }
+    if (
+      url.includes('/api/v1/conversations?') ||
+      (url.endsWith('/api/v1/conversations') && init?.method !== 'POST')
+    ) {
+      return new Response(
+        JSON.stringify({
+          conversations: options?.withHistory
+            ? [
+                {
+                  id: 'm0-main-stage-session',
+                  character_id: 'miku_nakano',
+                  title: 'Hôm nay cậu thế nào?',
+                  status: 'active',
+                  created_at: '2026-12-08T00:00:00Z',
+                  updated_at: '2026-12-08T00:00:01Z',
+                },
+              ]
+            : [],
+          total: options?.withHistory ? 1 : 0,
+        }),
+        { status: 200 },
+      );
+    }
     if (url.includes('/api/v1/conversations/') && url.endsWith('/messages')) {
       if (!options?.withHistory) {
         return new Response(JSON.stringify({ detail: { error: 'conversation_not_found' } }), {
@@ -282,7 +341,8 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('Miku đang suy nghĩ…')).toBeInTheDocument();
+      expect(screen.getByTestId('messenger-typing-indicator')).toBeInTheDocument();
+      expect(screen.getAllByText('Đang suy nghĩ…').length).toBeGreaterThanOrEqual(1);
     });
 
     ws.emitServerEnvelope({
@@ -337,9 +397,9 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('「抹茶ソーダがいいな。」')).toBeInTheDocument();
-      expect(screen.getByText('“Soda matcha là tuyệt nhất đấy.”')).toBeInTheDocument();
+      expect(screen.getAllByText('“Soda matcha là tuyệt nhất đấy.”').length).toBeGreaterThanOrEqual(1);
     });
-    expect(screen.queryByText('Miku đang suy nghĩ…')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('messenger-typing-indicator')).not.toBeInTheDocument();
 
     // Missing key error shows inline CTA jumping straight to Settings
     ws.emitServerEnvelope({
@@ -360,7 +420,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     expect(screen.getByRole('heading', { name: 'Cài đặt AI Provider' })).toBeInTheDocument();
   });
 
-  it('hydrates real SQLite history in Journal tab and creates new conversation', async () => {
+  it('starts with fresh empty chat on startup, restores SQLite history via Lịch sử, and starts new conversation lazily without DB junk', async () => {
     const createdSpy = vi.fn();
     vi.stubGlobal(
       'fetch',
@@ -370,18 +430,26 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     render(<App />);
 
     await waitFor(() => {
+      expect(screen.getByText(/Sidecar Online/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Hôm nay cậu thế nào?')).not.toBeInTheDocument();
+    expect(createdSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Lịch sử' }));
+    const savedBtn = await screen.findByRole('button', { name: /Hôm nay cậu thế nào\?/i });
+    await user.click(savedBtn);
+
+    await waitFor(() => {
       expect(screen.getByText('「元気だよ。」')).toBeInTheDocument();
     });
+    expect(screen.getAllByText('Hôm nay cậu thế nào?').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('“Mình khỏe lắm.”').length).toBeGreaterThanOrEqual(1);
 
-    await user.click(screen.getByRole('button', { name: /Nhật ký/i }));
-    expect(screen.getByRole('heading', { name: 'Nhật ký hội thoại' })).toBeInTheDocument();
-    expect(screen.getByText('Hôm nay cậu thế nào?')).toBeInTheDocument();
-    expect(screen.getByText('“Mình khỏe lắm.”')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Hội thoại mới' }));
+    await user.click(screen.getByRole('button', { name: '+ Mới' }));
     await waitFor(() => {
-      expect(createdSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Đã bắt đầu cuộc hội thoại mới.')).toBeInTheDocument();
     });
+    expect(createdSpy).not.toHaveBeenCalled();
   });
 
   it('syncs live Vietnamese subtitle to minimal Overlay without showing Japanese text', async () => {

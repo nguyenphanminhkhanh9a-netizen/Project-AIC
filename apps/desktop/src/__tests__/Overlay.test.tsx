@@ -5,6 +5,7 @@ import { OverlayApp } from '../OverlayApp';
 import { CharacterOverlay } from '../components/CharacterOverlay';
 import { MOOD_PRESETS } from '../hooks/useSidecarSession';
 import { resolveOverlaySubtitleColor } from '../lib/characterTheme';
+import { emitStageStateSync } from '../lib/stageSyncBridge';
 import * as tauriBridge from '../lib/tauriBridge';
 
 class FakeOverlayWebSocket {
@@ -227,7 +228,7 @@ describe('OverlayApp (Dual-Window SessionHub Sync)', () => {
         if (url.endsWith('/api/v1/characters')) {
           return new Response(
             JSON.stringify({
-              total: 1,
+              total: 2,
               characters: [
                 {
                   character_id: 'miku_nakano',
@@ -279,6 +280,40 @@ describe('OverlayApp (Dual-Window SessionHub Sync)', () => {
                     },
                   ],
                 },
+                {
+                  character_id: 'sora_kurosaki',
+                  display_name: 'Sora Kurosaki',
+                  schema_version: '1.0',
+                  default_locale: 'ja-JP',
+                  default_outfit: 'autumn_coat',
+                  description: 'Stargazer',
+                  default_asset_id: 'sora_core_neutral',
+                  asset_count: 1,
+                  outfits: ['autumn_coat'],
+                  fallbacks: {
+                    default_asset_id: 'sora_core_neutral',
+                    emotion_fallbacks: {},
+                    state_fallbacks: {},
+                  },
+                  assets: [
+                    {
+                      asset_id: 'sora_core_happy',
+                      path: 'assets/core/happy.webp',
+                      format: 'webp',
+                      state: 'speaking',
+                      emotion: 'happy',
+                      intensity: 0.75,
+                      outfit: 'autumn_coat',
+                      pose: 'standing',
+                      action: 'idle',
+                      asset_type: 'sprite_full',
+                      is_core: true,
+                      status: 'ready',
+                      tags: [],
+                      priority: 100,
+                    },
+                  ],
+                },
               ],
             }),
             { status: 200 },
@@ -315,5 +350,93 @@ describe('OverlayApp (Dual-Window SessionHub Sync)', () => {
       expect(screen.getByText(MOOD_PRESETS.happy.dialogueVi)).toBeInTheDocument();
     });
     expect(screen.queryByText(MOOD_PRESETS.happy.dialogueJa)).not.toBeInTheDocument();
+  });
+
+  it('syncs conversationId, new variant asset (custom_shy_v1), and subtitle from Main Window stageSyncBridge without playing audio', async () => {
+    render(<OverlayApp />);
+
+    await waitFor(() => {
+      expect(FakeOverlayWebSocket.instances).toHaveLength(1);
+    });
+
+    await emitStageStateSync({
+      conversationId: 'conv-new-from-main',
+      characterId: 'miku_nakano',
+      emotion: 'shy',
+      assetId: 'custom_shy_v1',
+      dialogueVi: 'Phụ đề đồng bộ tức thì từ Sảnh chính!',
+      subtitleRevision: 5,
+      transitionMs: 260,
+      updatedAt: Date.now(),
+    });
+
+    await waitFor(() => {
+      expect(
+        FakeOverlayWebSocket.instances.some(
+          (inst) => inst.url === 'ws://127.0.0.1:54321/api/v1/ws/conversations/conv-new-from-main',
+        ),
+      ).toBe(true);
+      expect(screen.getByText('Phụ đề đồng bộ tức thì từ Sảnh chính!')).toBeInTheDocument();
+    });
+    expect(
+      vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes('/assets/custom_shy_v1')),
+    ).toBe(true);
+  });
+
+  it('syncs cross-character switch (miku_nakano -> sora_kurosaki) via stageSyncBridge without throwing', async () => {
+    render(<OverlayApp />);
+
+    await waitFor(() => {
+      expect(FakeOverlayWebSocket.instances).toHaveLength(1);
+    });
+
+    await emitStageStateSync({
+      conversationId: 'conv-sora-1',
+      characterId: 'sora_kurosaki',
+      emotion: 'happy',
+      assetId: 'sora_core_happy',
+      dialogueVi: 'Chào bạn, mình là Sora đây.',
+      subtitleRevision: 8,
+      transitionMs: 260,
+      updatedAt: Date.now(),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Sora Kurosaki')).toBeInTheDocument();
+      expect(screen.getByText('Chào bạn, mình là Sora đây.')).toBeInTheDocument();
+    });
+    expect(
+      vi.mocked(fetch).mock.calls.some(([u]) =>
+        String(u).includes('/characters/sora_kurosaki/assets/sora_core_happy'),
+      ),
+    ).toBe(true);
+  });
+
+  it('triggers startCurrentWindowDragging on left mouse down (button 0) and opens menu without dragging on right click (button 2)', () => {
+    const dragSpy = vi
+      .spyOn(tauriBridge, 'startCurrentWindowDragging')
+      .mockResolvedValue(undefined);
+
+    render(
+      <CharacterOverlay
+        characterName="Nakano Miku"
+        spriteUrl="blob:overlay-drag-test"
+        emotionLabel="Ngại ngùng"
+        subtitleVi="Kéo thả tự do"
+        alwaysOnTop={true}
+        onFocusMainWindow={vi.fn()}
+        onToggleAlwaysOnTop={vi.fn()}
+        onHideOverlay={vi.fn()}
+      />,
+    );
+
+    const spriteStage = screen.getByLabelText('Nakano Miku');
+    fireEvent.mouseDown(spriteStage, { button: 0 });
+    expect(dragSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.mouseDown(spriteStage, { button: 2 });
+    fireEvent.contextMenu(spriteStage, { clientX: 80, clientY: 90 });
+    expect(dragSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('menu', { name: 'Điều khiển Character Overlay' })).toBeInTheDocument();
   });
 });

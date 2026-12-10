@@ -101,7 +101,7 @@ export interface EventEnvelope<TPayload = Record<string, unknown>> {
   payload: TPayload;
 }
 
-export type DockTabId = 'stage' | 'journal' | 'memory' | 'character' | 'settings';
+export type DockTabId = 'stage' | 'memory' | 'character' | 'settings';
 
 export type EmotionKey = 'neutral' | 'shy' | 'happy' | 'pout' | 'comforting';
 
