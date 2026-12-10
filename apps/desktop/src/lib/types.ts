@@ -194,6 +194,7 @@ export interface ProviderProbeResult {
   message: string;
   checked_at: string;
   available_models: string[];
+  latency_ms?: number | null;
 }
 
 export interface ProviderTestResponse {

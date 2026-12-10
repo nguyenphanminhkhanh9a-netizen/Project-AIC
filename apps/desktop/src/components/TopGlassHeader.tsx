@@ -1,5 +1,6 @@
 import React from 'react';
 import type {
+  AIAccessMode,
   HealthResponse,
   OverlayState,
   PublicConfigResponse,
@@ -14,6 +15,8 @@ interface TopGlassHeaderProps {
   port: number | null;
   health: HealthResponse | null;
   config: PublicConfigResponse | null;
+  activeLlmProvider?: string | null;
+  activeLlmAccessMode?: AIAccessMode | null;
   wsConnected: boolean;
   handsFreeEnabled?: boolean;
   voiceState?: VoicePipelineState;
@@ -23,9 +26,23 @@ interface TopGlassHeaderProps {
   onToggleClickThrough: () => void;
 }
 
-function formatAccessMode(mode: string): string {
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  groq: 'Groq',
+  openrouter: 'OpenRouter',
+  ollama: 'Ollama',
+  gemini: 'Gemini',
+};
+
+function formatAccessMode(
+  mode: string,
+  provider?: string | null,
+): string {
+  const providerLabel = provider ? (PROVIDER_DISPLAY_NAMES[provider] ?? provider) : null;
+  if (mode === 'local') {
+    return providerLabel ? `Local · ${providerLabel}` : 'Local';
+  }
   if (mode === 'byok_direct') {
-    return 'BYOK Direct';
+    return providerLabel ? `Cloud BYOK · ${providerLabel}` : 'BYOK Direct';
   }
   return mode;
 }
@@ -37,6 +54,8 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   port,
   health,
   config,
+  activeLlmProvider = null,
+  activeLlmAccessMode = null,
   wsConnected,
   handsFreeEnabled = false,
   voiceState = 'off',
@@ -63,9 +82,8 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
         new Set([config.default_output_language, ...config.default_subtitle_languages]),
       )
     : ['ja-JP', 'vi-VN'];
-  const configLabel = config
-    ? `${langParts.join(' / ')}  |  ${formatAccessMode(config.ai_access_mode)}`
-    : 'ja-JP / vi-VN  |  BYOK Direct';
+  const effectiveMode = activeLlmAccessMode ?? config?.ai_access_mode ?? 'byok_direct';
+  const configLabel = `${langParts.join(' / ')}  |  ${formatAccessMode(effectiveMode, activeLlmProvider)}`;
 
   return (
     <header className="top-header">

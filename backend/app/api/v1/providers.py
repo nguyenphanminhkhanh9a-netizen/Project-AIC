@@ -45,18 +45,29 @@ from app.providers.gpt_sovits_tts import (
     probe_gpt_sovits_connection,
     validate_local_loopback_url,
 )
+from app.providers.groq_stt import SUPPORTED_GROQ_STT_MODELS
 from app.providers.local_whisper_stt import (
     ALLOWED_WHISPER_MODELS,
     probe_local_whisper_readiness,
 )
 from app.providers.onnx_sbv2_tts import probe_onnx_voice_pack
+from app.providers.openai_compatible_llm import (
+    OLLAMA_DEFAULT_BASE_URL,
+    OPENAI_COMPATIBLE_DEFAULT_BASE_URLS,
+    SUPPORTED_GROQ_MODELS,
+    SUPPORTED_OLLAMA_MODELS,
+    SUPPORTED_OPENROUTER_MODELS,
+    probe_openai_compatible_connection,
+)
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
 
 router = APIRouter()
 
-_SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+_BYOK_LLM_PROVIDERS = frozenset({"gemini", "groq", "openrouter"})
+_BYOK_STT_PROVIDERS = frozenset({"gemini", "groq"})
 ProfileStatusLiteral = Literal["missing", "configured", "connection_failed", "needs_reauth"]
 
 
@@ -137,9 +148,12 @@ ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
     ),
     AccessModeDescriptor(
         mode=AIAccessMode.LOCAL,
-        label="Local GPU (Chạy trên máy)",
-        status="opt_in_planned",
-        description="Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.",
+        label="Local AI (Chạy trên máy · Ollama / ONNX / Whisper)",
+        status="available",
+        description=(
+            "Chạy hoàn toàn trên máy bạn qua Ollama Local LLM (127.0.0.1), "
+            "Local TTS (ONNX / GPT-SoVITS) và Local STT (faster-whisper)."
+        ),
     ),
     AccessModeDescriptor(
         mode=AIAccessMode.MANAGED_GATEWAY,
@@ -178,11 +192,11 @@ TTS_ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
 STT_ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
     AccessModeDescriptor(
         mode=AIAccessMode.BYOK_DIRECT,
-        label="Google Gemini Audio STT (BYOK)",
+        label="Cloud STT (BYOK · Gemini / Groq Whisper)",
         status="available",
         description=(
             "Nhận diện giọng nói đa ngôn ngữ (Việt/Anh/Nhật) trực tiếp qua Google Gemini "
-            "bằng API key trong Windows Credential Vault."
+            "hoặc Groq Whisper bằng API key trong Windows Credential Vault."
         ),
     ),
     AccessModeDescriptor(
@@ -270,6 +284,7 @@ def _enforce_supported_access_mode(
             },
         )
     if access_mode == AIAccessMode.LOCAL and capability not in (
+        AICapability.LLM,
         AICapability.TTS,
         AICapability.STT,
     ):
@@ -277,7 +292,7 @@ def _enforce_supported_access_mode(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "error": "local_mode_not_yet_available",
-                "message": "Chế độ Local hiện chỉ mở cho Local TTS (GPT-SoVITS) và Local STT (faster-whisper).",
+                "message": "Chế độ Local hiện chỉ hỗ trợ LLM (Ollama), TTS và STT.",
             },
         )
 
@@ -323,6 +338,10 @@ async def list_provider_profiles(
 
     supported_models: dict[str, list[str]] = {
         "gemini": list(SUPPORTED_GEMINI_MODELS),
+        "groq": list(SUPPORTED_GROQ_MODELS),
+        "openrouter": list(SUPPORTED_OPENROUTER_MODELS),
+        "ollama": list(SUPPORTED_OLLAMA_MODELS),
+        "groq_stt": list(SUPPORTED_GROQ_STT_MODELS),
         "gpt_sovits": ["gpt-sovits-v2"],
         "onnx_sbv2": ["style-bert-vits2-onnx"],
         "faster_whisper": list(ALLOWED_WHISPER_MODELS),
@@ -360,7 +379,18 @@ async def upsert_provider_profile(
     sanitized_extra = _sanitize_extra_config(payload.extra_config)
 
     if payload.capability == AICapability.LLM:
-        if payload.provider != "gemini":
+        if payload.access_mode == AIAccessMode.LOCAL and payload.provider != "ollama":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "unsupported_provider",
+                    "message": "Chế độ Local LLM chỉ hỗ trợ provider 'ollama'.",
+                },
+            )
+        if (
+            payload.access_mode == AIAccessMode.BYOK_DIRECT
+            and payload.provider not in _BYOK_LLM_PROVIDERS
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -377,7 +407,10 @@ async def upsert_provider_profile(
                     "message": "Chế độ Local STT chỉ hỗ trợ provider 'faster_whisper'.",
                 },
             )
-        if payload.access_mode == AIAccessMode.BYOK_DIRECT and payload.provider != "gemini":
+        if (
+            payload.access_mode == AIAccessMode.BYOK_DIRECT
+            and payload.provider not in _BYOK_STT_PROVIDERS
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -418,7 +451,11 @@ async def upsert_provider_profile(
         )
 
     clean_model_id = payload.model_id.strip()
-    if not _SAFE_MODEL_ID_RE.match(clean_model_id):
+    if (
+        not _SAFE_MODEL_ID_RE.match(clean_model_id)
+        or ".." in clean_model_id
+        or "//" in clean_model_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
@@ -428,7 +465,12 @@ async def upsert_provider_profile(
         )
 
     try:
-        if payload.access_mode == AIAccessMode.LOCAL and payload.capability == AICapability.STT:
+        if payload.access_mode == AIAccessMode.LOCAL and payload.capability == AICapability.LLM:
+            raw_ollama_url = payload.base_url.strip()
+            if not raw_ollama_url or raw_ollama_url == DEFAULT_GEMINI_BASE_URL:
+                raw_ollama_url = OLLAMA_DEFAULT_BASE_URL
+            normalized_base_url = validate_local_loopback_url(raw_ollama_url)
+        elif payload.access_mode == AIAccessMode.LOCAL and payload.capability == AICapability.STT:
             normalized_base_url = "local://faster-whisper"
         elif (
             payload.access_mode == AIAccessMode.LOCAL
@@ -440,8 +482,14 @@ async def upsert_provider_profile(
             raw_local_url = payload.base_url.strip() or DEFAULT_GPT_SOVITS_BASE_URL
             normalized_base_url = validate_local_loopback_url(raw_local_url)
         else:
+            raw_cloud_url = payload.base_url.strip()
+            if (
+                payload.provider in OPENAI_COMPATIBLE_DEFAULT_BASE_URLS
+                and (not raw_cloud_url or raw_cloud_url == DEFAULT_GEMINI_BASE_URL)
+            ):
+                raw_cloud_url = OPENAI_COMPATIBLE_DEFAULT_BASE_URLS[payload.provider]
             normalized_base_url = validate_provider_base_url(
-                payload.base_url,
+                raw_cloud_url,
                 payload.access_mode,
                 resolve_dns=_should_resolve_dns(request),
             )
@@ -538,6 +586,20 @@ async def upsert_provider_profile(
                 extra_config_json=sanitized_extra,
             )
         )
+        # Ensure at most one LLM profile is active (llm_active=True) at a time
+        if payload.capability == AICapability.LLM and sanitized_extra.get("llm_active", True):
+            sanitized_extra["llm_active"] = True
+            saved.extra_config_json = sanitized_extra
+            saved = await repo.upsert(saved)
+            sibling_llm = await repo.list_by_capability(AICapability.LLM.value)
+            for sibling in sibling_llm:
+                if sibling.profile_id == saved.profile_id:
+                    continue
+                sibling_extra = dict(sibling.extra_config_json or {})
+                if sibling_extra.get("llm_active", False):
+                    sibling_extra["llm_active"] = False
+                    sibling.extra_config_json = sibling_extra
+                    await repo.upsert(sibling)
         # Ensure at most one TTS profile is active (tts_enabled=True) at a time (M-1 fix)
         if payload.capability == AICapability.TTS and sanitized_extra.get("tts_enabled", True):
             sibling_tts = await repo.list_by_capability(AICapability.TTS.value)
@@ -560,6 +622,10 @@ async def upsert_provider_profile(
                     sibling_extra["stt_active"] = False
                     sibling.extra_config_json = sibling_extra
                     await repo.upsert(sibling)
+
+    ai_router = getattr(request.app.state, "ai_router", None)
+    if ai_router is not None and hasattr(ai_router, "set_route"):
+        ai_router.set_route(payload.capability, payload.access_mode)
 
     return _to_public_profile(saved, has_credential=has_credential)
 
@@ -597,6 +663,32 @@ async def test_provider_profile(
     _enforce_supported_access_mode(access_mode, capability)
 
     if access_mode == AIAccessMode.LOCAL:
+        if capability == AICapability.LLM:
+            try:
+                normalized_local = validate_local_loopback_url(
+                    record.base_url or OLLAMA_DEFAULT_BASE_URL
+                )
+            except SSRFSecurityError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={"error": "invalid_base_url", "message": str(exc)},
+                ) from exc
+
+            probe = await probe_openai_compatible_connection(
+                "ollama",
+                normalized_local,
+                api_key=None,
+                transport=_get_probe_transport(request),
+            )
+            async with db.get_connection() as conn:
+                repo = ProviderProfileRepository(conn)
+                updated = await repo.update_status(profile_id, probe.status)
+            assert updated is not None
+            return ProviderTestResponse(
+                profile=_to_public_profile(updated, has_credential=False),
+                probe=probe,
+            )
+
         if capability == AICapability.STT:
             extra = record.extra_config_json or {}
             device = str(extra.get("device", "auto"))
@@ -685,6 +777,20 @@ async def test_provider_profile(
 
     try:
         secret = store.get(record.credential_ref)
+        if (
+            (not secret or not secret.strip())
+            and capability == AICapability.STT
+            and record.provider == "groq"
+            and (record.extra_config_json or {}).get("stt_shared_with_groq") is True
+        ):
+            async with db.get_connection() as conn:
+                repo = ProviderProfileRepository(conn)
+                llm_profiles = await repo.list_by_capability(AICapability.LLM.value)
+                for item in llm_profiles:
+                    if item.provider == "groq" and item.access_mode == AIAccessMode.BYOK_DIRECT.value:
+                        secret = store.get(item.credential_ref)
+                        if secret and secret.strip():
+                            break
     except CredentialVaultUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -715,6 +821,13 @@ async def test_provider_profile(
                 base_url=normalized_base_url,
                 transport=_get_tts_transport(request),
                 resolve_dns=_should_resolve_dns(request),
+            )
+        elif record.provider in ("groq", "openrouter"):
+            probe = await probe_openai_compatible_connection(
+                record.provider,
+                normalized_base_url,
+                api_key=secret,
+                transport=_get_probe_transport(request),
             )
         else:
             probe = await probe_gemini_connection(

@@ -179,6 +179,8 @@ class GeminiLLMProvider:
         base_url: str = DEFAULT_GEMINI_BASE_URL,
         timeout_seconds: float = 30.0,
         max_retries: int = 2,
+        max_output_tokens: int = 320,
+        client: httpx.AsyncClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
@@ -188,7 +190,69 @@ class GeminiLLMProvider:
         self._base_url = base_url.strip().rstrip("/")
         self._timeout_seconds = timeout_seconds
         self._max_retries = max(0, max_retries)
+        self._max_output_tokens = max_output_tokens
+        self._client = client
         self._transport = transport
+
+    async def _send_with_client(
+        self,
+        client: httpx.AsyncClient,
+        target_url: str,
+        request_body: dict[str, Any],
+        *,
+        has_thinking_config: bool,
+    ) -> httpx.Response:
+        response: httpx.Response | None = None
+        last_error: LLMProviderError | None = None
+        allow_thinking = has_thinking_config
+
+        for attempt in range(self._max_retries + 1):
+            payload = request_body
+            if not allow_thinking and "thinkingConfig" in request_body.get("generationConfig", {}):
+                gen_cfg = dict(request_body["generationConfig"])
+                gen_cfg.pop("thinkingConfig", None)
+                payload = {**request_body, "generationConfig": gen_cfg}
+            try:
+                response = await client.post(
+                    target_url,
+                    headers={
+                        "x-goog-api-key": self._api_key,
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    json=payload,
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                )
+            except httpx.TimeoutException:
+                last_error = LLMProviderError(
+                    "network_error",
+                    "Kết nối tới Google Gemini API bị quá thời gian chờ (timeout).",
+                )
+            except httpx.RequestError:
+                last_error = LLMProviderError(
+                    "network_error",
+                    "Không thể kết nối mạng tới Google Gemini API.",
+                )
+            else:
+                if response.status_code == 400 and allow_thinking:
+                    # Fallback cleanly if model rejects thinkingConfig
+                    allow_thinking = False
+                    continue
+                if response.status_code in _TRANSIENT_HTTP_STATUSES and attempt < self._max_retries:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                    continue
+                last_error = None
+                break
+
+            if attempt < self._max_retries:
+                await asyncio.sleep(0.05 * (attempt + 1))
+
+        if last_error is not None or response is None:
+            raise last_error or LLMProviderError(
+                "network_error",
+                "Không thể kết nối tới Google Gemini API.",
+            )
+        return response
 
     async def generate_turn(
         self,
@@ -201,75 +265,56 @@ class GeminiLLMProvider:
             raise ValueError("Prompt must not be empty.")
 
         target_url = f"{self._base_url}/v1beta/models/{self._model_id}:generateContent"
+        generation_config: dict[str, Any] = {
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "reply_ja": {"type": "STRING"},
+                    "subtitle_vi": {"type": "STRING"},
+                    "emotion": {
+                        "type": "STRING",
+                        "enum": sorted(ALLOWED_EMOTIONS),
+                    },
+                    "intensity": {"type": "NUMBER"},
+                },
+                "required": ["reply_ja", "subtitle_vi", "emotion", "intensity"],
+            },
+            "temperature": 0.7,
+            "maxOutputTokens": self._max_output_tokens,
+        }
+        has_thinking_config = self._model_id.strip().lower().startswith("gemini-2.5-flash")
+        if has_thinking_config:
+            generation_config["thinkingConfig"] = {"thinkingBudget": 0}
+
         request_body: dict[str, Any] = {
             "contents": _build_gemini_contents(prompt.strip(), context),
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "responseSchema": {
-                    "type": "OBJECT",
-                    "properties": {
-                        "reply_ja": {"type": "STRING"},
-                        "subtitle_vi": {"type": "STRING"},
-                        "emotion": {
-                            "type": "STRING",
-                            "enum": sorted(ALLOWED_EMOTIONS),
-                        },
-                        "intensity": {"type": "NUMBER"},
-                    },
-                    "required": ["reply_ja", "subtitle_vi", "emotion", "intensity"],
-                },
-                "temperature": 0.7,
-            },
+            "generationConfig": generation_config,
         }
         if system_instruction and system_instruction.strip():
             request_body["systemInstruction"] = {
                 "parts": [{"text": system_instruction.strip()}],
             }
 
-        response: httpx.Response | None = None
-        last_error: LLMProviderError | None = None
-
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(self._timeout_seconds),
-            follow_redirects=False,
-            transport=self._transport,
-        ) as client:
-            for attempt in range(self._max_retries + 1):
-                try:
-                    response = await client.post(
-                        target_url,
-                        headers={
-                            "x-goog-api-key": self._api_key,
-                            "Content-Type": "application/json",
-                            "Accept": "application/json",
-                        },
-                        json=request_body,
-                    )
-                except httpx.TimeoutException:
-                    last_error = LLMProviderError(
-                        "network_error",
-                        "Kết nối tới Google Gemini API bị quá thời gian chờ (timeout).",
-                    )
-                except httpx.RequestError:
-                    last_error = LLMProviderError(
-                        "network_error",
-                        "Không thể kết nối mạng tới Google Gemini API.",
-                    )
-                else:
-                    if response.status_code in _TRANSIENT_HTTP_STATUSES and attempt < self._max_retries:
-                        await asyncio.sleep(0.05 * (attempt + 1))
-                        continue
-                    last_error = None
-                    break
-
-                if attempt < self._max_retries:
-                    await asyncio.sleep(0.05 * (attempt + 1))
-
-        if last_error is not None or response is None:
-            raise last_error or LLMProviderError(
-                "network_error",
-                "Không thể kết nối tới Google Gemini API.",
+        if self._client is not None:
+            response = await self._send_with_client(
+                self._client,
+                target_url,
+                request_body,
+                has_thinking_config=has_thinking_config,
             )
+        else:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(self._timeout_seconds),
+                follow_redirects=False,
+                transport=self._transport,
+            ) as client:
+                response = await self._send_with_client(
+                    client,
+                    target_url,
+                    request_body,
+                    has_thinking_config=has_thinking_config,
+                )
 
         if response.status_code in (400, 401, 403):
             raise LLMProviderError(

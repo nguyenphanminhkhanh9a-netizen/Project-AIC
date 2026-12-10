@@ -24,9 +24,14 @@ from app.providers.gemini import validate_provider_base_url
 from app.providers.gemini_llm import GeminiLLMProvider, LLMProviderError
 from app.providers.gemini_stt import GeminiSTTProvider, STTProviderError
 from app.providers.gpt_sovits_tts import TTSProviderError
+from app.providers.groq_stt import GroqWhisperSTTProvider
+from app.providers.openai_compatible_llm import OpenAICompatibleLLMProvider
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
+
+BYOK_LLM_PROVIDERS: frozenset[str] = frozenset({"gemini", "groq", "openrouter"})
+BYOK_STT_PROVIDERS: frozenset[str] = frozenset({"gemini", "groq"})
 
 
 class ByokDirectStrategy:
@@ -39,6 +44,7 @@ class ByokDirectStrategy:
         *,
         db_manager: DatabaseManager,
         credential_store: CredentialStore,
+        http_client: httpx.AsyncClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         tts_transport: httpx.AsyncBaseTransport | None = None,
         stt_transport: httpx.AsyncBaseTransport | None = None,
@@ -46,10 +52,19 @@ class ByokDirectStrategy:
     ) -> None:
         self._db_manager = db_manager
         self._credential_store = credential_store
+        self._http_client = http_client
+        self._owns_http_client = False
         self._transport = transport
         self._tts_transport = tts_transport if tts_transport is not None else transport
         self._stt_transport = stt_transport if stt_transport is not None else transport
         self._resolve_dns = resolve_dns
+
+    async def aclose(self) -> None:
+        """Close internally-owned Keep-Alive client if created."""
+        if self._owns_http_client and self._http_client is not None:
+            await self._http_client.aclose()
+            self._http_client = None
+            self._owns_http_client = False
 
     @staticmethod
     def _error_result(
@@ -66,42 +81,67 @@ class ByokDirectStrategy:
         )
 
     async def _load_active_profile(self, capability: AICapability) -> ProviderProfileRecord | None:
-        preferred_id = (
-            "llm_gemini_default"
-            if capability == AICapability.LLM
-            else "stt_gemini_default"
-            if capability == AICapability.STT
-            else "tts_byok_default"
-        )
         async with self._db_manager.get_connection() as conn:
             await run_migrations(conn)
             repo = ProviderProfileRepository(conn)
-            preferred = await repo.get(preferred_id)
-            if preferred is not None and preferred.access_mode == AIAccessMode.BYOK_DIRECT.value:
-                return preferred
             profiles = await repo.list_by_capability(capability.value)
+            if not profiles:
+                return None
+
+            active_flag = (
+                "llm_active"
+                if capability == AICapability.LLM
+                else "stt_active"
+                if capability == AICapability.STT
+                else "tts_enabled"
+            )
+            for item in profiles:
+                extra = item.extra_config_json or {}
+                if extra.get(active_flag) is True:
+                    return item
+
+            if capability == AICapability.LLM:
+                # Backward-compatible tie-break when no explicit llm_active flag is set
+                byok_profiles = [
+                    p for p in profiles if p.access_mode == AIAccessMode.BYOK_DIRECT.value
+                ]
+                ordered = sorted(
+                    byok_profiles or profiles,
+                    key=lambda p: (p.updated_at, 1 if p.profile_id == "llm_gemini_default" else 0),
+                    reverse=True,
+                )
+                return ordered[0]
+
             for item in profiles:
                 if item.access_mode == AIAccessMode.BYOK_DIRECT.value:
                     return item
-            return profiles[0] if profiles else None
+            return profiles[0]
 
     async def _load_active_stt_profile(self) -> tuple[ProviderProfileRecord | None, bool]:
-        """Resolve STT BYOK profile: dedicated STT first, or explicitly-shared Gemini LLM profile."""
+        """Resolve STT BYOK profile: dedicated STT first, or explicitly-shared LLM profile."""
         dedicated = await self._load_active_profile(AICapability.STT)
         if dedicated is not None:
             return dedicated, False
 
         llm_profile = await self._load_active_profile(AICapability.LLM)
-        if (
-            llm_profile is not None
-            and llm_profile.access_mode == AIAccessMode.BYOK_DIRECT.value
-            and llm_profile.provider == "gemini"
-        ):
+        if llm_profile is not None and llm_profile.access_mode == AIAccessMode.BYOK_DIRECT.value:
             extra = llm_profile.extra_config_json or {}
-            if extra.get("stt_shared_with_gemini", True) is not False:
+            if llm_profile.provider == "gemini" and extra.get("stt_shared_with_gemini", True) is not False:
+                return llm_profile, True
+            if llm_profile.provider == "groq" and extra.get("stt_shared_with_groq") is True:
                 return llm_profile, True
 
         return None, False
+
+    async def _find_groq_llm_credential_ref(self) -> str | None:
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            repo = ProviderProfileRepository(conn)
+            profiles = await repo.list_by_capability(AICapability.LLM.value)
+            for item in profiles:
+                if item.provider == "groq" and item.access_mode == AIAccessMode.BYOK_DIRECT.value:
+                    return item.credential_ref
+        return None
 
     async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
         """Execute an `AIExecutionRequest` using the configured BYOK profile & OS Vault secret."""
@@ -136,14 +176,17 @@ class ByokDirectStrategy:
                 f"Chế độ '{profile.access_mode}' không hợp lệ cho BYOK Direct.",
             )
 
-        if (
-            request.capability in (AICapability.LLM, AICapability.STT)
-            and profile.provider != "gemini"
-        ):
+        if request.capability == AICapability.LLM and profile.provider not in BYOK_LLM_PROVIDERS:
             return self._error_result(
                 request.capability,
                 "unsupported_provider",
-                f"Provider '{profile.provider}' chưa được hỗ trợ cho {request.capability.value.upper()}.",
+                f"Provider '{profile.provider}' chưa được hỗ trợ cho LLM.",
+            )
+        if request.capability == AICapability.STT and profile.provider not in BYOK_STT_PROVIDERS:
+            return self._error_result(
+                request.capability,
+                "unsupported_provider",
+                f"Provider '{profile.provider}' chưa được hỗ trợ cho STT.",
             )
         if (
             request.capability == AICapability.TTS
@@ -166,6 +209,16 @@ class ByokDirectStrategy:
 
         try:
             secret = self._credential_store.get(profile.credential_ref)
+            if (
+                (not secret or not secret.strip())
+                and request.capability == AICapability.STT
+                and profile.provider == "groq"
+                and (profile.extra_config_json or {}).get("stt_shared_with_groq") is True
+            ):
+                groq_llm_ref = await self._find_groq_llm_credential_ref()
+                if groq_llm_ref:
+                    secret = self._credential_store.get(groq_llm_ref)
+                    shared_from_llm_profile = True
         except CredentialVaultUnavailableError as exc:
             return self._error_result(request.capability, exc.error_code, exc.detail)
 
@@ -218,12 +271,21 @@ class ByokDirectStrategy:
                 if not isinstance(raw_b64, str) or not raw_b64:
                     raise STTProviderError("empty_audio", "Dữ liệu âm thanh STT bị thiếu.")
                 audio_bytes = base64.b64decode(raw_b64)
-                stt_adapter = GeminiSTTProvider(
-                    api_key=secret,
-                    model_id=profile.model_id,
-                    base_url=safe_base_url,
-                    transport=self._stt_transport,
-                )
+                if profile.provider == "groq":
+                    stt_adapter: GeminiSTTProvider | GroqWhisperSTTProvider = GroqWhisperSTTProvider(
+                        api_key=secret,
+                        model_id=profile.model_id,
+                        base_url=safe_base_url,
+                        client=self._http_client if self._stt_transport is None else None,
+                        transport=self._stt_transport,
+                    )
+                else:
+                    stt_adapter = GeminiSTTProvider(
+                        api_key=secret,
+                        model_id=profile.model_id,
+                        base_url=safe_base_url,
+                        transport=self._stt_transport,
+                    )
                 transcript = await stt_adapter.transcribe(
                     audio_bytes,
                     language=language_hint,
@@ -257,12 +319,23 @@ class ByokDirectStrategy:
         system_instruction = str(raw_sys) if isinstance(raw_sys, str) else None
 
         try:
-            adapter = GeminiLLMProvider(
-                api_key=secret,
-                model_id=profile.model_id,
-                base_url=safe_base_url,
-                transport=self._transport,
-            )
+            if profile.provider == "gemini":
+                adapter: GeminiLLMProvider | OpenAICompatibleLLMProvider = GeminiLLMProvider(
+                    api_key=secret,
+                    model_id=profile.model_id,
+                    base_url=safe_base_url,
+                    client=self._http_client if self._transport is None else None,
+                    transport=self._transport,
+                )
+            else:
+                adapter = OpenAICompatibleLLMProvider(
+                    provider_id=profile.provider,
+                    api_key=secret,
+                    model_id=profile.model_id,
+                    base_url=safe_base_url,
+                    client=self._http_client if self._transport is None else None,
+                    transport=self._transport,
+                )
             turn = await adapter.generate_turn(
                 prompt=prompt,
                 context=context,

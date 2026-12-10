@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SidecarApiClient } from '../lib/apiClient';
 import type {
   AccessModeDescriptor,
+  AIAccessMode,
   ProviderProfilePublic,
   SidecarConnectionInfo,
 } from '../lib/types';
+
+export type LlmBrainProvider = 'gemini' | 'groq' | 'openrouter' | 'ollama';
 
 export interface ProviderFeedback {
   kind: 'success' | 'error' | 'info';
@@ -13,9 +16,13 @@ export interface ProviderFeedback {
 
 export interface SaveAndTestParams {
   profileId: string;
+  provider?: LlmBrainProvider;
+  accessMode?: AIAccessMode;
+  baseUrl?: string;
   modelId: string;
   apiKey: string;
   disclosureAccepted: boolean;
+  extraConfig?: Record<string, unknown>;
 }
 
 export interface SaveTtsLocalParams {
@@ -52,9 +59,10 @@ const DEFAULT_ACCESS_MODES: AccessModeDescriptor[] = [
   },
   {
     mode: 'local',
-    label: 'Local GPU (Chạy trên máy)',
-    status: 'opt_in_planned',
-    description: 'Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.',
+    label: 'Local AI (Chạy trên máy · Ollama / ONNX / Whisper)',
+    status: 'available',
+    description:
+      'Chạy hoàn toàn trên máy bạn qua Ollama Local LLM (127.0.0.1), Local TTS và Local STT.',
   },
   {
     mode: 'managed_gateway',
@@ -129,6 +137,13 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   );
   const [supportedModels, setSupportedModels] = useState<Record<string, string[]>>({
     gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    groq: ['llama-3.3-70b-versatile', 'qwen/qwen3-32b', 'llama-3.1-8b-instant'],
+    openrouter: [
+      'meta-llama/llama-3.3-70b-instruct:free',
+      'google/gemma-3-27b-it:free',
+      'qwen/qwen3-32b:free',
+    ],
+    ollama: ['qwen2.5:7b', 'gemma3:4b', 'llama3.1:8b'],
   });
   const [vaultAvailable, setVaultAvailable] = useState(true);
   const [vaultError, setVaultError] = useState<string | null>(null);
@@ -178,22 +193,46 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const upsertLocalProfile = useCallback((updated: ProviderProfilePublic) => {
     setProfiles((prev) => {
       const exists = prev.some((item) => item.profile_id === updated.profile_id);
-      if (!exists) {
-        return [...prev, updated];
+      const next = exists
+        ? prev.map((item) => (item.profile_id === updated.profile_id ? updated : item))
+        : [...prev, updated];
+
+      if (
+        updated.capability === 'llm' &&
+        (updated.extra_config as { llm_active?: boolean } | undefined)?.llm_active === true
+      ) {
+        return next.map((item) => {
+          if (item.capability === 'llm' && item.profile_id !== updated.profile_id) {
+            return {
+              ...item,
+              extra_config: { ...(item.extra_config ?? {}), llm_active: false },
+            };
+          }
+          return item;
+        });
       }
-      return prev.map((item) => (item.profile_id === updated.profile_id ? updated : item));
+      return next;
     });
   }, []);
 
   const saveAndTestProfile = useCallback(
-    async ({ profileId, modelId, apiKey, disclosureAccepted }: SaveAndTestParams): Promise<boolean> => {
+    async ({
+      profileId,
+      provider = 'gemini',
+      accessMode = provider === 'ollama' ? 'local' : 'byok_direct',
+      baseUrl,
+      modelId,
+      apiKey,
+      disclosureAccepted,
+      extraConfig,
+    }: SaveAndTestParams): Promise<boolean> => {
       if (!client) {
         setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
         return false;
       }
 
       const trimmedKey = apiKey.trim();
-      if (trimmedKey.length > 0 && !disclosureAccepted) {
+      if (accessMode === 'byok_direct' && trimmedKey.length > 0 && !disclosureAccepted) {
         setFeedback({
           kind: 'error',
           message: 'Vui lòng tick xác nhận khung minh bạch dữ liệu & chi phí trước khi lưu API key.',
@@ -207,11 +246,13 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         const saved = await client.upsertProviderProfile({
           profile_id: profileId,
           capability: 'llm',
-          provider: 'gemini',
+          provider,
           model_id: modelId,
-          access_mode: 'byok_direct',
-          disclosure_accepted: disclosureAccepted,
-          ...(trimmedKey.length > 0 ? { api_key: trimmedKey } : {}),
+          access_mode: accessMode,
+          ...(baseUrl && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
+          disclosure_accepted: accessMode === 'local' ? true : disclosureAccepted,
+          extra_config: { ...(extraConfig ?? {}), llm_active: true },
+          ...(accessMode === 'byok_direct' && trimmedKey.length > 0 ? { api_key: trimmedKey } : {}),
         });
         upsertLocalProfile(saved);
 
@@ -220,7 +261,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         if (tested.probe.available_models && tested.probe.available_models.length > 0) {
           setSupportedModels((prev) => ({
             ...prev,
-            gemini: tested.probe.available_models,
+            [provider]: tested.probe.available_models,
           }));
         }
         setFeedback({
@@ -242,10 +283,16 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const saveModelOnly = useCallback(
     async ({
       profileId,
+      provider = 'gemini',
+      accessMode = provider === 'ollama' ? 'local' : 'byok_direct',
+      baseUrl,
       modelId,
       disclosureAccepted,
     }: {
       profileId: string;
+      provider?: LlmBrainProvider;
+      accessMode?: AIAccessMode;
+      baseUrl?: string;
       modelId: string;
       disclosureAccepted: boolean;
     }): Promise<boolean> => {
@@ -264,15 +311,20 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         const saved = await client.upsertProviderProfile({
           profile_id: profileId,
           capability: 'llm',
-          provider: 'gemini',
+          provider,
           model_id: cleanModel,
-          access_mode: 'byok_direct',
-          disclosure_accepted: disclosureAccepted,
+          access_mode: accessMode,
+          ...(baseUrl && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
+          disclosure_accepted: accessMode === 'local' ? true : disclosureAccepted,
+          extra_config: { llm_active: true },
         });
         upsertLocalProfile(saved);
         setFeedback({
           kind: 'success',
-          message: `Đã lưu model mặc định '${saved.model_id}' (giữ nguyên API key trong Windows Vault).`,
+          message:
+            accessMode === 'local'
+              ? `Đã kích hoạt Local Ollama model '${saved.model_id}'.`
+              : `Đã lưu & kích hoạt model '${saved.model_id}' (giữ nguyên API key trong Windows Vault).`,
         });
         return true;
       } catch (err) {
@@ -287,7 +339,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   );
 
   const refreshAvailableModels = useCallback(
-    async (profileId: string): Promise<boolean> => {
+    async (profileId: string, provider: LlmBrainProvider = 'gemini'): Promise<boolean> => {
       if (!client) {
         return false;
       }
@@ -299,11 +351,11 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         if (tested.probe.available_models && tested.probe.available_models.length > 0) {
           setSupportedModels((prev) => ({
             ...prev,
-            gemini: tested.probe.available_models,
+            [provider]: tested.probe.available_models,
           }));
           setFeedback({
             kind: 'success',
-            message: `Đã nạp ${tested.probe.available_models.length} model khả dụng từ Google Gemini API.`,
+            message: `Đã nạp ${tested.probe.available_models.length} model khả dụng từ ${provider}.`,
           });
         } else {
           setFeedback({
@@ -538,6 +590,39 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     }
   }, [client, upsertLocalProfile]);
 
+  const saveSttGroq = useCallback(async (): Promise<boolean> => {
+    if (!client) {
+      setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+      return false;
+    }
+    setIsSubmitting(true);
+    setFeedback(null);
+    try {
+      const saved = await client.upsertProviderProfile({
+        profile_id: 'stt_groq_default',
+        capability: 'stt',
+        provider: 'groq',
+        model_id: 'whisper-large-v3-turbo',
+        access_mode: 'byok_direct',
+        base_url: 'https://api.groq.com/openai/v1',
+        disclosure_accepted: true,
+        extra_config: { stt_active: true, stt_shared_with_groq: true },
+      });
+      upsertLocalProfile(saved);
+      setFeedback({
+        kind: 'success',
+        message: 'Đã chuyển STT sang Groq Whisper (whisper-large-v3-turbo · Siêu nhanh).',
+      });
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình Groq STT.';
+      setFeedback({ kind: 'error', message: msg });
+      return false;
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [client, upsertLocalProfile]);
+
   const saveAndTestSttLocal = useCallback(
     async ({ modelSize, device }: SaveSttLocalParams): Promise<boolean> => {
       if (!client) {
@@ -593,6 +678,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     saveAndTestTtsOnnx,
     saveAndTestTtsCloud,
     saveSttByok,
+    saveSttGroq,
     saveAndTestSttLocal,
     saveModelOnly,
     refreshAvailableModels,
