@@ -22,6 +22,18 @@ from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRepository
 
 
+async def _resolve_llm_route(db: DatabaseManager) -> AIAccessMode | None:
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        profiles = await repo.list_by_capability(AICapability.LLM.value)
+        for profile in profiles:
+            extra = profile.extra_config_json or {}
+            if extra.get("llm_active") is True:
+                return AIAccessMode(profile.access_mode)
+        return None
+
+
 async def _resolve_tts_route(db: DatabaseManager) -> AIAccessMode | None:
     async with db.get_connection() as conn:
         await run_migrations(conn)
@@ -118,6 +130,14 @@ async def build_orchestrator_from_state(
         else resolve_characters_dir()
     )
 
+    provider_http_client = getattr(state, "provider_http_client", None)
+    if not isinstance(provider_http_client, httpx.AsyncClient) or provider_http_client.is_closed:
+        provider_http_client = httpx.AsyncClient(
+            follow_redirects=False,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+        )
+        state.provider_http_client = provider_http_client
+
     custom_router = getattr(state, "ai_router", None)
     if isinstance(custom_router, AIAccessRouter):
         ai_router = custom_router
@@ -127,6 +147,7 @@ async def build_orchestrator_from_state(
             ByokDirectStrategy(
                 db_manager=resolved_db,
                 credential_store=resolved_store,
+                http_client=provider_http_client,
                 transport=llm_transport,
                 tts_transport=tts_transport,
                 stt_transport=stt_transport,
@@ -147,7 +168,8 @@ async def build_orchestrator_from_state(
         ai_router.register_strategy(
             LocalAccessStrategy(
                 db_manager=resolved_db,
-                transport=tts_transport,
+                http_client=provider_http_client,
+                transport=llm_transport or tts_transport,
                 whisper_model_factory=whisper_model_factory,
                 whisper_cache=whisper_cache,
                 characters_dir=characters_dir,
@@ -156,6 +178,9 @@ async def build_orchestrator_from_state(
                 onnx_phonemizer=onnx_phonemizer,
             )
         )
+        llm_route = await _resolve_llm_route(resolved_db)
+        if llm_route is not None and llm_route != AIAccessMode.MANAGED_GATEWAY:
+            ai_router.set_route(AICapability.LLM, llm_route)
         tts_route = await _resolve_tts_route(resolved_db)
         if tts_route is not None and tts_route != AIAccessMode.MANAGED_GATEWAY:
             ai_router.set_route(AICapability.TTS, tts_route)

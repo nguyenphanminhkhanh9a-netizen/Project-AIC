@@ -20,6 +20,7 @@ from app.domain.contracts import (
     AIExecutionResult,
 )
 from app.pipeline.security.ssrf_guard import SSRFSecurityError
+from app.providers.gemini_llm import LLMProviderError
 from app.providers.gemini_stt import STTProviderError
 from app.providers.gpt_sovits_tts import (
     DEFAULT_GPT_SOVITS_BASE_URL,
@@ -31,6 +32,10 @@ from app.providers.local_whisper_stt import DEFAULT_WHISPER_MODEL, LocalWhisperS
 from app.providers.onnx_sbv2_tts import (
     JapanesePhonemizer,
     OnnxStyleBertVits2TTSProvider,
+)
+from app.providers.openai_compatible_llm import (
+    OLLAMA_DEFAULT_BASE_URL,
+    OpenAICompatibleLLMProvider,
 )
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
@@ -46,6 +51,7 @@ class LocalAccessStrategy:
         self,
         *,
         db_manager: DatabaseManager,
+        http_client: httpx.AsyncClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         whisper_model_factory: Callable[[str, str, str], Any] | None = None,
         whisper_cache: dict[tuple[str, str, str | None], LocalWhisperSTTProvider] | None = None,
@@ -55,6 +61,8 @@ class LocalAccessStrategy:
         onnx_phonemizer: JapanesePhonemizer | None = None,
     ) -> None:
         self._db_manager = db_manager
+        self._http_client = http_client
+        self._owns_http_client = False
         self._transport = transport
         self._whisper_model_factory = whisper_model_factory
         self._whisper_cache: dict[tuple[str, str, str | None], LocalWhisperSTTProvider] = (
@@ -99,10 +107,78 @@ class LocalAccessStrategy:
                 for p in local_profiles:
                     if (p.extra_config_json or {}).get("stt_active", True):
                         return p
+            if capability == AICapability.LLM:
+                for p in local_profiles:
+                    if (p.extra_config_json or {}).get("llm_active", True):
+                        return p
             for p in local_profiles:
                 if p.profile_id == preferred_id:
                     return p
             return local_profiles[0] if local_profiles else None
+
+    async def aclose(self) -> None:
+        """Close internally-owned Keep-Alive client if created."""
+        if self._owns_http_client and self._http_client is not None:
+            await self._http_client.aclose()
+            self._http_client = None
+            self._owns_http_client = False
+
+    async def _execute_local_llm(self, request: AIExecutionRequest) -> AIExecutionResult:
+        profile = await self._load_active_local_profile(AICapability.LLM, "llm_ollama_default")
+        if profile is None:
+            return self._error_result(
+                AICapability.LLM,
+                "provider_not_configured",
+                "Chưa cấu hình Ollama Local LLM trong tab Cài đặt.",
+            )
+        if profile.provider != "ollama":
+            return self._error_result(
+                AICapability.LLM,
+                "unsupported_provider",
+                f"Local LLM hiện chỉ hỗ trợ 'ollama', không hỗ trợ '{profile.provider}'.",
+            )
+        try:
+            safe_base_url = validate_local_loopback_url(
+                profile.base_url or OLLAMA_DEFAULT_BASE_URL
+            )
+        except SSRFSecurityError as exc:
+            return self._error_result(AICapability.LLM, "invalid_base_url", str(exc))
+
+        prompt = str(request.payload.get("prompt", "")).strip()
+        raw_context = request.payload.get("context")
+        context: list[dict[str, Any]] | None = (
+            list(raw_context) if isinstance(raw_context, list) else None
+        )
+        raw_sys = request.payload.get("system_instruction")
+        system_instruction = str(raw_sys) if isinstance(raw_sys, str) else None
+
+        try:
+            adapter = OpenAICompatibleLLMProvider(
+                provider_id="ollama",
+                model_id=profile.model_id,
+                base_url=safe_base_url,
+                api_key=None,
+                client=self._http_client if self._transport is None else None,
+                transport=self._transport,
+            )
+            turn = await adapter.generate_turn(
+                prompt=prompt,
+                context=context,
+                system_instruction=system_instruction,
+            )
+        except LLMProviderError as exc:
+            return self._error_result(AICapability.LLM, exc.error_code, exc.message)
+
+        return AIExecutionResult(
+            capability=AICapability.LLM,
+            success=True,
+            data={
+                "assistant_turn": turn.model_dump(mode="json"),
+                "provider": profile.provider,
+                "model_id": profile.model_id,
+            },
+            route_used=AIAccessMode.LOCAL,
+        )
 
     async def _execute_local_stt(self, request: AIExecutionRequest) -> AIExecutionResult:
         profile = await self._load_active_local_profile(AICapability.STT, "stt_local_default")
@@ -166,13 +242,15 @@ class LocalAccessStrategy:
 
     async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
         """Execute local capability request without ever falling back to Cloud."""
+        if request.capability == AICapability.LLM:
+            return await self._execute_local_llm(request)
         if request.capability == AICapability.STT:
             return await self._execute_local_stt(request)
         if request.capability != AICapability.TTS:
             return self._error_result(
                 request.capability,
                 "unsupported_capability",
-                f"Local mode chỉ hỗ trợ TTS (GPT-SoVITS) và STT (faster-whisper), không hỗ trợ '{request.capability.value}'.",
+                f"Local mode chỉ hỗ trợ LLM (Ollama), TTS (ONNX/GPT-SoVITS) và STT (faster-whisper), không hỗ trợ '{request.capability.value}'.",
             )
 
         profile = await self._load_active_local_profile(AICapability.TTS, "tts_local_default")

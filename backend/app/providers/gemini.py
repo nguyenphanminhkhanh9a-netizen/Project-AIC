@@ -33,6 +33,7 @@ class ProbeResult(BaseModel):
     message: str
     checked_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
     available_models: list[str] = Field(default_factory=list)
+    latency_ms: float | None = None
 
 
 def validate_provider_base_url(

@@ -32,7 +32,7 @@ class CharacterPersona:
 class PromptComposer:
     """Composes system instructions and bounded conversation context windows."""
 
-    def __init__(self, *, max_history_messages: int = 12) -> None:
+    def __init__(self, *, max_history_messages: int = 8) -> None:
         self._max_history_messages = max(0, max_history_messages)
 
     @property

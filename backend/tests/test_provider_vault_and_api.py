@@ -340,7 +340,7 @@ class TestProvidersRestAPI:
             modes = {item["mode"]: item["status"] for item in data["access_modes"]}
             assert modes == {
                 "byok_direct": "available",
-                "local": "opt_in_planned",
+                "local": "available",
                 "managed_gateway": "disabled",
             }
 
@@ -362,7 +362,7 @@ class TestProvidersRestAPI:
                 json={"access_mode": "local"},
             )
             assert res_local.status_code == 400
-            assert res_local.json()["detail"]["error"] == "local_mode_not_yet_available"
+            assert res_local.json()["detail"]["error"] == "unsupported_provider"
 
             res_disc = client.post(
                 "/api/v1/providers/profiles",

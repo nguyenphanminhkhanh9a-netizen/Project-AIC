@@ -9,6 +9,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -68,6 +69,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         audio_store = getattr(app.state, "audio_store", None)
         if isinstance(audio_store, EphemeralAudioStore):
             audio_store.clear()
+        provider_http_client = getattr(app.state, "provider_http_client", None)
+        if isinstance(provider_http_client, httpx.AsyncClient) and not provider_http_client.is_closed:
+            await provider_http_client.aclose()
         closed_count = await hub.close_all(
             code=1001,
             reason="Server shutting down",

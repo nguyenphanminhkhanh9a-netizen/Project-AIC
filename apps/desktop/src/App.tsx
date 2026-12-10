@@ -197,6 +197,15 @@ export function App() {
           ? 'failed'
           : 'unconfigured';
 
+  const activeLlmProfile =
+    providerSettings.profiles.find(
+      (profile) =>
+        profile.capability === 'llm' &&
+        (profile.extra_config as { llm_active?: boolean } | undefined)?.llm_active === true,
+    ) ??
+    providerSettings.profiles.find((profile) => profile.capability === 'llm') ??
+    null;
+
   return (
     <div className="app-shell">
       <TopGlassHeader
@@ -206,6 +215,8 @@ export function App() {
         port={connection?.port ?? sidecarStatus.port}
         health={health}
         config={config}
+        activeLlmProvider={activeLlmProfile?.provider ?? null}
+        activeLlmAccessMode={activeLlmProfile?.access_mode ?? null}
         wsConnected={wsConnected}
         handsFreeEnabled={handsFreeEnabled}
         voiceState={voiceState}
@@ -331,6 +342,7 @@ export function App() {
             onSaveAndTestTtsCloud={providerSettings.saveAndTestTtsCloud}
             characterId={currentCharacterId}
             onSaveSttByok={providerSettings.saveSttByok}
+            onSaveSttGroq={providerSettings.saveSttGroq}
             onSaveAndTestSttLocal={providerSettings.saveAndTestSttLocal}
             onSaveModelOnly={providerSettings.saveModelOnly}
             onRefreshModels={providerSettings.refreshAvailableModels}

@@ -121,8 +121,8 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     expect(localBtn).toBeEnabled();
     await userEvent.click(localBtn);
     expect(
-      screen.getAllByText(/Local TTS & STT đã sẵn sàng|Đã hỗ trợ Local TTS/i).length,
-    ).toBeGreaterThanOrEqual(2);
+      screen.getAllByText(/Local AI đã sẵn sàng|Local TTS & STT đã sẵn sàng|Đã hỗ trợ Local TTS/i).length,
+    ).toBeGreaterThanOrEqual(1);
   });
 
   it('requires disclosure checkbox, clears API key input after save+test, never uses WebStorage, and supports delete', async () => {

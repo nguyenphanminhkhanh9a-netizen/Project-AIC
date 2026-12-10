@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { UseProactiveResult } from '../hooks/useProactive';
 import type {
+  LlmBrainProvider,
   ProviderFeedback,
   SaveAndTestParams,
   SaveSttLocalParams,
@@ -35,19 +36,92 @@ interface ProviderSettingsPanelProps {
   onSaveAndTestTtsCloud?: (params: SaveTtsCloudParams) => Promise<boolean>;
   characterId?: string;
   onSaveSttByok?: () => Promise<boolean>;
+  onSaveSttGroq?: () => Promise<boolean>;
   onSaveAndTestSttLocal?: (params: SaveSttLocalParams) => Promise<boolean>;
   onSaveModelOnly?: (params: {
     profileId: string;
+    provider?: LlmBrainProvider;
+    accessMode?: AIAccessMode;
+    baseUrl?: string;
     modelId: string;
     disclosureAccepted: boolean;
   }) => Promise<boolean>;
-  onRefreshModels?: (profileId: string) => Promise<boolean>;
+  onRefreshModels?: (profileId: string, provider?: LlmBrainProvider) => Promise<boolean>;
   onDeleteCredential: (profileId: string) => Promise<boolean>;
   proactive?: UseProactiveResult;
   onBackToStage: () => void;
 }
 
 const DEFAULT_PROFILE_ID = 'llm_gemini_default';
+
+interface BrainPreset {
+  provider: LlmBrainProvider;
+  profileId: string;
+  accessMode: AIAccessMode;
+  label: string;
+  badge: string;
+  defaultModel: string;
+  defaultBaseUrl: string;
+  keyUrl: string | null;
+  keyLabel: string | null;
+  keyPlaceholder: string;
+  description: string;
+}
+
+const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
+  groq: {
+    provider: 'groq',
+    profileId: 'llm_groq_default',
+    accessMode: 'byok_direct',
+    label: 'Groq (Siêu nhanh · Miễn phí)',
+    badge: 'Cloud BYOK · <1s',
+    defaultModel: 'llama-3.3-70b-versatile',
+    defaultBaseUrl: 'https://api.groq.com/openai/v1',
+    keyUrl: 'https://console.groq.com/keys',
+    keyLabel: 'Lấy API Key miễn phí tại Groq Console (console.groq.com/keys) ↗',
+    keyPlaceholder: 'Nhập Groq API Key (ví dụ: gsk_...)',
+    description: 'Tốc độ phản hồi cực nhanh trên Groq LPU, phù hợp hội thoại tự nhiên.',
+  },
+  ollama: {
+    provider: 'ollama',
+    profileId: 'llm_ollama_default',
+    accessMode: 'local',
+    label: 'Ollama Local (RTX 4050 · Offline)',
+    badge: 'Local · Không cần Key',
+    defaultModel: 'qwen2.5:7b',
+    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
+    keyUrl: null,
+    keyLabel: null,
+    keyPlaceholder: '',
+    description: 'Chạy 100% trên GPU/CPU máy bạn qua loopback 127.0.0.1, không gửi dữ liệu ra ngoài.',
+  },
+  openrouter: {
+    provider: 'openrouter',
+    profileId: 'llm_openrouter_default',
+    accessMode: 'byok_direct',
+    label: 'OpenRouter (Model Free)',
+    badge: 'Cloud BYOK · Free Tier',
+    defaultModel: 'meta-llama/llama-3.3-70b-instruct:free',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1',
+    keyUrl: 'https://openrouter.ai/keys',
+    keyLabel: 'Lấy API Key tại OpenRouter (openrouter.ai/keys) ↗',
+    keyPlaceholder: 'Nhập OpenRouter API Key (ví dụ: sk-or-...)',
+    description: 'Truy cập nhiều model miễn phí (:free) thông qua một API Key duy nhất.',
+  },
+  gemini: {
+    provider: 'gemini',
+    profileId: 'llm_gemini_default',
+    accessMode: 'byok_direct',
+    label: 'Google Gemini',
+    badge: 'Cloud BYOK',
+    defaultModel: 'gemini-2.5-flash',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    keyLabel: 'Lấy hoặc quản lý API Key tại Google AI Studio (aistudio.google.com/apikey) ↗',
+    keyPlaceholder: 'Nhập API Key (ví dụ: AIza...)',
+    description: 'Kết nối trực tiếp tới Google Gemini API với thinkingBudget=0 tối ưu tốc độ.',
+  },
+};
 
 const STATUS_LABELS: Record<ProviderProfileStatus, { label: string; tone: string }> = {
   missing: { label: 'Chưa cấu hình', tone: 'status-pill-missing' },
@@ -74,6 +148,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onSaveAndTestTtsCloud,
   characterId = 'miku_nakano',
   onSaveSttByok,
+  onSaveSttGroq,
   onSaveAndTestSttLocal,
   onSaveModelOnly,
   onRefreshModels,
@@ -81,9 +156,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   proactive,
   onBackToStage,
 }) => {
-  const activeProfile =
-    profiles.find((p) => p.profile_id === DEFAULT_PROFILE_ID) ??
-    profiles.find((p) => p.capability === 'llm') ??
+  const llmProfiles = profiles.filter((p) => p.capability === 'llm');
+  const activeLlmProfile =
+    llmProfiles.find((p) => (p.extra_config as { llm_active?: boolean } | undefined)?.llm_active === true) ??
+    llmProfiles.find((p) => p.profile_id === DEFAULT_PROFILE_ID) ??
+    llmProfiles[0] ??
     null;
 
   const ttsLocalProfile = profiles.find((p) => p.profile_id === 'tts_local_default') ?? null;
@@ -137,17 +214,34 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     }
   }, [activeSttProfile, sttLocalProfile]);
 
-  const geminiModels = supportedModels.gemini ?? ['gemini-2.5-flash', 'gemini-2.5-pro'];
+  const initialBrain: LlmBrainProvider =
+    activeLlmProfile?.provider === 'groq' ||
+    activeLlmProfile?.provider === 'openrouter' ||
+    activeLlmProfile?.provider === 'ollama'
+      ? activeLlmProfile.provider
+      : 'gemini';
 
-  const [selectedMode, setSelectedMode] = useState<AIAccessMode>('byok_direct');
-  const [selectedProvider, setSelectedProvider] = useState<string>('gemini');
+  const [selectedProvider, setSelectedProvider] = useState<LlmBrainProvider>(initialBrain);
+  const currentPreset = BRAIN_PRESETS[selectedProvider];
+  const selectedBrainProfile =
+    llmProfiles.find((p) => p.profile_id === currentPreset.profileId) ??
+    llmProfiles.find((p) => p.provider === selectedProvider) ??
+    null;
+
+  const [selectedMode, setSelectedMode] = useState<AIAccessMode>(currentPreset.accessMode);
   const [selectedModel, setSelectedModel] = useState<string>(
-    activeProfile?.model_id ?? 'gemini-2.5-flash',
+    selectedBrainProfile?.model_id ?? currentPreset.defaultModel,
+  );
+  const [selectedBaseUrl, setSelectedBaseUrl] = useState<string>(
+    selectedBrainProfile?.base_url ?? currentPreset.defaultBaseUrl,
   );
   const [disclosureAccepted, setDisclosureAccepted] = useState<boolean>(
-    activeProfile?.disclosure_accepted ?? false,
+    selectedBrainProfile?.disclosure_accepted ?? false,
   );
   const [apiKeyInput, setApiKeyInput] = useState<string>('');
+
+  const availableBrainModels =
+    supportedModels[selectedProvider] ?? [currentPreset.defaultModel];
 
   // TTS capability state (independent from LLM per ADR-014)
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(
@@ -181,12 +275,33 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   );
   const [ttsApiKeyInput, setTtsApiKeyInput] = useState<string>('');
 
+  const activeLlmProvider = activeLlmProfile?.provider;
   useEffect(() => {
-    if (activeProfile) {
-      setSelectedModel(activeProfile.model_id);
-      setDisclosureAccepted(activeProfile.disclosure_accepted);
+    if (activeLlmProvider) {
+      const nextProv: LlmBrainProvider =
+        activeLlmProvider === 'groq' ||
+        activeLlmProvider === 'openrouter' ||
+        activeLlmProvider === 'ollama'
+          ? activeLlmProvider
+          : 'gemini';
+      setSelectedProvider(nextProv);
+      setSelectedMode(BRAIN_PRESETS[nextProv].accessMode);
     }
-  }, [activeProfile]);
+  }, [activeLlmProvider]);
+
+  useEffect(() => {
+    const preset = BRAIN_PRESETS[selectedProvider];
+    setSelectedMode(preset.accessMode);
+    setSelectedModel(selectedBrainProfile?.model_id ?? preset.defaultModel);
+    setSelectedBaseUrl(selectedBrainProfile?.base_url ?? preset.defaultBaseUrl);
+    setDisclosureAccepted(selectedBrainProfile?.disclosure_accepted ?? false);
+  }, [
+    selectedProvider,
+    selectedBrainProfile?.profile_id,
+    selectedBrainProfile?.model_id,
+    selectedBrainProfile?.base_url,
+    selectedBrainProfile?.disclosure_accepted,
+  ]);
 
   useEffect(() => {
     if (activeTtsProfile) {
@@ -218,24 +333,35 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     }
   }, [activeTtsProfile, ttsLocalProfile, ttsCloudProfile]);
 
-  const currentStatus: ProviderProfileStatus = activeProfile?.status ?? 'missing';
+  const currentStatus: ProviderProfileStatus = selectedBrainProfile?.status ?? 'missing';
   const statusInfo = STATUS_LABELS[currentStatus];
-  const hasCredential = activeProfile?.has_credential ?? false;
-  const profileId = activeProfile?.profile_id ?? DEFAULT_PROFILE_ID;
+  const hasCredential = selectedBrainProfile?.has_credential ?? false;
+  const profileId = selectedBrainProfile?.profile_id ?? currentPreset.profileId;
+  const isLocalOllama = selectedProvider === 'ollama';
 
   const canSubmit =
-    vaultAvailable &&
     !isSubmitting &&
-    selectedMode === 'byok_direct' &&
-    (apiKeyInput.trim().length > 0 ? disclosureAccepted : hasCredential);
+    (isLocalOllama
+      ? selectedModel.trim().length > 0
+      : vaultAvailable &&
+        selectedMode === 'byok_direct' &&
+        (apiKeyInput.trim().length > 0 ? disclosureAccepted : hasCredential));
+
+  const handleSelectBrain = (brain: LlmBrainProvider) => {
+    setSelectedProvider(brain);
+    setApiKeyInput('');
+  };
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     void onSaveAndTest({
       profileId,
+      provider: selectedProvider,
+      accessMode: isLocalOllama ? 'local' : 'byok_direct',
+      baseUrl: selectedBaseUrl,
       modelId: selectedModel,
-      apiKey: apiKeyInput,
-      disclosureAccepted,
+      apiKey: isLocalOllama ? '' : apiKeyInput,
+      disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
     }).then((ok) => {
       if (ok) {
         setApiKeyInput('');
@@ -319,7 +445,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
         {selectedMode === 'local' && (
           <div className="settings-alert settings-alert-info" role="status">
-            <strong>Local TTS &amp; STT đã sẵn sàng</strong> ở các mục cấu hình bên dưới (ONNX giọng nhúng, GPT-SoVITS và faster-whisper). Phần hội thoại LLM hiện sử dụng chế độ <strong>BYOK Direct</strong>.
+            <strong>Local AI đã sẵn sàng:</strong> Bạn có thể chọn{' '}
+            <strong>Ollama Local (RTX 4050)</strong> cho bộ não LLM bên dưới, hoặc dùng Local TTS
+            / Local STT offline hoàn toàn trên máy.
           </div>
         )}
       </div>
@@ -327,17 +455,44 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       <form className="settings-section settings-byok-form" onSubmit={handleSubmit}>
         <div className="settings-section-head">
           <div>
-            <h3 className="settings-section-title">Cấu hình Google Gemini</h3>
+            <h3 className="settings-section-title">Cấu hình Bộ não AI ({currentPreset.label})</h3>
             <p className="settings-section-subtitle">
-              Khóa API được mã hóa bởi Windows Credential Manager, không lưu vào SQLite hay trình duyệt.
+              {isLocalOllama
+                ? 'Chạy trực tiếp qua Ollama loopback (127.0.0.1:11434) — không cần API Key.'
+                : 'Khóa API được mã hóa bởi Windows Credential Manager, không lưu vào SQLite hay trình duyệt.'}
             </p>
           </div>
           <div className="settings-badges-group">
-            <span className="capability-tag">LLM · BYOK Direct</span>
+            <span className="capability-tag">
+              LLM · {isLocalOllama ? 'Local' : 'BYOK Direct'}
+            </span>
             <span className={`status-pill ${statusInfo.tone}`} data-testid="provider-status-badge">
               {isLoading ? 'Đang tải...' : statusInfo.label}
             </span>
           </div>
+        </div>
+
+        <div className="access-mode-grid" role="radiogroup" aria-label="Chọn bộ não AI (LLM)">
+          {(Object.keys(BRAIN_PRESETS) as LlmBrainProvider[]).map((brainKey) => {
+            const preset = BRAIN_PRESETS[brainKey];
+            const isSelected = selectedProvider === brainKey;
+            return (
+              <button
+                key={brainKey}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                className={`access-mode-card ${isSelected ? 'active' : ''}`}
+                onClick={() => handleSelectBrain(brainKey)}
+              >
+                <div className="access-mode-top">
+                  <span className="access-mode-label">{preset.label}</span>
+                  <span className="access-mode-badge">{preset.badge}</span>
+                </div>
+                <p className="access-mode-desc">{preset.description}</p>
+              </button>
+            );
+          })}
         </div>
 
         <div className="settings-fields-row">
@@ -346,8 +501,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
             <select
               className="settings-select"
               value={selectedProvider}
-              onChange={(e) => setSelectedProvider(e.target.value)}
+              onChange={(e) => handleSelectBrain(e.target.value as LlmBrainProvider)}
             >
+              <option value="groq">Groq (Siêu nhanh · Miễn phí)</option>
+              <option value="ollama">Ollama Local (127.0.0.1)</option>
+              <option value="openrouter">OpenRouter (Free Tier)</option>
               <option value="gemini">Google Gemini</option>
             </select>
           </label>
@@ -356,68 +514,88 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
             <span className="settings-field-label">Mô hình mặc định (Model · chọn hoặc gõ tay)</span>
             <input
               type="text"
-              list="gemini-models-list"
+              list={selectedProvider === 'gemini' ? 'gemini-models-list' : 'llm-models-list'}
               className="settings-input"
               aria-label="Mô hình mặc định"
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
-              placeholder="gemini-2.5-flash"
+              placeholder={currentPreset.defaultModel}
             />
-            <datalist id="gemini-models-list">
-              {geminiModels.map((model) => (
+            <datalist id={selectedProvider === 'gemini' ? 'gemini-models-list' : 'llm-models-list'}>
+              {availableBrainModels.map((model) => (
                 <option key={model} value={model} />
               ))}
             </datalist>
           </label>
         </div>
 
-        <div className="disclosure-box">
-          <div className="disclosure-title">Minh bạch dữ liệu &amp; chi phí (ADR-012)</div>
-          <p className="disclosure-text">
-            Khi sử dụng BYOK Direct, ngữ cảnh hội thoại của bạn được gửi trực tiếp từ máy tính tới{' '}
-            <strong>Google Gemini API</strong> qua kết nối HTTPS. Bạn tự quản lý quota và chi phí
-            trên tài khoản Google AI Studio của mình.
-          </p>
-          <a
-            className="disclosure-link"
-            href="https://aistudio.google.com/apikey"
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            Lấy hoặc quản lý API Key tại Google AI Studio (aistudio.google.com/apikey) ↗
-          </a>
-          <label className="disclosure-checkbox-row">
+        {isLocalOllama ? (
+          <label className="settings-field">
+            <span className="settings-field-label">Ollama Loopback URL</span>
             <input
-              type="checkbox"
-              checked={disclosureAccepted}
-              onChange={(e) => setDisclosureAccepted(e.target.checked)}
+              type="url"
+              className="settings-input"
+              aria-label="Ollama Loopback URL"
+              value={selectedBaseUrl}
+              onChange={(e) => setSelectedBaseUrl(e.target.value)}
+              placeholder="http://127.0.0.1:11434/v1"
             />
-            <span>
-              Tôi đã đọc và đồng ý gửi ngữ cảnh hội thoại trực tiếp tới Google Gemini API bằng API
-              key cá nhân.
-            </span>
           </label>
-        </div>
+        ) : (
+          <>
+            <div className="disclosure-box">
+              <div className="disclosure-title">Minh bạch dữ liệu &amp; chi phí (ADR-012)</div>
+              <p className="disclosure-text">
+                Khi sử dụng BYOK Direct, ngữ cảnh hội thoại của bạn được gửi trực tiếp từ máy tính
+                tới <strong>{currentPreset.label}</strong> qua kết nối HTTPS. Bạn tự quản lý quota
+                và chi phí trên tài khoản của mình.
+              </p>
+              {currentPreset.keyUrl && currentPreset.keyLabel && (
+                <a
+                  className="disclosure-link"
+                  href={currentPreset.keyUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  {currentPreset.keyLabel}
+                </a>
+              )}
+              <label className="disclosure-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={disclosureAccepted}
+                  onChange={(e) => setDisclosureAccepted(e.target.checked)}
+                />
+                <span>
+                  Tôi đã đọc và đồng ý gửi ngữ cảnh hội thoại trực tiếp tới{' '}
+                  {currentPreset.label} bằng API key cá nhân.
+                </span>
+              </label>
+            </div>
 
-        <label className="settings-field">
-          <span className="settings-field-label">
-            Google Gemini API Key{' '}
-            {hasCredential ? '(Đã lưu trong Windows Vault — nhập mới để thay thế)' : '(Bắt buộc)'}
-          </span>
-          <input
-            type="password"
-            className="settings-input"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={
-              hasCredential
-                ? '•••••••••••••••••••••••• (đã lưu an toàn trong Vault)'
-                : 'Nhập API Key (ví dụ: AIza...)'
-            }
-            value={apiKeyInput}
-            onChange={(e) => setApiKeyInput(e.target.value)}
-          />
-        </label>
+            <label className="settings-field">
+              <span className="settings-field-label">
+                {currentPreset.label} API Key{' '}
+                {hasCredential
+                  ? '(Đã lưu trong Windows Vault — nhập mới để thay thế)'
+                  : '(Bắt buộc)'}
+              </span>
+              <input
+                type="password"
+                className="settings-input"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={
+                  hasCredential
+                    ? '•••••••••••••••••••••••• (đã lưu an toàn trong Vault)'
+                    : currentPreset.keyPlaceholder
+                }
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+              />
+            </label>
+          </>
+        )}
 
         {feedback && (
           <div
@@ -431,44 +609,53 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
         <div className="settings-actions-row">
           <button type="submit" className="settings-primary-btn" disabled={!canSubmit}>
-            {isSubmitting ? 'Đang kiểm tra...' : 'Lưu & Kiểm tra kết nối'}
+            {isSubmitting
+              ? 'Đang kiểm tra...'
+              : isLocalOllama
+                ? 'Lưu & Kiểm tra Ollama Local'
+                : 'Lưu & Kiểm tra kết nối'}
           </button>
-          {hasCredential && onSaveModelOnly && (
+          {(isLocalOllama || hasCredential) && onSaveModelOnly && (
             <button
               type="button"
               className="overlay-btn"
-              disabled={!vaultAvailable || isSubmitting || !selectedModel.trim()}
+              disabled={(!isLocalOllama && !vaultAvailable) || isSubmitting || !selectedModel.trim()}
               onClick={() => {
                 void onSaveModelOnly({
                   profileId,
+                  provider: selectedProvider,
+                  accessMode: isLocalOllama ? 'local' : 'byok_direct',
+                  baseUrl: selectedBaseUrl,
                   modelId: selectedModel,
-                  disclosureAccepted,
+                  disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
                 });
               }}
             >
               Lưu Model
             </button>
           )}
-          {hasCredential && onRefreshModels && (
+          {(isLocalOllama || hasCredential) && onRefreshModels && (
             <button
               type="button"
               className="overlay-btn"
-              disabled={!vaultAvailable || isSubmitting}
+              disabled={(!isLocalOllama && !vaultAvailable) || isSubmitting}
               onClick={() => {
-                void onRefreshModels(profileId);
+                void onRefreshModels(profileId, selectedProvider);
               }}
             >
               Làm mới danh sách model
             </button>
           )}
-          <button
-            type="button"
-            className="settings-danger-btn"
-            disabled={!hasCredential || isSubmitting || !vaultAvailable}
-            onClick={handleDelete}
-          >
-            Xóa API Key
-          </button>
+          {!isLocalOllama && (
+            <button
+              type="button"
+              className="settings-danger-btn"
+              disabled={!hasCredential || isSubmitting || !vaultAvailable}
+              onClick={handleDelete}
+            >
+              Xóa API Key
+            </button>
+          )}
         </div>
       </form>
 
@@ -819,7 +1006,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
           ) : (
             <div className="settings-byok-form">
               <p className="settings-section-subtitle">
-                Dùng chung Google Gemini API Key đã lưu cho LLM (không cần cài thêm GPU hay model nặng).
+                Dùng chung API Key đã lưu cho LLM (Gemini hoặc Groq Whisper{' '}
+                <code>whisper-large-v3-turbo</code> siêu nhanh).
               </p>
               <div className="settings-actions-row">
                 <button
@@ -832,6 +1020,18 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 >
                   {isSubmitting ? 'Đang lưu…' : 'Dùng Gemini Audio STT (BYOK)'}
                 </button>
+                {onSaveSttGroq && (
+                  <button
+                    type="button"
+                    className="overlay-btn"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      void onSaveSttGroq();
+                    }}
+                  >
+                    {isSubmitting ? 'Đang lưu…' : 'Dùng Groq Whisper STT (Siêu nhanh)'}
+                  </button>
+                )}
               </div>
             </div>
           )}
