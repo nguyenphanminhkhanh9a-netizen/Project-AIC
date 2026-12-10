@@ -281,7 +281,7 @@ class ByokDirectStrategy:
                 DEFAULT_GROQ_STT_MODEL
                 if (
                     profile.provider == "groq"
-                    and (shared_from_llm_profile or profile.capability == AICapability.LLM.value)
+                    and profile.capability == AICapability.LLM.value
                 )
                 else profile.model_id
             )

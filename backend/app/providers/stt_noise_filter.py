@@ -15,7 +15,7 @@ _UNCONDITIONAL_HALLUCINATION_PHRASES: tuple[str, ...] = (
     "please subscribe",
     "like and subscribe",
     "subtitles by",
-    "amara.org",
+    "amara org",
     "mbc news",
     "ご視聴ありがとうございました",
     "チャンネル登録",
