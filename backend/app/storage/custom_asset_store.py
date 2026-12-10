@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -30,6 +31,11 @@ logger = logging.getLogger(__name__)
 
 _SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 CUSTOM_ASSET_PRIORITY = 200
+VARIANT_ASSET_PRIORITY = 195
+DEFAULT_CUSTOM_SLOT = "default"
+VARIANT_SLOTS: tuple[str, str] = ("v1", "v2")
+VALID_CUSTOM_SLOTS: frozenset[str] = frozenset({DEFAULT_CUSTOM_SLOT, *VARIANT_SLOTS})
+MAX_VARIANTS_PER_EMOTION = len(VARIANT_SLOTS)
 _MANIFEST_WRITE_LOCK = threading.Lock()
 
 
@@ -142,11 +148,26 @@ class CustomAssetStore:
         height: int = 1536,
         alignment: SpriteAlignment | None = None,
         tags: list[str] | None = None,
+        slot: str = DEFAULT_CUSTOM_SLOT,
     ) -> AssetDefinition:
         """Persist a normalized WebP sprite and atomically update `custom_manifest.json`."""
         safe_char_id = validate_safe_identifier(character_id, "character_id")
         safe_emotion = validate_safe_identifier(emotion, "emotion")
-        asset_id = validate_safe_identifier(f"custom_{safe_emotion}", "asset_id")
+        normalized_slot = slot.strip().lower()
+        if normalized_slot not in VALID_CUSTOM_SLOTS:
+            raise ValueError(
+                f"Invalid custom slot '{slot}'. Expected one of: {', '.join(sorted(VALID_CUSTOM_SLOTS))}."
+            )
+
+        raw_asset_id = (
+            f"custom_{safe_emotion}"
+            if normalized_slot == DEFAULT_CUSTOM_SLOT
+            else f"custom_{safe_emotion}_{normalized_slot}"
+        )
+        asset_id = validate_safe_identifier(raw_asset_id, "asset_id")
+        priority = (
+            CUSTOM_ASSET_PRIORITY if normalized_slot == DEFAULT_CUSTOM_SLOT else VARIANT_ASSET_PRIORITY
+        )
 
         char_dir = self._character_dir(safe_char_id)
         rel_path = f"custom_assets/{asset_id}.webp"
@@ -159,11 +180,18 @@ class CustomAssetStore:
                 raise ValueError("Saved custom asset failed WebP magic byte validation.")
 
             existing = [a for a in self.load_custom_assets(safe_char_id) if a.asset_id != asset_id]
-            merged_tags = ["custom", safe_emotion]
+            merged_tags = ["custom", safe_emotion, f"slot:{normalized_slot}"]
+            if normalized_slot in VARIANT_SLOTS:
+                merged_tags.append("variant")
+            has_fetched_at = False
             if tags:
                 for tag in tags:
+                    if tag.startswith("fetched_at:"):
+                        has_fetched_at = True
                     if tag not in merged_tags:
                         merged_tags.append(tag)
+            if not has_fetched_at:
+                merged_tags.append(f"fetched_at:{datetime.now(UTC).isoformat()}")
 
             new_asset = AssetDefinition(
                 asset_id=asset_id,
@@ -181,9 +209,20 @@ class CustomAssetStore:
                 is_core=False,
                 status="ready",
                 tags=merged_tags,
-                priority=CUSTOM_ASSET_PRIORITY,
+                priority=priority,
             )
             existing.append(new_asset)
+
+            # Enforce hard cap: at most 1 default + MAX_VARIANTS_PER_EMOTION per emotion
+            allowed_for_emotion = {
+                f"custom_{safe_emotion}",
+                *(f"custom_{safe_emotion}_{s}" for s in VARIANT_SLOTS),
+            }
+            existing = [
+                a
+                for a in existing
+                if a.emotion != safe_emotion or a.asset_id in allowed_for_emotion
+            ]
 
             manifest_payload = _CustomManifestFile(character_id=safe_char_id, assets=existing)
             manifest_path = self._manifest_path(safe_char_id)

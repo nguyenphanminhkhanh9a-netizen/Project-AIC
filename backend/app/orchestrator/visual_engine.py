@@ -79,6 +79,33 @@ class EmotionVisualEngine:
     def __init__(self, asset_resolver: CharacterAssetResolver) -> None:
         self._asset_resolver = asset_resolver
 
+    def _select_pool_asset_id(
+        self,
+        *,
+        default_asset_id: str,
+        emotion: str,
+        previous_asset_id: str | None,
+    ) -> str:
+        """Select from ready `[default, v1, v2]` pool with zero-network anti-repeat rotation."""
+        variants = sorted(
+            (
+                asset
+                for asset in self._asset_resolver.manifest.assets
+                if asset.status == "ready"
+                and asset.emotion == emotion
+                and asset.asset_id != default_asset_id
+                and ("variant" in asset.tags or asset.asset_id.endswith(("_v1", "_v2")))
+            ),
+            key=lambda a: a.asset_id,
+        )
+        pool_ids = [default_asset_id, *(variant.asset_id for variant in variants)]
+        if len(pool_ids) <= 1:
+            return default_asset_id
+        if previous_asset_id and previous_asset_id in pool_ids:
+            idx = pool_ids.index(previous_asset_id)
+            return pool_ids[(idx + 1) % len(pool_ids)]
+        return default_asset_id
+
     def resolve_visual_state(
         self,
         *,
@@ -89,6 +116,7 @@ class EmotionVisualEngine:
         outfit: str | None = None,
         animation: str = "speaking",
         requested_effects: Sequence[str] | None = None,
+        previous_asset_id: str | None = None,
     ) -> VisualState:
         """Resolve a safe `VisualState` from emotion, intensity, and character manifest."""
         normalized_emotion = (emotion or "neutral").strip().lower()
@@ -104,6 +132,11 @@ class EmotionVisualEngine:
             emotion=normalized_emotion,
             outfit=outfit,
         )
+        selected_asset_id = self._select_pool_asset_id(
+            default_asset_id=resolved_asset.asset.asset_id,
+            emotion=normalized_emotion,
+            previous_asset_id=previous_asset_id,
+        )
 
         mapped_effects = _compute_emotion_effects(normalized_emotion, clamped_intensity)
         extra_effects = sanitize_visual_effects(requested_effects)
@@ -118,7 +151,7 @@ class EmotionVisualEngine:
             emotion=normalized_emotion,
             intensity=clamped_intensity,
             scene=resolved_scene,
-            asset_id=resolved_asset.asset.asset_id,
+            asset_id=selected_asset_id,
             effects=combined_effects,
             transition_ms=_compute_transition_ms(clamped_intensity),
         )

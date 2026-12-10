@@ -24,6 +24,7 @@ from app.pipeline.custom_import import (
     CharacterAssetBootstrapManager,
     CustomAssetImportError,
     CustomAssetImportResult,
+    RotateVariantsResult,
     auto_discover_anime_asset,
     import_custom_anime_asset,
 )
@@ -150,6 +151,14 @@ class AutoBootstrapAssetsResponse(BaseModel):
     started: bool
     missing_emotions: list[str]
     existing_custom_emotions: list[str]
+
+
+class RotateVariantsRequest(BaseModel):
+    """Request body for idle-only variant pool fill/rotation."""
+
+    max_age_hours: float = Field(default=24.0, ge=0.0, le=720.0)
+    remove_background: bool = True
+    conversation_id: str | None = Field(default=None, max_length=128)
 
 
 def resolve_characters_dir() -> Path:
@@ -663,6 +672,44 @@ async def auto_bootstrap_character_assets(
         started=plan.started,
         missing_emotions=plan.missing_emotions,
         existing_custom_emotions=plan.existing_custom_emotions,
+    )
+
+
+@router.post(
+    "/{character_id}/assets/rotate-variants",
+    response_model=RotateVariantsResult,
+    summary="Fill one missing variant or rotate the oldest stale variant during idle",
+)
+async def rotate_character_variants(
+    request: Request,
+    character_id: str,
+    body: RotateVariantsRequest | None = None,
+    _token: str = Depends(verify_session_token),
+) -> RotateVariantsResult:
+    """Fill or rotate at most one emotion variant slot (`v1`/`v2`) without touching default or user uploads."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_identifier", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+
+    payload = body if body is not None else RotateVariantsRequest()
+    manager = _get_bootstrap_manager(request)
+    return await manager.rotate_stale_variant(
+        character_id=character_id,
+        base_manifest=base_manifest,
+        max_age_hours=payload.max_age_hours,
+        remove_background=payload.remove_background,
     )
 
 

@@ -2022,6 +2022,12 @@ body.overlay-mode #root {
   border: 1px solid rgba(255, 92, 147, 0.35);
 }
 
+.variant-pool-badge {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  opacity: 0.9;
+}
+
 .custom-slot-actions {
   display: flex;
   flex-direction: column;

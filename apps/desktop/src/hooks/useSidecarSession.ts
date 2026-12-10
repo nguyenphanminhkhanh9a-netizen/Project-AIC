@@ -75,6 +75,7 @@ export const MOOD_PRESETS: Record<EmotionKey, MoodPreset> = {
 };
 
 const DEFAULT_CONVERSATION_ID = 'm0-main-stage-session';
+const IDLE_VARIANT_REFRESH_MS = 45_000;
 const VALID_EMOTIONS: ReadonlySet<string> = new Set([
   'neutral',
   'shy',
@@ -668,7 +669,19 @@ export function useSidecarSession(
               : 250,
           );
           if (payload.asset_id) {
-            setActiveAssetId(payload.asset_id);
+            const targetPack =
+              (payload.character_id
+                ? charactersRef.current.find((item) => item.character_id === payload.character_id)
+                : null) ?? characterRef.current;
+            const hasReadyAsset =
+              !targetPack ||
+              targetPack.assets.some(
+                (asset) => asset.asset_id === payload.asset_id && asset.status === 'ready',
+              );
+            const resolvedId = hasReadyAsset
+              ? payload.asset_id
+              : (resolvePreferredAssetId(targetPack, nextEmotion, null) ?? payload.asset_id);
+            setActiveAssetId(resolvedId);
             setSpriteRefreshNonce((n) => n + 1);
           }
           // Preserve M0 manual mood-button synchronization when turn_id is null
@@ -1547,6 +1560,48 @@ export function useSidecarSession(
   const clearMissingKeyError = useCallback(() => {
     setMissingKeyError(null);
   }, []);
+
+  useEffect(() => {
+    const api = apiRef.current;
+    if (
+      !enableAudioPlaybackRef.current ||
+      !wsConnected ||
+      isThinking ||
+      isSpeakingAudio ||
+      !activeCharacterId ||
+      !api ||
+      typeof api.rotateCharacterVariants !== 'function'
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void api
+        .rotateCharacterVariants(activeCharacterId, {
+          removeBackground: true,
+          conversationId,
+        })
+        .then((res) => {
+          if (res.rotated && isMountedRef.current) {
+            void refreshCharacters();
+          }
+        })
+        .catch(() => {
+          // Non-fatal: keep existing default/variant sprites when offline
+        });
+    }, IDLE_VARIANT_REFRESH_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeCharacterId,
+    conversationId,
+    isSpeakingAudio,
+    isThinking,
+    refreshCharacters,
+    wsConnected,
+  ]);
 
   const activePreset = useMemo(() => MOOD_PRESETS[activeEmotion], [activeEmotion]);
 

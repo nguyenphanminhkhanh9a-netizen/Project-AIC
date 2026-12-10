@@ -482,6 +482,16 @@ Backend phải validate `emotion`, `scene`, `animation`, `effects` theo enum/reg
 }
 ```
 
+#### 7.4.1. Multi-Variant Emotion Pool (1 Default + 2 Rotating Variants)
+
+- **Bố cục lưu trữ theo biểu cảm (`neutral`, `happy`, `shy`, `pout`, `comforting`):**
+  - **Slot 0 (Default cố định):** `custom_<emotion>` (priority `200`) hoặc core asset (`assets/core/*.webp`, priority `100`). Luôn sẵn sàng và được trả về ngay nếu chưa có biến thể hoặc mất mạng.
+  - **Slot 1 & 2 (2 Rotating Variants):** `custom_<emotion>_v1` và `custom_<emotion>_v2` (priority `195`, tags `["custom", <emotion>, "variant", "slot:v1|v2", "booru_post:<id>", "source_sha256:<hash>", "fetched_at:<iso>"]`).
+- **Giới hạn dung lượng cứng:** Tối đa **3 ảnh / biểu cảm** (tối đa **15 ảnh / nhân vật** trong `custom_assets/`). Khi ghi đè một slot biến thể, file WebP cũ được thay thế nguyên tử (`os.replace`) nên không phát sinh file rác.
+- **Idle-only Refresh & 0ms Turn Rotation:**
+  - Việc tự động tìm, tách nền IS-Net và luân phiên làm mới từng slot biến thể (`POST /api/v1/characters/{character_id}/assets/rotate-variants`) **chỉ chạy nền khi rảnh (idle)**, chống trùng lặp `booru_post` và `source_sha256` trên toàn bộ pool, và **tuyệt đối không ghi đè** ảnh mặc định hoặc ảnh `user_uploaded`.
+  - Trong lượt hội thoại thật, `EmotionVisualEngine` chọn xoay vòng chống lặp (`default -> v1 -> v2 -> default`) hoàn toàn từ manifest cục bộ với độ trễ **0ms**.
+
 ### 7.5. MemoryCandidate
 
 ```json
