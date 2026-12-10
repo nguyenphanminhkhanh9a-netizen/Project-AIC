@@ -6,6 +6,8 @@ export interface UseHandsFreeVoiceOptions {
   isSpeakingAudio: boolean;
   isThinking: boolean;
   echoGuardEnabled?: boolean;
+  autoStart?: boolean;
+  autoStartReady?: boolean;
   bargeInThresholdMultiplier?: number;
   echoGuardReleaseMs?: number;
   vadConfig?: VadConfig;
@@ -39,7 +41,7 @@ function mapMicErrorMessage(err: unknown): string {
   if (err instanceof Error && err.message) {
     return err.message;
   }
-  return 'Không thể khởi động micro rảnh tay.';
+  return 'Không thể khởi động micro tự động.';
 }
 
 function pickSupportedRecorderMimeType(): string | undefined {
@@ -61,7 +63,9 @@ export function useHandsFreeVoice(
   const {
     isSpeakingAudio,
     isThinking,
-    echoGuardEnabled = false,
+    echoGuardEnabled = true,
+    autoStart = false,
+    autoStartReady = false,
     bargeInThresholdMultiplier = 2.2,
     echoGuardReleaseMs = 250,
     vadConfig,
@@ -75,9 +79,10 @@ export function useHandsFreeVoice(
   const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const enabledRef = useRef(false);
+  const hasAutoStartedRef = useRef(false);
   const isAssistantBusyRef = useRef(false);
   const isSpeakingAudioRef = useRef(false);
-  const echoGuardEnabledRef = useRef(false);
+  const echoGuardEnabledRef = useRef(echoGuardEnabled);
   const bargeInMultiplierRef = useRef(2.2);
   const echoGuardReleaseMsRef = useRef(250);
   const lastSpeakingEndedMsRef = useRef(0);
@@ -233,16 +238,21 @@ export function useHandsFreeVoice(
     }
   }, []);
 
-  const enableHandsFree = useCallback(async () => {
+  const enableHandsFree = useCallback(async (opts?: { silentOnError?: boolean }) => {
+    const silentOnError = opts?.silentOnError ?? false;
     setVoiceError(null);
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
       typeof navigator.mediaDevices.getUserMedia !== 'function'
     ) {
-      const msg = 'Trình duyệt/WebView hiện tại không hỗ trợ truy cập micro rảnh tay.';
-      setVoiceError(msg);
-      setVoiceState('error');
+      if (!silentOnError) {
+        const msg = 'Trình duyệt/WebView hiện tại không hỗ trợ truy cập micro tự động.';
+        setVoiceError(msg);
+        setVoiceState('error');
+      } else {
+        setVoiceState('off');
+      }
       return;
     }
 
@@ -333,10 +343,23 @@ export function useHandsFreeVoice(
       cleanupResources();
       enabledRef.current = false;
       setHandsFreeEnabled(false);
-      setVoiceState('error');
-      setVoiceError(mapMicErrorMessage(err));
+      if (silentOnError) {
+        setVoiceState('off');
+        setVoiceError(null);
+      } else {
+        setVoiceState('error');
+        setVoiceError(mapMicErrorMessage(err));
+      }
     }
   }, [cleanupResources, startRecorderSegment, stopRecorderSegment, vadConfig]);
+
+  useEffect(() => {
+    if (!autoStart || !autoStartReady || hasAutoStartedRef.current) {
+      return;
+    }
+    hasAutoStartedRef.current = true;
+    void enableHandsFree({ silentOnError: true });
+  }, [autoStart, autoStartReady, enableHandsFree]);
 
   const toggleHandsFree = useCallback(async () => {
     if (enabledRef.current) {

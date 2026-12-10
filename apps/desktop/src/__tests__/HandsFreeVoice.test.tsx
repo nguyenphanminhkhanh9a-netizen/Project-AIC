@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VoiceActivityDetector } from '../lib/voiceVad';
+import { useHandsFreeVoice } from '../hooks/useHandsFreeVoice';
 
 const mockBridge = vi.hoisted(() => ({
   getSidecarStatus: vi.fn(),
@@ -311,47 +312,28 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
 
     await waitFor(() => {
       expect(wsInstances.length).toBeGreaterThan(0);
+      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
     });
+    expect(screen.queryByText(/rảnh tay/i)).toBeNull();
 
-    const toggleBtn = screen.getByRole('button', { name: /Rảnh tay: TẮT/i });
+    // User can manually turn Micro tự động OFF and it stays OFF (auto-start only runs once)
     await act(async () => {
-      fireEvent.click(toggleBtn);
+      fireEvent.click(screen.getByRole('button', { name: /Micro tự động: BẬT/i }));
     });
+    expect(screen.getByRole('button', { name: /Micro tự động: TẮT/i })).toBeTruthy();
 
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Rảnh tay: BẬT/i })).toBeTruthy();
-    });
-
-    // Simulate Miku currently playing TTS audio
+    // Re-enable manually for voice-turn upload test
     await act(async () => {
-      wsInstances[0].emitServerEvent({
-        schema_version: '1.0',
-        event_id: 'tts-1',
-        timestamp: new Date().toISOString(),
-        conversation_id: 'm0-main-stage-session',
-        turn_id: 'turn-miku-1',
-        type: 'tts.audio.chunk',
-        payload: { turn_id: 'turn-miku-1', audio_id: 'aud-1', mime_type: 'audio/wav' },
-      });
+      fireEvent.click(screen.getByRole('button', { name: /Micro tự động: TẮT/i }));
     });
-
     await waitFor(() => {
-      expect(mockAudioInstances.length).toBe(1);
+      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
     });
 
-    // User starts speaking (Barge-in!)
+    // With Echo Guard ON by default, speaking while assistant is idle/thinking uploads voice-turn cleanly.
     currentRms = 0.1;
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 120));
-    });
-
-    expect(mockAudioInstances[0].pause).toHaveBeenCalled();
-    const cancelSent = wsInstances[0].sentFrames.some((f) => f.includes('"user.turn.cancel"'));
-    expect(cancelSent).toBe(true);
-
-    // Keep speaking > 300ms then silence > 750ms
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 380));
+      await new Promise((r) => setTimeout(r, 500));
     });
     currentRms = 0.0;
     await act(async () => {
@@ -364,6 +346,72 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
       );
       expect(voiceCalls.length).toBe(1);
     });
+  });
+
+  it('triggers Barge-in when useHandsFreeVoice has echoGuardEnabled=false during TTS playback', async () => {
+    let currentRms = 0.0;
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        }),
+      },
+    });
+    class MockAudioContext {
+      createMediaStreamSource = () => ({ connect: vi.fn() });
+      createAnalyser = () => ({
+        fftSize: 16,
+        getFloatTimeDomainData: (arr: Float32Array) => {
+          arr.fill(currentRms);
+        },
+      });
+      close = vi.fn().mockResolvedValue(undefined);
+    }
+    vi.stubGlobal('AudioContext', MockAudioContext);
+    class MockMediaRecorder {
+      static isTypeSupported = vi.fn(() => true);
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start(): void {
+        this.state = 'recording';
+      }
+      stop(): void {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/webm' }) });
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal('MediaRecorder', MockMediaRecorder);
+
+    const onBargeIn = vi.fn();
+    const onUtteranceReady = vi.fn(async () => {});
+
+    const Harness: React.FC = () => {
+      const voice = useHandsFreeVoice({
+        isSpeakingAudio: true,
+        isThinking: false,
+        echoGuardEnabled: false,
+        autoStart: true,
+        autoStartReady: true,
+        onBargeIn,
+        onUtteranceReady,
+      });
+      return <span>{voice.handsFreeEnabled ? 'ON' : 'OFF'}</span>;
+    };
+
+    render(<Harness />);
+    await waitFor(() => {
+      expect(screen.getByText('ON')).toBeTruthy();
+    });
+
+    currentRms = 0.1;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    expect(onBargeIn).toHaveBeenCalledTimes(1);
   });
 
   it('shows friendly mic permission error while keeping text chat working, and Overlay stays passive', async () => {
@@ -382,7 +430,11 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
       expect(wsInstances.length).toBeGreaterThan(0);
     });
 
-    const toggleBtn = screen.getByRole('button', { name: /Rảnh tay: TẮT/i });
+    // Startup auto-start failure must fall back silently to OFF without error banner
+    const toggleBtn = screen.getByRole('button', { name: /Micro tự động: TẮT/i });
+    expect(screen.queryByText(/Quyền truy cập micro bị từ chối/i)).toBeNull();
+
+    // Manual user click surfaces the detailed permission error
     await act(async () => {
       fireEvent.click(toggleBtn);
     });
@@ -461,10 +513,7 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
     render(<App />);
     await waitFor(() => {
       expect(wsInstances.length).toBeGreaterThan(0);
-    });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Rảnh tay: TẮT/i }));
+      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
     });
 
     // First utterance -> enters transcribing (pending fetch)
