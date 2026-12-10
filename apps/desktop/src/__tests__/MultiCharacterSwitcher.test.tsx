@@ -651,7 +651,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     await waitFor(() => {
       expect(state.activeSwitchCalls).toContainEqual({
         character_id: 'sora_kurosaki',
-        conversation_id: 'm0-main-stage-session',
+        conversation_id: expect.any(String),
       });
       expect(screen.getByText('Sora Kurosaki · Companion Stage')).toBeInTheDocument();
     });
@@ -753,7 +753,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     expect(container.querySelector('.emotion-effects-layer')).toBeNull();
   });
 
-  it('preserves restored Sora dialogue, emotion, and history when POST /characters/active emits neutral visual.state over WebSocket (Medium-1 & Low-1)', async () => {
+  it('starts fresh empty chat for Sora on switch and isolates Sora conversations in Lịch sử', async () => {
     const state: IsolatedBackendState = {
       activeCharacterId: 'miku_nakano',
       activeSwitchCalls: [],
@@ -795,24 +795,15 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
       expect(screen.getByText('Sora Kurosaki · Companion Stage')).toBeInTheDocument();
     });
 
-    // Low-1: conversations lookup must filter by character_id
-    expect(state.conversationQueries).toContain('/api/v1/conversations?character_id=sora_kurosaki');
+    await waitFor(() => {
+      expect(state.conversationQueries).toContain('/api/v1/conversations?character_id=sora_kurosaki');
+    });
 
-    // Return to Stage and verify restored Sora state was NOT clobbered by MOOD_PRESETS.neutral
     const dock = screen.getByLabelText('Điều hướng chính');
     await user.click(within(dock).getByRole('button', { name: 'Sân khấu' }));
-
     expect(
-      screen.getAllByText('Bầu trời đêm nay nhiều sao đẹp quá nhỉ. Mình vừa uống cà phê vừa ngắm nhé.').length,
+      screen.getAllByText('“…Ừm, mình sẵn sàng rồi. Hôm nay mình cứ làm từ từ nhé.”').length,
     ).toBeGreaterThanOrEqual(1);
-    expect(
-      screen.queryByText('“…Ừm, mình sẵn sàng rồi. Hôm nay mình cứ làm từ từ nhé.”'),
-    ).not.toBeInTheDocument();
-
-    // Verify restored mood in Nhân vật tab
-    await user.click(within(dock).getByRole('button', { name: 'Nhân vật' }));
-    expect(screen.getByText('Vui vẻ · happy')).toBeInTheDocument();
-    expect(screen.queryByText('Bình tĩnh · neutral')).not.toBeInTheDocument();
   });
 
   it('reconnects OverlayApp back to m0-main-stage-session when switching back to miku_nakano with no persisted SQLite conversation row (Medium-2)', async () => {

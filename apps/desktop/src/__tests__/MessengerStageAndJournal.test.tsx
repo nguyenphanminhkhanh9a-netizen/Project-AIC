@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { OverlayApp } from '../OverlayApp';
 import { CharactersPanel } from '../components/CharactersPanel';
 import { MessengerChatPanel } from '../components/MessengerChatPanel';
 import { StageSubtitleStrip } from '../components/StageSubtitleStrip';
+import { useSidecarSession } from '../hooks/useSidecarSession';
 import type {
   CharacterSummary,
   ConversationSummary,
@@ -672,8 +674,18 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getAllByText('Hôm nay cũng cố gắng nhé.').length).toBeGreaterThanOrEqual(1);
+      expect(emitSyncSpy).toHaveBeenCalled();
     });
+    // Startup begins with a fresh empty chat (old messages are NOT auto-loaded into active thread)
+    const chatLog = screen.getByRole('log', { name: 'Luồng tin nhắn' });
+    expect(chatLog.querySelectorAll('article.chat-bubble-row')).toHaveLength(0);
+    expect(screen.queryByText('Hôm nay cũng cố gắng nhé.')).not.toBeInTheDocument();
+    expect(createCalls).toHaveLength(0);
+    expect(emitSyncSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: expect.not.stringMatching(/^m0-main-stage-session$/),
+      }),
+    );
 
     // Verify left dock has exactly 4 tabs (Sân khấu, Ký ức, Nhân vật, Cài đặt) and NO Nhật ký tab
     const dock = screen.getByLabelText('Điều hướng chính');
@@ -718,5 +730,182 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
       expect(screen.getByText('Đang ở sẵn một cuộc trò chuyện mới.')).toBeInTheDocument();
     });
     expect(createCalls).toHaveLength(0);
+  });
+
+  it('syncs OverlayApp WebSocket to Main Window fresh startup UUID without generating a mismatched room', async () => {
+    vi.spyOn(tauriBridge, 'getSidecarStatus').mockResolvedValue({
+      state: 'ready',
+      host: '127.0.0.1',
+      port: 54321,
+      version: '0.5.0',
+      errorMessage: null,
+      recentStderr: [],
+    });
+    vi.spyOn(tauriBridge, 'getSidecarConnection').mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      sessionToken: 'ram-only-token',
+      version: '0.5.0',
+    });
+    vi.spyOn(tauriBridge, 'getOverlayState').mockResolvedValue({
+      visible: true,
+      alwaysOnTop: true,
+      clickThrough: false,
+    });
+    vi.spyOn(tauriBridge, 'listenOverlayStateChanged').mockResolvedValue(() => {});
+
+    let syncListener: ((snapshot: stageSyncBridge.StageSyncSnapshot) => void) | undefined;
+    vi.spyOn(stageSyncBridge, 'listenStageStateSync').mockImplementation(async (cb) => {
+      syncListener = cb;
+      return () => {};
+    });
+
+    const wsUrls: string[] = [];
+    class RecordingWs {
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        wsUrls.push(url);
+        window.setTimeout(() => this.onopen?.(), 0);
+      }
+      send() {}
+      close() {}
+    }
+    vi.stubGlobal('WebSocket', RecordingWs as unknown as typeof WebSocket);
+    URL.createObjectURL = vi.fn(() => 'blob:mock-overlay');
+    URL.revokeObjectURL = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/api/v1/health')) {
+          return new Response(JSON.stringify({ status: 'ok', version: '0.5.0' }), { status: 200 });
+        }
+        if (url.includes('/api/v1/config')) {
+          return new Response(
+            JSON.stringify({
+              default_output_language: 'ja-JP',
+              default_subtitle_languages: ['vi-VN'],
+              access_mode: 'byok_direct',
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/api/v1/characters') && !url.includes('/assets')) {
+          return new Response(JSON.stringify({ characters: [SAMPLE_CHARACTER] }), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
+      }),
+    );
+
+    render(<OverlayApp />);
+
+    await waitFor(() => {
+      expect(wsUrls.some((u) => u.includes('/api/v1/ws/conversations/m0-main-stage-session'))).toBe(
+        true,
+      );
+    });
+    const initialCount = wsUrls.length;
+
+    act(() => {
+      syncListener?.({
+        conversationId: 'fresh-uuid-from-main',
+        characterId: 'miku_nakano',
+        emotion: 'neutral',
+        assetId: 'miku_core_neutral',
+        dialogueVi: 'Chào buổi chiều!',
+        transitionMs: 250,
+        subtitleRevision: 1,
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        wsUrls
+          .slice(initialCount)
+          .some((u) => u.includes('/api/v1/ws/conversations/fresh-uuid-from-main')),
+      ).toBe(true);
+    });
+  });
+
+  it('preserves the active conversationId when retryConnect() restarts sidecar mid-session', async () => {
+    vi.spyOn(tauriBridge, 'getSidecarStatus').mockResolvedValue({
+      state: 'ready',
+      host: '127.0.0.1',
+      port: 54321,
+      version: '0.5.0',
+      errorMessage: null,
+      recentStderr: [],
+    });
+    vi.spyOn(tauriBridge, 'getSidecarConnection').mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      sessionToken: 'ram-only-token',
+      version: '0.5.0',
+    });
+    vi.spyOn(tauriBridge, 'restartSidecar').mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54322,
+      sessionToken: 'ram-only-token-2',
+      version: '0.5.0',
+    });
+
+    class StubWs {
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        window.setTimeout(() => this.onopen?.(), 0);
+      }
+      send() {}
+      close() {}
+    }
+    vi.stubGlobal('WebSocket', StubWs as unknown as typeof WebSocket);
+    URL.createObjectURL = vi.fn(() => 'blob:mock-sprite');
+    URL.revokeObjectURL = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/api/v1/health')) {
+          return new Response(JSON.stringify({ status: 'ok', version: '0.5.0' }), { status: 200 });
+        }
+        if (url.includes('/api/v1/config')) {
+          return new Response(
+            JSON.stringify({
+              default_output_language: 'ja-JP',
+              default_subtitle_languages: ['vi-VN'],
+              access_mode: 'byok_direct',
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/api/v1/characters') && !url.includes('/assets')) {
+          return new Response(JSON.stringify({ characters: [SAMPLE_CHARACTER] }), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
+      }),
+    );
+
+    const { result } = renderHook(() => useSidecarSession({ enableAudioPlayback: true }));
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+    const initialConvId = result.current.conversationId;
+    expect(initialConvId).not.toBe('m0-main-stage-session');
+
+    await act(async () => {
+      await result.current.retryConnect();
+    });
+
+    expect(result.current.conversationId).toBe(initialConvId);
   });
 });
