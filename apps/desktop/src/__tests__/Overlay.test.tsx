@@ -5,6 +5,7 @@ import { OverlayApp } from '../OverlayApp';
 import { CharacterOverlay } from '../components/CharacterOverlay';
 import { MOOD_PRESETS } from '../hooks/useSidecarSession';
 import { resolveOverlaySubtitleColor } from '../lib/characterTheme';
+import { emitStageStateSync } from '../lib/stageSyncBridge';
 import * as tauriBridge from '../lib/tauriBridge';
 
 class FakeOverlayWebSocket {
@@ -315,5 +316,64 @@ describe('OverlayApp (Dual-Window SessionHub Sync)', () => {
       expect(screen.getByText(MOOD_PRESETS.happy.dialogueVi)).toBeInTheDocument();
     });
     expect(screen.queryByText(MOOD_PRESETS.happy.dialogueJa)).not.toBeInTheDocument();
+  });
+
+  it('syncs conversationId, new variant asset (custom_shy_v1), and subtitle from Main Window stageSyncBridge without playing audio', async () => {
+    render(<OverlayApp />);
+
+    await waitFor(() => {
+      expect(FakeOverlayWebSocket.instances).toHaveLength(1);
+    });
+
+    await emitStageStateSync({
+      conversationId: 'conv-new-from-main',
+      characterId: 'miku_nakano',
+      emotion: 'shy',
+      assetId: 'custom_shy_v1',
+      dialogueVi: 'Phụ đề đồng bộ tức thì từ Sảnh chính!',
+      subtitleRevision: 5,
+      transitionMs: 260,
+      updatedAt: Date.now(),
+    });
+
+    await waitFor(() => {
+      expect(
+        FakeOverlayWebSocket.instances.some(
+          (inst) => inst.url === 'ws://127.0.0.1:54321/api/v1/ws/conversations/conv-new-from-main',
+        ),
+      ).toBe(true);
+      expect(screen.getByText('Phụ đề đồng bộ tức thì từ Sảnh chính!')).toBeInTheDocument();
+    });
+    expect(
+      vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes('/assets/custom_shy_v1')),
+    ).toBe(true);
+  });
+
+  it('triggers startCurrentWindowDragging on left mouse down (button 0) and opens menu without dragging on right click (button 2)', () => {
+    const dragSpy = vi
+      .spyOn(tauriBridge, 'startCurrentWindowDragging')
+      .mockResolvedValue(undefined);
+
+    render(
+      <CharacterOverlay
+        characterName="Nakano Miku"
+        spriteUrl="blob:overlay-drag-test"
+        emotionLabel="Ngại ngùng"
+        subtitleVi="Kéo thả tự do"
+        alwaysOnTop={true}
+        onFocusMainWindow={vi.fn()}
+        onToggleAlwaysOnTop={vi.fn()}
+        onHideOverlay={vi.fn()}
+      />,
+    );
+
+    const spriteStage = screen.getByLabelText('Nakano Miku');
+    fireEvent.mouseDown(spriteStage, { button: 0 });
+    expect(dragSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.mouseDown(spriteStage, { button: 2 });
+    fireEvent.contextMenu(spriteStage, { clientX: 80, clientY: 90 });
+    expect(dragSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('menu', { name: 'Điều khiển Character Overlay' })).toBeInTheDocument();
   });
 });

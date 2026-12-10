@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { CharactersPanel, type OnnxVoicePackStatus } from './components/CharactersPanel';
 import { CompanionStage } from './components/CompanionStage';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
@@ -25,11 +25,20 @@ import type { DockTabId, OverlayState } from './lib/types';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<DockTabId>('stage');
+  const [chatCollapsed, setChatCollapsed] = useState(false);
+  const [chatWidthPx, setChatWidthPx] = useState(388);
+  const [isResizingChat, setIsResizingChat] = useState(false);
   const [overlayState, setOverlayState] = useState<OverlayState>({
     visible: false,
     alwaysOnTop: true,
     clickThrough: false,
   });
+
+  const clampChatWidth = useCallback((rawWidth: number) => {
+    const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const maxW = Math.max(320, Math.min(680, Math.floor(viewportW * 0.56)));
+    return Math.max(320, Math.min(maxW, Math.round(rawWidth)));
+  }, []);
 
   const {
     connection,
@@ -79,6 +88,7 @@ export function App() {
     clearMissingKeyError,
     notifyPlaceholder,
     retryConnect,
+    broadcastStageSync,
   } = useSidecarSession({ enableAudioPlayback: true });
 
   const {
@@ -120,9 +130,19 @@ export function App() {
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     void getOverlayState()
-      .then((state) => setOverlayState(state))
+      .then((state) => {
+        setOverlayState(state);
+        if (state.visible) {
+          broadcastStageSync();
+        }
+      })
       .catch(() => {});
-    void listenOverlayStateChanged((state) => setOverlayState(state))
+    void listenOverlayStateChanged((state) => {
+      setOverlayState(state);
+      if (state.visible) {
+        broadcastStageSync();
+      }
+    })
       .then((fn) => {
         unlisten = fn;
       })
@@ -130,7 +150,43 @@ export function App() {
     return () => {
       unlisten?.();
     };
-  }, []);
+  }, [broadcastStageSync]);
+
+  useEffect(() => {
+    if (!isResizingChat) {
+      return;
+    }
+    const handlePointerMove = (event: PointerEvent) => {
+      const nextWidth = window.innerWidth - event.clientX - 18;
+      setChatWidthPx(clampChatWidth(nextWidth));
+    };
+    const handlePointerUp = () => {
+      setIsResizingChat(false);
+    };
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [isResizingChat, clampChatWidth]);
+
+  const handleChatResizeStart = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsResizingChat(true);
+  };
+
+  const handleChatResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setChatWidthPx((prev) => clampChatWidth(prev + 24));
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      setChatWidthPx((prev) => clampChatWidth(prev - 24));
+    }
+  };
 
   const handleToggleOverlay = () => {
     void toggleOverlay()
@@ -239,7 +295,16 @@ export function App() {
         </div>
       )}
 
-      <main className={`stage-workspace ${activeTab === 'stage' ? 'stage-workspace--messenger' : ''}`}>
+      <main
+        className={`stage-workspace ${
+          activeTab === 'stage'
+            ? chatCollapsed
+              ? 'stage-workspace--centered'
+              : 'stage-workspace--messenger'
+            : ''
+        } ${isResizingChat ? 'stage-workspace--resizing' : ''}`}
+        style={{ '--messenger-width': `${chatWidthPx}px` } as React.CSSProperties}
+      >
         <CompanionStage
           characterName={characterName}
           spriteUrl={spriteUrl}
@@ -256,6 +321,21 @@ export function App() {
             emotionLabel={activePreset.labelVi}
             dialogueVi={dialogueVi}
             isSpeakingAudio={isSpeakingAudio}
+            isThinking={isThinking}
+            handsFreeEnabled={handsFreeEnabled}
+            voiceState={voiceState}
+            micLevel={micLevel}
+            voiceError={voiceError}
+            missingKeyError={missingKeyError}
+            chatCollapsed={chatCollapsed}
+            onToggleHandsFree={() => {
+              void toggleHandsFree();
+            }}
+            onOpenSettings={() => {
+              clearMissingKeyError();
+              setActiveTab('settings');
+            }}
+            onPlaceholderAction={notifyPlaceholder}
           />
         )}
 
@@ -417,6 +497,30 @@ export function App() {
             onExportJson={memoryState.exportJson}
             onBackToStage={() => setActiveTab('stage')}
           />
+        ) : chatCollapsed ? (
+          <button
+            type="button"
+            className="messenger-reopen-fab"
+            aria-label="Mở khung chat"
+            title="Mở lại khung chat Messenger"
+            onClick={() => setChatCollapsed(false)}
+          >
+            {isThinking && <span className="messenger-reopen-dot" aria-hidden="true" />}
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            <span>Mở chat</span>
+          </button>
         ) : (
           <MessengerChatPanel
             characterId={currentCharacterId}
@@ -426,21 +530,21 @@ export function App() {
             isThinking={isThinking}
             isSpeakingAudio={isSpeakingAudio}
             isMuted={isMuted}
-            handsFreeEnabled={handsFreeEnabled}
             voiceState={voiceState}
-            micLevel={micLevel}
             voiceError={voiceError}
             lastTurnLatency={lastTurnLatency}
             missingKeyError={missingKeyError}
             history={history}
+            journalEntries={journalEntries}
             onSendMessage={sendMessage}
-            onToggleHandsFree={() => {
-              void toggleHandsFree();
-            }}
             onToggleMute={toggleMute}
             onNewConversation={() => {
               void startNewConversation();
             }}
+            onCollapseChat={() => setChatCollapsed(true)}
+            onOpenFullJournal={() => setActiveTab('journal')}
+            onResizeStart={handleChatResizeStart}
+            onResizeKeyDown={handleChatResizeKeyDown}
             onOpenSettings={() => {
               clearMissingKeyError();
               setActiveTab('settings');

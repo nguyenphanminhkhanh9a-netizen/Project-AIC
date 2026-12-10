@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidecarApiClient, SidecarApiError } from '../lib/apiClient';
 import { AudioQueuePlayer } from '../lib/audioQueue';
 import {
+  emitStageStateSync,
+  emitStageSyncRequest,
+  listenStageStateSync,
+  listenStageSyncRequest,
+  type StageSyncSnapshot,
+} from '../lib/stageSyncBridge';
+import {
   getSidecarConnection,
   getSidecarStatus,
   restartSidecar,
@@ -322,6 +329,8 @@ export interface UseSidecarSessionResult {
   clearMissingKeyError: () => void;
   notifyPlaceholder: (message: string) => void;
   retryConnect: () => Promise<void>;
+  broadcastStageSync: () => void;
+  requestStageSync: () => void;
 }
 
 export function useSidecarSession(
@@ -412,6 +421,7 @@ export function useSidecarSession(
   const pendingCharacterSwitchRef = useRef<string | null>(null);
   const bootstrappedCharactersRef = useRef<Set<string>>(new Set());
   const bootstrapTimeoutRef = useRef<number | null>(null);
+  const refreshCharactersRef = useRef<(() => Promise<void>) | null>(null);
   const isMountedRef = useRef(true);
   const connectSessionWsRef = useRef<
     ((conn: SidecarConnectionInfo, targetConversationId: string, characterDisplayName: string) => void) | null
@@ -698,15 +708,19 @@ export function useSidecarSession(
               (payload.character_id
                 ? charactersRef.current.find((item) => item.character_id === payload.character_id)
                 : null) ?? characterRef.current;
-            const hasReadyAsset =
-              !targetPack ||
-              targetPack.assets.some(
-                (asset) => asset.asset_id === payload.asset_id && asset.status === 'ready',
-              );
-            const resolvedId = hasReadyAsset
-              ? payload.asset_id
-              : (resolvePreferredAssetId(targetPack, nextEmotion, null) ?? payload.asset_id);
-            setActiveAssetId(resolvedId);
+            const matchingAsset = targetPack?.assets.find(
+              (asset) => asset.asset_id === payload.asset_id,
+            );
+            if (matchingAsset && matchingAsset.status !== 'ready') {
+              const fallbackId =
+                resolvePreferredAssetId(targetPack, nextEmotion, null) ?? payload.asset_id;
+              setActiveAssetId(fallbackId);
+            } else {
+              setActiveAssetId(payload.asset_id);
+              if (!matchingAsset && targetPack) {
+                void refreshCharactersRef.current?.();
+              }
+            }
             setSpriteRefreshNonce((n) => n + 1);
           }
           // Preserve M0 manual mood-button synchronization when turn_id is null
@@ -1110,7 +1124,26 @@ export function useSidecarSession(
         setSpriteUrl(nextUrl);
       })
       .catch(() => {
-        // Keep existing sprite or graceful fallback if asset fetch fails transiently
+        if (
+          !cancelled &&
+          fallbackAsset?.asset_id &&
+          targetAssetId !== fallbackAsset.asset_id
+        ) {
+          void api
+            .fetchCharacterAssetBlob(character.character_id, fallbackAsset.asset_id)
+            .then((blob) => {
+              if (cancelled) {
+                return;
+              }
+              const nextUrl = URL.createObjectURL(blob);
+              allocatedBlobUrlsRef.current.add(nextUrl);
+              spriteUrlRef.current = nextUrl;
+              setSpriteUrl(nextUrl);
+            })
+            .catch(() => {
+              // Keep existing sprite or graceful fallback if asset fetch fails transiently
+            });
+        }
       });
 
     return () => {
@@ -1658,6 +1691,133 @@ export function useSidecarSession(
 
   const activePreset = useMemo(() => MOOD_PRESETS[activeEmotion], [activeEmotion]);
 
+  const broadcastStageSync = useCallback(() => {
+    if (!enableAudioPlaybackRef.current) {
+      return;
+    }
+    const snapshot: StageSyncSnapshot = {
+      conversationId: conversationIdRef.current,
+      characterId: activeCharacterIdRef.current,
+      emotion: activeEmotionRef.current,
+      assetId: activeAssetId,
+      dialogueVi,
+      subtitleRevision,
+      transitionMs,
+      updatedAt: Date.now(),
+    };
+    void emitStageStateSync(snapshot);
+  }, [activeAssetId, dialogueVi, subtitleRevision, transitionMs]);
+
+  const requestStageSync = useCallback(() => {
+    if (enableAudioPlaybackRef.current) {
+      return;
+    }
+    void emitStageSyncRequest();
+  }, []);
+
+  useEffect(() => {
+    refreshCharactersRef.current = refreshCharacters;
+  }, [refreshCharacters]);
+
+  useEffect(() => {
+    connectSessionWsRef.current = connectSessionWs;
+  }, [connectSessionWs]);
+
+  // Main Window: emit stage sync whenever state changes & respond to Overlay sync requests
+  useEffect(() => {
+    if (!enableAudioPlayback || isLoading) {
+      return;
+    }
+    broadcastStageSync();
+  }, [
+    enableAudioPlayback,
+    isLoading,
+    conversationId,
+    activeCharacterId,
+    activeEmotion,
+    activeAssetId,
+    dialogueVi,
+    subtitleRevision,
+    broadcastStageSync,
+  ]);
+
+  useEffect(() => {
+    if (!enableAudioPlayback) {
+      return;
+    }
+    let unlisten: (() => void) | undefined;
+    void listenStageSyncRequest(() => {
+      broadcastStageSync();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [enableAudioPlayback, broadcastStageSync]);
+
+  // Overlay Window: request sync after hydration & apply snapshots from Main Window
+  useEffect(() => {
+    if (enableAudioPlayback || isLoading) {
+      return;
+    }
+    requestStageSync();
+  }, [enableAudioPlayback, isLoading, requestStageSync]);
+
+  useEffect(() => {
+    if (enableAudioPlayback) {
+      return;
+    }
+    let unlisten: (() => void) | undefined;
+    void listenStageStateSync((snapshot) => {
+      if (snapshot.conversationId && snapshot.conversationId !== conversationIdRef.current) {
+        conversationIdRef.current = snapshot.conversationId;
+        setConversationId(snapshot.conversationId);
+        if (connectionRef.current) {
+          connectSessionWsRef.current?.(
+            connectionRef.current,
+            snapshot.conversationId,
+            characterRef.current?.display_name ?? 'Nakano Miku',
+          );
+        }
+      }
+
+      if (snapshot.characterId && snapshot.characterId !== activeCharacterIdRef.current) {
+        activeCharacterIdRef.current = snapshot.characterId;
+        setActiveCharacterId(snapshot.characterId);
+        const matched = charactersRef.current.find(
+          (item) => item.character_id === snapshot.characterId,
+        );
+        if (matched) {
+          characterRef.current = matched;
+          setCharacter(matched);
+        } else {
+          void refreshCharactersRef.current?.();
+        }
+      }
+
+      const nextEmotion = normalizeEmotionKey(snapshot.emotion);
+      activeEmotionRef.current = nextEmotion;
+      setActiveEmotion(nextEmotion);
+      if (snapshot.transitionMs > 0) {
+        setTransitionMs(snapshot.transitionMs);
+      }
+      if (snapshot.assetId) {
+        setActiveAssetId(snapshot.assetId);
+        setSpriteRefreshNonce((n) => n + 1);
+      }
+      if (typeof snapshot.dialogueVi === 'string') {
+        setDialogueVi(snapshot.dialogueVi);
+      }
+      setSubtitleRevision((r) => Math.max(r + 1, snapshot.subtitleRevision));
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [enableAudioPlayback]);
+
   return {
     connection,
     conversationId,
@@ -1710,5 +1870,7 @@ export function useSidecarSession(
     clearMissingKeyError,
     notifyPlaceholder,
     retryConnect,
+    broadcastStageSync,
+    requestStageSync,
   };
 }

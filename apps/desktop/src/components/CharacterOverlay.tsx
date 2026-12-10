@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { startCurrentWindowDragging } from '../lib/tauriBridge';
 import { AnimatedCharacterSprite } from './AnimatedCharacterSprite';
 
 export interface CharacterOverlayProps {
@@ -79,10 +80,23 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
     setMenuPos({ x: clampedX, y: clampedY });
   };
 
+  const handleMouseDown = (event: React.MouseEvent) => {
+    if (event.button !== 0) {
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('.overlay-context-menu, button')) {
+      return;
+    }
+    event.preventDefault();
+    void startCurrentWindowDragging();
+  };
+
   return (
     <div
       className="overlay-root"
       style={subtitleStyle}
+      onMouseDown={handleMouseDown}
       onContextMenu={handleContextMenu}
     >
       <div

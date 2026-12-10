@@ -536,7 +536,7 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
       await new Promise((r) => setTimeout(r, 120));
     });
     expect(wsInstances[0].sentFrames.some((f) => f.includes('"user.turn.cancel"'))).toBe(true);
-    expect(screen.getByText(/Đang nghe bạn nói…/i)).toBeTruthy();
+    expect(screen.getAllByText(/Đang nghe bạn nói…/i).length).toBeGreaterThanOrEqual(1);
 
     // Resolve stale first request -> must NOT overwrite 'Đang nghe bạn nói…'
     await act(async () => {
@@ -554,6 +554,6 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
         ),
       );
     });
-    expect(screen.getByText(/Đang nghe bạn nói…/i)).toBeTruthy();
+    expect(screen.getAllByText(/Đang nghe bạn nói…/i).length).toBeGreaterThanOrEqual(1);
   });
 });

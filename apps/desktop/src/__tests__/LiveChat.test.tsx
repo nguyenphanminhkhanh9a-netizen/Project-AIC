@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -283,7 +283,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('messenger-typing-indicator')).toBeInTheDocument();
-      expect(screen.getByText('Đang suy nghĩ…')).toBeInTheDocument();
+      expect(screen.getAllByText('Đang suy nghĩ…').length).toBeGreaterThanOrEqual(1);
     });
 
     ws.emitServerEnvelope({
@@ -374,7 +374,8 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
       expect(screen.getByText('「元気だよ。」')).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: /Nhật ký/i }));
+    const dock = screen.getByLabelText('Điều hướng chính');
+    await user.click(within(dock).getByRole('button', { name: 'Nhật ký' }));
     expect(screen.getByRole('heading', { name: 'Nhật ký hội thoại' })).toBeInTheDocument();
     expect(screen.getByText('Hôm nay cậu thế nào?')).toBeInTheDocument();
     expect(screen.getByText('“Mình khỏe lắm.”')).toBeInTheDocument();

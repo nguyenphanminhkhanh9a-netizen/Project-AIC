@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { resolveCharacterShortKanji } from '../lib/characterDisplay';
 import type {
   BgRemovalEngine,
   CharacterAssetSummary,
@@ -108,17 +109,6 @@ function countEmotionVariants(assets: CharacterAssetSummary[], emotion: EmotionK
         asset.asset_id.endsWith('_v1') ||
         asset.asset_id.endsWith('_v2')),
   ).length;
-}
-
-function resolveCharacterShortKanji(characterId?: string, displayName?: string): string {
-  if (characterId === 'miku_nakano') {
-    return '三玖';
-  }
-  if (characterId === 'sora_kurosaki') {
-    return '蒼';
-  }
-  const trimmed = (displayName ?? characterId ?? 'AIC').trim();
-  return trimmed.slice(0, 2).toUpperCase();
 }
 
 export const CharactersPanel: React.FC<CharactersPanelProps> = ({

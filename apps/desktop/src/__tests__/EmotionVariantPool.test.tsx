@@ -237,6 +237,9 @@ function createFetchMock() {
       );
     }
     if (url.includes('/assets/')) {
+      if (url.includes('custom_happy_unready_v9')) {
+        return new Response('Not found', { status: 404 });
+      }
       fetchedAssetUrls.push(url);
       return new Response(new Blob(['webp-bytes'], { type: 'image/webp' }), { status: 200 });
     }
@@ -382,7 +385,7 @@ describe('Multi-Variant Emotion Pool (1 Default + 2 Variants)', () => {
     });
 
     await waitFor(() => {
-      expect(mock.getFetchedAssetUrls().some((u) => u.includes('/assets/custom_happy'))).toBe(true);
+      expect(mock.getFetchedAssetUrls().some((u) => u.endsWith('/assets/custom_happy'))).toBe(true);
     });
     expect(mock.getFetchedAssetUrls().some((u) => u.includes('custom_happy_unready_v9'))).toBe(
       false,
