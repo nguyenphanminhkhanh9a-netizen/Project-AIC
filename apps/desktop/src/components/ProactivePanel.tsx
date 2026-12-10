@@ -56,9 +56,9 @@ const TRIGGER_TYPE_LABELS: Record<ProactiveTriggerKind, string> = {
 };
 
 const DECISION_LABELS: Record<ProactiveDecisionKind, { label: string; tone: string }> = {
-  delivered: { label: 'Đã gửi (delivered)', tone: 'proactive-decision--delivered' },
-  deferred: { label: 'Hoãn (deferred)', tone: 'proactive-decision--deferred' },
-  dropped: { label: 'Bỏ qua (dropped)', tone: 'proactive-decision--dropped' },
+  delivered: { label: 'Đã nhắc', tone: 'proactive-decision--delivered' },
+  deferred: { label: 'Đã hoãn', tone: 'proactive-decision--deferred' },
+  dropped: { label: 'Đã bỏ qua', tone: 'proactive-decision--dropped' },
 };
 
 const REASON_CODE_LABELS_VI: Record<string, string> = {
@@ -231,10 +231,9 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
     >
       <div className="settings-section-head">
         <div>
-          <span className="panel-eyebrow">Milestone M5 · ADR-009 Proactive Policy</span>
           <h3 className="settings-section-title">Đồng hành chủ động &amp; Lời nhắc</h3>
           <p className="settings-section-subtitle">
-            Mặc định TẮT (opt-in). Mọi tin nhắn chủ động đều đi qua Giờ yên tĩnh, Cooldown và giới hạn ngày trước khi phát.
+            Mặc định tắt để không làm phiền bạn. Mọi lời nhắc đều tôn trọng giờ yên lặng và giới hạn mỗi ngày.
           </p>
         </div>
         <button
@@ -469,10 +468,10 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 value={newType}
                 onChange={(e) => setNewType(e.target.value as ReminderType)}
               >
-                <option value="scheduled">Theo lịch (scheduled)</option>
-                <option value="bedtime">Đi ngủ (bedtime)</option>
-                <option value="break">Nghỉ giải lao (break)</option>
-                <option value="custom">Tùy chỉnh (custom)</option>
+                <option value="scheduled">Theo lịch</option>
+                <option value="bedtime">Đi ngủ</option>
+                <option value="break">Nghỉ giải lao</option>
+                <option value="custom">Tùy chỉnh</option>
               </select>
             </label>
 
@@ -484,8 +483,8 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 value={newRepeatRule}
                 onChange={(e) => setNewRepeatRule(e.target.value as RepeatRule)}
               >
-                <option value="none">Một lần (none)</option>
-                <option value="daily">Hằng ngày (daily)</option>
+                <option value="none">Một lần</option>
+                <option value="daily">Hằng ngày</option>
               </select>
             </label>
 

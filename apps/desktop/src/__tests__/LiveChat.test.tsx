@@ -320,7 +320,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Sidecar Online · 127\.0\.0\.1:54321 · WS/)).toBeInTheDocument();
+      expect(screen.getByText(/Đã kết nối/)).toBeInTheDocument();
     });
 
     const input = screen.getByLabelText('Nhập tin nhắn cho Nakano Miku') as HTMLInputElement;
@@ -417,7 +417,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
 
     const settingsBtn = await screen.findByRole('button', { name: 'Mở Cài đặt API Key' });
     await user.click(settingsBtn);
-    expect(screen.getByRole('heading', { name: 'Cài đặt AI Provider' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Nhà cung cấp & Khóa kết nối' })).toBeInTheDocument();
   });
 
   it('starts with fresh empty chat on startup, restores SQLite history via Lịch sử, and starts new conversation lazily without DB junk', async () => {
@@ -430,7 +430,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Sidecar Online/)).toBeInTheDocument();
+      expect(screen.getByText(/Đã kết nối/)).toBeInTheDocument();
     });
     expect(screen.queryByText('Hôm nay cậu thế nào?')).not.toBeInTheDocument();
     expect(createdSpy).not.toHaveBeenCalled();

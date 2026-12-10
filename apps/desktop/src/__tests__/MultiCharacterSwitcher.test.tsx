@@ -631,7 +631,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
 
     // Initial state: Nakano Miku active (FloatingRightHud removed from Stage)
     await waitFor(() => {
-      expect(screen.getByText('Nakano Miku · Companion Stage')).toBeInTheDocument();
+      expect(document.querySelector('.brand-subtitle')).toHaveTextContent('Nakano Miku');
     });
     expect(screen.queryByLabelText('Bảng trạng thái đồng hành')).not.toBeInTheDocument();
 
@@ -653,7 +653,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
         character_id: 'sora_kurosaki',
         conversation_id: expect.any(String),
       });
-      expect(screen.getByText('Sora Kurosaki · Companion Stage')).toBeInTheDocument();
+      expect(document.querySelector('.brand-subtitle')).toHaveTextContent('Sora Kurosaki');
     });
 
     // CharactersPanel Bond Lv must reflect Sora's isolated profile with zero Miku data
@@ -682,7 +682,8 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     expect(within(memoryPanel).queryByText(/matcha latte/i)).not.toBeInTheDocument();
 
     // ProactivePanel queries character_id=sora_kurosaki and shows zero Miku reminders
-    await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
+    await user.click(screen.getByRole('button', { name: /Cài đặt/i }));
+    await user.click(screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i }));
     const proactiveSection = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');
     await waitFor(() => {
       expect(
@@ -784,7 +785,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('Nakano Miku · Companion Stage')).toBeInTheDocument();
+      expect(document.querySelector('.brand-subtitle')).toHaveTextContent('Nakano Miku');
     });
 
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
@@ -792,7 +793,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     await user.click(within(soraCard).getByRole('button', { name: 'Chọn nhân vật' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Sora Kurosaki · Companion Stage')).toBeInTheDocument();
+      expect(document.querySelector('.brand-subtitle')).toHaveTextContent('Sora Kurosaki');
     });
 
     await waitFor(() => {

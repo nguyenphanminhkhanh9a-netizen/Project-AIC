@@ -341,7 +341,7 @@ describe('Multi-Variant Emotion Pool (1 Default + 2 Variants)', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Sidecar Online/)).toBeInTheDocument();
+      expect(screen.getByText(/Đã kết nối/)).toBeInTheDocument();
       expect(MockWebSocket.instances[0]?.sent.length ?? 0).toBeGreaterThan(0);
     });
 
@@ -439,7 +439,7 @@ describe('Multi-Variant Emotion Pool (1 Default + 2 Variants)', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Sidecar Online/)).toBeInTheDocument();
+      expect(screen.getByText(/Đã kết nối/)).toBeInTheDocument();
       expect(MockWebSocket.instances[0]?.sent.length ?? 0).toBeGreaterThan(0);
     });
 

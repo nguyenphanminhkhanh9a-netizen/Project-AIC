@@ -71,7 +71,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     vi.unstubAllGlobals();
   });
 
-  it('renders 3 access modes with Managed Gateway locked and Local TTS/STT ready copy', async () => {
+  it('renders 2 source modes (Cloud BYOK & Local) without dead Managed Gateway and switches cleanly', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -91,12 +91,6 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
                 status: 'opt_in_planned',
                 description: 'Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.',
               },
-              {
-                mode: 'managed_gateway',
-                label: 'Managed Gateway (Gói đám mây)',
-                status: 'disabled',
-                description: 'Tương lai · Chưa mở.',
-              },
             ],
             supported_models: { gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'] },
             vault_available: true,
@@ -110,19 +104,16 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     render(<SettingsHarness connection={connection} />);
 
     await waitFor(() => {
-      expect(screen.getByText('BYOK Direct (Tự dùng API Key)')).toBeInTheDocument();
+      expect(screen.getByText('Dùng khóa API cá nhân')).toBeInTheDocument();
     });
 
-    const gatewayBtn = screen.getByRole('radio', { name: /Managed Gateway/i });
-    expect(gatewayBtn).toBeDisabled();
-    expect(screen.getByText('Tương lai · Chưa mở')).toBeInTheDocument();
+    expect(screen.queryByText(/Managed Gateway/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Milestone M5|ADR-009/i)).not.toBeInTheDocument();
 
-    const localBtn = screen.getByRole('radio', { name: /Local GPU/i });
+    const localBtn = screen.getByRole('radio', { name: /Chạy trực tiếp trên máy \(Local\)/i });
     expect(localBtn).toBeEnabled();
     await userEvent.click(localBtn);
-    expect(
-      screen.getAllByText(/Local AI đã sẵn sàng|Local TTS & STT đã sẵn sàng|Đã hỗ trợ Local TTS/i).length,
-    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getByLabelText(/Ollama Loopback URL/i)).toBeInTheDocument();
   });
 
   it('requires disclosure checkbox, clears API key input after save+test, never uses WebStorage, and supports delete', async () => {
@@ -215,10 +206,10 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
 
     render(<SettingsHarness connection={connection} />);
 
-    const keyInput = screen.getByPlaceholderText(/Nhập API Key/i) as HTMLInputElement;
+    const keyInput = screen.getByPlaceholderText(/Nhập khóa API/i) as HTMLInputElement;
     expect(keyInput.type).toBe('password');
 
-    const saveBtn = screen.getByRole('button', { name: 'Lưu & Kiểm tra kết nối' });
+    const saveBtn = screen.getByRole('button', { name: 'Lưu & Kiểm tra' });
     expect(saveBtn).toBeDisabled();
 
     await user.type(keyInput, 'AIzaSyMockFrontendTestKey1234567890');
@@ -232,7 +223,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     await user.click(saveBtn);
 
     await waitFor(() => {
-      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('Đã kết nối');
+      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('Gemini Cloud');
     });
 
     // API key input must be cleared immediately from React state
@@ -244,7 +235,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     expect(sessionSetSpy).not.toHaveBeenCalled();
 
     // Delete credential
-    const deleteBtn = screen.getByRole('button', { name: 'Xóa API Key' });
+    const deleteBtn = screen.getByRole('button', { name: 'Xóa khóa' });
     await user.click(deleteBtn);
 
     await waitFor(() => {
@@ -392,6 +383,8 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
       />,
     );
 
+    await user.click(screen.getByRole('tab', { name: /Sticker màn hình/i }));
+
     const autoShowSwitch = screen.getByRole('switch', {
       name: /Tự động hiện Sticker Overlay khi thu nhỏ ứng dụng/i,
     });
@@ -404,5 +397,54 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     });
     await user.click(resetBtn);
     expect(onResetOverlayGeometry).toHaveBeenCalledTimes(1);
+  });
+
+  it('switches cleanly across all 4 settings sub-tabs', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={[]}
+        supportedModels={{ gemini: ['gemini-2.5-flash'] }}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onSaveTts={vi.fn().mockResolvedValue(true)}
+        onSaveStt={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    const brainTab = screen.getByRole('tab', { name: /Bộ não AI/i });
+    const voiceTab = screen.getByRole('tab', { name: /Giọng nói & Micro/i });
+    const stickerTab = screen.getByRole('tab', { name: /Sticker màn hình/i });
+    const proactiveTab = screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i });
+
+    expect(brainTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: /Bộ não AI/i })).toBeInTheDocument();
+    expect(screen.getByText(/Dùng khóa API cá nhân/i)).toBeInTheDocument();
+
+    await user.click(voiceTab);
+    expect(voiceTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: /Giọng nói & Micro/i })).toBeInTheDocument();
+
+    await user.click(stickerTab);
+    expect(stickerTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: /Sticker màn hình/i })).toBeInTheDocument();
+    expect(screen.getByText(/Sticker Overlay trên màn hình/i)).toBeInTheDocument();
+
+    await user.click(proactiveTab);
+    expect(proactiveTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: /Lời nhắc & Chủ động/i })).toBeInTheDocument();
+
+    await user.click(brainTab);
+    expect(brainTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: /Bộ não AI/i })).toBeInTheDocument();
   });
 });

@@ -17,7 +17,25 @@ import type {
   ProviderProfileStatus,
   PublicConfigResponse,
 } from '../lib/types';
+import {
+  IconArrowLeft,
+  IconBell,
+  IconCheck,
+  IconChevronDown,
+  IconChevronRight,
+  IconCpu,
+  IconExternalLink,
+  IconLayers,
+  IconMic,
+  IconRefresh,
+  IconShield,
+  IconSliders,
+  IconTrash,
+  IconUndo,
+} from './Icons';
 import { ProactivePanel } from './ProactivePanel';
+
+export type SettingsSubTabId = 'brain' | 'voice' | 'sticker' | 'proactive';
 
 interface ProviderSettingsPanelProps {
   profiles: ProviderProfilePublic[];
@@ -53,6 +71,7 @@ interface ProviderSettingsPanelProps {
   onToggleOverlayAutoShow?: (enabled: boolean) => void | Promise<void>;
   onResetOverlayGeometry?: () => void | Promise<void>;
   proactive?: UseProactiveResult;
+  initialTab?: SettingsSubTabId;
   onBackToStage: () => void;
 }
 
@@ -63,13 +82,12 @@ interface BrainPreset {
   profileId: string;
   accessMode: AIAccessMode;
   label: string;
-  badge: string;
+  shortName: string;
   defaultModel: string;
   defaultBaseUrl: string;
   keyUrl: string | null;
-  keyLabel: string | null;
+  keyLinkText: string | null;
   keyPlaceholder: string;
-  description: string;
 }
 
 const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
@@ -77,53 +95,49 @@ const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
     provider: 'groq',
     profileId: 'llm_groq_default',
     accessMode: 'byok_direct',
-    label: 'Groq (Siêu nhanh · Miễn phí)',
-    badge: 'Cloud BYOK · <1s',
+    label: 'Groq — Miễn phí & Siêu nhanh',
+    shortName: 'Groq Cloud',
     defaultModel: 'llama-3.3-70b-versatile',
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
     keyUrl: 'https://console.groq.com/keys',
-    keyLabel: 'Lấy API Key miễn phí tại Groq Console (console.groq.com/keys) ↗',
-    keyPlaceholder: 'Nhập Groq API Key (ví dụ: gsk_...)',
-    description: 'Tốc độ phản hồi cực nhanh trên Groq LPU, phù hợp hội thoại tự nhiên.',
-  },
-  ollama: {
-    provider: 'ollama',
-    profileId: 'llm_ollama_default',
-    accessMode: 'local',
-    label: 'Ollama Local (RTX 4050 · Offline)',
-    badge: 'Local · Không cần Key',
-    defaultModel: 'qwen2.5:7b',
-    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
-    keyUrl: null,
-    keyLabel: null,
-    keyPlaceholder: '',
-    description: 'Chạy 100% trên GPU/CPU máy bạn qua loopback 127.0.0.1, không gửi dữ liệu ra ngoài.',
-  },
-  openrouter: {
-    provider: 'openrouter',
-    profileId: 'llm_openrouter_default',
-    accessMode: 'byok_direct',
-    label: 'OpenRouter (Model Free)',
-    badge: 'Cloud BYOK · Free Tier',
-    defaultModel: 'meta-llama/llama-3.3-70b-instruct:free',
-    defaultBaseUrl: 'https://openrouter.ai/api/v1',
-    keyUrl: 'https://openrouter.ai/keys',
-    keyLabel: 'Lấy API Key tại OpenRouter (openrouter.ai/keys) ↗',
-    keyPlaceholder: 'Nhập OpenRouter API Key (ví dụ: sk-or-...)',
-    description: 'Truy cập nhiều model miễn phí (:free) thông qua một API Key duy nhất.',
+    keyLinkText: 'Lấy khóa Groq miễn phí',
+    keyPlaceholder: 'Nhập khóa API Groq (ví dụ: gsk_...)',
   },
   gemini: {
     provider: 'gemini',
     profileId: 'llm_gemini_default',
     accessMode: 'byok_direct',
     label: 'Google Gemini',
-    badge: 'Cloud BYOK',
+    shortName: 'Gemini Cloud',
     defaultModel: 'gemini-2.5-flash',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com',
     keyUrl: 'https://aistudio.google.com/apikey',
-    keyLabel: 'Lấy hoặc quản lý API Key tại Google AI Studio (aistudio.google.com/apikey) ↗',
-    keyPlaceholder: 'Nhập API Key (ví dụ: AIza...)',
-    description: 'Kết nối trực tiếp tới Google Gemini API với thinkingBudget=0 tối ưu tốc độ.',
+    keyLinkText: 'Google AI Studio',
+    keyPlaceholder: 'Nhập khóa API Gemini (ví dụ: AIza...)',
+  },
+  openrouter: {
+    provider: 'openrouter',
+    profileId: 'llm_openrouter_default',
+    accessMode: 'byok_direct',
+    label: 'OpenRouter (Free Tier)',
+    shortName: 'OpenRouter',
+    defaultModel: 'meta-llama/llama-3.3-70b-instruct:free',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1',
+    keyUrl: 'https://openrouter.ai/keys',
+    keyLinkText: 'Lấy khóa OpenRouter',
+    keyPlaceholder: 'Nhập khóa API OpenRouter (ví dụ: sk-or-...)',
+  },
+  ollama: {
+    provider: 'ollama',
+    profileId: 'llm_ollama_default',
+    accessMode: 'local',
+    label: 'Ollama (Chạy trên máy)',
+    shortName: 'Local Ollama',
+    defaultModel: 'qwen2.5:7b',
+    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
+    keyUrl: null,
+    keyLinkText: null,
+    keyPlaceholder: '',
   },
 };
 
@@ -134,11 +148,40 @@ const STATUS_LABELS: Record<ProviderProfileStatus, { label: string; tone: string
   needs_reauth: { label: 'Cần xác thực lại', tone: 'status-pill-warn' },
 };
 
+const SUB_TABS: Array<{
+  id: SettingsSubTabId;
+  label: string;
+  subtitle: string;
+  icon: React.ReactNode;
+}> = [
+  {
+    id: 'brain',
+    label: 'Bộ não AI',
+    subtitle: 'Groq · Gemini · Ollama',
+    icon: <IconCpu size={16} />,
+  },
+  {
+    id: 'voice',
+    label: 'Giọng nói & Micro',
+    subtitle: 'Giọng Miku · Ngôn ngữ nói',
+    icon: <IconMic size={16} />,
+  },
+  {
+    id: 'sticker',
+    label: 'Sticker màn hình',
+    subtitle: 'Tự hiện khi thu nhỏ · Cỡ gốc',
+    icon: <IconLayers size={16} />,
+  },
+  {
+    id: 'proactive',
+    label: 'Lời nhắc & Chủ động',
+    subtitle: 'Hẹn giờ · Giờ yên lặng',
+    icon: <IconBell size={16} />,
+  },
+];
+
 export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   profiles,
-  accessModes,
-  ttsAccessModes = [],
-  sttAccessModes = [],
   supportedModels,
   config,
   vaultAvailable,
@@ -161,11 +204,17 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onToggleOverlayAutoShow,
   onResetOverlayGeometry,
   proactive,
+  initialTab = 'brain',
   onBackToStage,
 }) => {
+  const [activeSubTab, setActiveSubTab] = useState<SettingsSubTabId>(initialTab);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const llmProfiles = profiles.filter((p) => p.capability === 'llm');
   const activeLlmProfile =
-    llmProfiles.find((p) => (p.extra_config as { llm_active?: boolean } | undefined)?.llm_active === true) ??
+    llmProfiles.find(
+      (p) => (p.extra_config as { llm_active?: boolean } | undefined)?.llm_active === true,
+    ) ??
     llmProfiles.find((p) => p.profile_id === DEFAULT_PROFILE_ID) ??
     llmProfiles[0] ??
     null;
@@ -201,21 +250,25 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const parseSttLanguage = (raw: unknown): SttLanguageOption =>
     raw === 'auto' || raw === 'en' || raw === 'ja' || raw === 'vi' ? raw : 'vi';
 
-  const [sttMode, setSttMode] = useState<AIAccessMode>(activeSttProfile?.access_mode ?? 'byok_direct');
+  const [sttMode, setSttMode] = useState<AIAccessMode>(
+    activeSttProfile?.access_mode === 'local' ? 'local' : 'byok_direct',
+  );
   const [sttModelSize, setSttModelSize] = useState<'tiny' | 'base' | 'small'>(
-    ((sttLocalProfile?.model_id as 'tiny' | 'base' | 'small' | undefined) ?? 'small'),
+    (sttLocalProfile?.model_id as 'tiny' | 'base' | 'small' | undefined) ?? 'small',
   );
   const [sttDevice, setSttDevice] = useState<'auto' | 'cpu' | 'cuda'>(
-    ((sttLocalProfile?.extra_config as { device?: 'auto' | 'cpu' | 'cuda' } | undefined)?.device ??
-      'auto'),
+    (sttLocalProfile?.extra_config as { device?: 'auto' | 'cpu' | 'cuda' } | undefined)?.device ??
+      'auto',
   );
   const [sttLanguage, setSttLanguage] = useState<SttLanguageOption>(
-    parseSttLanguage((activeSttProfile?.extra_config as { stt_language?: unknown } | undefined)?.stt_language),
+    parseSttLanguage(
+      (activeSttProfile?.extra_config as { stt_language?: unknown } | undefined)?.stt_language,
+    ),
   );
 
   useEffect(() => {
     if (activeSttProfile) {
-      setSttMode(activeSttProfile.access_mode);
+      setSttMode(activeSttProfile.access_mode === 'local' ? 'local' : 'byok_direct');
       const savedLang = (activeSttProfile.extra_config as { stt_language?: unknown } | undefined)
         ?.stt_language;
       if (savedLang === 'vi' || savedLang === 'auto' || savedLang === 'en' || savedLang === 'ja') {
@@ -260,10 +313,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   );
   const [apiKeyInput, setApiKeyInput] = useState<string>('');
 
-  const availableBrainModels =
-    supportedModels[selectedProvider] ?? [currentPreset.defaultModel];
+  const availableBrainModels = supportedModels[selectedProvider] ?? [currentPreset.defaultModel];
 
-  // TTS capability state (independent from LLM per ADR-014)
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(
     Boolean((activeTtsProfile?.extra_config as { tts_enabled?: boolean } | undefined)?.tts_enabled),
   );
@@ -287,9 +338,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       (ttsLocalProfile?.extra_config as { prompt_text?: string } | undefined)?.prompt_text ?? '',
     ),
   );
-  const [ttsCloudProvider, setTtsCloudProvider] = useState<'openai_tts' | 'fish_audio' | 'gemini_tts'>(
-    (ttsCloudProfile?.provider as 'openai_tts' | 'fish_audio' | 'gemini_tts') ?? 'openai_tts',
-  );
+  const [ttsCloudProvider, setTtsCloudProvider] = useState<
+    'openai_tts' | 'fish_audio' | 'gemini_tts'
+  >((ttsCloudProfile?.provider as 'openai_tts' | 'fish_audio' | 'gemini_tts') ?? 'openai_tts');
   const [ttsDisclosureAccepted, setTtsDisclosureAccepted] = useState<boolean>(
     ttsCloudProfile?.disclosure_accepted ?? false,
   );
@@ -372,6 +423,18 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     setApiKeyInput('');
   };
 
+  const handleSelectSourceMode = (mode: 'byok_direct' | 'local') => {
+    if (mode === 'local') {
+      handleSelectBrain('ollama');
+      return;
+    }
+    if (selectedProvider === 'ollama') {
+      handleSelectBrain('groq');
+    } else {
+      setSelectedMode('byok_direct');
+    }
+  };
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     void onSaveAndTest({
@@ -397,757 +460,875 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     });
   };
 
+  const statusChipLabel = isLoading
+    ? 'Đang tải…'
+    : currentStatus === 'configured'
+      ? currentPreset.shortName
+      : statusInfo.label;
+
   return (
-    <section className="dock-panel-overlay settings-byok-panel" aria-label="Cài đặt AI Provider">
+    <section className="dock-panel-overlay settings-byok-panel" aria-label="Cài đặt ứng dụng">
       <div className="settings-header-row">
         <div>
-          <span className="panel-eyebrow">Milestone M1 · Task 1.1 · BYOK & Credential Vault</span>
-          <h2 className="panel-heading">Cài đặt AI Provider</h2>
+          <h2 className="panel-heading">Cài đặt ứng dụng</h2>
+          <p className="settings-section-subtitle">
+            Tùy chỉnh bộ não AI, giọng nói, Sticker màn hình và lời nhắc
+          </p>
         </div>
-        <button type="button" className="overlay-btn" onClick={onBackToStage}>
-          Quay lại Sân khấu
+        <button type="button" className="overlay-btn-secondary" onClick={onBackToStage}>
+          <IconArrowLeft size={14} />
+          <span>Quay lại Sân khấu</span>
         </button>
       </div>
 
       {!vaultAvailable && (
         <div className="settings-alert settings-alert-error" role="alert">
-          <strong>Windows Credential Vault không khả dụng:</strong>{' '}
+          <strong>Windows Credential Manager không khả dụng:</strong>{' '}
           {vaultError ?? 'Không thể truy cập kho lưu khóa hệ điều hành (từ chối lưu plaintext).'}
         </div>
       )}
 
-      <div className="settings-section">
-        <div className="settings-section-head">
-          <h3 className="settings-section-title">Chế độ kết nối AI (Access Mode · LLM)</h3>
-          <span className="capability-tag">LLM · BYOK Direct</span>
-        </div>
-        <div className="access-mode-grid" role="radiogroup" aria-label="Bộ chọn chế độ Access Mode">
-          {accessModes.map((descriptor) => {
-            const isSelected = selectedMode === descriptor.mode;
-            const isDisabled = descriptor.status === 'disabled';
-            const isPlanned = descriptor.status === 'opt_in_planned';
-            const badgeText =
-              descriptor.status === 'available'
-                ? 'Đang hoạt động'
-                : isPlanned
-                  ? 'Local TTS & STT sẵn sàng'
-                  : 'Tương lai · Chưa mở';
-            const descriptionText =
-              descriptor.mode === 'local' && descriptor.description.includes('Task 1.4')
-                ? 'Đã hỗ trợ Local TTS (ONNX giọng nhúng / GPT-SoVITS) và Local STT (faster-whisper) ở các mục bên dưới.'
-                : descriptor.description;
-
-            return (
-              <button
-                key={descriptor.mode}
-                type="button"
-                role="radio"
-                aria-checked={isSelected}
-                disabled={isDisabled}
-                className={`access-mode-card ${isSelected ? 'active' : ''} ${
-                  isDisabled ? 'locked' : ''
-                } ${isPlanned ? 'planned' : ''}`}
-                onClick={() => {
-                  if (!isDisabled) {
-                    setSelectedMode(descriptor.mode);
-                  }
-                }}
-              >
-                <div className="access-mode-top">
-                  <span className="access-mode-label">{descriptor.label}</span>
-                  <span className="access-mode-badge">{badgeText}</span>
-                </div>
-                <p className="access-mode-desc">{descriptionText}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        {selectedMode === 'local' && (
-          <div className="settings-alert settings-alert-info" role="status">
-            <strong>Local AI đã sẵn sàng:</strong> Bạn có thể chọn{' '}
-            <strong>Ollama Local (RTX 4050)</strong> cho bộ não LLM bên dưới, hoặc dùng Local TTS
-            / Local STT offline hoàn toàn trên máy.
-          </div>
-        )}
-      </div>
-
-      <form className="settings-section settings-byok-form" onSubmit={handleSubmit}>
-        <div className="settings-section-head">
-          <div>
-            <h3 className="settings-section-title">Cấu hình Bộ não AI ({currentPreset.label})</h3>
-            <p className="settings-section-subtitle">
-              {isLocalOllama
-                ? 'Chạy trực tiếp qua Ollama loopback (127.0.0.1:11434) — không cần API Key.'
-                : 'Khóa API được mã hóa bởi Windows Credential Manager, không lưu vào SQLite hay trình duyệt.'}
-            </p>
-          </div>
-          <div className="settings-badges-group">
-            <span className="capability-tag">
-              LLM · {isLocalOllama ? 'Local' : 'BYOK Direct'}
-            </span>
-            <span className={`status-pill ${statusInfo.tone}`} data-testid="provider-status-badge">
-              {isLoading ? 'Đang tải...' : statusInfo.label}
-            </span>
-          </div>
-        </div>
-
-        <div className="access-mode-grid" role="radiogroup" aria-label="Chọn bộ não AI (LLM)">
-          {(Object.keys(BRAIN_PRESETS) as LlmBrainProvider[]).map((brainKey) => {
-            const preset = BRAIN_PRESETS[brainKey];
-            const isSelected = selectedProvider === brainKey;
-            return (
-              <button
-                key={brainKey}
-                type="button"
-                role="radio"
-                aria-checked={isSelected}
-                className={`access-mode-card ${isSelected ? 'active' : ''}`}
-                onClick={() => handleSelectBrain(brainKey)}
-              >
-                <div className="access-mode-top">
-                  <span className="access-mode-label">{preset.label}</span>
-                  <span className="access-mode-badge">{preset.badge}</span>
-                </div>
-                <p className="access-mode-desc">{preset.description}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="settings-fields-row">
-          <label className="settings-field">
-            <span className="settings-field-label">Nhà cung cấp (Provider)</span>
-            <select
-              className="settings-select"
-              value={selectedProvider}
-              onChange={(e) => handleSelectBrain(e.target.value as LlmBrainProvider)}
-            >
-              <option value="groq">Groq (Siêu nhanh · Miễn phí)</option>
-              <option value="ollama">Ollama Local (127.0.0.1)</option>
-              <option value="openrouter">OpenRouter (Free Tier)</option>
-              <option value="gemini">Google Gemini</option>
-            </select>
-          </label>
-
-          <label className="settings-field">
-            <span className="settings-field-label">Mô hình mặc định (Model · chọn hoặc gõ tay)</span>
-            <input
-              type="text"
-              list={selectedProvider === 'gemini' ? 'gemini-models-list' : 'llm-models-list'}
-              className="settings-input"
-              aria-label="Mô hình mặc định"
-              value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
-              placeholder={currentPreset.defaultModel}
-            />
-            <datalist id={selectedProvider === 'gemini' ? 'gemini-models-list' : 'llm-models-list'}>
-              {availableBrainModels.map((model) => (
-                <option key={model} value={model} />
-              ))}
-            </datalist>
-          </label>
-        </div>
-
-        {isLocalOllama ? (
-          <label className="settings-field">
-            <span className="settings-field-label">Ollama Loopback URL</span>
-            <input
-              type="url"
-              className="settings-input"
-              aria-label="Ollama Loopback URL"
-              value={selectedBaseUrl}
-              onChange={(e) => setSelectedBaseUrl(e.target.value)}
-              placeholder="http://127.0.0.1:11434/v1"
-            />
-          </label>
-        ) : (
-          <>
-            <div className="disclosure-box">
-              <div className="disclosure-title">Minh bạch dữ liệu &amp; chi phí (ADR-012)</div>
-              <p className="disclosure-text">
-                Khi sử dụng BYOK Direct, ngữ cảnh hội thoại của bạn được gửi trực tiếp từ máy tính
-                tới <strong>{currentPreset.label}</strong> qua kết nối HTTPS. Bạn tự quản lý quota
-                và chi phí trên tài khoản của mình.
-              </p>
-              {currentPreset.keyUrl && currentPreset.keyLabel && (
-                <a
-                  className="disclosure-link"
-                  href={currentPreset.keyUrl}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >
-                  {currentPreset.keyLabel}
-                </a>
-              )}
-              <label className="disclosure-checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={disclosureAccepted}
-                  onChange={(e) => setDisclosureAccepted(e.target.checked)}
-                />
-                <span>
-                  Tôi đã đọc và đồng ý gửi ngữ cảnh hội thoại trực tiếp tới{' '}
-                  {currentPreset.label} bằng API key cá nhân.
-                </span>
-              </label>
-            </div>
-
-            <label className="settings-field">
-              <span className="settings-field-label">
-                {currentPreset.label} API Key{' '}
-                {hasCredential
-                  ? '(Đã lưu trong Windows Vault — nhập mới để thay thế)'
-                  : '(Bắt buộc)'}
-              </span>
-              <input
-                type="password"
-                className="settings-input"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={
-                  hasCredential
-                    ? '•••••••••••••••••••••••• (đã lưu an toàn trong Vault)'
-                    : currentPreset.keyPlaceholder
-                }
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-              />
-            </label>
-          </>
-        )}
-
-        {feedback && (
-          <div
-            className={`settings-alert settings-alert-${feedback.kind}`}
-            role="status"
-            aria-live="polite"
-          >
-            {feedback.message}
-          </div>
-        )}
-
-        <div className="settings-actions-row">
-          <button type="submit" className="settings-primary-btn" disabled={!canSubmit}>
-            {isSubmitting
-              ? 'Đang kiểm tra...'
-              : isLocalOllama
-                ? 'Lưu & Kiểm tra Ollama Local'
-                : 'Lưu & Kiểm tra kết nối'}
-          </button>
-          {(isLocalOllama || hasCredential) && onSaveModelOnly && (
-            <button
-              type="button"
-              className="overlay-btn"
-              disabled={(!isLocalOllama && !vaultAvailable) || isSubmitting || !selectedModel.trim()}
-              onClick={() => {
-                void onSaveModelOnly({
-                  profileId,
-                  provider: selectedProvider,
-                  accessMode: isLocalOllama ? 'local' : 'byok_direct',
-                  baseUrl: selectedBaseUrl,
-                  modelId: selectedModel,
-                  disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
-                });
-              }}
-            >
-              Lưu Model
-            </button>
-          )}
-          {(isLocalOllama || hasCredential) && onRefreshModels && (
-            <button
-              type="button"
-              className="overlay-btn"
-              disabled={(!isLocalOllama && !vaultAvailable) || isSubmitting}
-              onClick={() => {
-                void onRefreshModels(profileId, selectedProvider);
-              }}
-            >
-              Làm mới danh sách model
-            </button>
-          )}
-          {!isLocalOllama && (
-            <button
-              type="button"
-              className="settings-danger-btn"
-              disabled={!hasCredential || isSubmitting || !vaultAvailable}
-              onClick={handleDelete}
-            >
-              Xóa API Key
-            </button>
-          )}
-        </div>
-      </form>
-
-      {onSaveAndTestTtsLocal && onSaveAndTestTtsCloud && (
-        <div className="settings-section" aria-label="Cấu hình Giọng nói TTS">
-          <div className="settings-section-head">
-            <div>
-              <h3 className="settings-section-title">Cấu hình Giọng nói (TTS · Tiếng Nhật ja-JP)</h3>
-              <p className="settings-section-subtitle">
-                Chỉ đọc thoại tiếng Nhật của Miku (ADR-003). Có thể phối trộn độc lập với LLM BYOK.
-              </p>
-            </div>
-            <label className="disclosure-checkbox-row">
-              <input
-                type="checkbox"
-                checked={ttsEnabled}
-                onChange={(e) => setTtsEnabled(e.target.checked)}
-              />
-              <span>Bật giọng nói tiếng Nhật (TTS)</span>
-            </label>
-          </div>
-
-          <div className="access-mode-grid" role="radiogroup" aria-label="Chế độ kết nối TTS">
-            {ttsAccessModes.map((descriptor) => {
-              const isSelected = ttsMode === descriptor.mode;
-              const isDisabled = descriptor.status === 'disabled';
+      <div className="settings-shell">
+        <aside className="settings-sidebar" aria-label="Danh mục cài đặt">
+          <div className="settings-nav-list" role="tablist" aria-label="Nhóm cài đặt">
+            {SUB_TABS.map((tab) => {
+              const isActive = activeSubTab === tab.id;
               return (
                 <button
-                  key={`tts-${descriptor.mode}`}
+                  key={tab.id}
                   type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  disabled={isDisabled}
-                  className={`access-mode-card ${isSelected ? 'active' : ''} ${
-                    isDisabled ? 'locked' : ''
-                  }`}
-                  onClick={() => {
-                    if (!isDisabled) {
-                      setTtsMode(descriptor.mode);
-                    }
-                  }}
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`settings-nav-item ${isActive ? 'settings-nav-item--active' : ''}`}
+                  onClick={() => setActiveSubTab(tab.id)}
                 >
-                  <div className="access-mode-top">
-                    <span className="access-mode-label">{descriptor.label}</span>
-                    <span className="access-mode-badge">
-                      {descriptor.status === 'available' ? 'Sẵn sàng' : 'Tương lai · Chưa mở'}
-                    </span>
-                  </div>
-                  <p className="access-mode-desc">{descriptor.description}</p>
+                  <span className="settings-nav-icon">{tab.icon}</span>
+                  <span className="settings-nav-text">
+                    <span className="settings-nav-title">{tab.label}</span>
+                    <span className="settings-nav-sub">{tab.subtitle}</span>
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          {ttsMode === 'local' ? (
-            <div className="settings-byok-form">
-              <div
-                className="access-mode-grid"
-                role="radiogroup"
-                aria-label="Chọn động cơ Local TTS"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={localTtsEngine === 'onnx_sbv2'}
-                  className={`access-mode-card ${localTtsEngine === 'onnx_sbv2' ? 'active' : ''}`}
-                  onClick={() => setLocalTtsEngine('onnx_sbv2')}
-                >
-                  <div className="access-mode-top">
-                    <span className="access-mode-label">
-                      Character Pack ONNX (Style-Bert-VITS2 · Khuyên dùng, 0 cài server)
-                    </span>
-                    <span className="access-mode-badge">
-                      {ttsOnnxProfile?.status === 'configured' ? 'Sẵn sàng' : 'Opt-in'}
-                    </span>
-                  </div>
-                  <p className="access-mode-desc">
-                    Đọc trực tiếp voice.onnx trong thư mục nhân vật bằng DirectML/CPU, tự đổi sắc thái theo cảm xúc.
-                  </p>
-                </button>
+          <div className="settings-vault-card">
+            <span className="settings-vault-icon">
+              <IconShield size={16} />
+            </span>
+            <span>
+              Khóa API được mã hóa và lưu trực tiếp trong Windows Credential Manager trên máy của
+              bạn.
+            </span>
+          </div>
+        </aside>
 
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={localTtsEngine === 'gpt_sovits'}
-                  className={`access-mode-card ${localTtsEngine === 'gpt_sovits' ? 'active' : ''}`}
-                  onClick={() => setLocalTtsEngine('gpt_sovits')}
-                >
-                  <div className="access-mode-top">
-                    <span className="access-mode-label">GPT-SoVITS Server (Local HTTP)</span>
-                    <span className="access-mode-badge">Loopback</span>
+        <div className="settings-content" role="tabpanel" aria-label={SUB_TABS.find((t) => t.id === activeSubTab)?.label}>
+          {activeSubTab === 'brain' && (
+            <>
+              <div className="settings-section">
+                <div className="settings-section-head">
+                  <div>
+                    <h3 className="settings-section-title">Nguồn xử lý trí tuệ AI</h3>
+                    <p className="settings-section-subtitle">
+                      Chọn cách Miku suy nghĩ — phản hồi nhanh, không cần thiết lập phức tạp
+                    </p>
                   </div>
-                  <p className="access-mode-desc">
-                    Kết nối tới server GPT-SoVITS cục bộ qua http://127.0.0.1:9880.
-                  </p>
-                </button>
+                  <span
+                    className={`settings-status-chip ${
+                      currentStatus === 'configured'
+                        ? ''
+                        : currentStatus === 'connection_failed'
+                          ? 'settings-status-chip--error'
+                          : 'settings-status-chip--missing'
+                    }`}
+                    data-testid="provider-status-badge"
+                  >
+                    <span className="settings-status-chip-dot" aria-hidden="true" />
+                    <span>{statusChipLabel}</span>
+                  </span>
+                </div>
+
+                <div
+                  className="settings-mode-grid-2"
+                  role="radiogroup"
+                  aria-label="Nguồn xử lý trí tuệ AI"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!isLocalOllama}
+                    className={`access-mode-card ${!isLocalOllama ? 'active' : ''}`}
+                    onClick={() => handleSelectSourceMode('byok_direct')}
+                  >
+                    <div className="access-mode-top">
+                      <span className="access-mode-label">Dùng khóa API cá nhân</span>
+                      <span className="access-mode-badge">Khuyên dùng</span>
+                    </div>
+                    <p className="access-mode-desc">
+                      Kết nối trực tiếp tới Groq, Google Gemini hoặc OpenRouter bằng khóa của bạn.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={isLocalOllama}
+                    className={`access-mode-card ${isLocalOllama ? 'active' : ''}`}
+                    onClick={() => handleSelectSourceMode('local')}
+                  >
+                    <div className="access-mode-top">
+                      <span className="access-mode-label">Chạy trực tiếp trên máy (Local)</span>
+                      <span className="access-mode-badge">Ngoại tuyến</span>
+                    </div>
+                    <p className="access-mode-desc">
+                      Dùng mô hình cài sẵn qua Ollama (127.0.0.1). Riêng tư tuyệt đối, phù hợp máy
+                      có RAM/GPU mạnh.
+                    </p>
+                  </button>
+                </div>
               </div>
 
-              {localTtsEngine === 'onnx_sbv2' ? (
-                <div className="settings-byok-form">
-                  <div className="settings-field">
-                    <span className="settings-field-label">Đường dẫn Voice Pack chuẩn</span>
-                    <code className="settings-input">
-                      {`characters/${characterId}/voice/voice.onnx`}
-                    </code>
+              <form className="settings-section settings-byok-form" onSubmit={handleSubmit}>
+                <div className="settings-section-head">
+                  <div>
+                    <h3 className="settings-section-title">Nhà cung cấp &amp; Khóa kết nối</h3>
+                    <p className="settings-section-subtitle">
+                      Tự động trả lời nhanh câu chào và suy luận sâu với câu hỏi khó
+                    </p>
                   </div>
-                  <div className="settings-actions-row">
-                    <button
-                      type="button"
-                      className="settings-primary-btn"
-                      disabled={isSubmitting || !onSaveAndTestTtsOnnx}
-                      onClick={() => {
-                        void onSaveAndTestTtsOnnx?.({ ttsEnabled, characterId });
-                      }}
+                  {currentPreset.keyUrl && currentPreset.keyLinkText && (
+                    <a
+                      className="settings-external-link"
+                      href={currentPreset.keyUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
                     >
-                      {isSubmitting ? 'Đang kiểm tra…' : 'Kiểm tra Voice Pack ONNX'}
-                    </button>
-                  </div>
+                      <span>{currentPreset.keyLinkText}</span>
+                      <IconExternalLink size={13} />
+                    </a>
+                  )}
                 </div>
-              ) : (
-                <>
+
+                <div className="settings-fields-row">
                   <label className="settings-field">
-                    <span className="settings-field-label">Local GPT-SoVITS URL (chỉ loopback)</span>
+                    <span className="settings-field-label">Nhà cung cấp</span>
+                    <select
+                      className="settings-select"
+                      aria-label="Nhà cung cấp"
+                      value={selectedProvider}
+                      onChange={(e) => handleSelectBrain(e.target.value as LlmBrainProvider)}
+                    >
+                      <option value="groq">Groq — Miễn phí &amp; Siêu nhanh</option>
+                      <option value="gemini">Google Gemini</option>
+                      <option value="openrouter">OpenRouter (Free Tier)</option>
+                      <option value="ollama">Ollama Local (127.0.0.1)</option>
+                    </select>
+                  </label>
+
+                  <label className="settings-field">
+                    <span className="settings-field-label">Mô hình suy luận</span>
+                    <div className="settings-model-row">
+                      <input
+                        type="text"
+                        list={selectedProvider === 'gemini' ? 'gemini-models-list' : 'llm-models-list'}
+                        className="settings-input"
+                        aria-label="Mô hình mặc định"
+                        value={selectedModel}
+                        onChange={(e) => setSelectedModel(e.target.value)}
+                        placeholder={currentPreset.defaultModel}
+                      />
+                      {(isLocalOllama || hasCredential) && onRefreshModels && (
+                        <button
+                          type="button"
+                          className="settings-icon-btn"
+                          title="Làm mới danh sách model"
+                          aria-label="Làm mới danh sách model"
+                          disabled={(!isLocalOllama && !vaultAvailable) || isSubmitting}
+                          onClick={() => {
+                            void onRefreshModels(profileId, selectedProvider);
+                          }}
+                        >
+                          <IconRefresh size={14} />
+                        </button>
+                      )}
+                    </div>
+                    <datalist
+                      id={selectedProvider === 'gemini' ? 'gemini-models-list' : 'llm-models-list'}
+                    >
+                      {availableBrainModels.map((model) => (
+                        <option key={model} value={model} />
+                      ))}
+                    </datalist>
+                  </label>
+                </div>
+
+                {isLocalOllama ? (
+                  <label className="settings-field">
+                    <span className="settings-field-label">Địa chỉ máy chủ cục bộ</span>
                     <input
-                      type="text"
+                      type="url"
                       className="settings-input"
-                      value={ttsLocalUrl}
-                      onChange={(e) => setTtsLocalUrl(e.target.value)}
-                      placeholder="http://127.0.0.1:9880"
+                      aria-label="Ollama Loopback URL"
+                      value={selectedBaseUrl}
+                      onChange={(e) => setSelectedBaseUrl(e.target.value)}
+                      placeholder="http://127.0.0.1:11434/v1"
                     />
                   </label>
-                  <div className="settings-fields-row">
+                ) : (
+                  <>
                     <label className="settings-field">
-                      <span className="settings-field-label">Đường dẫn file mẫu (.wav) trên máy</span>
-                      <input
-                        type="text"
-                        className="settings-input"
-                        value={ttsRefAudioPath}
-                        onChange={(e) => setTtsRefAudioPath(e.target.value)}
-                        placeholder="D:\voices\miku_ref.wav"
-                      />
+                      <span className="settings-field-label">
+                        Khóa API {currentPreset.label}{' '}
+                        {hasCredential ? '(Đã lưu an toàn · nhập mới để thay thế)' : ''}
+                      </span>
+                      <div className="settings-key-row">
+                        <input
+                          type="password"
+                          className="settings-input"
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder={
+                            hasCredential
+                              ? '•••••••••••••••••••••••• (đã lưu trong Windows Credential Manager)'
+                              : currentPreset.keyPlaceholder
+                          }
+                          value={apiKeyInput}
+                          onChange={(e) => setApiKeyInput(e.target.value)}
+                        />
+                        <button
+                          type="submit"
+                          className="settings-primary-btn"
+                          disabled={!canSubmit}
+                        >
+                          {isSubmitting ? 'Đang kiểm tra…' : 'Lưu & Kiểm tra'}
+                        </button>
+                      </div>
                     </label>
-                    <label className="settings-field">
-                      <span className="settings-field-label">Câu thoại mẫu tiếng Nhật (prompt_text)</span>
+
+                    <label className="disclosure-checkbox-row">
                       <input
-                        type="text"
-                        className="settings-input"
-                        value={ttsPromptText}
-                        onChange={(e) => setTtsPromptText(e.target.value)}
-                        placeholder="こんにちは、中野三玖です。"
+                        type="checkbox"
+                        checked={disclosureAccepted}
+                        onChange={(e) => setDisclosureAccepted(e.target.checked)}
                       />
+                      <span>
+                        Cho phép gửi nội dung trò chuyện tới máy chủ nhà cung cấp AI đã chọn
+                        ({currentPreset.label}).
+                      </span>
                     </label>
-                  </div>
-                  <div className="settings-actions-row">
+                  </>
+                )}
+
+                <div className="settings-actions-row">
+                  {isLocalOllama && (
+                    <button type="submit" className="settings-primary-btn" disabled={!canSubmit}>
+                      {isSubmitting ? 'Đang kiểm tra…' : 'Lưu & Kiểm tra Ollama Local'}
+                    </button>
+                  )}
+                  {(isLocalOllama || hasCredential) && onSaveModelOnly && (
                     <button
                       type="button"
-                      className="settings-primary-btn"
-                      disabled={isSubmitting}
+                      className="overlay-btn-secondary"
+                      disabled={
+                        (!isLocalOllama && !vaultAvailable) ||
+                        isSubmitting ||
+                        !selectedModel.trim()
+                      }
                       onClick={() => {
-                        void onSaveAndTestTtsLocal({
-                          ttsEnabled,
-                          baseUrl: ttsLocalUrl,
-                          refAudioPath: ttsRefAudioPath,
-                          promptText: ttsPromptText,
+                        void onSaveModelOnly({
+                          profileId,
+                          provider: selectedProvider,
+                          accessMode: isLocalOllama ? 'local' : 'byok_direct',
+                          baseUrl: selectedBaseUrl,
+                          modelId: selectedModel,
+                          disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
                         });
                       }}
                     >
-                      Lưu &amp; Kiểm tra kết nối Local TTS
+                      Lưu Model
                     </button>
+                  )}
+                  {!isLocalOllama && hasCredential && (
+                    <button
+                      type="button"
+                      className="settings-danger-btn"
+                      disabled={isSubmitting || !vaultAvailable}
+                      onClick={handleDelete}
+                    >
+                      <IconTrash size={14} />
+                      <span>Xóa khóa</span>
+                    </button>
+                  )}
+                </div>
+
+                {(feedback || currentStatus === 'configured') && (
+                  <div
+                    className={`settings-ok-bar ${
+                      feedback?.kind === 'error' ? 'settings-ok-bar--error' : ''
+                    }`}
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <div className="settings-ok-bar-left">
+                      <span className="settings-ok-badge" aria-hidden="true">
+                        <IconCheck size={12} />
+                      </span>
+                      <span>
+                        {feedback
+                          ? feedback.message
+                          : `Kết nối ổn định · ${currentPreset.shortName}`}
+                      </span>
+                    </div>
                   </div>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="settings-byok-form">
-              <label className="settings-field">
-                <span className="settings-field-label">Nhà cung cấp Cloud TTS</span>
-                <select
-                  className="settings-select"
-                  value={ttsCloudProvider}
-                  onChange={(e) =>
-                    setTtsCloudProvider(
-                      e.target.value as 'openai_tts' | 'fish_audio' | 'gemini_tts',
-                    )
-                  }
-                >
-                  <option value="openai_tts">OpenAI TTS (tts-1 / gpt-4o-mini-tts)</option>
-                  <option value="fish_audio">Fish Audio TTS</option>
-                  <option value="gemini_tts">Google Gemini TTS</option>
-                </select>
-              </label>
-              <label className="disclosure-checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={ttsDisclosureAccepted}
-                  onChange={(e) => setTtsDisclosureAccepted(e.target.checked)}
-                />
-                <span>
-                  Tôi đồng ý gửi văn bản tiếng Nhật tới Cloud TTS bằng API key riêng (lưu trong Windows Vault).
-                </span>
-              </label>
-              <label className="settings-field">
-                <span className="settings-field-label">Cloud TTS API Key</span>
-                <input
-                  type="password"
-                  className="settings-input"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={ttsApiKeyInput}
-                  onChange={(e) => setTtsApiKeyInput(e.target.value)}
-                  placeholder="Nhập Cloud TTS API Key..."
-                />
-              </label>
-              <div className="settings-actions-row">
-                <button
-                  type="button"
-                  className="settings-primary-btn"
-                  disabled={
-                    isSubmitting ||
-                    !vaultAvailable ||
-                    (ttsApiKeyInput.trim().length > 0 && !ttsDisclosureAccepted)
-                  }
-                  onClick={() => {
-                    void onSaveAndTestTtsCloud({
-                      ttsEnabled,
-                      provider: ttsCloudProvider,
-                      apiKey: ttsApiKeyInput,
-                      disclosureAccepted: ttsDisclosureAccepted,
-                    }).then((ok) => {
-                      if (ok) {
-                        setTtsApiKeyInput('');
-                      }
-                    });
-                  }}
-                >
-                  Lưu &amp; Kiểm tra Cloud TTS
-                </button>
-                <button
-                  type="button"
-                  className="settings-danger-btn"
-                  disabled={isSubmitting || !(ttsCloudProfile?.has_credential ?? false)}
-                  onClick={() => {
-                    void onDeleteCredential('tts_byok_default').then((ok) => {
-                      if (ok) {
-                        setTtsApiKeyInput('');
-                      }
-                    });
-                  }}
-                >
-                  Xóa API Key TTS
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+                )}
+              </form>
 
-      {onSaveSttByok && onSaveAndTestSttLocal && sttAccessModes.length > 0 && (
-        <div className="settings-section" aria-label="Cấu hình Nhận diện Giọng nói STT">
-          <div className="settings-section-head">
-            <div>
-              <h3 className="settings-section-title">
-                Nhận diện Giọng nói (STT · Đa ngôn ngữ Việt/Anh/Nhật)
-              </h3>
-              <p className="settings-section-subtitle">
-                Nếu đang dùng Groq hoặc Gemini cho Bộ não, Micro sẽ tự động dùng chung API Key đã
-                lưu (hoặc chạy offline qua Local faster-whisper).
-              </p>
-            </div>
-          </div>
-
-          <div className="access-mode-grid" role="radiogroup" aria-label="Chế độ kết nối STT">
-            {sttAccessModes.map((descriptor) => {
-              const isSelected = sttMode === descriptor.mode;
-              const isDisabled = descriptor.status === 'disabled';
-              return (
+              <div className="settings-advanced-wrap">
                 <button
-                  key={`stt-${descriptor.mode}`}
                   type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  disabled={isDisabled}
-                  className={`access-mode-card ${isSelected ? 'active' : ''} ${
-                    isDisabled ? 'locked' : ''
-                  }`}
-                  onClick={() => {
-                    if (!isDisabled) {
-                      setSttMode(descriptor.mode);
-                    }
-                  }}
+                  className="settings-advanced-toggle"
+                  aria-expanded={advancedOpen}
+                  onClick={() => setAdvancedOpen((prev) => !prev)}
                 >
-                  <div className="access-mode-top">
-                    <span className="access-mode-label">{descriptor.label}</span>
-                    <span className="access-mode-badge">
-                      {descriptor.status === 'available' ? 'Sẵn sàng' : 'Tương lai · Chưa mở'}
-                    </span>
+                  <span className="settings-advanced-toggle-left">
+                    <IconSliders size={15} />
+                    <span>Cài đặt nâng cao (Địa chỉ máy chủ &amp; thông tin hệ thống)</span>
+                  </span>
+                  {advancedOpen ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
+                </button>
+                {advancedOpen && (
+                  <div className="settings-advanced-body">
+                    {!isLocalOllama && (
+                      <label className="settings-field">
+                        <span className="settings-field-label">Địa chỉ máy chủ (Base URL)</span>
+                        <input
+                          type="url"
+                          className="settings-input"
+                          value={selectedBaseUrl}
+                          onChange={(e) => setSelectedBaseUrl(e.target.value)}
+                          placeholder={currentPreset.defaultBaseUrl}
+                        />
+                      </label>
+                    )}
+                    {config && (
+                      <div className="settings-runtime-footer">
+                        <span>Ngôn ngữ thoại: {config.default_output_language}</span>
+                        <span>Phụ đề: {config.default_subtitle_languages.join(', ')}</span>
+                        <span>Phiên bản máy chủ: v{config.version}</span>
+                      </div>
+                    )}
                   </div>
-                  <p className="access-mode-desc">{descriptor.description}</p>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="settings-fields-row">
-            <label className="settings-field">
-              <span className="settings-field-label">Ngôn ngữ nói ưu tiên (Chống nghe nhầm)</span>
-              <select
-                className="settings-select"
-                aria-label="Ngôn ngữ nói ưu tiên"
-                value={sttLanguage}
-                onChange={(e) => setSttLanguage(e.target.value as SttLanguageOption)}
-              >
-                <option value="vi">Tiếng Việt (Khuyên dùng · Chống ảo giác tiếng Anh)</option>
-                <option value="auto">Tự động nhận diện (Việt / Anh / Nhật)</option>
-                <option value="en">Tiếng Anh (English)</option>
-                <option value="ja">Tiếng Nhật (日本語)</option>
-              </select>
-            </label>
-          </div>
-
-          {sttMode === 'local' ? (
-            <div className="settings-byok-form">
-              <div className="settings-fields-row">
-                <label className="settings-field">
-                  <span className="settings-field-label">Kích thước Model Whisper</span>
-                  <select
-                    className="settings-input"
-                    aria-label="Kích thước Model Whisper"
-                    value={sttModelSize}
-                    onChange={(e) => setSttModelSize(e.target.value as 'tiny' | 'base' | 'small')}
-                  >
-                    <option value="tiny">tiny (siêu nhẹ)</option>
-                    <option value="base">base (cân bằng)</option>
-                    <option value="small">small (khuyên dùng · chính xác)</option>
-                  </select>
-                </label>
-
-                <label className="settings-field">
-                  <span className="settings-field-label">Thiết bị chạy Local STT</span>
-                  <select
-                    className="settings-input"
-                    aria-label="Thiết bị chạy Local STT"
-                    value={sttDevice}
-                    onChange={(e) => setSttDevice(e.target.value as 'auto' | 'cpu' | 'cuda')}
-                  >
-                    <option value="auto">auto (tự chọn)</option>
-                    <option value="cpu">cpu (int8)</option>
-                    <option value="cuda">cuda (GPU float16)</option>
-                  </select>
-                </label>
-              </div>
-
-              <div className="settings-actions-row">
-                <button
-                  type="button"
-                  className="settings-primary-btn"
-                  disabled={isSubmitting}
-                  onClick={() => {
-                    void onSaveAndTestSttLocal({
-                      modelSize: sttModelSize,
-                      device: sttDevice,
-                      sttLanguage,
-                    });
-                  }}
-                >
-                  {isSubmitting ? 'Đang kiểm tra…' : 'Kiểm tra Local STT'}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="settings-byok-form">
-              <p className="settings-section-subtitle">
-                Dùng chung API Key đã lưu cho LLM (Gemini hoặc Groq Whisper{' '}
-                <code>whisper-large-v3-turbo</code> siêu nhanh).
-              </p>
-              <div className="settings-actions-row">
-                <button
-                  type="button"
-                  className="settings-primary-btn"
-                  disabled={isSubmitting}
-                  onClick={() => {
-                    void onSaveSttByok(sttLanguage);
-                  }}
-                >
-                  {isSubmitting ? 'Đang lưu…' : 'Dùng Gemini Audio STT (BYOK)'}
-                </button>
-                {onSaveSttGroq && (
-                  <button
-                    type="button"
-                    className="overlay-btn"
-                    disabled={isSubmitting}
-                    onClick={() => {
-                      void onSaveSttGroq(sttLanguage);
-                    }}
-                  >
-                    {isSubmitting ? 'Đang lưu…' : 'Dùng Groq Whisper STT (Siêu nhanh)'}
-                  </button>
                 )}
               </div>
+            </>
+          )}
+
+          {activeSubTab === 'voice' && (
+            <>
+              {onSaveAndTestTtsLocal && onSaveAndTestTtsCloud && (
+                <div className="settings-section" aria-label="Cấu hình Giọng nói TTS">
+                  <div className="settings-section-head">
+                    <div>
+                      <h3 className="settings-section-title">Giọng nói của Miku</h3>
+                      <p className="settings-section-subtitle">
+                        Đọc thoại tiếng Nhật tự nhiên, có thể phối trộn độc lập với bộ não AI.
+                      </p>
+                    </div>
+                    <label className="disclosure-checkbox-row">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-checked={ttsEnabled}
+                        checked={ttsEnabled}
+                        onChange={(e) => setTtsEnabled(e.target.checked)}
+                      />
+                      <span>Bật giọng nói tiếng Nhật (TTS)</span>
+                    </label>
+                  </div>
+
+                  <div
+                    className="settings-mode-grid-2"
+                    role="radiogroup"
+                    aria-label="Chế độ kết nối TTS"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={ttsMode === 'local'}
+                      className={`access-mode-card ${ttsMode === 'local' ? 'active' : ''}`}
+                      onClick={() => setTtsMode('local')}
+                    >
+                      <div className="access-mode-top">
+                        <span className="access-mode-label">Chạy trên máy</span>
+                        <span className="access-mode-badge">Ngoại tuyến</span>
+                      </div>
+                      <p className="access-mode-desc">
+                        Đọc giọng trực tiếp trên máy bằng gói ONNX hoặc GPT-SoVITS cục bộ.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={ttsMode === 'byok_direct'}
+                      className={`access-mode-card ${ttsMode === 'byok_direct' ? 'active' : ''}`}
+                      onClick={() => setTtsMode('byok_direct')}
+                    >
+                      <div className="access-mode-top">
+                        <span className="access-mode-label">Dịch vụ đám mây</span>
+                        <span className="access-mode-badge">Khóa cá nhân</span>
+                      </div>
+                      <p className="access-mode-desc">
+                        Kết nối OpenAI TTS, Fish Audio hoặc Google Gemini TTS bằng khóa riêng.
+                      </p>
+                    </button>
+                  </div>
+
+                  {ttsMode === 'local' ? (
+                    <div className="settings-byok-form">
+                      <div
+                        className="settings-mode-grid-2"
+                        role="radiogroup"
+                        aria-label="Chọn động cơ Local TTS"
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={localTtsEngine === 'onnx_sbv2'}
+                          className={`access-mode-card ${
+                            localTtsEngine === 'onnx_sbv2' ? 'active' : ''
+                          }`}
+                          onClick={() => setLocalTtsEngine('onnx_sbv2')}
+                        >
+                          <div className="access-mode-top">
+                            <span className="access-mode-label">ONNX Nhẹ máy</span>
+                            <span className="access-mode-badge">Khuyên dùng</span>
+                          </div>
+                          <p className="access-mode-desc">
+                            Dùng trực tiếp voice.onnx trong gói nhân vật, tự đổi sắc thái cảm xúc.
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={localTtsEngine === 'gpt_sovits'}
+                          className={`access-mode-card ${
+                            localTtsEngine === 'gpt_sovits' ? 'active' : ''
+                          }`}
+                          onClick={() => setLocalTtsEngine('gpt_sovits')}
+                        >
+                          <div className="access-mode-top">
+                            <span className="access-mode-label">GPT-SoVITS Cao cấp</span>
+                            <span className="access-mode-badge">Máy chủ riêng</span>
+                          </div>
+                          <p className="access-mode-desc">
+                            Kết nối máy chủ GPT-SoVITS cục bộ qua http://127.0.0.1:9880.
+                          </p>
+                        </button>
+                      </div>
+
+                      {localTtsEngine === 'onnx_sbv2' ? (
+                        <div className="settings-byok-form">
+                          <div className="settings-field">
+                            <span className="settings-field-label">Đường dẫn gói giọng chuẩn</span>
+                            <code className="settings-input">
+                              {`characters/${characterId}/voice/voice.onnx`}
+                            </code>
+                          </div>
+                          <div className="settings-actions-row">
+                            <button
+                              type="button"
+                              className="settings-primary-btn"
+                              disabled={isSubmitting || !onSaveAndTestTtsOnnx}
+                              onClick={() => {
+                                void onSaveAndTestTtsOnnx?.({ ttsEnabled, characterId });
+                              }}
+                            >
+                              {isSubmitting ? 'Đang kiểm tra…' : 'Kiểm tra Voice Pack ONNX'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <label className="settings-field">
+                            <span className="settings-field-label">
+                              Địa chỉ GPT-SoVITS cục bộ (127.0.0.1)
+                            </span>
+                            <input
+                              type="text"
+                              className="settings-input"
+                              value={ttsLocalUrl}
+                              onChange={(e) => setTtsLocalUrl(e.target.value)}
+                              placeholder="http://127.0.0.1:9880"
+                            />
+                          </label>
+                          <div className="settings-fields-row">
+                            <label className="settings-field">
+                              <span className="settings-field-label">
+                                Đường dẫn file mẫu (.wav) trên máy
+                              </span>
+                              <input
+                                type="text"
+                                className="settings-input"
+                                value={ttsRefAudioPath}
+                                onChange={(e) => setTtsRefAudioPath(e.target.value)}
+                                placeholder="D:\voices\miku_ref.wav"
+                              />
+                            </label>
+                            <label className="settings-field">
+                              <span className="settings-field-label">
+                                Câu thoại mẫu tiếng Nhật
+                              </span>
+                              <input
+                                type="text"
+                                className="settings-input"
+                                value={ttsPromptText}
+                                onChange={(e) => setTtsPromptText(e.target.value)}
+                                placeholder="こんにちは、中野三玖です。"
+                              />
+                            </label>
+                          </div>
+                          <div className="settings-actions-row">
+                            <button
+                              type="button"
+                              className="settings-primary-btn"
+                              disabled={isSubmitting}
+                              onClick={() => {
+                                void onSaveAndTestTtsLocal({
+                                  ttsEnabled,
+                                  baseUrl: ttsLocalUrl,
+                                  refAudioPath: ttsRefAudioPath,
+                                  promptText: ttsPromptText,
+                                });
+                              }}
+                            >
+                              Lưu &amp; Kiểm tra kết nối Local TTS
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="settings-byok-form">
+                      <label className="settings-field">
+                        <span className="settings-field-label">Nhà cung cấp Cloud TTS</span>
+                        <select
+                          className="settings-select"
+                          value={ttsCloudProvider}
+                          onChange={(e) =>
+                            setTtsCloudProvider(
+                              e.target.value as 'openai_tts' | 'fish_audio' | 'gemini_tts',
+                            )
+                          }
+                        >
+                          <option value="openai_tts">OpenAI TTS (gpt-4o-mini-tts)</option>
+                          <option value="fish_audio">Fish Audio TTS</option>
+                          <option value="gemini_tts">Google Gemini TTS</option>
+                        </select>
+                      </label>
+                      <label className="disclosure-checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={ttsDisclosureAccepted}
+                          onChange={(e) => setTtsDisclosureAccepted(e.target.checked)}
+                        />
+                        <span>
+                          Đồng ý gửi văn bản tiếng Nhật tới Cloud TTS bằng khóa cá nhân lưu trong
+                          Windows Credential Manager.
+                        </span>
+                      </label>
+                      <label className="settings-field">
+                        <span className="settings-field-label">Khóa API Cloud TTS</span>
+                        <input
+                          type="password"
+                          className="settings-input"
+                          autoComplete="off"
+                          spellCheck={false}
+                          value={ttsApiKeyInput}
+                          onChange={(e) => setTtsApiKeyInput(e.target.value)}
+                          placeholder="Nhập khóa API Cloud TTS..."
+                        />
+                      </label>
+                      <div className="settings-actions-row">
+                        <button
+                          type="button"
+                          className="settings-primary-btn"
+                          disabled={
+                            isSubmitting ||
+                            !vaultAvailable ||
+                            (ttsApiKeyInput.trim().length > 0 && !ttsDisclosureAccepted)
+                          }
+                          onClick={() => {
+                            void onSaveAndTestTtsCloud({
+                              ttsEnabled,
+                              provider: ttsCloudProvider,
+                              apiKey: ttsApiKeyInput,
+                              disclosureAccepted: ttsDisclosureAccepted,
+                            }).then((ok) => {
+                              if (ok) {
+                                setTtsApiKeyInput('');
+                              }
+                            });
+                          }}
+                        >
+                          Lưu &amp; Kiểm tra Cloud TTS
+                        </button>
+                        <button
+                          type="button"
+                          className="settings-danger-btn"
+                          disabled={isSubmitting || !(ttsCloudProfile?.has_credential ?? false)}
+                          onClick={() => {
+                            void onDeleteCredential('tts_byok_default').then((ok) => {
+                              if (ok) {
+                                setTtsApiKeyInput('');
+                              }
+                            });
+                          }}
+                        >
+                          <IconTrash size={14} />
+                          <span>Xóa khóa TTS</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {onSaveSttByok && onSaveAndTestSttLocal && (
+                <div className="settings-section" aria-label="Nhận diện giọng nói Micro">
+                  <div className="settings-section-head">
+                    <div>
+                      <h3 className="settings-section-title">Nhận diện giọng nói Micro</h3>
+                      <p className="settings-section-subtitle">
+                        Nếu đang dùng Groq hoặc Gemini cho Bộ não, Micro tự động dùng chung khóa API
+                        đã lưu.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="settings-fields-row">
+                    <label className="settings-field">
+                      <span className="settings-field-label">
+                        Ngôn ngữ nói ưu tiên (Chống nghe nhầm)
+                      </span>
+                      <select
+                        className="settings-select"
+                        aria-label="Ngôn ngữ nói ưu tiên"
+                        value={sttLanguage}
+                        onChange={(e) => setSttLanguage(e.target.value as SttLanguageOption)}
+                      >
+                        <option value="vi">Tiếng Việt (Khuyên dùng)</option>
+                        <option value="auto">Tự động nhận diện (Việt / Anh / Nhật)</option>
+                        <option value="en">Tiếng Anh (English)</option>
+                        <option value="ja">Tiếng Nhật (日本語)</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div
+                    className="settings-mode-grid-2"
+                    role="radiogroup"
+                    aria-label="Chế độ kết nối STT"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={sttMode === 'byok_direct'}
+                      className={`access-mode-card ${sttMode === 'byok_direct' ? 'active' : ''}`}
+                      onClick={() => setSttMode('byok_direct')}
+                    >
+                      <div className="access-mode-top">
+                        <span className="access-mode-label">Dùng mây · Nhanh</span>
+                        <span className="access-mode-badge">Khuyên dùng</span>
+                      </div>
+                      <p className="access-mode-desc">
+                        Nhận diện siêu nhanh qua Groq Whisper hoặc Google Gemini Audio STT.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={sttMode === 'local'}
+                      className={`access-mode-card ${sttMode === 'local' ? 'active' : ''}`}
+                      onClick={() => setSttMode('local')}
+                    >
+                      <div className="access-mode-top">
+                        <span className="access-mode-label">Chạy trên máy · Whisper Local</span>
+                        <span className="access-mode-badge">Ngoại tuyến</span>
+                      </div>
+                      <p className="access-mode-desc">
+                        Chạy offline hoàn toàn bằng faster-whisper trên CPU hoặc GPU của bạn.
+                      </p>
+                    </button>
+                  </div>
+
+                  {sttMode === 'local' ? (
+                    <div className="settings-byok-form">
+                      <div className="settings-fields-row">
+                        <label className="settings-field">
+                          <span className="settings-field-label">Kích thước Model Whisper</span>
+                          <select
+                            className="settings-select"
+                            aria-label="Kích thước Model Whisper"
+                            value={sttModelSize}
+                            onChange={(e) =>
+                              setSttModelSize(e.target.value as 'tiny' | 'base' | 'small')
+                            }
+                          >
+                            <option value="tiny">tiny (siêu nhẹ)</option>
+                            <option value="base">base (cân bằng)</option>
+                            <option value="small">small (khuyên dùng · chính xác)</option>
+                          </select>
+                        </label>
+
+                        <label className="settings-field">
+                          <span className="settings-field-label">Thiết bị chạy Local STT</span>
+                          <select
+                            className="settings-select"
+                            aria-label="Thiết bị chạy Local STT"
+                            value={sttDevice}
+                            onChange={(e) =>
+                              setSttDevice(e.target.value as 'auto' | 'cpu' | 'cuda')
+                            }
+                          >
+                            <option value="auto">auto (tự chọn)</option>
+                            <option value="cpu">cpu (int8)</option>
+                            <option value="cuda">cuda (GPU float16)</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="settings-actions-row">
+                        <button
+                          type="button"
+                          className="settings-primary-btn"
+                          disabled={isSubmitting}
+                          onClick={() => {
+                            void onSaveAndTestSttLocal({
+                              modelSize: sttModelSize,
+                              device: sttDevice,
+                              sttLanguage,
+                            });
+                          }}
+                        >
+                          {isSubmitting ? 'Đang kiểm tra…' : 'Kiểm tra Local STT'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="settings-actions-row">
+                      {onSaveSttGroq && (
+                        <button
+                          type="button"
+                          className="settings-primary-btn"
+                          disabled={isSubmitting}
+                          onClick={() => {
+                            void onSaveSttGroq(sttLanguage);
+                          }}
+                        >
+                          {isSubmitting ? 'Đang lưu…' : 'Dùng Groq Whisper STT (Siêu nhanh)'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="overlay-btn-secondary"
+                        disabled={isSubmitting}
+                        onClick={() => {
+                          void onSaveSttByok(sttLanguage);
+                        }}
+                      >
+                        {isSubmitting ? 'Đang lưu…' : 'Dùng Gemini Audio STT (BYOK)'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {activeSubTab === 'sticker' && (
+            <div className="settings-section" aria-label="Sticker Overlay trên màn hình">
+              <div className="settings-section-head">
+                <div>
+                  <h3 className="settings-section-title">Sticker Overlay trên màn hình</h3>
+                  <p className="settings-section-subtitle">
+                    Miku đồng hành trực tiếp trên màn hình nền Windows của bạn
+                  </p>
+                </div>
+              </div>
+
+              <ul className="settings-guide-list">
+                <li>Kéo thả Sticker tự do tới bất kỳ góc nào trên màn hình mà không bị hút mép.</li>
+                <li>Kéo xuống vòng tròn X giữa đáy màn hình hoặc chuột phải để ẩn Sticker.</li>
+                <li>Kéo góc dưới-phải hoặc giữ Ctrl + lăn chuột để phóng to / thu nhỏ Sticker.</li>
+              </ul>
+
+              <div className="settings-actions-row">
+                {onToggleOverlayAutoShow && (
+                  <label className="disclosure-checkbox-row">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={overlayAutoShowOnMinimize}
+                      checked={overlayAutoShowOnMinimize}
+                      onChange={(e) => {
+                        void onToggleOverlayAutoShow(e.target.checked);
+                      }}
+                    />
+                    <span>Tự động hiện Sticker Overlay khi thu nhỏ ứng dụng</span>
+                  </label>
+                )}
+              </div>
+
+              {onResetOverlayGeometry && (
+                <div className="settings-actions-row">
+                  <button
+                    type="button"
+                    className="overlay-btn-secondary"
+                    onClick={() => {
+                      void onResetOverlayGeometry();
+                    }}
+                  >
+                    <IconUndo size={14} />
+                    <span>Đặt lại vị trí &amp; kích cỡ mặc định</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
+
+          {activeSubTab === 'proactive' && (
+            proactive ? (
+              <ProactivePanel
+                settings={proactive.settings}
+                reminders={proactive.reminders}
+                events={proactive.events}
+                lastEvaluateResult={proactive.lastEvaluateResult}
+                isLoading={proactive.isLoading}
+                isSaving={proactive.isSaving}
+                errorMessage={proactive.errorMessage}
+                feedbackMessage={proactive.feedbackMessage}
+                onSaveSettings={proactive.saveSettings}
+                onCreateReminder={proactive.createReminder}
+                onCompleteReminder={proactive.completeReminder}
+                onSnoozeReminder={proactive.snoozeReminder}
+                onDeleteReminder={proactive.deleteReminder}
+                onEvaluateTriggers={proactive.evaluateTriggers}
+              />
+            ) : (
+              <div className="settings-section">
+                <h3 className="settings-section-title">Lời nhắc &amp; Chủ động</h3>
+                <p className="settings-section-subtitle">
+                  Đang kết nối dữ liệu lời nhắc với máy chủ cục bộ…
+                </p>
+              </div>
+            )
+          )}
         </div>
-      )}
-
-      {(onToggleOverlayAutoShow || onResetOverlayGeometry) && (
-        <div className="settings-section" aria-label="Sticker Overlay trên màn hình">
-          <div className="settings-section-head">
-            <div>
-              <h3 className="settings-section-title">Sticker Overlay trên màn hình</h3>
-              <p className="settings-section-subtitle">
-                Kéo thả Sticker tự do mọi góc · Kéo xuống nút ✕ giữa đáy màn hình hoặc chuột phải
-                để ẩn · Kéo góc dưới-phải hoặc Ctrl + lăn chuột để đổi kích cỡ.
-              </p>
-            </div>
-          </div>
-
-          <div className="settings-actions-row">
-            {onToggleOverlayAutoShow && (
-              <label className="disclosure-checkbox-row">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-checked={overlayAutoShowOnMinimize}
-                  checked={overlayAutoShowOnMinimize}
-                  onChange={(e) => {
-                    void onToggleOverlayAutoShow(e.target.checked);
-                  }}
-                />
-                <span>Tự động hiện Sticker Overlay khi thu nhỏ ứng dụng</span>
-              </label>
-            )}
-            {onResetOverlayGeometry && (
-              <button
-                type="button"
-                className="overlay-btn"
-                onClick={() => {
-                  void onResetOverlayGeometry();
-                }}
-              >
-                Đặt lại vị trí &amp; kích cỡ mặc định
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {proactive && (
-        <ProactivePanel
-          settings={proactive.settings}
-          reminders={proactive.reminders}
-          events={proactive.events}
-          lastEvaluateResult={proactive.lastEvaluateResult}
-          isLoading={proactive.isLoading}
-          isSaving={proactive.isSaving}
-          errorMessage={proactive.errorMessage}
-          feedbackMessage={proactive.feedbackMessage}
-          onSaveSettings={proactive.saveSettings}
-          onCreateReminder={proactive.createReminder}
-          onCompleteReminder={proactive.completeReminder}
-          onSnoozeReminder={proactive.snoozeReminder}
-          onDeleteReminder={proactive.deleteReminder}
-          onEvaluateTriggers={proactive.evaluateTriggers}
-        />
-      )}
-
-      {config && (
-        <div className="settings-runtime-footer">
-          <span>Output: {config.default_output_language}</span>
-          <span>Phụ đề: {config.default_subtitle_languages.join(', ')}</span>
-          <span>Sidecar v{config.version}</span>
-        </div>
-      )}
+      </div>
     </section>
   );
 };

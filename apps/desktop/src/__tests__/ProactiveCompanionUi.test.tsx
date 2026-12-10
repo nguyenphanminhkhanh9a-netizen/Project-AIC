@@ -586,9 +586,10 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     const user = userEvent.setup();
 
     render(<App />);
-    await screen.findByText(/Sidecar Online/);
+    await screen.findByText(/Đã kết nối/);
 
     await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
+    await user.click(screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i }));
     const section = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');
 
     const masterSwitch = within(section).getByRole('switch', {
@@ -678,9 +679,10 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     const user = userEvent.setup();
 
     render(<App />);
-    await screen.findByText(/Sidecar Online/);
+    await screen.findByText(/Đã kết nối/);
 
     await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
+    await user.click(screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i }));
     const section = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');
 
     // Verify events list with Vietnamese policy reasons
@@ -748,7 +750,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     const user = userEvent.setup();
 
     render(<App />);
-    await screen.findByText(/Sidecar Online/);
+    await screen.findByText(/Đã kết nối/);
 
     await waitFor(() => {
       expect(ProactiveTestWebSocket.instances).toHaveLength(1);

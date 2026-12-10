@@ -1,53 +1,61 @@
-/* Velvet Sakura Dark Design Tokens (Figma v2 · node-id=6-2)
+/* Obsidian & Sakura Mist Design Tokens (v2 · 60-30-10 Neutral Charcoal + Soft Sakura)
  * Centralized CSS variables so theme colors, glassmorphism, typography,
  * and spacing can be updated without touching application logic.
  */
 
 :root {
-  /* Core Surfaces */
-  --bg-void: #110d16;
-  --bg-surface: #1b1424;
-  --bg-elevated: #251b31;
-  --bg-canvas-gradient: linear-gradient(
-    140deg,
-    rgb(21, 14, 30) 0%,
-    rgb(29, 18, 38) 36%,
-    rgb(17, 11, 23) 72%
-  );
+  /* 60% Neutral Charcoal Surfaces */
+  --bg-void: #0b0c0f;
+  --bg-surface: #121318;
+  --bg-card: #171920;
+  --bg-elevated: #1e2029;
+  --bg-canvas-gradient: radial-gradient(
+      720px 480px at 82% 8%,
+      rgba(235, 111, 158, 0.065),
+      transparent 65%
+    ),
+    radial-gradient(
+      520px 420px at 14% 92%,
+      rgba(148, 163, 184, 0.045),
+      transparent 65%
+    ),
+    #0b0c0f;
 
-  /* Glassmorphism Surfaces */
-  --glass-header-bg: rgba(21, 15, 30, 0.72);
-  --glass-dock-bg: rgba(30, 21, 40, 0.85);
-  --glass-hud-bg: rgba(30, 21, 40, 0.86);
-  --glass-dialogue-bg: rgba(26, 18, 36, 0.9);
-  --glass-input-bg: rgba(30, 21, 41, 0.92);
+  /* 30% Dark Glass Surfaces & Crisp Hairline Borders */
+  --glass-header-bg: rgba(18, 19, 24, 0.92);
+  --glass-dock-bg: rgba(18, 19, 24, 0.94);
+  --glass-hud-bg: rgba(23, 25, 32, 0.92);
+  --glass-dialogue-bg: rgba(18, 19, 24, 0.92);
+  --glass-input-bg: rgba(18, 19, 24, 0.96);
 
-  /* Borders & Accents */
-  --border-pink-subtle: #3c2847;
-  --border-pink-soft: rgba(255, 92, 147, 0.22);
-  --border-pink-medium: rgba(255, 92, 147, 0.35);
-  --border-pink-strong: rgba(255, 92, 147, 0.48);
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-medium: rgba(255, 255, 255, 0.13);
+  --border-pink-subtle: rgba(255, 255, 255, 0.08);
+  --border-pink-soft: rgba(255, 255, 255, 0.12);
+  --border-pink-medium: rgba(235, 111, 158, 0.42);
+  --border-pink-strong: rgba(235, 111, 158, 0.58);
 
-  --accent-pink: #ff5c93;
-  --accent-pink-light: #ff8fb8;
-  --accent-pink-soft: #3a1c33;
-  --accent-pink-gradient: linear-gradient(90deg, #ff4f8b 0%, #ff85b3 100%);
-  --accent-lavender: #c792ea;
+  /* 10% Restrained Sakura Rose Accent */
+  --accent-pink: #eb6f9e;
+  --accent-pink-light: #f486b0;
+  --accent-pink-soft: rgba(235, 111, 158, 0.13);
+  --accent-pink-gradient: linear-gradient(135deg, #eb6f9e 0%, #f486b0 100%);
+  --accent-lavender: #94a3b8;
 
-  /* Status */
-  --status-online: #4ade80;
-  --status-online-soft: #152e24;
+  /* Restrained Status */
+  --status-online: #34d399;
+  --status-online-soft: rgba(52, 211, 153, 0.12);
   --status-warn: #fbbf24;
-  --status-warn-soft: rgba(251, 191, 36, 0.14);
-  --status-error: #fb7185;
-  --status-error-soft: rgba(251, 113, 133, 0.14);
+  --status-warn-soft: rgba(251, 191, 36, 0.12);
+  --status-error: #fca5a5;
+  --status-error-soft: rgba(239, 68, 68, 0.1);
 
   /* Text */
-  --text-primary: #fff5f8;
-  --text-secondary: #cbb6c6;
-  --text-muted: #8e778c;
-  --text-on-accent: #ffffff;
-  --text-watermark: rgba(255, 143, 184, 0.06);
+  --text-primary: #f3f4f6;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
+  --text-on-accent: #14080e;
+  --text-watermark: rgba(235, 111, 158, 0.045);
 
   /* Character Overlay Subtitle Tokens (extensible per character) */
   --overlay-subtitle-color: #ffe8f0;
@@ -59,15 +67,15 @@
   --font-jp: 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo', sans-serif;
 
   /* Radii & Shadows */
-  --radius-sm: 12px;
-  --radius-md: 16px;
-  --radius-lg: 20px;
-  --radius-xl: 24px;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
   --radius-pill: 999px;
 
-  --shadow-window: 0 20px 56px rgba(242, 64, 140, 0.16);
-  --shadow-dock: 0 12px 28px rgba(0, 0, 0, 0.35);
-  --shadow-dialogue: 0 12px 32px rgba(255, 92, 147, 0.2);
-  --shadow-accent: 0 4px 14px rgba(255, 92, 147, 0.35);
+  --shadow-window: 0 20px 56px rgba(0, 0, 0, 0.45);
+  --shadow-dock: 0 12px 28px rgba(0, 0, 0, 0.42);
+  --shadow-dialogue: 0 12px 32px rgba(0, 0, 0, 0.36);
+  --shadow-accent: 0 4px 14px rgba(235, 111, 158, 0.24);
   --blur-glass: blur(18px);
 }

@@ -261,13 +261,16 @@ describe('v0.5.0 UI Polish regressions (PR #29)', () => {
       </>,
     );
 
-    expect(screen.getByText('ja-JP / vi-VN | BYOK Direct')).toBeInTheDocument();
-    expect(screen.queryByText(/ja-JP · ja-JP/)).not.toBeInTheDocument();
+    const statusPill = screen.getAllByRole('status')[0];
+    expect(statusPill).toHaveTextContent('Đã kết nối');
+    expect(statusPill.getAttribute('title')).toContain('ja-JP/vi-VN');
+    expect(statusPill.getAttribute('title')).not.toContain('ja-JP/ja-JP');
+    expect(screen.queryByText(/BYOK Direct/i)).not.toBeInTheDocument();
 
     expect(screen.getAllByText('Xin chào Miku').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText('Bạn · Bạn')).not.toBeInTheDocument();
 
     expect(screen.queryByText(/Task 1\.4/)).not.toBeInTheDocument();
-    expect(screen.getByText('Local TTS & STT sẵn sàng')).toBeInTheDocument();
+    expect(screen.queryByText(/Milestone M5|ADR-009|Managed Gateway/i)).not.toBeInTheDocument();
   });
 });
