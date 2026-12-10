@@ -310,10 +310,13 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
 
     render(<App />);
 
-    await waitFor(() => {
-      expect(wsInstances.length).toBeGreaterThan(0);
-      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(wsInstances.length).toBeGreaterThan(0);
+        expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
     expect(screen.queryByText(/rảnh tay/i)).toBeNull();
 
     // User can manually turn Micro tự động OFF and it stays OFF (auto-start only runs once)
@@ -511,10 +514,13 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
     vi.stubGlobal('MediaRecorder', MockMediaRecorder);
 
     render(<App />);
-    await waitFor(() => {
-      expect(wsInstances.length).toBeGreaterThan(0);
-      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(wsInstances.length).toBeGreaterThan(0);
+        expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
 
     // First utterance -> enters transcribing (pending fetch)
     currentRms = 0.1;

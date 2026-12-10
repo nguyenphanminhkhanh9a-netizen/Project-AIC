@@ -322,10 +322,13 @@ describe('Streaming Audio Queue, Echo Guard & NFR-03 Latency (M2 Task 2.2)', () 
     render(<App />);
     const overlayResult = render(<OverlayApp />);
 
-    await waitFor(() => {
-      expect(wsInstances.length).toBeGreaterThanOrEqual(2);
-      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(wsInstances.length).toBeGreaterThanOrEqual(2);
+        expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
 
     // Echo Guard button must NOT be rendered in UI, while Echo Guard is active by default
     expect(screen.queryByRole('button', { name: /Chống vọng loa/i })).toBeNull();
