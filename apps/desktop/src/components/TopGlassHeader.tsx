@@ -7,6 +7,7 @@ import type {
   SidecarLifecycleState,
   VoicePipelineState,
 } from '../lib/types';
+import { IconMouseLock, IconPin, IconSpark, IconSticker } from './Icons';
 
 interface TopGlassHeaderProps {
   characterName: string;
@@ -33,20 +34,6 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   gemini: 'Gemini',
 };
 
-function formatAccessMode(
-  mode: string,
-  provider?: string | null,
-): string {
-  const providerLabel = provider ? (PROVIDER_DISPLAY_NAMES[provider] ?? provider) : null;
-  if (mode === 'local') {
-    return providerLabel ? `Local · ${providerLabel}` : 'Local';
-  }
-  if (mode === 'byok_direct') {
-    return providerLabel ? `Cloud BYOK · ${providerLabel}` : 'BYOK Direct';
-  }
-  return mode;
-}
-
 export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   characterName,
   sidecarState,
@@ -57,8 +44,6 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   activeLlmProvider = null,
   activeLlmAccessMode = null,
   wsConnected,
-  handsFreeEnabled = false,
-  voiceState = 'off',
   overlayState,
   onToggleOverlay,
   onToggleAlwaysOnTop,
@@ -71,11 +56,17 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
       ? 'status-pill status-pill--warn'
       : 'status-pill status-pill--error';
 
+  const providerLabel = activeLlmProvider
+    ? (PROVIDER_DISPLAY_NAMES[activeLlmProvider] ?? activeLlmProvider)
+    : null;
+
   const statusText = isOnline
-    ? `Sidecar Online · ${host ?? '127.0.0.1'}${port ? `:${port}` : ''}${wsConnected ? ' · WS' : ''}`
+    ? providerLabel
+      ? `Đã kết nối · ${providerLabel}`
+      : 'Đã kết nối'
     : sidecarState === 'starting'
-      ? 'Đang khởi chạy Sidecar…'
-      : 'Sidecar Offline';
+      ? 'Đang khởi chạy…'
+      : 'Mất kết nối';
 
   const langParts = config
     ? Array.from(
@@ -83,68 +74,56 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
       )
     : ['ja-JP', 'vi-VN'];
   const effectiveMode = activeLlmAccessMode ?? config?.ai_access_mode ?? 'byok_direct';
-  const configLabel = `${langParts.join(' / ')}  |  ${formatAccessMode(effectiveMode, activeLlmProvider)}`;
+  const technicalTooltip = `Sidecar ${host ?? '127.0.0.1'}${port ? `:${port}` : ''}${
+    wsConnected ? ' · WS' : ''
+  } · ${langParts.join('/')} · ${effectiveMode}`;
+
+  const showContextualStickerControls = overlayState.visible || overlayState.clickThrough;
 
   return (
     <header className="top-header">
       <div className="brand-group">
         <div className="brand-badge" aria-hidden="true">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-            <path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3z" />
-          </svg>
+          <IconSpark size={16} />
         </div>
         <div>
           <h1 className="brand-title">Project AIC</h1>
-          <p className="brand-subtitle">{characterName} · Companion Stage</p>
+          <p className="brand-subtitle">{characterName}</p>
         </div>
       </div>
 
       <div className="header-pills">
-        <div className={pillClass} role="status" aria-live="polite">
+        <div className={pillClass} role="status" aria-live="polite" title={technicalTooltip}>
           <span className="status-dot" aria-hidden="true" />
           <span>{statusText}</span>
         </div>
 
-        <div className="config-pill" title="Cấu hình công khai từ GET /api/v1/config">
-          {configLabel}
-        </div>
+        <div className="overlay-controls-group" aria-label="Điều khiển Sticker Overlay">
+          {showContextualStickerControls && (
+            <>
+              <button
+                type="button"
+                className={`overlay-toggle-chip ${overlayState.alwaysOnTop ? 'overlay-toggle-chip--active' : ''}`}
+                aria-pressed={overlayState.alwaysOnTop}
+                title="Giữ Sticker luôn nổi trên cùng"
+                onClick={onToggleAlwaysOnTop}
+              >
+                <IconPin size={13} />
+                <span>Luôn nổi</span>
+              </button>
 
-        {handsFreeEnabled && (
-          <div
-            className={`status-pill ${voiceState === 'hearing_speech' ? 'status-pill--online' : 'status-pill--warn'}`}
-            title="Micro tự động đang bật"
-          >
-            <span className="status-dot" aria-hidden="true" />
-            <span>
-              {voiceState === 'hearing_speech'
-                ? 'Mic: Đang nghe…'
-                : voiceState === 'transcribing'
-                  ? 'Mic: Đang dịch…'
-                  : 'Micro tự động: BẬT'}
-            </span>
-          </div>
-        )}
-
-        <div className="overlay-controls-group" aria-label="Điều khiển Character Overlay">
-          <button
-            type="button"
-            className={`overlay-toggle-chip ${overlayState.alwaysOnTop ? 'overlay-toggle-chip--active' : ''}`}
-            aria-pressed={overlayState.alwaysOnTop}
-            title="Giữ cửa sổ Character Overlay luôn nổi trên cùng"
-            onClick={onToggleAlwaysOnTop}
-          >
-            {overlayState.alwaysOnTop ? 'Ghim: BẬT' : 'Ghim: TẮT'}
-          </button>
-
-          <button
-            type="button"
-            className={`overlay-toggle-chip ${overlayState.clickThrough ? 'overlay-toggle-chip--active' : ''}`}
-            aria-pressed={overlayState.clickThrough}
-            title="Mặc định TẮT để kéo thả & chuột phải vào nhân vật; luôn tắt được từ đây"
-            onClick={onToggleClickThrough}
-          >
-            {overlayState.clickThrough ? 'Xuyên chuột: BẬT' : 'Xuyên chuột: TẮT'}
-          </button>
+              <button
+                type="button"
+                className={`overlay-toggle-chip ${overlayState.clickThrough ? 'overlay-toggle-chip--active' : ''}`}
+                aria-pressed={overlayState.clickThrough}
+                title="Khóa chạm xuyên chuột vào Sticker (tắt tại đây nếu muốn kéo thả lại)"
+                onClick={onToggleClickThrough}
+              >
+                <IconMouseLock size={13} />
+                <span>Khóa chạm</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -152,11 +131,8 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
             aria-pressed={overlayState.visible}
             onClick={onToggleOverlay}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 17v5" />
-              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-            </svg>
-            <span>{overlayState.visible ? 'Ẩn Overlay' : 'Mở Overlay'}</span>
+            <IconSticker size={14} />
+            <span>{overlayState.visible ? 'Ẩn Sticker' : 'Mở Sticker'}</span>
           </button>
         </div>
       </div>

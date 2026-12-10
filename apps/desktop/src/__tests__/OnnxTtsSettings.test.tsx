@@ -69,10 +69,9 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
       />,
     );
 
-    // Switch to Character Pack ONNX
-    fireEvent.click(
-      screen.getByRole('radio', { name: /Character Pack ONNX \(Style-Bert-VITS2/i }),
-    );
+    // Switch to Giọng nói & Micro sub-tab, then switch to ONNX Nhẹ máy
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    fireEvent.click(screen.getByRole('radio', { name: /ONNX Nhẹ máy/i }));
     expect(screen.getByText('characters/miku_nakano/voice/voice.onnx')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Kiểm tra Voice Pack ONNX/i }));
@@ -83,8 +82,8 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
       });
     });
 
-    // Switch back to GPT-SoVITS Server
-    fireEvent.click(screen.getByRole('radio', { name: /GPT-SoVITS Server/i }));
+    // Switch back to GPT-SoVITS Cao cấp
+    fireEvent.click(screen.getByRole('radio', { name: /GPT-SoVITS Cao cấp/i }));
     fireEvent.click(screen.getByRole('button', { name: /Lưu & Kiểm tra kết nối Local TTS/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsLocal).toHaveBeenCalledTimes(1);

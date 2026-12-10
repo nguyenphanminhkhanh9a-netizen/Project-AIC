@@ -418,7 +418,7 @@ describe('Auto-Bootstrap Anime Sprites (Backend + Main Window + Overlay)', () =>
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Sidecar Online/)).toBeInTheDocument();
+      expect(screen.getByText(/Đã kết nối/)).toBeInTheDocument();
     });
 
     await waitFor(() => {

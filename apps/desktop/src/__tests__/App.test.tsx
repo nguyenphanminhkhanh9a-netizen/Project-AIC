@@ -250,10 +250,10 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Sidecar Online · 127\.0\.0\.1:54321 · WS/)).toBeInTheDocument();
+      expect(screen.getByText(/Đã kết nối/)).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/ja-JP \/ vi-VN\s+\|\s+BYOK Direct/)).toBeInTheDocument();
+    expect(screen.queryByText(/ja-JP \/ vi-VN/)).not.toBeInTheDocument();
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(sessionSetSpy).not.toHaveBeenCalled();
 
@@ -265,20 +265,31 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
       expect(screen.getByText('Vui vẻ · happy')).toBeInTheDocument();
     });
 
-    expect(screen.getByRole('button', { name: /Xuyên chuột: TẮT/i })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Mở Overlay/i }));
+    expect(screen.queryByRole('button', { name: /Luôn nổi/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Khóa chạm/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Mở Sticker/i }));
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Ẩn Overlay/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Ẩn Sticker/i })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: /Ghim: BẬT/i }));
+    const pinBtn = screen.getByRole('button', { name: /Luôn nổi/i });
+    expect(pinBtn).toHaveAttribute('aria-pressed', 'true');
+    await user.click(pinBtn);
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Ghim: TẮT/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Luôn nổi/i })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      );
     });
 
-    await user.click(screen.getByRole('button', { name: /Xuyên chuột: TẮT/i }));
+    const lockBtn = screen.getByRole('button', { name: /Khóa chạm/i });
+    expect(lockBtn).toHaveAttribute('aria-pressed', 'false');
+    await user.click(lockBtn);
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Xuyên chuột: BẬT/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Khóa chạm/i })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
     });
 
     await user.click(screen.getByRole('button', { name: /Quay lại Sân khấu/i }));

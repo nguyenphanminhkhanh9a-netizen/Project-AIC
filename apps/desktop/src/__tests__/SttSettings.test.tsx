@@ -79,18 +79,21 @@ describe('STT Settings Section (M2 Task 2.3)', () => {
       />,
     );
 
+    // Switch to Giọng nói & Micro sub-tab
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+
     const langSelect = screen.getByLabelText('Ngôn ngữ nói ưu tiên') as HTMLSelectElement;
     expect(langSelect.value).toBe('vi');
 
     // Default BYOK STT action passes default 'vi'
-    fireEvent.click(screen.getByRole('button', { name: /Dùng Gemini Audio STT \(BYOK\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Dùng Gemini Audio STT/i }));
     await waitFor(() => {
       expect(onSaveSttByok).toHaveBeenCalledWith('vi');
     });
 
-    // Change preferred language to 'ja' and switch to Local faster-whisper Offline
+    // Change preferred language to 'ja' and switch to Local faster-whisper
     fireEvent.change(langSelect, { target: { value: 'ja' } });
-    fireEvent.click(screen.getByRole('radio', { name: /Local \(faster-whisper Offline\)/i }));
+    fireEvent.click(screen.getByRole('radio', { name: /Chạy trên máy · Whisper Local/i }));
     fireEvent.change(screen.getByLabelText('Kích thước Model Whisper'), {
       target: { value: 'base' },
     });
@@ -107,9 +110,8 @@ describe('STT Settings Section (M2 Task 2.3)', () => {
       });
     });
 
-    // Managed Gateway radio for STT stays disabled
+    // Dead Managed Gateway radio is never rendered
     const sttRadiogroup = screen.getByRole('radiogroup', { name: 'Chế độ kết nối STT' });
-    const lockedGateway = sttRadiogroup.querySelector('button.locked') as HTMLButtonElement | null;
-    expect(lockedGateway?.disabled).toBe(true);
+    expect(sttRadiogroup.querySelector('button.locked')).toBeNull();
   });
 });

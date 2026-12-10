@@ -151,12 +151,12 @@ describe('Multi-Provider Fast Brain Settings & Header Indicator', () => {
     const user = userEvent.setup();
     render(<MultiBrainHarness connection={connection} />);
 
-    // Click Ollama Local brain card
-    const ollamaRadio = await screen.findByRole('radio', { name: /Ollama Local/i });
+    // Click Ollama Local source radio & verify no API key field
+    const ollamaRadio = await screen.findByRole('radio', { name: /Chạy trực tiếp trên máy \(Local\)/i });
     await user.click(ollamaRadio);
 
     expect(screen.getByLabelText(/Ollama Loopback URL/i)).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText(/Nhập API Key/i)).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/Nhập khóa API/i)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Lưu & Kiểm tra Ollama Local/i }));
 
@@ -164,7 +164,8 @@ describe('Multi-Provider Fast Brain Settings & Header Indicator', () => {
       expect(screen.getByText(/Đã kết nối thành công tới Ollama Local/i)).toBeInTheDocument();
     });
 
-    // Switch preferred spoken language to 'auto' and click Groq Whisper STT button
+    // Switch to Giọng nói & Micro sub-tab, select 'auto' and click Groq Whisper STT button
+    await user.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
     const langSelect = screen.getByLabelText('Ngôn ngữ nói ưu tiên') as HTMLSelectElement;
     expect(langSelect.value).toBe('vi');
     await user.selectOptions(langSelect, 'auto');
@@ -206,11 +207,14 @@ describe('Multi-Provider Fast Brain Settings & Header Indicator', () => {
     const { rerender } = render(
       <TopGlassHeader {...baseProps} activeLlmProvider="groq" activeLlmAccessMode="byok_direct" />,
     );
-    expect(screen.getByText(/Cloud BYOK · Groq/i)).toBeInTheDocument();
+    expect(screen.getByText('Đã kết nối · Groq')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Mở Sticker/i })).toBeInTheDocument();
+    expect(screen.queryByText(/BYOK Direct/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/127\.0\.0\.1:/)).not.toBeInTheDocument();
 
     rerender(
       <TopGlassHeader {...baseProps} activeLlmProvider="ollama" activeLlmAccessMode="local" />,
     );
-    expect(screen.getByText(/Local · Ollama/i)).toBeInTheDocument();
+    expect(screen.getByText('Đã kết nối · Ollama')).toBeInTheDocument();
   });
 });

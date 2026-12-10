@@ -355,8 +355,10 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
       />,
     );
 
+    await user.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+
     await waitFor(() => {
-      expect(screen.getByText('Local GPU (GPT-SoVITS)')).toBeInTheDocument();
+      expect(screen.getByText('GPT-SoVITS Cao cấp')).toBeInTheDocument();
     });
 
     await user.click(screen.getByLabelText('Bật giọng nói tiếng Nhật (TTS)'));
@@ -366,12 +368,12 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
       expect(postBodies[0]?.profile_id).toBe('tts_local_default');
     });
 
-    // Switch TTS mode to Cloud TTS (BYOK) and verify key clears & WebStorage untouched
-    await user.click(screen.getByRole('radio', { name: /Cloud TTS \(BYOK\)/i }));
-    const ttsKeyInput = screen.getByPlaceholderText('Nhập Cloud TTS API Key...') as HTMLInputElement;
+    // Switch TTS mode to Cloud TTS and verify key clears & WebStorage untouched
+    await user.click(screen.getByRole('radio', { name: /Dịch vụ đám mây/i }));
+    const ttsKeyInput = screen.getByPlaceholderText('Nhập khóa API Cloud TTS...') as HTMLInputElement;
     await user.type(ttsKeyInput, 'sk-proj-TestCloudTtsKey1234567890');
     await user.click(
-      screen.getByLabelText(/Tôi đồng ý gửi văn bản tiếng Nhật tới Cloud TTS/i),
+      screen.getByLabelText(/Đồng ý gửi văn bản tiếng Nhật tới Cloud TTS/i),
     );
     await user.click(screen.getByRole('button', { name: /Lưu & Kiểm tra Cloud TTS/i }));
 
