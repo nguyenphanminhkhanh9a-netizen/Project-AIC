@@ -460,7 +460,7 @@ describe('Auto-Bootstrap Anime Sprites (Backend + Main Window + Overlay)', () =>
       expect(screen.getByRole('button', { name: 'Lịch sử' })).toBeInTheDocument();
     });
     screen.getByRole('button', { name: 'Lịch sử' }).click();
-    const savedSessionBtn = await screen.findByRole('button', { name: /Phiên cũ cần khôi phục/i });
+    const savedSessionBtn = await screen.findByRole('button', { name: /^Phiên cũ cần khôi phục/i });
     savedSessionBtn.click();
 
     await waitFor(() => {

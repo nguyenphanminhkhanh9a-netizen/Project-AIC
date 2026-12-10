@@ -304,6 +304,7 @@ export interface UseSidecarSessionResult {
   cancelActiveTurn: () => void;
   startNewConversation: () => Promise<void>;
   switchConversation: (targetConversationId: string) => Promise<void>;
+  deleteConversation: (targetConversationId: string) => Promise<boolean>;
   toggleMute: () => void;
   stopAudio: () => void;
   clearMissingKeyError: () => void;
@@ -1781,6 +1782,82 @@ export function useSidecarSession(
     ],
   );
 
+  const deleteConversation = useCallback(
+    async (targetConversationId: string): Promise<boolean> => {
+      const trimmedId = targetConversationId.trim();
+      const api = apiRef.current;
+      if (!trimmedId || !api) {
+        return false;
+      }
+      const activeCharId = character?.character_id ?? activeCharacterIdRef.current;
+      const charDisplayName = character?.display_name ?? 'Nakano Miku';
+
+      try {
+        await api.deleteConversation(trimmedId, activeCharId);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Không thể xóa phiên trò chuyện.';
+        notifyPlaceholder(msg);
+        return false;
+      }
+
+      setConversations((prev) => prev.filter((item) => item.id !== trimmedId));
+      setJournalEntries((prev) => prev.filter((entry) => entry.conversationId !== trimmedId));
+
+      if (trimmedId === conversationIdRef.current) {
+        stopAudio();
+        activeTurnIdRef.current = null;
+        setIsThinking(false);
+        setMissingKeyError(null);
+        setActiveProactiveNotice(null);
+        setLastTurnLatency(null);
+
+        const nextConvId = crypto.randomUUID();
+        const nextAssetId = resolvePreferredAssetId(
+          characterRef.current,
+          'neutral',
+          characterRef.current?.default_asset_id ?? null,
+        );
+        const nextRevision = subtitleRevision + 1;
+
+        conversationIdRef.current = nextConvId;
+        setConversationId(nextConvId);
+        setHistory([]);
+        activeEmotionRef.current = 'neutral';
+        setActiveEmotion('neutral');
+        setActiveEffects([]);
+        setActiveAssetId(nextAssetId);
+        setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
+        setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+        setSubtitleRevision(nextRevision);
+
+        if (connectionRef.current) {
+          connectSessionWs(connectionRef.current, nextConvId, charDisplayName);
+        }
+        void emitStageStateSync({
+          characterId: activeCharId,
+          conversationId: nextConvId,
+          emotion: 'neutral',
+          assetId: nextAssetId,
+          dialogueVi: MOOD_PRESETS.neutral.dialogueVi,
+          subtitleRevision: nextRevision,
+          transitionMs,
+          updatedAt: Date.now(),
+        });
+      }
+
+      notifyPlaceholder('Đã xóa phiên trò chuyện.');
+      return true;
+    },
+    [
+      character,
+      connectSessionWs,
+      notifyPlaceholder,
+      stopAudio,
+      subtitleRevision,
+      transitionMs,
+    ],
+  );
+
   useEffect(() => {
     if (turnCompletedCount > 0) {
       void refreshConversations();
@@ -2022,6 +2099,7 @@ export function useSidecarSession(
     cancelActiveTurn,
     startNewConversation,
     switchConversation,
+    deleteConversation,
     toggleMute,
     stopAudio,
     clearMissingKeyError,

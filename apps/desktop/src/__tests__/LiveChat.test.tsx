@@ -436,7 +436,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     expect(createdSpy).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'Lịch sử' }));
-    const savedBtn = await screen.findByRole('button', { name: /Hôm nay cậu thế nào\?/i });
+    const savedBtn = await screen.findByRole('button', { name: /^Hôm nay cậu thế nào\?/i });
     await user.click(savedBtn);
 
     await waitFor(() => {

@@ -706,7 +706,7 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     expect(screen.getByText('2 phiên đã lưu')).toBeInTheDocument();
 
     const historyView = screen.getByLabelText('Lịch sử phiên trò chuyện');
-    await user.click(within(historyView).getByRole('button', { name: /Phiên hôm qua/i }));
+    await user.click(within(historyView).getByRole('button', { name: /^Phiên hôm qua/i }));
 
     await waitFor(() => {
       expect(screen.getAllByText('Thời Chiến Quốc thú vị lắm đúng không.').length).toBeGreaterThanOrEqual(1);
@@ -908,5 +908,137 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     });
 
     expect(result.current.conversationId).toBe(initialConvId);
+  });
+
+  it('supports 2-step delete confirmation in Lịch sử without window.confirm and switches to Stop button when thinking/speaking', async () => {
+    const onDeleteConversation = vi.fn().mockResolvedValue(true);
+    const onCancelTurn = vi.fn();
+
+    const { rerender } = render(
+      <>
+        <StageSubtitleStrip
+          characterDisplayName="Nakano Miku"
+          emotionLabel="Vui vẻ"
+          dialogueVi="Chào cậu!"
+          isThinking={true}
+          isSpeakingAudio={false}
+          handsFreeEnabled={true}
+          voiceState="listening"
+          onCancelTurn={onCancelTurn}
+        />
+        <MessengerChatPanel
+          characterId="miku_nakano"
+          characterDisplayName="Nakano Miku"
+          dialogueVi="Chào cậu!"
+          isThinking={true}
+          isSpeakingAudio={false}
+          history={[]}
+          conversations={[
+            {
+              id: 'conv-delete-1',
+              character_id: 'miku_nakano',
+              title: 'Phiên cần xóa',
+              status: 'active',
+              created_at: '2026-12-10T08:00:00Z',
+              updated_at: '2026-12-10T08:05:00Z',
+            },
+          ]}
+          journalEntries={[
+            {
+              id: 'm-del-1',
+              conversationId: 'conv-delete-1',
+              speaker: 'Bạn',
+              textVi: 'Tin nhắn trong phiên cần xóa',
+              textJa: '',
+              emotionLabel: 'Người dùng',
+              timestamp: '08:05',
+              createdAtIso: '2026-12-10T08:05:00Z',
+            },
+          ]}
+          activeConversationId="conv-delete-1"
+          onSendMessage={vi.fn()}
+          onCancelTurn={onCancelTurn}
+          onDeleteConversation={onDeleteConversation}
+          onOpenSettings={vi.fn()}
+          onPlaceholderAction={vi.fn()}
+        />
+      </>,
+    );
+
+    // 1. Both StageSubtitleStrip and MessengerChatPanel show Stop button while thinking
+    const stopButtons = screen.getAllByRole('button', { name: 'Dừng trả lời' });
+    expect(stopButtons).toHaveLength(2);
+    fireEvent.click(stopButtons[0]);
+    fireEvent.click(stopButtons[1]);
+    expect(onCancelTurn).toHaveBeenCalledTimes(2);
+
+    // 2. When idle (not thinking & not speaking), MessengerChatPanel returns to Gửi and StageSubtitleStrip hides Stop
+    rerender(
+      <>
+        <StageSubtitleStrip
+          characterDisplayName="Nakano Miku"
+          emotionLabel="Vui vẻ"
+          dialogueVi="Chào cậu!"
+          isThinking={false}
+          isSpeakingAudio={false}
+          handsFreeEnabled={true}
+          voiceState="listening"
+          onCancelTurn={onCancelTurn}
+        />
+        <MessengerChatPanel
+          characterId="miku_nakano"
+          characterDisplayName="Nakano Miku"
+          dialogueVi="Chào cậu!"
+          isThinking={false}
+          isSpeakingAudio={false}
+          history={[]}
+          conversations={[
+            {
+              id: 'conv-delete-1',
+              character_id: 'miku_nakano',
+              title: 'Phiên cần xóa',
+              status: 'active',
+              created_at: '2026-12-10T08:00:00Z',
+              updated_at: '2026-12-10T08:05:00Z',
+            },
+          ]}
+          journalEntries={[
+            {
+              id: 'm-del-1',
+              conversationId: 'conv-delete-1',
+              speaker: 'Bạn',
+              textVi: 'Tin nhắn trong phiên cần xóa',
+              textJa: '',
+              emotionLabel: 'Người dùng',
+              timestamp: '08:05',
+              createdAtIso: '2026-12-10T08:05:00Z',
+            },
+          ]}
+          activeConversationId="conv-delete-1"
+          onSendMessage={vi.fn()}
+          onCancelTurn={onCancelTurn}
+          onDeleteConversation={onDeleteConversation}
+          onOpenSettings={vi.fn()}
+          onPlaceholderAction={vi.fn()}
+        />
+      </>,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Dừng trả lời' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Gửi' })).toBeInTheDocument();
+
+    // 3. Open Lịch sử -> 2-step delete flow (Cancel keeps, Confirm deletes)
+    fireEvent.click(screen.getByRole('button', { name: 'Lịch sử' }));
+    const deleteBtn = screen.getByRole('button', { name: /Xóa phiên Phiên cần xóa/i });
+    fireEvent.click(deleteBtn);
+
+    expect(screen.getByRole('button', { name: 'Xác nhận xóa' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+    expect(onDeleteConversation).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Xác nhận xóa' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Xóa phiên Phiên cần xóa/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa' }));
+    expect(onDeleteConversation).toHaveBeenCalledWith('conv-delete-1');
   });
 });
