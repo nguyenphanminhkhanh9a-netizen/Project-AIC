@@ -377,7 +377,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     const dock = screen.getByLabelText('Điều hướng chính');
     await user.click(within(dock).getByRole('button', { name: 'Nhật ký' }));
     expect(screen.getByRole('heading', { name: 'Nhật ký hội thoại' })).toBeInTheDocument();
-    expect(screen.getByText('Hôm nay cậu thế nào?')).toBeInTheDocument();
+    expect(screen.getAllByText('Hôm nay cậu thế nào?').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('“Mình khỏe lắm.”')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Hội thoại mới' }));

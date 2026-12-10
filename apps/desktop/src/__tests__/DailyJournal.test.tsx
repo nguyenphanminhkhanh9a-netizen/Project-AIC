@@ -105,7 +105,7 @@ describe('Daily Journal Grouping & JournalPanel', () => {
 
     const dayToggle = screen.getByRole('button', { name: /Hôm nay/i });
     expect(dayToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('Xin chào Miku')).toBeInTheDocument();
+    expect(screen.getAllByText('Xin chào Miku').length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(dayToggle);
     expect(dayToggle).toHaveAttribute('aria-expanded', 'false');
@@ -113,6 +113,6 @@ describe('Daily Journal Grouping & JournalPanel', () => {
 
     fireEvent.click(dayToggle);
     expect(dayToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('Xin chào Miku')).toBeInTheDocument();
+    expect(screen.getAllByText('Xin chào Miku').length).toBeGreaterThanOrEqual(1);
   });
 });

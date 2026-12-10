@@ -66,6 +66,7 @@ export function App() {
     spriteUrl,
     history,
     journalEntries,
+    conversations,
     activeProactiveNotice,
     isBootstrappingSprites,
     toastMessage,
@@ -84,6 +85,7 @@ export function App() {
     submitVoiceTurn,
     cancelActiveTurn,
     startNewConversation,
+    switchConversation,
     toggleMute,
     clearMissingKeyError,
     notifyPlaceholder,
@@ -448,8 +450,14 @@ export function App() {
             characterName={characterName}
             avatarUrl={spriteUrl}
             history={journalEntries.length > 0 ? journalEntries : history}
+            conversations={conversations}
             onNewConversation={() => {
               void startNewConversation();
+            }}
+            onResumeConversation={(targetConvId) => {
+              void switchConversation(targetConvId);
+              setChatCollapsed(false);
+              setActiveTab('stage');
             }}
             onBackToStage={() => setActiveTab('stage')}
           />
@@ -536,10 +544,15 @@ export function App() {
             missingKeyError={missingKeyError}
             history={history}
             journalEntries={journalEntries}
+            conversations={conversations}
+            activeConversationId={conversationId}
             onSendMessage={sendMessage}
             onToggleMute={toggleMute}
             onNewConversation={() => {
               void startNewConversation();
+            }}
+            onSelectConversation={(targetConvId) => {
+              void switchConversation(targetConvId);
             }}
             onCollapseChat={() => setChatCollapsed(true)}
             onOpenFullJournal={() => setActiveTab('journal')}

@@ -4,8 +4,13 @@ import {
   resolveCharacterShortKanji,
   resolveCharacterShortName,
 } from '../lib/characterDisplay';
-import { groupJournalEntriesByDate } from '../lib/journalGrouping';
+import {
+  buildConversationSessionGroups,
+  formatEntryDayLabelVi,
+  getEntryLocalDateKey,
+} from '../lib/journalGrouping';
 import type {
+  ConversationSummary,
   DialogueHistoryEntry,
   TurnLatencyMetrics,
   VoicePipelineState,
@@ -26,9 +31,12 @@ export interface MessengerChatPanelProps {
   missingKeyError: string | null;
   history: DialogueHistoryEntry[];
   journalEntries?: DialogueHistoryEntry[];
+  conversations?: ConversationSummary[];
+  activeConversationId?: string;
   onSendMessage: (text: string) => void;
   onToggleMute?: () => void;
   onNewConversation?: () => void;
+  onSelectConversation?: (conversationId: string) => void | Promise<void>;
   onCollapseChat?: () => void;
   onOpenFullJournal?: () => void;
   onResizeStart?: (event: React.PointerEvent<HTMLDivElement>) => void;
@@ -74,9 +82,12 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   missingKeyError,
   history,
   journalEntries,
+  conversations = [],
+  activeConversationId = '',
   onSendMessage,
   onToggleMute,
   onNewConversation,
+  onSelectConversation,
   onCollapseChat,
   onOpenFullJournal,
   onResizeStart,
@@ -85,10 +96,10 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   onPlaceholderAction,
 }) => {
   const [draftText, setDraftText] = useState('');
-  const [viewMode, setViewMode] = useState<'chat' | 'journal'>('chat');
-  const [journalQuery, setJournalQuery] = useState('');
-  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
+  const [viewMode, setViewMode] = useState<'chat' | 'history'>('chat');
+  const [historyQuery, setHistoryQuery] = useState('');
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
   const isNearBottomRef = useRef(true);
 
   const shortName = resolveCharacterShortName(characterDisplayName);
@@ -99,8 +110,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   // Reset to chat view when switching characters
   useEffect(() => {
     setViewMode('chat');
-    setJournalQuery('');
-    setExpandedOverrides({});
+    setHistoryQuery('');
   }, [characterId]);
 
   // `history` from useSidecarSession is newest-first; reverse for natural top->bottom chat order.
@@ -108,22 +118,36 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
 
   const effectiveJournalEntries =
     journalEntries && journalEntries.length > 0 ? journalEntries : history;
-  const normalizedJournalQuery = journalQuery.trim().toLowerCase();
-  const filteredJournalEntries = useMemo(() => {
-    if (!normalizedJournalQuery) {
-      return effectiveJournalEntries;
-    }
-    return effectiveJournalEntries.filter((entry) =>
-      [entry.textVi, entry.textJa, entry.emotionLabel, entry.speaker].some((item) =>
-        item.toLowerCase().includes(normalizedJournalQuery),
-      ),
-    );
-  }, [effectiveJournalEntries, normalizedJournalQuery]);
+  const normalizedHistoryQuery = historyQuery.trim().toLowerCase();
 
-  const journalDayGroups = useMemo(
-    () => groupJournalEntriesByDate(filteredJournalEntries),
-    [filteredJournalEntries],
-  );
+  const sessionDayGroups = useMemo(() => {
+    const groups = buildConversationSessionGroups(
+      conversations,
+      effectiveJournalEntries,
+      activeConversationId,
+    );
+    if (!normalizedHistoryQuery) {
+      return groups;
+    }
+    return groups
+      .map((group) => ({
+        ...group,
+        sessions: group.sessions.filter((session) => {
+          if (
+            session.title.toLowerCase().includes(normalizedHistoryQuery) ||
+            session.lastMessagePreview.toLowerCase().includes(normalizedHistoryQuery)
+          ) {
+            return true;
+          }
+          return session.entries.some((entry) =>
+            [entry.textVi, entry.textJa, entry.emotionLabel, entry.speaker].some((item) =>
+              item.toLowerCase().includes(normalizedHistoryQuery),
+            ),
+          );
+        }),
+      }))
+      .filter((group) => group.sessions.length > 0);
+  }, [conversations, effectiveJournalEntries, activeConversationId, normalizedHistoryQuery]);
 
   const handleThreadScroll = () => {
     const el = threadRef.current;
@@ -146,11 +170,10 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
     }
   }, [chronologicalMessages.length, isThinking, viewMode]);
 
-  const toggleJournalDay = (dateKey: string, defaultExpanded: boolean) => {
-    setExpandedOverrides((prev) => {
-      const current = prev[dateKey] ?? defaultExpanded;
-      return { ...prev, [dateKey]: !current };
-    });
+  const focusComposerInput = () => {
+    window.setTimeout(() => {
+      composerInputRef.current?.focus();
+    }, 0);
   };
 
   const handleSubmit = (event: React.FormEvent) => {
@@ -220,15 +243,14 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
             )}
             <button
               type="button"
-              className={`messenger-icon-btn ${viewMode === 'journal' ? 'messenger-icon-btn--active' : ''}`}
-              aria-pressed={viewMode === 'journal'}
-              title="Xem nhanh nhật ký theo ngày ngay trong khung chat"
+              className={`messenger-icon-btn ${viewMode === 'history' ? 'messenger-icon-btn--active' : ''}`}
+              aria-pressed={viewMode === 'history'}
+              title="Xem lịch sử các phiên trò chuyện theo ngày"
               onClick={() => {
-                setExpandedOverrides({});
-                setViewMode((prev) => (prev === 'chat' ? 'journal' : 'chat'));
+                setViewMode((prev) => (prev === 'chat' ? 'history' : 'chat'));
               }}
             >
-              Nhật ký
+              Lịch sử
             </button>
             {onNewConversation && (
               <button
@@ -238,6 +260,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
                 onClick={() => {
                   setViewMode('chat');
                   onNewConversation();
+                  focusComposerInput();
                 }}
               >
                 + Mới
@@ -270,8 +293,8 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
         )}
       </header>
 
-      {viewMode === 'journal' ? (
-        <div className="messenger-inchat-journal" aria-label="Nhật ký nhanh trong khung chat">
+      {viewMode === 'history' ? (
+        <div className="messenger-inchat-journal" aria-label="Lịch sử phiên trò chuyện">
           <div className="messenger-inchat-journal-bar">
             <button
               type="button"
@@ -283,10 +306,10 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
             <input
               type="search"
               className="settings-input messenger-inchat-search"
-              aria-label="Tìm nhanh trong nhật ký"
-              placeholder="Tìm tiếng Việt / Nhật…"
-              value={journalQuery}
-              onChange={(e) => setJournalQuery(e.target.value)}
+              aria-label="Tìm kiếm phiên trò chuyện"
+              placeholder="Tìm phiên hoặc nội dung…"
+              value={historyQuery}
+              onChange={(e) => setHistoryQuery(e.target.value)}
             />
             {onOpenFullJournal && (
               <button
@@ -295,53 +318,56 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
                 title="Mở tab Nhật ký toàn màn hình"
                 onClick={onOpenFullJournal}
               >
-                Mở rộng
+                Nhật ký đầy đủ
               </button>
             )}
           </div>
 
-          <div ref={threadRef} className="messenger-thread" role="log" aria-label="Nhật ký hội thoại thu gọn">
-            {journalDayGroups.length === 0 ? (
+          <div ref={threadRef} className="messenger-thread" role="region" aria-label="Danh sách phiên trò chuyện theo ngày">
+            {sessionDayGroups.length === 0 ? (
               <div className="messenger-empty-state">
                 <p className="messenger-empty-hint">
-                  {normalizedJournalQuery
-                    ? `Không tìm thấy kết quả khớp "${journalQuery.trim()}".`
-                    : `Chưa có nhật ký nào cho ${characterDisplayName}.`}
+                  {normalizedHistoryQuery
+                    ? `Không tìm thấy phiên nào khớp "${historyQuery.trim()}".`
+                    : `Chưa có phiên trò chuyện nào cho ${characterDisplayName}.`}
                 </p>
               </div>
             ) : (
-              journalDayGroups.map((group) => {
-                const defaultExpanded = Boolean(normalizedJournalQuery);
-                const isExpanded = expandedOverrides[group.dateKey] ?? defaultExpanded;
-                return (
-                  <div key={group.dateKey} className="journal-day-group">
-                    <button
-                      type="button"
-                      className="journal-day-toggle journal-day-pill"
-                      aria-expanded={isExpanded}
-                      onClick={() => toggleJournalDay(group.dateKey, defaultExpanded)}
-                    >
-                      <span className="journal-day-title">{group.label}</span>
-                      <span className="journal-day-meta">
-                        {group.messageCount} tin · {isExpanded ? '▾' : '▸'}
-                      </span>
-                    </button>
-                    {isExpanded && (
-                      <div className="journal-day-items">
-                        {group.entries.map((entry) => (
-                          <ChatBubble
-                            key={entry.id}
-                            entry={entry}
-                            characterName={characterDisplayName}
-                            characterId={characterId}
-                            avatarUrl={spriteUrl}
-                          />
-                        ))}
-                      </div>
-                    )}
+              sessionDayGroups.map((group) => (
+                <div key={group.dateKey} className="messenger-history-day-group">
+                  <div className="messenger-history-day-label">{group.label}</div>
+                  <div className="messenger-history-sessions">
+                    {group.sessions.map((session) => (
+                      <button
+                        key={session.conversationId}
+                        type="button"
+                        className={`messenger-session-card ${
+                          session.isCurrent ? 'messenger-session-card--active' : ''
+                        }`}
+                        aria-current={session.isCurrent ? 'true' : undefined}
+                        onClick={() => {
+                          void onSelectConversation?.(session.conversationId);
+                          setViewMode('chat');
+                        }}
+                      >
+                        <div className="messenger-session-card-top">
+                          <span className="messenger-session-title">{session.title}</span>
+                          {session.isCurrent ? (
+                            <span className="messenger-session-badge">Đang mở</span>
+                          ) : (
+                            <span className="messenger-session-cta">Chat tiếp →</span>
+                          )}
+                        </div>
+                        <p className="messenger-session-preview">{session.lastMessagePreview}</p>
+                        <div className="messenger-session-meta">
+                          <span>{session.messageCount} tin nhắn</span>
+                          <span>{session.updatedTime}</span>
+                        </div>
+                      </button>
+                    ))}
                   </div>
-                );
-              })
+                </div>
+              ))
             )}
           </div>
         </div>
@@ -361,15 +387,31 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
               </p>
             </div>
           ) : (
-            chronologicalMessages.map((entry) => (
-              <ChatBubble
-                key={entry.id}
-                entry={entry}
-                characterName={characterDisplayName}
-                characterId={characterId}
-                avatarUrl={spriteUrl}
-              />
-            ))
+            chronologicalMessages.map((entry, idx) => {
+              const dayKey = getEntryLocalDateKey(entry);
+              const prevDayKey =
+                idx > 0 ? getEntryLocalDateKey(chronologicalMessages[idx - 1]) : null;
+              const showDivider = idx === 0 || dayKey !== prevDayKey;
+              return (
+                <React.Fragment key={entry.id}>
+                  {showDivider && (
+                    <div
+                      className="chat-date-divider"
+                      role="separator"
+                      aria-label={formatEntryDayLabelVi(entry)}
+                    >
+                      <span>{formatEntryDayLabelVi(entry)}</span>
+                    </div>
+                  )}
+                  <ChatBubble
+                    entry={entry}
+                    characterName={characterDisplayName}
+                    characterId={characterId}
+                    avatarUrl={spriteUrl}
+                  />
+                </React.Fragment>
+              );
+            })
           )}
 
           {isThinking && (
@@ -416,43 +458,46 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
         </div>
       )}
 
-      <form className="messenger-composer messenger-composer--single-row" onSubmit={handleSubmit}>
-        <input
-          type="text"
-          className="composer-input"
-          value={draftText}
-          disabled={isThinking}
-          onChange={(e) => setDraftText(e.target.value)}
-          placeholder={
-            isThinking
-              ? `${shortName} đang trả lời…`
-              : `Nhắn tin với ${shortName}…`
-          }
-          aria-label={`Nhập tin nhắn cho ${characterDisplayName}`}
-        />
-        <button
-          type="submit"
-          className="messenger-send-circle-btn"
-          aria-label="Gửi"
-          title="Gửi tin nhắn"
-          disabled={isThinking || draftText.trim().length === 0}
-        >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+      {viewMode === 'chat' && (
+        <form className="messenger-composer messenger-composer--single-row" onSubmit={handleSubmit}>
+          <input
+            ref={composerInputRef}
+            type="text"
+            className="composer-input"
+            value={draftText}
+            disabled={isThinking}
+            onChange={(e) => setDraftText(e.target.value)}
+            placeholder={
+              isThinking
+                ? `${shortName} đang trả lời…`
+                : `Nhắn tin với ${shortName}…`
+            }
+            aria-label={`Nhập tin nhắn cho ${characterDisplayName}`}
+          />
+          <button
+            type="submit"
+            className="messenger-send-circle-btn"
+            aria-label="Gửi"
+            title="Gửi tin nhắn"
+            disabled={isThinking || draftText.trim().length === 0}
           >
-            <path d="M22 2 11 13" />
-            <path d="m22 2-7 20-4-9-9-4Z" />
-          </svg>
-        </button>
-      </form>
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M22 2 11 13" />
+              <path d="m22 2-7 20-4-9-9-4Z" />
+            </svg>
+          </button>
+        </form>
+      )}
     </aside>
   );
 };

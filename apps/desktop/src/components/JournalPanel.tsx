@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { groupJournalEntriesByDate } from '../lib/journalGrouping';
-import type { DialogueHistoryEntry } from '../lib/types';
+import {
+  groupDayEntriesBySession,
+  groupJournalEntriesByDate,
+} from '../lib/journalGrouping';
+import type { ConversationSummary, DialogueHistoryEntry } from '../lib/types';
 import { ChatBubble } from './ChatBubble';
 
 interface JournalPanelProps {
@@ -9,7 +12,9 @@ interface JournalPanelProps {
   characterName?: string;
   avatarUrl?: string | null;
   history: DialogueHistoryEntry[];
+  conversations?: ConversationSummary[];
   onNewConversation: () => void;
+  onResumeConversation?: (conversationId: string) => void;
   onBackToStage: () => void;
 }
 
@@ -19,7 +24,9 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({
   characterName = 'Nakano Miku',
   avatarUrl = null,
   history,
+  conversations = [],
   onNewConversation,
+  onResumeConversation,
   onBackToStage,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -168,14 +175,35 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({
 
                 {isExpanded && (
                   <div className="journal-day-items">
-                    {group.entries.map((entry) => (
-                      <ChatBubble
-                        key={entry.id}
-                        entry={entry}
-                        characterName={characterName}
-                        characterId={characterId}
-                        avatarUrl={avatarUrl}
-                      />
+                    {groupDayEntriesBySession(group.entries, conversations).map((slice) => (
+                      <div key={slice.conversationId} className="journal-session-block">
+                        <div className="journal-session-header">
+                          <div className="journal-session-title-wrap">
+                            <span className="journal-session-title">{slice.title}</span>
+                            <span className="journal-session-count">
+                              {slice.messageCount} tin
+                            </span>
+                          </div>
+                          {onResumeConversation && slice.conversationId !== 'default-session' && (
+                            <button
+                              type="button"
+                              className="btn-glass-subtle journal-resume-btn"
+                              onClick={() => onResumeConversation(slice.conversationId)}
+                            >
+                              Mở phiên &amp; chat tiếp →
+                            </button>
+                          )}
+                        </div>
+                        {slice.entries.map((entry) => (
+                          <ChatBubble
+                            key={entry.id}
+                            entry={entry}
+                            characterName={characterName}
+                            characterId={characterId}
+                            avatarUrl={avatarUrl}
+                          />
+                        ))}
+                      </div>
                     ))}
                   </div>
                 )}
