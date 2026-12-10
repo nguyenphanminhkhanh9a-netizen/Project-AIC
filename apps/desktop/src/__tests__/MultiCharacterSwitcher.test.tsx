@@ -629,19 +629,18 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
 
     render(<App />);
 
-    // Initial state: Nakano Miku active
+    // Initial state: Nakano Miku active (FloatingRightHud removed from Stage)
     await waitFor(() => {
       expect(screen.getByText('Nakano Miku · Companion Stage')).toBeInTheDocument();
     });
-    const hud = await screen.findByLabelText('Bảng trạng thái đồng hành');
-    await waitFor(() => {
-      expect(within(hud).getByText('Ký ức Miku nhớ về bạn')).toBeInTheDocument();
-      expect(within(hud).getByText('Độ thân thiết · Bond Lv.5')).toBeInTheDocument();
-      expect(within(hud).getByText(/Thích uống matcha latte cùng Miku/)).toBeInTheDocument();
-    });
+    expect(screen.queryByLabelText('Bảng trạng thái đồng hành')).not.toBeInTheDocument();
 
-    // Open Nhân vật tab -> Character Pack Switcher shows Miku & Sora
+    // Open Nhân vật tab -> Character Pack Switcher + Bond Lv.5 for Miku
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
+    const charPanel = await screen.findByLabelText('Hồ sơ nhân vật');
+    await waitFor(() => {
+      expect(within(charPanel).getByText('Độ thân thiết · Bond Lv.5')).toBeInTheDocument();
+    });
     const soraCard = await screen.findByLabelText('Thẻ nhân vật Sora Kurosaki');
     const mikuCard = screen.getByLabelText('Thẻ nhân vật Nakano Miku');
     expect(within(mikuCard).getByText('Đang chọn')).toBeInTheDocument();
@@ -657,17 +656,12 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
       expect(screen.getByText('Sora Kurosaki · Companion Stage')).toBeInTheDocument();
     });
 
-    // HUD must reflect Sora's isolated memories & Bond Lv with zero Miku data
+    // CharactersPanel Bond Lv must reflect Sora's isolated profile with zero Miku data
     await waitFor(() => {
-      expect(within(hud).getByText('Ký ức Sora nhớ về bạn')).toBeInTheDocument();
-      expect(within(hud).getByText('Độ thân thiết · Bond Lv.2')).toBeInTheDocument();
-      expect(within(hud).getByText('35%')).toBeInTheDocument();
-      expect(
-        within(hud).getByText(/Thích ngắm sao và uống cà phê pour-over cùng Sora/),
-      ).toBeInTheDocument();
+      expect(within(charPanel).getByText('Độ thân thiết · Bond Lv.2')).toBeInTheDocument();
+      expect(within(charPanel).getByText('35%')).toBeInTheDocument();
     });
-    expect(within(hud).queryByText(/matcha latte/i)).not.toBeInTheDocument();
-    expect(within(hud).queryByText('Độ thân thiết · Bond Lv.5')).not.toBeInTheDocument();
+    expect(within(charPanel).queryByText('Độ thân thiết · Bond Lv.5')).not.toBeInTheDocument();
 
     // CharactersPanel active metadata switched to Sora
     expect(screen.getByText('sora_kurosaki')).toBeInTheDocument();
@@ -707,10 +701,10 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     });
     expect(within(proactiveSection).queryByText('Pha trà chiều cùng Miku')).not.toBeInTheDocument();
 
-    // Stage dialogue speaker badge reflects Sora Kurosaki
+    // Stage Messenger header & subtitle strip reflect Sora Kurosaki
     const dock = screen.getByLabelText('Điều hướng chính');
     await user.click(within(dock).getByRole('button', { name: 'Sân khấu' }));
-    expect(screen.getByText('黒崎 蒼 · Sora Kurosaki')).toBeInTheDocument();
+    expect(screen.getByLabelText('Khung nhắn tin với Sora Kurosaki')).toBeInTheDocument();
   });
 
   it('updates OverlayApp --overlay-subtitle-color to #e6f6ff on visual.state character switch while preserving minimal transparent design', async () => {
@@ -809,13 +803,16 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     await user.click(within(dock).getByRole('button', { name: 'Sân khấu' }));
 
     expect(
-      screen.getByText('Bầu trời đêm nay nhiều sao đẹp quá nhỉ. Mình vừa uống cà phê vừa ngắm nhé.'),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Vui vẻ · happy')).toBeInTheDocument();
-    expect(screen.queryByText('Bình tĩnh · neutral')).not.toBeInTheDocument();
+      screen.getAllByText('Bầu trời đêm nay nhiều sao đẹp quá nhỉ. Mình vừa uống cà phê vừa ngắm nhé.').length,
+    ).toBeGreaterThanOrEqual(1);
     expect(
       screen.queryByText('“…Ừm, mình sẵn sàng rồi. Hôm nay mình cứ làm từ từ nhé.”'),
     ).not.toBeInTheDocument();
+
+    // Verify restored mood in Nhân vật tab
+    await user.click(within(dock).getByRole('button', { name: 'Nhân vật' }));
+    expect(screen.getByText('Vui vẻ · happy')).toBeInTheDocument();
+    expect(screen.queryByText('Bình tĩnh · neutral')).not.toBeInTheDocument();
   });
 
   it('reconnects OverlayApp back to m0-main-stage-session when switching back to miku_nakano with no persisted SQLite conversation row (Medium-2)', async () => {

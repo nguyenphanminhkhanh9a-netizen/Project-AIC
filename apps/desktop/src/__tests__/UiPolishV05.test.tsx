@@ -259,7 +259,7 @@ describe('v0.5.0 UI Polish regressions (PR #29)', () => {
     expect(screen.getByText('ja-JP / vi-VN | BYOK Direct')).toBeInTheDocument();
     expect(screen.queryByText(/ja-JP · ja-JP/)).not.toBeInTheDocument();
 
-    expect(screen.getByText('Bạn')).toBeInTheDocument();
+    expect(screen.getByText('Xin chào Miku')).toBeInTheDocument();
     expect(screen.queryByText('Bạn · Bạn')).not.toBeInTheDocument();
 
     expect(screen.queryByText(/Task 1\.4/)).not.toBeInTheDocument();

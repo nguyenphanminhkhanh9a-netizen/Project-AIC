@@ -282,7 +282,8 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('Miku đang suy nghĩ…')).toBeInTheDocument();
+      expect(screen.getByTestId('messenger-typing-indicator')).toBeInTheDocument();
+      expect(screen.getByText('Đang suy nghĩ…')).toBeInTheDocument();
     });
 
     ws.emitServerEnvelope({
@@ -337,9 +338,9 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('「抹茶ソーダがいいな。」')).toBeInTheDocument();
-      expect(screen.getByText('“Soda matcha là tuyệt nhất đấy.”')).toBeInTheDocument();
+      expect(screen.getAllByText('“Soda matcha là tuyệt nhất đấy.”').length).toBeGreaterThanOrEqual(1);
     });
-    expect(screen.queryByText('Miku đang suy nghĩ…')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('messenger-typing-indicator')).not.toBeInTheDocument();
 
     // Missing key error shows inline CTA jumping straight to Settings
     ws.emitServerEnvelope({

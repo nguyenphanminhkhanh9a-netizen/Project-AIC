@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { groupJournalEntriesByDate } from '../lib/journalGrouping';
 import type { DialogueHistoryEntry } from '../lib/types';
+import { ChatBubble } from './ChatBubble';
 
 interface JournalPanelProps {
   conversationId: string;
+  characterId?: string;
   characterName?: string;
+  avatarUrl?: string | null;
   history: DialogueHistoryEntry[];
   onNewConversation: () => void;
   onBackToStage: () => void;
@@ -12,13 +15,36 @@ interface JournalPanelProps {
 
 export const JournalPanel: React.FC<JournalPanelProps> = ({
   conversationId,
+  characterId,
   characterName = 'Nakano Miku',
+  avatarUrl = null,
   history,
   onNewConversation,
   onBackToStage,
 }) => {
+  const [searchQuery, setSearchQuery] = useState('');
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
-  const dayGroups = useMemo(() => groupJournalEntriesByDate(history), [history]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredEntries = useMemo(() => {
+    if (!normalizedQuery) {
+      return history;
+    }
+    return history.filter((entry) => {
+      const haystacks = [
+        entry.textVi,
+        entry.textJa,
+        entry.emotionLabel,
+        entry.speaker,
+      ];
+      return haystacks.some((item) => item.toLowerCase().includes(normalizedQuery));
+    });
+  }, [history, normalizedQuery]);
+
+  const dayGroups = useMemo(
+    () => groupJournalEntriesByDate(filteredEntries),
+    [filteredEntries],
+  );
 
   const toggleDay = (dateKey: string, defaultExpanded: boolean) => {
     setExpandedOverrides((prev) => {
@@ -27,11 +53,27 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({
     });
   };
 
+  const handleExpandAll = () => {
+    const next: Record<string, boolean> = {};
+    dayGroups.forEach((group) => {
+      next[group.dateKey] = true;
+    });
+    setExpandedOverrides(next);
+  };
+
+  const handleCollapseAll = () => {
+    const next: Record<string, boolean> = {};
+    dayGroups.forEach((group) => {
+      next[group.dateKey] = false;
+    });
+    setExpandedOverrides(next);
+  };
+
   return (
     <section className="dock-panel-overlay journal-panel" aria-label="Nhật ký hội thoại">
       <div className="settings-header-row">
         <div>
-          <span className="panel-eyebrow">Nhật ký theo ngày · Lưu cục bộ trên SQLite</span>
+          <span className="panel-eyebrow">Nhật ký theo ngày · Đồng bộ Messenger</span>
           <h2 className="panel-heading">Nhật ký hội thoại</h2>
           <p className="panel-desc">
             Nhân vật: {characterName} · Phiên hiện tại: <code>{conversationId}</code> · Tự động
@@ -48,20 +90,70 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({
         </div>
       </div>
 
+      <div className="journal-toolbar">
+        <div className="journal-search-wrap">
+          <input
+            type="search"
+            className="settings-input journal-search-input"
+            aria-label="Tìm kiếm trong nhật ký"
+            placeholder="Tìm trong nhật ký (tiếng Việt, tiếng Nhật, cảm xúc)…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          {searchQuery.length > 0 && (
+            <button
+              type="button"
+              className="journal-search-clear"
+              aria-label="Xóa từ khóa tìm kiếm"
+              onClick={() => setSearchQuery('')}
+            >
+              ✕
+            </button>
+          )}
+        </div>
+
+        {normalizedQuery && (
+          <span className="journal-search-count" role="status">
+            {filteredEntries.length} kết quả
+          </span>
+        )}
+
+        <div className="journal-expand-actions">
+          <button
+            type="button"
+            className="btn-glass-subtle"
+            disabled={dayGroups.length === 0}
+            onClick={handleExpandAll}
+          >
+            Mở rộng tất cả
+          </button>
+          <button
+            type="button"
+            className="btn-glass-subtle"
+            disabled={dayGroups.length === 0}
+            onClick={handleCollapseAll}
+          >
+            Thu gọn tất cả
+          </button>
+        </div>
+      </div>
+
       <div className="journal-list" role="log" aria-label="Danh sách tin nhắn đã lưu">
         {dayGroups.length === 0 ? (
           <div className="journal-empty">
-            Chưa có lịch sử hội thoại cho {characterName}. Hãy quay lại Sân khấu và trò chuyện nhé!
+            {normalizedQuery
+              ? `Không tìm thấy tin nhắn nào khớp với "${searchQuery.trim()}" cho ${characterName}.`
+              : `Chưa có lịch sử hội thoại cho ${characterName}. Hãy quay lại Sân khấu và trò chuyện nhé!`}
           </div>
         ) : (
           dayGroups.map((group, idx) => {
-            const defaultExpanded = idx < 2;
+            const defaultExpanded = normalizedQuery ? true : idx < 2;
             const isExpanded = expandedOverrides[group.dateKey] ?? defaultExpanded;
             return (
               <div key={group.dateKey} className="journal-day-group">
                 <button
                   type="button"
-                  className="journal-day-toggle"
+                  className="journal-day-toggle journal-day-pill"
                   aria-expanded={isExpanded}
                   onClick={() => toggleDay(group.dateKey, defaultExpanded)}
                 >
@@ -77,23 +169,13 @@ export const JournalPanel: React.FC<JournalPanelProps> = ({
                 {isExpanded && (
                   <div className="journal-day-items">
                     {group.entries.map((entry) => (
-                      <article
+                      <ChatBubble
                         key={entry.id}
-                        className={`journal-item ${entry.role === 'user' ? 'journal-item-user' : 'journal-item-assistant'}`}
-                      >
-                        <div className="journal-item-meta">
-                          <span className="journal-speaker">
-                            {entry.role === 'user' || entry.speaker === entry.emotionLabel
-                              ? entry.speaker
-                              : `${entry.speaker} · ${entry.emotionLabel}`}
-                          </span>
-                          <span className="history-time">{entry.timestamp}</span>
-                        </div>
-                        {entry.role !== 'user' && entry.textJa !== entry.textVi && (
-                          <p className="journal-text-ja">{entry.textJa}</p>
-                        )}
-                        <p className="journal-text-vi">{entry.textVi}</p>
-                      </article>
+                        entry={entry}
+                        characterName={characterName}
+                        characterId={characterId}
+                        avatarUrl={avatarUrl}
+                      />
                     ))}
                   </div>
                 )}

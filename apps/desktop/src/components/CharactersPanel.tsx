@@ -5,6 +5,8 @@ import type {
   CharacterSummary,
   CustomAssetImportResponse,
   EmotionKey,
+  MoodPreset,
+  RelationshipProfilePublic,
   ScenePresetId,
 } from '../lib/types';
 
@@ -15,10 +17,13 @@ export interface CharactersPanelProps {
   characters?: CharacterSummary[];
   activeCharacterId?: string;
   activeEmotion: EmotionKey;
+  activePreset?: MoodPreset;
   activeAssetId: string | null;
   activeScene?: ScenePresetId;
+  relationshipProfile?: RelationshipProfilePublic | null;
   onnxVoicePackStatus: OnnxVoicePackStatus;
   onPreviewAsset: (asset: CharacterAssetSummary) => void;
+  onSelectEmotion?: (emotion: EmotionKey) => void;
   onSwitchCharacter?: (characterId: string) => void | Promise<void>;
   onSelectScene?: (scene: ScenePresetId) => void;
   onImportCustomAsset?: (
@@ -37,6 +42,7 @@ export interface CharactersPanelProps {
 }
 
 const EMOTION_SLOTS: EmotionKey[] = ['neutral', 'happy', 'shy', 'pout', 'comforting'];
+const QUICK_EMOTION_ORDER: EmotionKey[] = ['neutral', 'shy', 'happy', 'pout'];
 
 const EMOTION_LABELS_VI: Record<string, string> = {
   neutral: 'Bình tĩnh',
@@ -120,10 +126,13 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   characters,
   activeCharacterId,
   activeEmotion,
+  activePreset,
   activeAssetId,
   activeScene = 'default',
+  relationshipProfile = null,
   onnxVoicePackStatus,
   onPreviewAsset,
+  onSelectEmotion,
   onSwitchCharacter,
   onSelectScene,
   onImportCustomAsset,
@@ -390,6 +399,55 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
             >
               Mở Cài đặt Giọng nói
             </button>
+          </div>
+
+          <div className="character-mood-section" aria-label="Tâm trạng hiện tại và Độ thân thiết">
+            <div className="expression-gallery-head">
+              <h3>Tâm trạng hiện tại</h3>
+              <span className="mood-badge">
+                {activePreset?.badgeText ?? EMOTION_LABELS_VI[activeEmotion] ?? 'Bình tĩnh'}
+              </span>
+            </div>
+            <div>
+              <div className="bond-row">
+                <span>Độ thân thiết · Bond Lv.{relationshipProfile?.bond_level ?? 1}</span>
+                <span className="bond-percent">
+                  {Math.max(0, Math.min(100, Math.round(relationshipProfile?.bond_xp ?? 0)))}%
+                </span>
+              </div>
+              <div
+                className="bond-track"
+                role="progressbar"
+                aria-valuenow={Math.max(0, Math.min(100, Math.round(relationshipProfile?.bond_xp ?? 0)))}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className="bond-fill"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, Math.round(relationshipProfile?.bond_xp ?? 0)))}%`,
+                  }}
+                />
+              </div>
+            </div>
+            {onSelectEmotion && (
+              <div className="emotion-grid">
+                {QUICK_EMOTION_ORDER.map((emotionKey) => {
+                  const isSelected = activeEmotion === emotionKey;
+                  return (
+                    <button
+                      key={emotionKey}
+                      type="button"
+                      className={`emotion-btn ${isSelected ? 'emotion-btn--active' : ''}`}
+                      aria-pressed={isSelected}
+                      onClick={() => onSelectEmotion(emotionKey)}
+                    >
+                      {EMOTION_LABELS_VI[emotionKey]}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {onSelectScene && (

@@ -787,7 +787,8 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
 
     // Syncs emotion & asset sprite & dialogue stage
     await waitFor(() => {
-      expect(screen.getByText('An ủi · comforting')).toBeInTheDocument();
+      const subtitleStrip = screen.getByLabelText('Phụ đề sân khấu');
+      expect(within(subtitleStrip).getByText('An ủi')).toBeInTheDocument();
       expect(store.requestedAssetIds).toContain('miku_core_comforting');
     });
     expect(

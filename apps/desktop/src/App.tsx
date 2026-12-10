@@ -2,13 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { CharactersPanel, type OnnxVoicePackStatus } from './components/CharactersPanel';
 import { CompanionStage } from './components/CompanionStage';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
-import { FloatingRightHud } from './components/FloatingRightHud';
 import { JournalPanel } from './components/JournalPanel';
 import { MemoryPanel } from './components/MemoryPanel';
+import { MessengerChatPanel } from './components/MessengerChatPanel';
 import { ProviderSettingsPanel } from './components/ProviderSettingsPanel';
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
+import { StageSubtitleStrip } from './components/StageSubtitleStrip';
 import { TopGlassHeader } from './components/TopGlassHeader';
-import { VisualNovelDialogueBox } from './components/VisualNovelDialogueBox';
 import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
 import { useMemories } from './hooks/useMemories';
 import { useProactive } from './hooks/useProactive';
@@ -47,7 +47,6 @@ export function App() {
     transitionMs,
     activeAssetId,
     activePreset,
-    dialogueJa,
     dialogueVi,
     isThinking,
     isSpeakingAudio,
@@ -240,7 +239,7 @@ export function App() {
         </div>
       )}
 
-      <main className="stage-workspace">
+      <main className={`stage-workspace ${activeTab === 'stage' ? 'stage-workspace--messenger' : ''}`}>
         <CompanionStage
           characterName={characterName}
           spriteUrl={spriteUrl}
@@ -250,6 +249,15 @@ export function App() {
           transitionMs={transitionMs}
           onPreviousUrlReleased={releaseSpriteUrl}
         />
+
+        {activeTab === 'stage' && (
+          <StageSubtitleStrip
+            characterDisplayName={characterName}
+            emotionLabel={activePreset.labelVi}
+            dialogueVi={dialogueVi}
+            isSpeakingAudio={isSpeakingAudio}
+          />
+        )}
 
         {isBootstrappingSprites && activeTab === 'stage' && (
           <div className="bootstrap-status-pill" role="status" aria-live="polite">
@@ -356,7 +364,9 @@ export function App() {
         ) : activeTab === 'journal' ? (
           <JournalPanel
             conversationId={conversationId}
+            characterId={currentCharacterId}
             characterName={characterName}
+            avatarUrl={spriteUrl}
             history={journalEntries.length > 0 ? journalEntries : history}
             onNewConversation={() => {
               void startNewConversation();
@@ -369,10 +379,13 @@ export function App() {
             characters={characters}
             activeCharacterId={currentCharacterId}
             activeEmotion={activeEmotion}
+            activePreset={activePreset}
             activeAssetId={activeAssetId}
             activeScene={activeScene}
+            relationshipProfile={memoryState.relationshipProfile}
             onnxVoicePackStatus={onnxVoicePackStatus}
             onPreviewAsset={previewAsset}
+            onSelectEmotion={selectEmotion}
             onSwitchCharacter={switchCharacter}
             onSelectScene={selectScene}
             onImportCustomAsset={importCustomAsset}
@@ -405,9 +418,10 @@ export function App() {
             onBackToStage={() => setActiveTab('stage')}
           />
         ) : (
-          <VisualNovelDialogueBox
+          <MessengerChatPanel
+            characterId={currentCharacterId}
             characterDisplayName={characterName}
-            dialogueJa={dialogueJa}
+            spriteUrl={spriteUrl}
             dialogueVi={dialogueVi}
             isThinking={isThinking}
             isSpeakingAudio={isSpeakingAudio}
@@ -424,6 +438,9 @@ export function App() {
               void toggleHandsFree();
             }}
             onToggleMute={toggleMute}
+            onNewConversation={() => {
+              void startNewConversation();
+            }}
             onOpenSettings={() => {
               clearMissingKeyError();
               setActiveTab('settings');
@@ -431,18 +448,6 @@ export function App() {
             onPlaceholderAction={notifyPlaceholder}
           />
         )}
-
-        <FloatingRightHud
-          characterName={characterName}
-          activeEmotion={activeEmotion}
-          activePreset={activePreset}
-          activeScene={activeScene}
-          relationshipProfile={memoryState.relationshipProfile}
-          memories={memoryState.topActiveMemories}
-          isMemoryLoading={memoryState.isLoading}
-          onSelectEmotion={selectEmotion}
-          onSelectScene={selectScene}
-        />
       </main>
     </div>
   );

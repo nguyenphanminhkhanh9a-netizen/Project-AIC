@@ -594,7 +594,7 @@ input {
 .dock-panel-overlay {
   position: absolute;
   left: 130px;
-  right: 360px;
+  right: 24px;
   top: 24px;
   bottom: 22px;
   z-index: 18;
@@ -2756,4 +2756,498 @@ body.overlay-mode #root {
 .character-switch-btn {
   align-self: flex-start;
   font-size: 12px;
+}
+
+/* =====================================================================
+   Messenger Stage Redesign & Unified Journal (PR #38)
+   ===================================================================== */
+
+.stage-workspace--messenger .character-stage-slot {
+  inset: clamp(8px, 1.5vh, 16px) clamp(384px, 32vw, 444px) clamp(86px, 12vh, 104px) 114px;
+}
+
+.stage-workspace--messenger .character-sprite-img {
+  max-width: min(440px, 38vw);
+}
+
+.stage-subtitle-strip {
+  position: absolute;
+  left: 124px;
+  right: clamp(392px, 32.5vw, 452px);
+  bottom: 16px;
+  z-index: 14;
+  margin: 0 auto;
+  max-width: 620px;
+  max-height: 74px;
+  padding: 8px 16px;
+  border-radius: var(--radius-lg);
+  background: rgba(24, 18, 30, 0.78);
+  border: 1px solid var(--border-pink-soft);
+  backdrop-filter: var(--blur-glass);
+  box-shadow: 0 10px 28px rgba(10, 6, 16, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.stage-subtitle-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+}
+
+.stage-subtitle-speaker {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-pink-light);
+}
+
+.stage-subtitle-emotion {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-pink-soft);
+  color: var(--accent-pink-light);
+}
+
+.stage-subtitle-wave {
+  margin-left: auto;
+  height: 16px;
+}
+
+.stage-subtitle-text {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.messenger-panel {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  bottom: 16px;
+  width: clamp(360px, 31vw, 420px);
+  z-index: 16;
+  border-radius: var(--radius-xl);
+  background: var(--glass-dialogue-bg);
+  border: 1px solid var(--border-pink-medium);
+  backdrop-filter: var(--blur-glass);
+  box-shadow: 0 20px 44px rgba(10, 6, 18, 0.56);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.messenger-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 138, 180, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  flex-shrink: 0;
+}
+
+.messenger-peer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.messenger-avatar-wrap {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-pink-medium);
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.messenger-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.messenger-avatar-fallback {
+  font-family: var(--font-jp);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-pink-light);
+}
+
+.messenger-online-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #34d399;
+  border: 2px solid #1a1322;
+}
+
+.messenger-peer-info {
+  min-width: 0;
+}
+
+.messenger-peer-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.messenger-peer-status {
+  margin: 1px 0 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.messenger-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.messenger-icon-btn {
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 138, 180, 0.28);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.messenger-icon-btn:hover {
+  background: rgba(255, 92, 147, 0.16);
+  border-color: var(--border-pink-medium);
+}
+
+.messenger-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.messenger-empty-state {
+  margin: auto 0;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px dashed rgba(255, 138, 180, 0.28);
+  text-align: center;
+}
+
+.messenger-empty-greeting {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.messenger-empty-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.messenger-alerts {
+  padding: 0 12px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.messenger-composer {
+  padding: 10px 12px 12px;
+  border-top: 1px solid rgba(255, 138, 180, 0.16);
+  background: rgba(18, 13, 24, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.messenger-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Shared Messenger Chat Bubbles (Stage + Journal) */
+.chat-bubble-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+.chat-bubble-row--user {
+  justify-content: flex-end;
+}
+
+.chat-bubble-row--assistant {
+  justify-content: flex-start;
+}
+
+.chat-bubble-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-pink-soft);
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-bubble-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.chat-bubble-avatar-fallback {
+  font-family: var(--font-jp);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-pink-light);
+}
+
+.chat-bubble-content {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 82%;
+}
+
+.chat-bubble-content--user {
+  align-items: flex-end;
+}
+
+.chat-bubble-content--assistant {
+  align-items: flex-start;
+}
+
+.chat-bubble {
+  padding: 9px 13px;
+  border-radius: 16px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.chat-bubble--user {
+  background: var(--accent-pink-gradient);
+  color: #ffffff;
+  border-bottom-right-radius: 5px;
+  box-shadow: 0 6px 18px rgba(255, 92, 147, 0.24);
+}
+
+.chat-bubble--assistant {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid rgba(255, 138, 180, 0.24);
+  border-bottom-left-radius: 5px;
+}
+
+.chat-bubble-text-vi {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.chat-bubble-text-ja {
+  margin: 4px 0 0;
+  font-family: var(--font-jp);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.chat-bubble-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+.chat-bubble-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 138, 180, 0.14);
+  color: var(--accent-pink-light);
+}
+
+.chat-bubble--typing {
+  padding: 10px 14px;
+}
+
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.typing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-pink-light);
+  animation: messengerTypingBounce 1.1s infinite ease-in-out;
+}
+
+.typing-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes messengerTypingBounce {
+  0%, 80%, 100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* Unified Journal Toolbar & Date Pill Divider */
+.journal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.journal-search-wrap {
+  position: relative;
+  flex: 1 1 260px;
+  display: flex;
+  align-items: center;
+}
+
+.journal-search-input {
+  width: 100%;
+  padding-right: 32px;
+}
+
+.journal-search-clear {
+  position: absolute;
+  right: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 4px;
+}
+
+.journal-search-clear:hover {
+  color: var(--text-primary);
+}
+
+.journal-search-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-pink-light);
+  white-space: nowrap;
+}
+
+.journal-expand-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.journal-day-pill {
+  border-radius: var(--radius-pill);
+  padding: 8px 14px;
+}
+
+/* Consolidated Mood & Bond Card inside CharactersPanel */
+.character-mood-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 138, 180, 0.18);
+}
+
+@media (max-height: 760px) {
+  .messenger-panel {
+    top: 10px;
+    bottom: 10px;
+    right: 14px;
+  }
+
+  .messenger-header {
+    padding: 9px 12px;
+  }
+
+  .messenger-thread {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .messenger-composer {
+    padding: 8px 10px 10px;
+    gap: 6px;
+  }
+
+  .stage-subtitle-strip {
+    bottom: 10px;
+    padding: 6px 14px;
+    max-height: 66px;
+  }
+
+  .stage-workspace--messenger .character-stage-slot {
+    bottom: 82px;
+  }
 }

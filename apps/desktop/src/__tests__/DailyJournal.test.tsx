@@ -100,7 +100,7 @@ describe('Daily Journal Grouping & JournalPanel', () => {
       />,
     );
 
-    expect(screen.getByText('Nhật ký theo ngày · Lưu cục bộ trên SQLite')).toBeInTheDocument();
+    expect(screen.getByText('Nhật ký theo ngày · Đồng bộ Messenger')).toBeInTheDocument();
     expect(screen.queryByText(/Milestone M1/i)).toBeNull();
 
     const dayToggle = screen.getByRole('button', { name: /Hôm nay/i });
