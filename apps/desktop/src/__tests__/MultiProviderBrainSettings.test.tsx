@@ -164,12 +164,21 @@ describe('Multi-Provider Fast Brain Settings & Header Indicator', () => {
       expect(screen.getByText(/Đã kết nối thành công tới Ollama Local/i)).toBeInTheDocument();
     });
 
-    // Click Groq Whisper STT button
+    // Switch preferred spoken language to 'auto' and click Groq Whisper STT button
+    const langSelect = screen.getByLabelText('Ngôn ngữ nói ưu tiên') as HTMLSelectElement;
+    expect(langSelect.value).toBe('vi');
+    await user.selectOptions(langSelect, 'auto');
+
     await user.click(screen.getByRole('button', { name: /Dùng Groq Whisper STT/i }));
     await waitFor(() => {
-      expect(upsertCalls.some((c) => c.profile_id === 'stt_groq_default' && c.provider === 'groq')).toBe(
-        true,
-      );
+      expect(
+        upsertCalls.some(
+          (c) =>
+            c.profile_id === 'stt_groq_default' &&
+            c.provider === 'groq' &&
+            (c.extra_config as { stt_language?: string } | undefined)?.stt_language === 'auto',
+        ),
+      ).toBe(true);
     });
   });
 

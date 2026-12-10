@@ -24,8 +24,9 @@ from app.providers.gemini import validate_provider_base_url
 from app.providers.gemini_llm import GeminiLLMProvider, LLMProviderError
 from app.providers.gemini_stt import GeminiSTTProvider, STTProviderError
 from app.providers.gpt_sovits_tts import TTSProviderError
-from app.providers.groq_stt import GroqWhisperSTTProvider
+from app.providers.groq_stt import DEFAULT_GROQ_STT_MODEL, GroqWhisperSTTProvider
 from app.providers.openai_compatible_llm import OpenAICompatibleLLMProvider
+from app.providers.stt_noise_filter import resolve_stt_language
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
@@ -128,7 +129,7 @@ class ByokDirectStrategy:
             extra = llm_profile.extra_config_json or {}
             if llm_profile.provider == "gemini" and extra.get("stt_shared_with_gemini", True) is not False:
                 return llm_profile, True
-            if llm_profile.provider == "groq" and extra.get("stt_shared_with_groq") is True:
+            if llm_profile.provider == "groq" and extra.get("stt_shared_with_groq", True) is not False:
                 return llm_profile, True
 
         return None, False
@@ -159,14 +160,22 @@ class ByokDirectStrategy:
             profile = await self._load_active_profile(request.capability)
 
         if profile is None:
+            if request.capability == AICapability.LLM:
+                missing_msg = (
+                    "Chưa cấu hình AI Provider (Groq / Gemini / OpenRouter / Ollama). "
+                    "Vui lòng mở tab Cài đặt để thiết lập."
+                )
+            elif request.capability == AICapability.STT:
+                missing_msg = (
+                    "Chưa cấu hình Nhận diện Giọng nói (Groq Whisper / Gemini STT / Local Whisper). "
+                    "Vui lòng mở tab Cài đặt để nhập API key hoặc chọn STT."
+                )
+            else:
+                missing_msg = "Chưa cấu hình Cloud TTS API key trong tab Cài đặt."
             return self._error_result(
                 request.capability,
                 "provider_not_configured",
-                (
-                    "Chưa cấu hình Google Gemini API key. Vui lòng mở tab Cài đặt để nhập API key."
-                    if request.capability in (AICapability.LLM, AICapability.STT)
-                    else "Chưa cấu hình Cloud TTS API key trong tab Cài đặt."
-                ),
+                missing_msg,
             )
 
         if profile.access_mode != AIAccessMode.BYOK_DIRECT.value:
@@ -213,7 +222,7 @@ class ByokDirectStrategy:
                 (not secret or not secret.strip())
                 and request.capability == AICapability.STT
                 and profile.provider == "groq"
-                and (profile.extra_config_json or {}).get("stt_shared_with_groq") is True
+                and (profile.extra_config_json or {}).get("stt_shared_with_groq", True) is not False
             ):
                 groq_llm_ref = await self._find_groq_llm_credential_ref()
                 if groq_llm_ref:
@@ -262,10 +271,20 @@ class ByokDirectStrategy:
         if request.capability == AICapability.STT:
             raw_b64 = request.payload.get("audio_bytes_b64")
             mime_type = str(request.payload.get("mime_type", "audio/webm"))
-            raw_lang = request.payload.get("language")
-            language_hint = str(raw_lang) if isinstance(raw_lang, str) and raw_lang.strip() else None
+            language_hint = resolve_stt_language(
+                request.payload.get("language"),
+                profile.extra_config_json,
+            )
             raw_duration = request.payload.get("duration_ms", 0)
             duration_ms = int(raw_duration) if isinstance(raw_duration, (int, float)) else 0
+            effective_model_id = (
+                DEFAULT_GROQ_STT_MODEL
+                if (
+                    profile.provider == "groq"
+                    and (shared_from_llm_profile or profile.capability == AICapability.LLM.value)
+                )
+                else profile.model_id
+            )
             audio_bytes = b""
             try:
                 if not isinstance(raw_b64, str) or not raw_b64:
@@ -274,7 +293,7 @@ class ByokDirectStrategy:
                 if profile.provider == "groq":
                     stt_adapter: GeminiSTTProvider | GroqWhisperSTTProvider = GroqWhisperSTTProvider(
                         api_key=secret,
-                        model_id=profile.model_id,
+                        model_id=effective_model_id,
                         base_url=safe_base_url,
                         client=self._http_client if self._stt_transport is None else None,
                         transport=self._stt_transport,
@@ -282,7 +301,7 @@ class ByokDirectStrategy:
                 else:
                     stt_adapter = GeminiSTTProvider(
                         api_key=secret,
-                        model_id=profile.model_id,
+                        model_id=effective_model_id,
                         base_url=safe_base_url,
                         transport=self._stt_transport,
                     )
@@ -304,7 +323,7 @@ class ByokDirectStrategy:
                 data={
                     "transcript": transcript.model_dump(mode="json"),
                     "provider": profile.provider,
-                    "model_id": profile.model_id,
+                    "model_id": effective_model_id,
                     "shared_from_llm_profile": shared_from_llm_profile,
                 },
                 route_used=AIAccessMode.BYOK_DIRECT,

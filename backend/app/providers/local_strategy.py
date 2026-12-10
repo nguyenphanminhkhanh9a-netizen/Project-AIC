@@ -37,6 +37,7 @@ from app.providers.openai_compatible_llm import (
     OLLAMA_DEFAULT_BASE_URL,
     OpenAICompatibleLLMProvider,
 )
+from app.providers.stt_noise_filter import resolve_stt_language
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
@@ -208,8 +209,7 @@ class LocalAccessStrategy:
 
         raw_b64 = request.payload.get("audio_bytes_b64")
         mime_type = str(request.payload.get("mime_type", "audio/webm"))
-        raw_lang = request.payload.get("language")
-        language_hint = str(raw_lang) if isinstance(raw_lang, str) and raw_lang.strip() else None
+        language_hint = resolve_stt_language(request.payload.get("language"), extra)
         raw_duration = request.payload.get("duration_ms", 0)
         duration_ms = int(raw_duration) if isinstance(raw_duration, (int, float)) else 0
 

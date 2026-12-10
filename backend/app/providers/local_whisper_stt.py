@@ -28,6 +28,7 @@ from app.domain.contracts import (
 )
 from app.providers.gemini import ProbeResult
 from app.providers.gemini_stt import STTProviderError, normalize_audio_mime_type
+from app.providers.stt_noise_filter import filter_whisper_transcript
 
 ALLOWED_WHISPER_MODELS: tuple[str, ...] = ("tiny", "base", "small")
 ALLOWED_WHISPER_DEVICES: tuple[str, ...] = ("auto", "cpu", "cuda")
@@ -176,11 +177,23 @@ class LocalWhisperSTTProvider:
                 vad_filter=True,
             )
             parts: list[str] = []
+            segment_dicts: list[dict[str, Any]] = []
             for seg in segments_iter:
                 seg_text = getattr(seg, "text", "")
                 if isinstance(seg_text, str) and seg_text.strip():
-                    parts.append(seg_text.strip())
-            text = " ".join(parts).strip()
+                    stripped_seg = seg_text.strip()
+                    parts.append(stripped_seg)
+                    seg_entry: dict[str, Any] = {"text": stripped_seg}
+                    for attr in ("no_speech_prob", "avg_logprob", "compression_ratio"):
+                        val = getattr(seg, attr, None)
+                        if val is not None:
+                            seg_entry[attr] = val
+                    segment_dicts.append(seg_entry)
+            text = filter_whisper_transcript(
+                " ".join(parts).strip(),
+                segments=segment_dicts or None,
+                duration_ms=duration_ms,
+            )
 
             raw_lang = getattr(info, "language", None)
             detected_lang = (

@@ -18,6 +18,7 @@ from app.domain.contracts import (
 )
 from app.providers.gemini_stt import STTProviderError, normalize_audio_mime_type
 from app.providers.openai_compatible_llm import GROQ_DEFAULT_BASE_URL, redact_secret
+from app.providers.stt_noise_filter import filter_whisper_transcript
 
 DEFAULT_GROQ_STT_MODEL = "whisper-large-v3-turbo"
 SUPPORTED_GROQ_STT_MODELS: tuple[str, ...] = (
@@ -235,8 +236,18 @@ class GroqWhisperSTTProvider:
             )
 
         raw_text = payload.get("text")
-        clean_text = raw_text.strip() if isinstance(raw_text, str) else ""
-        detected_lang = _normalize_whisper_language(payload.get("language"), fallback=language)
+        raw_segments = payload.get("segments")
+        segments = raw_segments if isinstance(raw_segments, list) else None
+        clean_text = filter_whisper_transcript(
+            raw_text if isinstance(raw_text, str) else "",
+            segments=segments,
+            duration_ms=duration_ms,
+        )
+        detected_lang = (
+            _normalize_whisper_language(payload.get("language"), fallback=language)
+            if clean_text
+            else "und"
+        )
 
         return TranscriptResult(
             text=clean_text,

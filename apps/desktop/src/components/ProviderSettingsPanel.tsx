@@ -8,6 +8,7 @@ import type {
   SaveTtsCloudParams,
   SaveTtsLocalParams,
   SaveTtsOnnxParams,
+  SttLanguageOption,
 } from '../hooks/useProviderSettings';
 import type {
   AccessModeDescriptor,
@@ -35,8 +36,8 @@ interface ProviderSettingsPanelProps {
   onSaveAndTestTtsOnnx?: (params: SaveTtsOnnxParams) => Promise<boolean>;
   onSaveAndTestTtsCloud?: (params: SaveTtsCloudParams) => Promise<boolean>;
   characterId?: string;
-  onSaveSttByok?: () => Promise<boolean>;
-  onSaveSttGroq?: () => Promise<boolean>;
+  onSaveSttByok?: (sttLanguage?: SttLanguageOption) => Promise<boolean>;
+  onSaveSttGroq?: (sttLanguage?: SttLanguageOption) => Promise<boolean>;
   onSaveAndTestSttLocal?: (params: SaveSttLocalParams) => Promise<boolean>;
   onSaveModelOnly?: (params: {
     profileId: string;
@@ -178,6 +179,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     null;
 
   const sttLocalProfile = profiles.find((p) => p.profile_id === 'stt_local_default') ?? null;
+  const sttGroqProfile = profiles.find((p) => p.profile_id === 'stt_groq_default') ?? null;
   const sttByokProfile = profiles.find((p) => p.profile_id === 'stt_gemini_default') ?? null;
   const activeSttProfile =
     profiles.find(
@@ -185,9 +187,13 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         p.capability === 'stt' &&
         (p.extra_config as { stt_active?: boolean } | undefined)?.stt_active !== false,
     ) ??
+    sttGroqProfile ??
     sttLocalProfile ??
     sttByokProfile ??
     null;
+
+  const parseSttLanguage = (raw: unknown): SttLanguageOption =>
+    raw === 'auto' || raw === 'en' || raw === 'ja' || raw === 'vi' ? raw : 'vi';
 
   const [sttMode, setSttMode] = useState<AIAccessMode>(activeSttProfile?.access_mode ?? 'byok_direct');
   const [sttModelSize, setSttModelSize] = useState<'tiny' | 'base' | 'small'>(
@@ -197,10 +203,18 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     ((sttLocalProfile?.extra_config as { device?: 'auto' | 'cpu' | 'cuda' } | undefined)?.device ??
       'auto'),
   );
+  const [sttLanguage, setSttLanguage] = useState<SttLanguageOption>(
+    parseSttLanguage((activeSttProfile?.extra_config as { stt_language?: unknown } | undefined)?.stt_language),
+  );
 
   useEffect(() => {
     if (activeSttProfile) {
       setSttMode(activeSttProfile.access_mode);
+      const savedLang = (activeSttProfile.extra_config as { stt_language?: unknown } | undefined)
+        ?.stt_language;
+      if (savedLang === 'vi' || savedLang === 'auto' || savedLang === 'en' || savedLang === 'ja') {
+        setSttLanguage(savedLang);
+      }
     }
     if (sttLocalProfile) {
       const m = sttLocalProfile.model_id;
@@ -921,7 +935,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 Nhận diện Giọng nói (STT · Đa ngôn ngữ Việt/Anh/Nhật)
               </h3>
               <p className="settings-section-subtitle">
-                Mặc định dùng chung API Key Gemini (BYOK) hoặc chạy offline qua Local faster-whisper.
+                Nếu đang dùng Groq hoặc Gemini cho Bộ não, Micro sẽ tự động dùng chung API Key đã
+                lưu (hoặc chạy offline qua Local faster-whisper).
               </p>
             </div>
           </div>
@@ -956,6 +971,23 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 </button>
               );
             })}
+          </div>
+
+          <div className="settings-fields-row">
+            <label className="settings-field">
+              <span className="settings-field-label">Ngôn ngữ nói ưu tiên (Chống nghe nhầm)</span>
+              <select
+                className="settings-select"
+                aria-label="Ngôn ngữ nói ưu tiên"
+                value={sttLanguage}
+                onChange={(e) => setSttLanguage(e.target.value as SttLanguageOption)}
+              >
+                <option value="vi">Tiếng Việt (Khuyên dùng · Chống ảo giác tiếng Anh)</option>
+                <option value="auto">Tự động nhận diện (Việt / Anh / Nhật)</option>
+                <option value="en">Tiếng Anh (English)</option>
+                <option value="ja">Tiếng Nhật (日本語)</option>
+              </select>
+            </label>
           </div>
 
           {sttMode === 'local' ? (
@@ -996,7 +1028,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                   className="settings-primary-btn"
                   disabled={isSubmitting}
                   onClick={() => {
-                    void onSaveAndTestSttLocal({ modelSize: sttModelSize, device: sttDevice });
+                    void onSaveAndTestSttLocal({
+                      modelSize: sttModelSize,
+                      device: sttDevice,
+                      sttLanguage,
+                    });
                   }}
                 >
                   {isSubmitting ? 'Đang kiểm tra…' : 'Kiểm tra Local STT'}
@@ -1015,7 +1051,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                   className="settings-primary-btn"
                   disabled={isSubmitting}
                   onClick={() => {
-                    void onSaveSttByok();
+                    void onSaveSttByok(sttLanguage);
                   }}
                 >
                   {isSubmitting ? 'Đang lưu…' : 'Dùng Gemini Audio STT (BYOK)'}
@@ -1026,7 +1062,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     className="overlay-btn"
                     disabled={isSubmitting}
                     onClick={() => {
-                      void onSaveSttGroq();
+                      void onSaveSttGroq(sttLanguage);
                     }}
                   >
                     {isSubmitting ? 'Đang lưu…' : 'Dùng Groq Whisper STT (Siêu nhanh)'}

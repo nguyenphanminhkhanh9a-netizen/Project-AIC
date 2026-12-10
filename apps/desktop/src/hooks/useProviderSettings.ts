@@ -8,6 +8,7 @@ import type {
 } from '../lib/types';
 
 export type LlmBrainProvider = 'gemini' | 'groq' | 'openrouter' | 'ollama';
+export type SttLanguageOption = 'vi' | 'auto' | 'en' | 'ja';
 
 export interface ProviderFeedback {
   kind: 'success' | 'error' | 'info';
@@ -47,6 +48,7 @@ export interface SaveTtsCloudParams {
 export interface SaveSttLocalParams {
   modelSize: 'tiny' | 'base' | 'small';
   device: 'auto' | 'cpu' | 'cuda';
+  sttLanguage?: SttLanguageOption;
 }
 
 const DEFAULT_ACCESS_MODES: AccessModeDescriptor[] = [
@@ -557,74 +559,88 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client, upsertLocalProfile],
   );
 
-  const saveSttByok = useCallback(async (): Promise<boolean> => {
-    if (!client) {
-      setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
-      return false;
-    }
-    setIsSubmitting(true);
-    setFeedback(null);
-    try {
-      const saved = await client.upsertProviderProfile({
-        profile_id: 'stt_gemini_default',
-        capability: 'stt',
-        provider: 'gemini',
-        model_id: 'gemini-2.5-flash',
-        access_mode: 'byok_direct',
-        base_url: 'https://generativelanguage.googleapis.com',
-        disclosure_accepted: true,
-        extra_config: { stt_active: true, stt_shared_with_gemini: true },
-      });
-      upsertLocalProfile(saved);
-      setFeedback({
-        kind: 'success',
-        message: 'Đã chuyển STT sang Google Gemini Audio STT (BYOK).',
-      });
-      return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình STT BYOK.';
-      setFeedback({ kind: 'error', message: msg });
-      return false;
-    } finally {
-      setIsSubmitting(false);
-    }
-  }, [client, upsertLocalProfile]);
+  const saveSttByok = useCallback(
+    async (sttLanguage: SttLanguageOption = 'vi'): Promise<boolean> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return false;
+      }
+      setIsSubmitting(true);
+      setFeedback(null);
+      try {
+        const saved = await client.upsertProviderProfile({
+          profile_id: 'stt_gemini_default',
+          capability: 'stt',
+          provider: 'gemini',
+          model_id: 'gemini-2.5-flash',
+          access_mode: 'byok_direct',
+          base_url: 'https://generativelanguage.googleapis.com',
+          disclosure_accepted: true,
+          extra_config: {
+            stt_active: true,
+            stt_shared_with_gemini: true,
+            stt_language: sttLanguage,
+          },
+        });
+        upsertLocalProfile(saved);
+        setFeedback({
+          kind: 'success',
+          message: 'Đã chuyển STT sang Google Gemini Audio STT (BYOK).',
+        });
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình STT BYOK.';
+        setFeedback({ kind: 'error', message: msg });
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [client, upsertLocalProfile],
+  );
 
-  const saveSttGroq = useCallback(async (): Promise<boolean> => {
-    if (!client) {
-      setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
-      return false;
-    }
-    setIsSubmitting(true);
-    setFeedback(null);
-    try {
-      const saved = await client.upsertProviderProfile({
-        profile_id: 'stt_groq_default',
-        capability: 'stt',
-        provider: 'groq',
-        model_id: 'whisper-large-v3-turbo',
-        access_mode: 'byok_direct',
-        base_url: 'https://api.groq.com/openai/v1',
-        disclosure_accepted: true,
-        extra_config: { stt_active: true, stt_shared_with_groq: true },
-      });
-      upsertLocalProfile(saved);
-      setFeedback({
-        kind: 'success',
-        message: 'Đã chuyển STT sang Groq Whisper (whisper-large-v3-turbo · Siêu nhanh).',
-      });
-      return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình Groq STT.';
-      setFeedback({ kind: 'error', message: msg });
-      return false;
-    } finally {
-      setIsSubmitting(false);
-    }
-  }, [client, upsertLocalProfile]);
+  const saveSttGroq = useCallback(
+    async (sttLanguage: SttLanguageOption = 'vi'): Promise<boolean> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return false;
+      }
+      setIsSubmitting(true);
+      setFeedback(null);
+      try {
+        const saved = await client.upsertProviderProfile({
+          profile_id: 'stt_groq_default',
+          capability: 'stt',
+          provider: 'groq',
+          model_id: 'whisper-large-v3-turbo',
+          access_mode: 'byok_direct',
+          base_url: 'https://api.groq.com/openai/v1',
+          disclosure_accepted: true,
+          extra_config: {
+            stt_active: true,
+            stt_shared_with_groq: true,
+            stt_language: sttLanguage,
+          },
+        });
+        upsertLocalProfile(saved);
+        setFeedback({
+          kind: 'success',
+          message: 'Đã chuyển STT sang Groq Whisper (whisper-large-v3-turbo · Siêu nhanh).',
+        });
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình Groq STT.';
+        setFeedback({ kind: 'error', message: msg });
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [client, upsertLocalProfile],
+  );
 
   const saveAndTestSttLocal = useCallback(
-    async ({ modelSize, device }: SaveSttLocalParams): Promise<boolean> => {
+    async ({ modelSize, device, sttLanguage = 'vi' }: SaveSttLocalParams): Promise<boolean> => {
       if (!client) {
         setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
         return false;
@@ -640,7 +656,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
           access_mode: 'local',
           base_url: 'local://faster-whisper',
           disclosure_accepted: true,
-          extra_config: { device, stt_active: true },
+          extra_config: { device, stt_active: true, stt_language: sttLanguage },
         });
         upsertLocalProfile(saved);
         const tested = await client.testProviderProfile(saved.profile_id);
