@@ -410,6 +410,26 @@ export function useSidecarSession(
     }
   }, []);
 
+  const cleanupAndRefreshConversations = useCallback(
+    async (targetCharacterId?: string, excludeConversationId?: string) => {
+      const api = apiRef.current;
+      const charId = targetCharacterId ?? activeCharacterIdRef.current;
+      if (!api || !charId) {
+        return;
+      }
+      if (typeof api.cleanupEmptyConversations === 'function') {
+        await api
+          .cleanupEmptyConversations(charId, excludeConversationId)
+          .catch(() => null);
+      }
+      if (!isMountedRef.current || activeCharacterIdRef.current !== charId) {
+        return;
+      }
+      await refreshConversations(charId);
+    },
+    [refreshConversations],
+  );
+
   const restoreVisualFromMessages = useCallback(
     (
       messages: StoredMessage[],
@@ -480,6 +500,7 @@ export function useSidecarSession(
   const activeCharacterIdRef = useRef<string>('miku_nakano');
   const activeEmotionRef = useRef<EmotionKey>('shy');
   const conversationIdRef = useRef<string>(DEFAULT_CONVERSATION_ID);
+  const historyLengthRef = useRef<number>(0);
   const characterRef = useRef<CharacterSummary | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
   const allocatedBlobUrlsRef = useRef<Set<string>>(new Set());
@@ -502,6 +523,7 @@ export function useSidecarSession(
   activeCharacterIdRef.current = activeCharacterId;
   activeEmotionRef.current = activeEmotion;
   conversationIdRef.current = conversationId;
+  historyLengthRef.current = history.length;
   characterRef.current = character;
   enableAudioPlaybackRef.current = enableAudioPlayback;
   isMutedRef.current = isMuted;
@@ -965,7 +987,7 @@ export function useSidecarSession(
 
       conversationIdRef.current = effectiveConversationId;
       setConversationId(effectiveConversationId);
-      void refreshConversations(resolvedCharId);
+      void cleanupAndRefreshConversations(resolvedCharId, effectiveConversationId);
 
       const [messagesRes, journalRes] = await Promise.all([
         api.getConversationMessages(effectiveConversationId).catch(() => null),
@@ -1050,7 +1072,7 @@ export function useSidecarSession(
           });
       }
     },
-    [connectSessionWs, refreshConversations, restoreVisualFromMessages],
+    [cleanupAndRefreshConversations, connectSessionWs, restoreVisualFromMessages],
   );
 
   const initializeSession = useCallback(async () => {
@@ -1254,7 +1276,7 @@ export function useSidecarSession(
         }
         conversationIdRef.current = nextConvId;
         setConversationId(nextConvId);
-        void refreshConversations(characterId);
+        void cleanupAndRefreshConversations(characterId, nextConvId);
 
         const [messagesRes, journalRes] = await Promise.all([
           api.getConversationMessages(nextConvId).catch(() => null),
@@ -1300,7 +1322,7 @@ export function useSidecarSession(
       } else {
         conversationIdRef.current = nextConvId;
         setConversationId(nextConvId);
-        void refreshConversations(characterId);
+        void cleanupAndRefreshConversations(characterId, nextConvId);
         if (connectionRef.current) {
           connectSessionWs(connectionRef.current, nextConvId, charDisplayName);
         }
@@ -1353,7 +1375,7 @@ export function useSidecarSession(
           });
       }
     },
-    [connectSessionWs, notifyPlaceholder, refreshConversations, restoreVisualFromMessages, stopAudio],
+    [cleanupAndRefreshConversations, connectSessionWs, notifyPlaceholder, restoreVisualFromMessages, stopAudio],
   );
 
   const importCustomAsset = useCallback(
@@ -1644,18 +1666,14 @@ export function useSidecarSession(
     pendingCharacterSwitchRef.current = null;
     activeTurnIdRef.current = null;
     setLastTurnLatency(null);
-    const charId = character?.character_id ?? activeCharacterIdRef.current;
     const charName = character?.display_name ?? 'Nakano Miku';
-    let nextConvId: string = crypto.randomUUID();
-    if (apiRef.current) {
-      try {
-        const created = await apiRef.current.createConversation(charId, 'Cuộc trò chuyện mới');
-        nextConvId = created.id;
-        setConversations((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
-      } catch {
-        // Fallback to generated UUID if offline
-      }
-    }
+
+    // Reuse current empty 0-message draft session instead of spawning extra IDs
+    const reusingEmptySession = historyLengthRef.current === 0;
+    const nextConvId: string = reusingEmptySession
+      ? conversationIdRef.current
+      : crypto.randomUUID();
+
     conversationIdRef.current = nextConvId;
     setConversationId(nextConvId);
     setActiveEmotion('shy');
@@ -1666,10 +1684,14 @@ export function useSidecarSession(
     setMissingKeyError(null);
     setActiveProactiveNotice(null);
     setHistory([]);
-    if (connection) {
+    if (!reusingEmptySession && connection) {
       connectSessionWs(connection, nextConvId, charName);
     }
-    notifyPlaceholder('Đã bắt đầu cuộc hội thoại mới.');
+    notifyPlaceholder(
+      reusingEmptySession
+        ? 'Đang ở sẵn một cuộc trò chuyện mới.'
+        : 'Đã bắt đầu cuộc hội thoại mới.',
+    );
   }, [character, connectSessionWs, connection, notifyPlaceholder, stopAudio]);
 
   const switchConversation = useCallback(
@@ -1721,13 +1743,22 @@ export function useSidecarSession(
           restoreVisualFromMessages([], characterRef.current, fallbackEmotion);
         }
         setSubtitleRevision((r) => r + 1);
+        void cleanupAndRefreshConversations(charId, trimmedId);
       }
 
       if (connection) {
         connectSessionWs(connection, trimmedId, charName);
       }
     },
-    [character, connectSessionWs, connection, restoreVisualFromMessages, stopAudio, wsConnected],
+    [
+      character,
+      cleanupAndRefreshConversations,
+      connectSessionWs,
+      connection,
+      restoreVisualFromMessages,
+      stopAudio,
+      wsConnected,
+    ],
   );
 
   useEffect(() => {

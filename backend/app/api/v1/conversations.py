@@ -71,6 +71,12 @@ class CreateConversationRequest(BaseModel):
     title: str | None = Field(default=None, max_length=200)
 
 
+class CleanupEmptyConversationsResponse(BaseModel):
+    """Response payload for DELETE /api/v1/conversations/empty."""
+
+    deleted_count: int
+
+
 class StoredMessagePublic(BaseModel):
     """Public representation of a persisted message row."""
 
@@ -353,6 +359,44 @@ async def create_conversation(
             )
         )
     return _to_summary(created)
+
+
+@router.delete(
+    "/empty",
+    response_model=CleanupEmptyConversationsResponse,
+    summary="Delete empty conversations with zero messages",
+)
+async def cleanup_empty_conversations(
+    request: Request,
+    character_id: str | None = None,
+    exclude_conversation_id: str | None = None,
+    _token: str = Depends(verify_session_token),
+) -> CleanupEmptyConversationsResponse:
+    """Safely remove persisted conversations that have zero messages."""
+    if character_id is not None:
+        try:
+            validate_safe_identifier(character_id, "character_id")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error": "invalid_character_id", "message": str(exc)},
+            ) from exc
+
+    exclude_ids = (
+        [exclude_conversation_id.strip()]
+        if exclude_conversation_id and exclude_conversation_id.strip()
+        else None
+    )
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        conv_repo = ConversationRepository(conn)
+        deleted_count = await conv_repo.delete_empty_conversations(
+            character_id=character_id,
+            exclude_ids=exclude_ids,
+        )
+
+    return CleanupEmptyConversationsResponse(deleted_count=deleted_count)
 
 
 @router.get(

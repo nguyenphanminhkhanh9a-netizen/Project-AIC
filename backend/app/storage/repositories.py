@@ -248,6 +248,32 @@ class ConversationRepository:
         await self.conn.commit()
         return cursor.rowcount > 0
 
+    async def delete_empty_conversations(
+        self,
+        character_id: str | None = None,
+        exclude_ids: list[str] | None = None,
+    ) -> int:
+        """Delete conversations with zero persisted messages safely."""
+        clauses = [
+            "NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = conversations.id)"
+        ]
+        params: list[Any] = []
+
+        if character_id:
+            clauses.append("character_id = ?")
+            params.append(character_id)
+
+        cleaned_excludes = [item.strip() for item in (exclude_ids or []) if item and item.strip()]
+        if cleaned_excludes:
+            placeholders = ", ".join("?" for _ in cleaned_excludes)
+            clauses.append(f"id NOT IN ({placeholders})")
+            params.extend(cleaned_excludes)
+
+        sql = f"DELETE FROM conversations WHERE {' AND '.join(clauses)};"
+        cursor = await self.conn.execute(sql, tuple(params))
+        await self.conn.commit()
+        return max(0, int(cursor.rowcount or 0))
+
 
 class MessageRepository:
     """CRUD repository for messages table."""

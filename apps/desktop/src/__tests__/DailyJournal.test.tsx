@@ -90,6 +90,14 @@ describe('Daily Journal Grouping & Messenger History', () => {
         created_at: todayIso,
         updated_at: todayIso,
       },
+      {
+        id: 'conv-empty',
+        character_id: 'miku_nakano',
+        title: 'Phiên nháp rỗng',
+        status: 'active',
+        created_at: todayIso,
+        updated_at: todayIso,
+      },
     ];
     const entries: DialogueHistoryEntry[] = [
       {
@@ -110,6 +118,7 @@ describe('Daily Journal Grouping & Messenger History', () => {
 
     const sessionGroups = buildConversationSessionGroups(conversations, entries, 'conv-1', now);
     expect(sessionGroups).toHaveLength(1);
+    expect(sessionGroups[0].sessions).toHaveLength(1);
     expect(sessionGroups[0].sessions[0].title).toBe('Xin chào Miku');
     expect(sessionGroups[0].sessions[0].isCurrent).toBe(true);
 
@@ -136,6 +145,7 @@ describe('Daily Journal Grouping & Messenger History', () => {
     const historyView = screen.getByLabelText('Lịch sử phiên trò chuyện');
     expect(screen.getByText('1 phiên đã lưu')).toBeInTheDocument();
     expect(within(historyView).getByText('1 phiên')).toBeInTheDocument();
+    expect(within(historyView).queryByText('Phiên nháp rỗng')).toBeNull();
 
     fireEvent.click(within(historyView).getByRole('button', { name: /Xin chào Miku/i }));
     expect(onSelectConversation).toHaveBeenCalledWith('conv-1');

@@ -273,6 +273,31 @@ export class SidecarApiClient {
     return (await res.json()) as ConversationSummary;
   }
 
+  async cleanupEmptyConversations(
+    characterId?: string,
+    excludeConversationId?: string,
+  ): Promise<{ deleted_count: number }> {
+    const params = new URLSearchParams();
+    if (characterId) {
+      params.set('character_id', characterId);
+    }
+    if (excludeConversationId) {
+      params.set('exclude_conversation_id', excludeConversationId);
+    }
+    const qs = params.toString();
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/conversations/empty${qs ? `?${qs}` : ''}`,
+      {
+        method: 'DELETE',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể dọn các phiên trò chuyện trống'));
+    }
+    return (await res.json()) as { deleted_count: number };
+  }
+
   async getConversationMessages(
     conversationId: string,
   ): Promise<ConversationMessagesResponse | null> {

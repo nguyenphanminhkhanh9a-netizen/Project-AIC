@@ -467,10 +467,21 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     URL.createObjectURL = vi.fn(() => 'blob:mock-miku');
     URL.revokeObjectURL = vi.fn();
 
+    const cleanupCalls: string[] = [];
+    const createCalls: string[] = [];
+
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/api/v1/conversations/empty') && init?.method === 'DELETE') {
+          cleanupCalls.push(url);
+          return new Response(JSON.stringify({ deleted_count: 1 }), { status: 200 });
+        }
+        if (url.endsWith('/api/v1/conversations') && init?.method === 'POST') {
+          createCalls.push(url);
+          return new Response(JSON.stringify({}), { status: 200 });
+        }
         if (url.includes('/api/v1/health')) {
           return new Response(JSON.stringify({ status: 'ok', version: '0.5.0' }), { status: 200 });
         }
@@ -693,5 +704,19 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     expect(emitSyncSpy).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-yesterday' }),
     );
+    await waitFor(() => {
+      expect(cleanupCalls.some((u) => u.includes('exclude_conversation_id=conv-yesterday'))).toBe(true);
+    });
+
+    // Clicking + Mới creates a lazy RAM session (no POST /api/v1/conversations), and clicking again reuses it
+    await user.click(screen.getByRole('button', { name: '+ Mới' }));
+    await waitFor(() => {
+      expect(screen.getByText('Đã bắt đầu cuộc hội thoại mới.')).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: '+ Mới' }));
+    await waitFor(() => {
+      expect(screen.getByText('Đang ở sẵn một cuộc trò chuyện mới.')).toBeInTheDocument();
+    });
+    expect(createCalls).toHaveLength(0);
   });
 });

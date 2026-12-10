@@ -249,6 +249,11 @@ export function buildConversationSessionGroups(
       .sort((a, b) => (a.timeMs !== b.timeMs ? a.timeMs - b.timeMs : b.idx - a.idx))
       .map((item) => item.entry);
 
+    // Never display empty 0-message draft sessions in Lịch sử
+    if (sortedEntries.length === 0) {
+      return;
+    }
+
     const latestEntry = sortedEntries[sortedEntries.length - 1];
     const updatedDate = parseValidDate(
       latestEntry?.createdAt ?? conv?.updated_at ?? conv?.created_at,

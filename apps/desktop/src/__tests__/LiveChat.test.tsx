@@ -361,7 +361,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     expect(screen.getByRole('heading', { name: 'Cài đặt AI Provider' })).toBeInTheDocument();
   });
 
-  it('hydrates real SQLite history in MessengerChatPanel and creates new conversation', async () => {
+  it('hydrates real SQLite history in MessengerChatPanel and starts new conversation lazily without DB junk', async () => {
     const createdSpy = vi.fn();
     vi.stubGlobal(
       'fetch',
@@ -379,8 +379,9 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
 
     await user.click(screen.getByRole('button', { name: '+ Mới' }));
     await waitFor(() => {
-      expect(createdSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Đã bắt đầu cuộc hội thoại mới.')).toBeInTheDocument();
     });
+    expect(createdSpy).not.toHaveBeenCalled();
   });
 
   it('syncs live Vietnamese subtitle to minimal Overlay without showing Japanese text', async () => {
