@@ -173,6 +173,12 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Nhật ký' }));
     const inChatJournal = screen.getByLabelText('Nhật ký nhanh trong khung chat');
+    const dayPill = within(inChatJournal).getByRole('button', { name: /Hôm nay/i });
+    expect(dayPill).toHaveAttribute('aria-expanded', 'false');
+    expect(within(inChatJournal).queryByText('Mình thích trà xanh matcha.')).not.toBeInTheDocument();
+
+    await user.click(dayPill);
+    expect(dayPill).toHaveAttribute('aria-expanded', 'true');
     expect(within(inChatJournal).getByText('Mình thích trà xanh matcha.')).toBeInTheDocument();
 
     const search = within(inChatJournal).getByLabelText('Tìm nhanh trong nhật ký');

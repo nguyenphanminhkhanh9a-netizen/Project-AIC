@@ -100,6 +100,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   useEffect(() => {
     setViewMode('chat');
     setJournalQuery('');
+    setExpandedOverrides({});
   }, [characterId]);
 
   // `history` from useSidecarSession is newest-first; reverse for natural top->bottom chat order.
@@ -222,7 +223,10 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
               className={`messenger-icon-btn ${viewMode === 'journal' ? 'messenger-icon-btn--active' : ''}`}
               aria-pressed={viewMode === 'journal'}
               title="Xem nhanh nhật ký theo ngày ngay trong khung chat"
-              onClick={() => setViewMode((prev) => (prev === 'chat' ? 'journal' : 'chat'))}
+              onClick={() => {
+                setExpandedOverrides({});
+                setViewMode((prev) => (prev === 'chat' ? 'journal' : 'chat'));
+              }}
             >
               Nhật ký
             </button>
@@ -306,8 +310,8 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
                 </p>
               </div>
             ) : (
-              journalDayGroups.map((group, idx) => {
-                const defaultExpanded = normalizedJournalQuery ? true : idx === 0;
+              journalDayGroups.map((group) => {
+                const defaultExpanded = Boolean(normalizedJournalQuery);
                 const isExpanded = expandedOverrides[group.dateKey] ?? defaultExpanded;
                 return (
                   <div key={group.dateKey} className="journal-day-group">
