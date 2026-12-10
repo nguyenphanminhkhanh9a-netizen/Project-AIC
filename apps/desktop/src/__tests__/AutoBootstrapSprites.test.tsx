@@ -141,9 +141,55 @@ class MockWebSocket {
   }
 }
 
-function createFetchMock(options: { hasAllCustom: boolean }) {
+function createFetchMock(options: {
+  hasAllCustom: boolean;
+  historicalMessages?: Array<Record<string, unknown>>;
+  includeCoreComfortingWithCustom?: boolean;
+}) {
   let bootstrapCalls = 0;
-  let charactersRef = options.hasAllCustom ? ALL_CUSTOM_MIKU : CORE_ONLY_MIKU;
+  const fetchedAssetUrls: string[] = [];
+  let charactersRef = options.hasAllCustom
+    ? ALL_CUSTOM_MIKU
+    : options.includeCoreComfortingWithCustom
+      ? {
+          ...CORE_ONLY_MIKU,
+          assets: [
+            ...CORE_ONLY_MIKU.assets,
+            {
+              asset_id: 'miku_core_comforting',
+              path: 'assets/core/comforting.webp',
+              format: 'webp',
+              state: 'speaking',
+              emotion: 'comforting',
+              intensity: 0.65,
+              outfit: 'school_uniform',
+              pose: 'standing',
+              action: 'none',
+              asset_type: 'sprite_full',
+              is_core: true,
+              status: 'ready',
+              tags: ['core'],
+              priority: 100,
+            },
+            {
+              asset_id: 'custom_comforting',
+              path: 'custom_assets/custom_comforting.webp',
+              format: 'webp',
+              state: 'speaking',
+              emotion: 'comforting',
+              intensity: 0.7,
+              outfit: 'school_uniform',
+              pose: 'standing',
+              action: 'none',
+              asset_type: 'sprite_full',
+              is_core: false,
+              status: 'ready',
+              tags: ['custom', 'auto_discovered'],
+              priority: 200,
+            },
+          ],
+        }
+      : CORE_ONLY_MIKU;
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -201,6 +247,7 @@ function createFetchMock(options: { hasAllCustom: boolean }) {
       );
     }
     if (url.includes('/assets/')) {
+      fetchedAssetUrls.push(url);
       return new Response(new Blob(['webp-bytes'], { type: 'image/webp' }), { status: 200 });
     }
     if (url.endsWith('/api/v1/characters')) {
@@ -266,7 +313,10 @@ function createFetchMock(options: { hasAllCustom: boolean }) {
       );
     }
     if (url.includes('/api/v1/conversations')) {
-      return new Response(JSON.stringify({ conversations: [], messages: [] }), { status: 200 });
+      return new Response(
+        JSON.stringify({ conversations: [], messages: options.historicalMessages ?? [] }),
+        { status: 200 },
+      );
     }
     return new Response(JSON.stringify({}), { status: 200 });
   });
@@ -274,6 +324,7 @@ function createFetchMock(options: { hasAllCustom: boolean }) {
   return {
     fetchMock,
     getBootstrapCalls: () => bootstrapCalls,
+    getFetchedAssetUrls: () => fetchedAssetUrls,
     upgradeToCustom: () => {
       charactersRef = ALL_CUSTOM_MIKU;
     },
@@ -342,7 +393,7 @@ describe('Auto-Bootstrap Anime Sprites (Backend + Main Window + Overlay)', () =>
     expect(mock.getBootstrapCalls()).toBe(1);
   });
 
-  it('does NOT call auto-bootstrap when character already has all 5 custom assets', async () => {
+  it('calls auto-bootstrap once on startup when all 5 custom assets exist and stays quiet on already_complete', async () => {
     const mock = createFetchMock({ hasAllCustom: true });
     vi.stubGlobal('fetch', mock.fetchMock);
     vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket);
@@ -355,10 +406,48 @@ describe('Auto-Bootstrap Anime Sprites (Backend + Main Window + Overlay)', () =>
       expect(screen.getByText(/Sidecar Online/)).toBeInTheDocument();
     });
 
-    expect(mock.getBootstrapCalls()).toBe(0);
+    await waitFor(() => {
+      expect(mock.getBootstrapCalls()).toBe(1);
+    });
     expect(
       screen.queryByText(/Đang tự động tìm & tách nền ảnh anime/),
     ).not.toBeInTheDocument();
+  });
+
+  it('prefers custom_comforting over historical miku_core_comforting when restoring SQLite history', async () => {
+    const mock = createFetchMock({
+      hasAllCustom: false,
+      includeCoreComfortingWithCustom: true,
+      historicalMessages: [
+        {
+          id: 'msg-hist-1',
+          conversation_id: 'm0-main-stage-session',
+          role: 'assistant',
+          text: '「大丈夫だよ。」',
+          metadata_json: {
+            emotion: 'comforting',
+            asset_id: 'miku_core_comforting',
+            subtitle_vi: 'Không sao đâu mà.',
+          },
+          created_at: '2026-12-09T10:00:00Z',
+        },
+      ],
+    });
+    vi.stubGlobal('fetch', mock.fetchMock);
+    vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket);
+    URL.createObjectURL = vi.fn(() => 'blob:mock-custom-comforting');
+    URL.revokeObjectURL = vi.fn();
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        mock.getFetchedAssetUrls().some((u) => u.includes('/assets/custom_comforting')),
+      ).toBe(true);
+    });
+    expect(
+      mock.getFetchedAssetUrls().some((u) => u.includes('/assets/miku_core_comforting')),
+    ).toBe(false);
   });
 
   it('OverlayApp NEVER triggers auto-bootstrap and NEVER displays bootstrap loading pill', async () => {

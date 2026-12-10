@@ -34,15 +34,19 @@ def _make_webp_bytes(color: tuple[int, int, int, int] = (255, 92, 147, 255)) -> 
     return buf.getvalue()
 
 
-def _load_miku_manifest() -> CharacterManifest:
+def _load_character_manifest(character_id: str) -> CharacterManifest:
     pack_dir = (
         Path(__file__).resolve().parents[1]
         / "app"
         / "resources"
         / "characters"
-        / "miku_nakano"
+        / character_id
     )
     return CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+
+
+def _load_miku_manifest() -> CharacterManifest:
+    return _load_character_manifest("miku_nakano")
 
 
 @pytest.mark.asyncio
@@ -50,11 +54,11 @@ async def test_bootstrap_prioritizes_neutral_and_skips_existing_user_assets(
     tmp_path: Path,
 ) -> None:
     store = CustomAssetStore(custom_root=tmp_path / "custom")
-    base_manifest = _load_miku_manifest()
+    base_manifest = _load_character_manifest("sora_kurosaki")
 
     # Pre-seed user-uploaded "happy" custom sprite — bootstrap must NOT overwrite it.
     user_happy = store.save_custom_asset(
-        "miku_nakano",
+        "sora_kurosaki",
         "happy",
         _make_webp_bytes((10, 200, 120, 255)),
         state="speaking",
@@ -98,7 +102,7 @@ async def test_bootstrap_prioritizes_neutral_and_skips_existing_user_assets(
 
     manager = CharacterAssetBootstrapManager()
     plan = await manager.start_bootstrap(
-        character_id="miku_nakano",
+        character_id="sora_kurosaki",
         base_manifest=base_manifest,
         custom_store=store,
         on_asset_ready=on_ready,
@@ -109,16 +113,68 @@ async def test_bootstrap_prioritizes_neutral_and_skips_existing_user_assets(
     assert plan.existing_custom_emotions == ["happy"]
     assert plan.missing_emotions == ["neutral", "shy", "pout", "comforting"]
 
-    await manager.wait_for_character("miku_nakano")
+    await manager.wait_for_character("sora_kurosaki")
 
     assert discovered_order[0] == "neutral"
     assert discovered_order == ["neutral", "shy", "pout", "comforting"]
     assert ready_callbacks == ["neutral", "shy", "pout", "comforting"]
 
-    final_assets = {a.emotion: a for a in store.load_custom_assets("miku_nakano")}
+    final_assets = {a.emotion: a for a in store.load_custom_assets("sora_kurosaki")}
     assert set(final_assets.keys()) == set(BOOTSTRAP_EMOTION_ORDER)
     assert final_assets["happy"].asset_id == user_happy.asset_id
     assert "auto_discovered" not in final_assets["happy"].tags
+
+
+@pytest.mark.asyncio
+async def test_miku_bootstrap_preserves_core_neutral_and_discovers_four_emotions(
+    tmp_path: Path,
+) -> None:
+    store = CustomAssetStore(custom_root=tmp_path / "custom")
+    base_manifest = _load_miku_manifest()
+    discovered_order: list[str] = []
+
+    async def fake_discover(
+        *,
+        character_id: str,
+        emotion: str,
+        base_manifest: CharacterManifest,
+        remove_background: bool = True,
+        custom_store: CustomAssetStore | None = None,
+    ) -> CustomAssetImportResult:
+        discovered_order.append(emotion)
+        target_store = custom_store if custom_store is not None else store
+        saved = target_store.save_custom_asset(
+            character_id,
+            emotion,
+            _make_webp_bytes((20 + len(discovered_order) * 30, 92, 147, 255)),
+            state="speaking",
+            outfit=base_manifest.default_outfit,
+            width=64,
+            height=96,
+            tags=["auto_discovered"],
+        )
+        return CustomAssetImportResult(
+            asset=saved,
+            bg_removal_engine="heuristic_fallback",
+            width=64,
+            height=96,
+        )
+
+    manager = CharacterAssetBootstrapManager()
+    plan = await manager.start_bootstrap(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        custom_store=store,
+        discover_fn=fake_discover,
+    )
+    assert plan.status == "started"
+    assert plan.missing_emotions == ["happy", "shy", "pout", "comforting"]
+    await manager.wait_for_character("miku_nakano")
+    assert discovered_order == ["happy", "shy", "pout", "comforting"]
+
+    final_assets = {a.emotion: a for a in store.load_custom_assets("miku_nakano")}
+    assert "neutral" not in final_assets
+    assert set(final_assets.keys()) == {"happy", "shy", "pout", "comforting"}
 
 
 @pytest.mark.asyncio
@@ -140,7 +196,7 @@ async def test_bootstrap_is_idempotent_while_running_and_after_completion(
     ) -> CustomAssetImportResult:
         nonlocal calls
         calls += 1
-        if emotion == "neutral":
+        if emotion == "happy":
             await gate.wait()
         target_store = custom_store if custom_store is not None else store
         saved = target_store.save_custom_asset(
@@ -180,7 +236,7 @@ async def test_bootstrap_is_idempotent_while_running_and_after_completion(
 
     gate.set()
     await manager.wait_for_character("miku_nakano")
-    assert calls == 5
+    assert calls == 4
 
     third = await manager.start_bootstrap(
         character_id="miku_nakano",
@@ -191,7 +247,7 @@ async def test_bootstrap_is_idempotent_while_running_and_after_completion(
     assert third.status == "already_complete"
     assert third.started is False
     assert third.missing_emotions == []
-    assert calls == 5
+    assert calls == 4
 
 
 @pytest.mark.asyncio
@@ -243,7 +299,7 @@ async def test_bootstrap_continues_when_one_emotion_fails_network(
     await manager.wait_for_character("miku_nakano")
 
     saved_emotions = {a.emotion for a in store.load_custom_assets("miku_nakano")}
-    assert saved_emotions == {"neutral", "happy", "pout", "comforting"}
+    assert saved_emotions == {"happy", "pout", "comforting"}
 
 
 def test_auto_bootstrap_endpoint_requires_auth_and_validates_character(
@@ -382,20 +438,21 @@ async def test_auto_bootstrap_and_rediscover_never_duplicate_candidates(
     await manager.wait_for_character("miku_nakano")
 
     saved = store.load_custom_assets("miku_nakano")
-    assert len(saved) == 5
+    assert len(saved) == 4
+    assert {a.emotion for a in saved} == {"happy", "shy", "pout", "comforting"}
 
-    # All 5 emotions must have 5 completely distinct post IDs and 5 distinct WebP file hashes
+    # All 4 bootstrapped emotions must have 4 completely distinct post IDs and 4 distinct WebP file hashes
     booru_tags = {t for a in saved for t in a.tags if t.startswith("booru_post:")}
-    assert len(booru_tags) == 5
+    assert len(booru_tags) == 4
 
     file_hashes: set[str] = set()
     for a in saved:
         resolved = store.resolve_custom_asset_file("miku_nakano", a.asset_id)
         assert resolved is not None
         file_hashes.add(hashlib.sha256(resolved[0].read_bytes()).hexdigest())
-    assert len(file_hashes) == 5
+    assert len(file_hashes) == 4
 
-    # Clicking "Tìm lại ảnh khác" on happy must pick the 6th unseen candidate (post 106), never 101..105
+    # Clicking "Tìm lại ảnh khác" on happy must pick the 5th unseen candidate (post 105), never 101..104
     rediscover_res = await auto_discover_anime_asset(
         character_id="miku_nakano",
         emotion="happy",
@@ -405,7 +462,7 @@ async def test_auto_bootstrap_and_rediscover_never_duplicate_candidates(
         bg_provider=fake_bg,
         bg_engine_override="heuristic_fallback",
     )
-    assert "booru_post:106" in rediscover_res.asset.tags
+    assert "booru_post:105" in rediscover_res.asset.tags
 
 
 @pytest.mark.asyncio
@@ -496,3 +553,21 @@ async def test_bootstrap_detects_and_replaces_legacy_byte_duplicate_assets(
         assert resolved is not None
         hashes.add(hashlib.sha256(resolved[0].read_bytes()).hexdigest())
     assert len(hashes) == 5
+
+
+def test_miku_core_assets_all_match_manifest_sha256() -> None:
+    pack_dir = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "resources"
+        / "characters"
+        / "miku_nakano"
+    )
+    manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+    expected_sha256 = "6045e0377c58e5fa603afcaf721484cb250df2124834340035260b020c1fcffe"
+    assert len(manifest.assets) == 5
+    for asset in manifest.assets:
+        asset_path = pack_dir / asset.path
+        assert asset_path.is_file()
+        assert asset.sha256 == expected_sha256
+        assert hashlib.sha256(asset_path.read_bytes()).hexdigest() == expected_sha256

@@ -70,6 +70,17 @@ BOOTSTRAP_EMOTION_ORDER: tuple[str, ...] = (
     "comforting",
 )
 
+# `miku_nakano` ships with an Owner-approved anime sprite at `assets/core/idle_neutral.webp`,
+# so auto-bootstrap preserves it and only auto-discovers the other 4 emotions.
+_CHARACTERS_WITH_CORE_NEUTRAL_SPRITE: frozenset[str] = frozenset({"miku_nakano"})
+
+
+def _bootstrap_emotions_for_character(character_id: str) -> tuple[str, ...]:
+    """Return target auto-bootstrap emotion order for a character."""
+    if character_id in _CHARACTERS_WITH_CORE_NEUTRAL_SPRITE:
+        return tuple(e for e in BOOTSTRAP_EMOTION_ORDER if e != "neutral")
+    return BOOTSTRAP_EMOTION_ORDER
+
 AutoBootstrapStatus = Literal["started", "already_running", "already_complete"]
 
 
@@ -557,9 +568,10 @@ class CharacterAssetBootstrapManager:
                 character_id,
                 store,
             )
+            target_emotions = _bootstrap_emotions_for_character(character_id)
             missing = [
                 e
-                for e in BOOTSTRAP_EMOTION_ORDER
+                for e in target_emotions
                 if e not in existing_emotions or e in duplicate_emotions
             ]
             if not missing:
