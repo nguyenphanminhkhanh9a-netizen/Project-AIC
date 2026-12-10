@@ -5,6 +5,7 @@ and Low-Latency Pipeline optimizations (Keep-Alive, thinkingBudget=0, Groq Whisp
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.v1.providers import _sanitize_extra_config
 from app.core.config import settings
 from app.core.credential_store import InMemoryCredentialStore
 from app.domain.contracts import (
@@ -24,6 +26,7 @@ from app.main import create_app
 from app.orchestrator.prompt_composer import PromptComposer
 from app.providers.byok_strategy import ByokDirectStrategy
 from app.providers.gemini_llm import GeminiLLMProvider, LLMProviderError
+from app.providers.gemini_stt import STTProviderError
 from app.providers.groq_stt import GroqWhisperSTTProvider
 from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.openai_compatible_llm import (
@@ -455,3 +458,333 @@ def test_secret_never_leaks_in_openai_compatible_error() -> None:
     with pytest.raises(LLMProviderError) as exc_info:
         asyncio.run(provider.generate_turn("test"))
     assert secret not in str(exc_info.value)
+
+
+# ---------------------------------------------------------------------------
+# Adversarial Edge-Case Tests (PR #37 QA Challenge)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("provider", "access_mode", "bad_url"),
+    [
+        ("groq", "byok_direct", "http://api.groq.com/openai/v1"),
+        ("groq", "byok_direct", "https://127.0.0.1/v1"),
+        ("groq", "byok_direct", "https://10.0.0.1/v1"),
+        ("groq", "byok_direct", "https://user:pass@api.groq.com/openai/v1"),
+        ("groq", "byok_direct", "https://api.groq.com/openai/v1?x=1"),
+        ("openrouter", "byok_direct", "http://openrouter.ai/api/v1"),
+        ("openrouter", "byok_direct", "https://127.0.0.1/api/v1"),
+        ("openrouter", "byok_direct", "https://10.0.0.1/api/v1"),
+        ("openrouter", "byok_direct", "https://user:pass@openrouter.ai/api/v1"),
+        ("openrouter", "byok_direct", "https://openrouter.ai/api/v1?x=1"),
+        ("ollama", "local", "http://192.168.1.10:11434/v1"),
+        ("ollama", "local", "http://0.0.0.0:11434/v1"),
+    ],
+)
+def test_adversarial_ssrf_bypass_attempts_blocked(
+    tmp_path: Path,
+    provider: str,
+    access_mode: str,
+    bad_url: str,
+) -> None:
+    app, _db, _store = _build_test_app(tmp_path)
+    headers = {"X-AIC-Session-Token": settings.session_token}
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/providers/profiles",
+            headers=headers,
+            json={
+                "profile_id": f"llm_{provider}_ssrf",
+                "capability": "llm",
+                "provider": provider,
+                "model_id": "llama-3.3-70b-versatile" if provider != "ollama" else "qwen2.5:7b",
+                "access_mode": access_mode,
+                "base_url": bad_url,
+                "disclosure_accepted": True,
+            },
+        )
+        assert resp.status_code == 400
+        assert resp.json()["detail"]["error"] == "invalid_base_url"
+
+
+@pytest.mark.parametrize(
+    "bad_model_id",
+    [
+        "..",
+        "../secret",
+        "foo..bar",
+        "foo//bar",
+        "bad model",
+        "model?x=1",
+    ],
+)
+def test_adversarial_model_id_traversal_and_invalid_chars_blocked(
+    tmp_path: Path,
+    bad_model_id: str,
+) -> None:
+    app, _db, _store = _build_test_app(tmp_path)
+    headers = {"X-AIC-Session-Token": settings.session_token}
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/providers/profiles",
+            headers=headers,
+            json={
+                "profile_id": "llm_openrouter_bad_model",
+                "capability": "llm",
+                "provider": "openrouter",
+                "model_id": bad_model_id,
+                "access_mode": "byok_direct",
+                "base_url": "https://openrouter.ai/api/v1",
+                "disclosure_accepted": True,
+            },
+        )
+        assert resp.status_code == 400
+        assert resp.json()["detail"]["error"] == "invalid_model_id"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "expected_error_code"),
+    [
+        (401, "invalid_api_key"),
+        (404, "model_not_found"),
+        (429, "quota_exceeded"),
+        (500, "network_error"),
+    ],
+)
+async def test_adversarial_zero_secret_leak_openai_compatible_llm_statuses(
+    status_code: int,
+    expected_error_code: str,
+) -> None:
+    secret = "gsk_adversarial_secret_987654"
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status_code,
+            json={"error": {"message": f"upstream echoed {secret}"}},
+        )
+
+    provider = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        model_id="llama-3.3-70b-versatile",
+        base_url="https://api.groq.com/openai/v1",
+        api_key=secret,
+        transport=httpx.MockTransport(handler),
+        max_retries=0,
+    )
+    with pytest.raises(LLMProviderError) as exc_info:
+        await provider.generate_turn("hello")
+    assert exc_info.value.error_code == expected_error_code
+    assert secret not in str(exc_info.value)
+    assert secret not in exc_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_adversarial_zero_secret_leak_groq_stt_500() -> None:
+    secret = "gsk_stt_adversarial_secret_111"
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text=f"internal error with {secret}")
+
+    stt = GroqWhisperSTTProvider(
+        api_key=secret,
+        transport=httpx.MockTransport(handler),
+        max_retries=0,
+    )
+    with pytest.raises(STTProviderError) as exc_info:
+        await stt.transcribe(b"RIFF\x00\x00\x00\x00WAVEfmt ", mime_type="audio/wav", duration_ms=500)
+    assert exc_info.value.error_code == "network_error"
+    assert secret not in str(exc_info.value)
+    assert secret not in exc_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_adversarial_zero_secret_leak_probe_500() -> None:
+    secret = "or_probe_adversarial_secret_222"
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text=f"upstream failure {secret}")
+
+    probe = await probe_openai_compatible_connection(
+        "openrouter",
+        "https://openrouter.ai/api/v1",
+        api_key=secret,
+        transport=httpx.MockTransport(handler),
+    )
+    assert probe.ok is False
+    assert probe.error_code == "network_error"
+    assert secret not in probe.message
+
+
+def test_adversarial_sanitize_extra_config_strips_secret_keys(tmp_path: Path) -> None:
+    raw = {
+        "llm_active": True,
+        "api_key": "leaked_1",
+        "GROQ_API_KEY": "leaked_2",
+        "client_secret": "leaked_3",
+        "SECRET_VALUE": "leaked_4",
+        "auth_token": "leaked_5",
+        "BearerToken": "leaked_6",
+        "temperature": 0.7,
+    }
+    sanitized = _sanitize_extra_config(raw)
+    assert sanitized == {"llm_active": True, "temperature": 0.7}
+
+    app, _db, _store = _build_test_app(tmp_path)
+    headers = {"X-AIC-Session-Token": settings.session_token}
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/providers/profiles",
+            headers=headers,
+            json={
+                "profile_id": "llm_groq_sanitize",
+                "capability": "llm",
+                "provider": "groq",
+                "model_id": "llama-3.3-70b-versatile",
+                "access_mode": "byok_direct",
+                "base_url": "https://api.groq.com/openai/v1",
+                "disclosure_accepted": True,
+                "extra_config": raw,
+            },
+        )
+        assert resp.status_code == 200
+        returned_extra = resp.json()["extra_config"]
+        assert returned_extra == {"llm_active": True, "temperature": 0.7}
+
+
+def test_adversarial_parse_think_and_malformed_json_edge_cases() -> None:
+    # 1. Unclosed <think> with no JSON raises invalid_model_output
+    with pytest.raises(LLMProviderError) as exc_unclosed:
+        parse_openai_compatible_json("<think>reasoning never closed")
+    assert exc_unclosed.value.error_code == "invalid_model_output"
+
+    # 2. Trailing unclosed <think> after valid JSON still parses cleanly
+    trailing_unclosed = (
+        '{"reply_ja": "はい！", "subtitle_vi": "Vâng!", "emotion": "happy", "intensity": 0.6}\n'
+        "<think>dangling reasoning"
+    )
+    parsed_trailing = parse_openai_compatible_json(trailing_unclosed)
+    assert parsed_trailing["reply_ja"] == "はい！"
+    assert parsed_trailing["emotion"] == "happy"
+
+    # 3. Nested JSON braces inside <think> and inside string values
+    nested = (
+        "<think>ignore {nested: {braces: 1}}</think>\n"
+        '{"reply_ja": "こんにちは {Miku}", "subtitle_vi": "Xin chào {bạn}", '
+        '"emotion": "UNKNOWN_MOOD", "intensity": true}'
+    )
+    parsed_nested = parse_openai_compatible_json(nested)
+    assert parsed_nested["reply_ja"] == "こんにちは {Miku}"
+    assert parsed_nested["emotion"] == "neutral"
+    assert parsed_nested["intensity"] == 0.5  # bool -> 0.5
+
+    # 4. NaN intensity -> clamped/normalized to 0.5
+    nan_raw = '{"reply_ja": "うん", "subtitle_vi": "Ừ", "emotion": "shy", "intensity": NaN}'
+    parsed_nan = parse_openai_compatible_json(nan_raw)
+    assert not math.isnan(parsed_nan["intensity"])
+    assert parsed_nan["intensity"] == 0.5
+
+    # 5. Non-dict JSON (`[]`) raises invalid_model_output
+    with pytest.raises(LLMProviderError) as exc_list:
+        parse_openai_compatible_json("[]")
+    assert exc_list.value.error_code == "invalid_model_output"
+
+    # 6. Missing `reply_ja` raises invalid_model_output
+    with pytest.raises(LLMProviderError) as exc_missing:
+        parse_openai_compatible_json('{"subtitle_vi": "Thiếu reply_ja", "emotion": "happy"}')
+    assert exc_missing.value.error_code == "invalid_model_output"
+
+
+@pytest.mark.asyncio
+async def test_adversarial_fr41_ollama_failure_never_fails_over_to_byok(tmp_path: Path) -> None:
+    db = DatabaseManager(str(tmp_path / "fr41_local_fail.db"))
+    store = InMemoryCredentialStore()
+    store.set("project-aic:byok:groq:llm_groq_default", "gsk_valid_cloud_key")
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        await repo.upsert(
+            ProviderProfileRecord(
+                profile_id="llm_groq_default",
+                capability="llm",
+                provider="groq",
+                model_id="llama-3.3-70b-versatile",
+                access_mode="byok_direct",
+                credential_ref="project-aic:byok:groq:llm_groq_default",
+                base_url="https://api.groq.com/openai/v1",
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={"llm_active": False},
+            )
+        )
+        await repo.upsert(
+            ProviderProfileRecord(
+                profile_id="llm_ollama_default",
+                capability="llm",
+                provider="ollama",
+                model_id="qwen2.5:7b",
+                access_mode="local",
+                credential_ref="project-aic:byok:ollama:llm_ollama_default",
+                base_url="http://127.0.0.1:11434/v1",
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={"llm_active": True},
+            )
+        )
+
+    called_hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called_hosts.append(str(request.url.host))
+        if request.url.host in ("127.0.0.1", "localhost"):
+            raise httpx.ConnectError("Ollama daemon is not running", request=request)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "reply_ja": "Should never be called",
+                                    "subtitle_vi": "Không được gọi",
+                                    "emotion": "neutral",
+                                    "intensity": 0.5,
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    router = AIAccessRouter()
+    byok = ByokDirectStrategy(
+        db_manager=db,
+        credential_store=store,
+        transport=transport,
+        resolve_dns=False,
+    )
+    local = LocalAccessStrategy(db_manager=db, transport=transport)
+    router.register_strategy(byok)
+    router.register_strategy(local)
+    router.set_route(AICapability.LLM, AIAccessMode.LOCAL)
+
+    result = await router.execute(
+        AIExecutionRequest(
+            capability=AICapability.LLM,
+            action="generate_turn",
+            payload={"prompt": "Xin chào Ollama"},
+        )
+    )
+    assert result.success is False
+    assert result.route_used == AIAccessMode.LOCAL
+    assert result.data["error_code"] == "network_error"
+    assert "api.groq.com" not in called_hosts
+    assert called_hosts == ["127.0.0.1", "127.0.0.1"]  # initial + 1 retry, never Groq
+
+    await byok.aclose()
+    await local.aclose()
