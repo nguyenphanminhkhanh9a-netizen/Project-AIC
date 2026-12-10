@@ -91,7 +91,7 @@ function truncateClean(text: string, maxLength: number): string {
   return `${normalized.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
 }
 
-function isDefaultSessionTitle(rawTitle: string | undefined): boolean {
+function isDefaultSessionTitle(rawTitle: string | null | undefined): boolean {
   const trimmed = rawTitle?.trim() ?? '';
   if (!trimmed) {
     return true;
@@ -103,7 +103,7 @@ function isDefaultSessionTitle(rawTitle: string | undefined): boolean {
 }
 
 function resolveSessionTitle(
-  convTitle: string | undefined,
+  convTitle: string | null | undefined,
   sortedEntries: DialogueHistoryEntry[],
 ): string {
   if (!isDefaultSessionTitle(convTitle) && convTitle) {
@@ -299,7 +299,7 @@ export function groupDayEntriesBySession(
     return [];
   }
 
-  const convTitleMap = new Map<string, string>();
+  const convTitleMap = new Map<string, string | null>();
   conversations.forEach((conv) => {
     if (conv.id) {
       convTitleMap.set(conv.id, conv.title);

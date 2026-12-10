@@ -410,6 +410,54 @@ export function useSidecarSession(
     }
   }, []);
 
+  const restoreVisualFromMessages = useCallback(
+    (
+      messages: StoredMessage[],
+      targetPack: CharacterSummary | null,
+      fallbackEmotion?: EmotionKey,
+    ) => {
+      const latestAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
+      if (latestAssistant) {
+        const meta = latestAssistant.metadata_json ?? {};
+        setDialogueJa(latestAssistant.text);
+        const subVi =
+          typeof meta.subtitle_vi === 'string' && meta.subtitle_vi.trim()
+            ? meta.subtitle_vi
+            : latestAssistant.text;
+        setDialogueVi(subVi);
+        const restoredEmotion =
+          typeof meta.emotion === 'string'
+            ? normalizeEmotionKey(meta.emotion)
+            : (fallbackEmotion ?? activeEmotionRef.current);
+        if (typeof meta.emotion === 'string' || fallbackEmotion) {
+          setActiveEmotion(restoredEmotion);
+        }
+        const preferredAssetId = resolvePreferredAssetId(
+          targetPack,
+          restoredEmotion,
+          typeof meta.asset_id === 'string' ? meta.asset_id : null,
+        );
+        if (preferredAssetId) {
+          setActiveAssetId(preferredAssetId);
+        }
+        return;
+      }
+      if (fallbackEmotion) {
+        setActiveEmotion(fallbackEmotion);
+        setActiveAssetId(
+          resolvePreferredAssetId(
+            targetPack,
+            fallbackEmotion,
+            targetPack?.default_asset_id ?? null,
+          ),
+        );
+        setDialogueJa(MOOD_PRESETS[fallbackEmotion].dialogueJa);
+        setDialogueVi(MOOD_PRESETS[fallbackEmotion].dialogueVi);
+      }
+    },
+    [],
+  );
+
   const appendLiveHistoryEntry = useCallback((entry: DialogueHistoryEntry) => {
     setHistory((prev) => [entry, ...prev.slice(0, 49)]);
     setJournalEntries((prev) =>
@@ -943,31 +991,7 @@ export function useSidecarSession(
           .map((m) => mapStoredMessageToHistoryEntry(m, charDisplayName))
           .reverse();
         setHistory(mapped);
-        const latestAssistant = [...messagesRes.messages]
-          .reverse()
-          .find((m) => m.role === 'assistant');
-        if (latestAssistant) {
-          const meta = latestAssistant.metadata_json ?? {};
-          setDialogueJa(latestAssistant.text);
-          if (typeof meta.subtitle_vi === 'string' && meta.subtitle_vi.trim()) {
-            setDialogueVi(meta.subtitle_vi);
-          }
-          const restoredEmotion =
-            typeof meta.emotion === 'string'
-              ? normalizeEmotionKey(meta.emotion)
-              : activeEmotionRef.current;
-          if (typeof meta.emotion === 'string') {
-            setActiveEmotion(restoredEmotion);
-          }
-          const preferredAssetId = resolvePreferredAssetId(
-            primaryCharacter,
-            restoredEmotion,
-            typeof meta.asset_id === 'string' ? meta.asset_id : null,
-          );
-          if (preferredAssetId) {
-            setActiveAssetId(preferredAssetId);
-          }
-        }
+        restoreVisualFromMessages(messagesRes.messages, primaryCharacter);
       } else if (resolvedCharId !== 'miku_nakano') {
         setActiveEmotion('neutral');
         setActiveEffects([]);
@@ -1026,7 +1050,7 @@ export function useSidecarSession(
           });
       }
     },
-    [connectSessionWs, refreshConversations],
+    [connectSessionWs, refreshConversations, restoreVisualFromMessages],
   );
 
   const initializeSession = useCallback(async () => {
@@ -1253,31 +1277,7 @@ export function useSidecarSession(
             .map((m) => mapStoredMessageToHistoryEntry(m, charDisplayName))
             .reverse();
           setHistory(mapped);
-          const latestAssistant = [...messagesRes.messages]
-            .reverse()
-            .find((m) => m.role === 'assistant');
-          if (latestAssistant) {
-            const meta = latestAssistant.metadata_json ?? {};
-            setDialogueJa(latestAssistant.text);
-            if (typeof meta.subtitle_vi === 'string' && meta.subtitle_vi.trim()) {
-              setDialogueVi(meta.subtitle_vi);
-            }
-            const restoredEmotion =
-              typeof meta.emotion === 'string'
-                ? normalizeEmotionKey(meta.emotion)
-                : activeEmotionRef.current;
-            if (typeof meta.emotion === 'string') {
-              setActiveEmotion(restoredEmotion);
-            }
-            const preferredAssetId = resolvePreferredAssetId(
-              targetPack,
-              restoredEmotion,
-              typeof meta.asset_id === 'string' ? meta.asset_id : null,
-            );
-            if (preferredAssetId) {
-              setActiveAssetId(preferredAssetId);
-            }
-          }
+          restoreVisualFromMessages(messagesRes.messages, targetPack ?? null);
         }
 
         if (connectionRef.current) {
@@ -1353,7 +1353,7 @@ export function useSidecarSession(
           });
       }
     },
-    [connectSessionWs, notifyPlaceholder, refreshConversations, stopAudio],
+    [connectSessionWs, notifyPlaceholder, refreshConversations, restoreVisualFromMessages, stopAudio],
   );
 
   const importCustomAsset = useCallback(
@@ -1646,7 +1646,7 @@ export function useSidecarSession(
     setLastTurnLatency(null);
     const charId = character?.character_id ?? activeCharacterIdRef.current;
     const charName = character?.display_name ?? 'Nakano Miku';
-    let nextConvId = crypto.randomUUID();
+    let nextConvId: string = crypto.randomUUID();
     if (apiRef.current) {
       try {
         const created = await apiRef.current.createConversation(charId, 'Cuộc trò chuyện mới');
@@ -1709,61 +1709,16 @@ export function useSidecarSession(
         ) {
           return;
         }
+        const fallbackEmotion: EmotionKey = charId === 'miku_nakano' ? 'shy' : 'neutral';
         if (messagesRes && Array.isArray(messagesRes.messages) && messagesRes.messages.length > 0) {
           const mapped = messagesRes.messages
             .map((m) => mapStoredMessageToHistoryEntry(m, charName))
             .reverse();
           setHistory(mapped);
-          const latestAssistant = [...messagesRes.messages]
-            .reverse()
-            .find((m) => m.role === 'assistant');
-          if (latestAssistant) {
-            const meta = latestAssistant.metadata_json ?? {};
-            setDialogueJa(latestAssistant.text);
-            if (typeof meta.subtitle_vi === 'string' && meta.subtitle_vi.trim()) {
-              setDialogueVi(meta.subtitle_vi);
-            }
-            const restoredEmotion =
-              typeof meta.emotion === 'string'
-                ? normalizeEmotionKey(meta.emotion)
-                : activeEmotionRef.current;
-            if (typeof meta.emotion === 'string') {
-              setActiveEmotion(restoredEmotion);
-            }
-            const preferredAssetId = resolvePreferredAssetId(
-              characterRef.current,
-              restoredEmotion,
-              typeof meta.asset_id === 'string' ? meta.asset_id : null,
-            );
-            if (preferredAssetId) {
-              setActiveAssetId(preferredAssetId);
-            }
-          } else {
-            const fallbackEmotion: EmotionKey = charId === 'miku_nakano' ? 'shy' : 'neutral';
-            setActiveEmotion(fallbackEmotion);
-            setActiveAssetId(
-              resolvePreferredAssetId(
-                characterRef.current,
-                fallbackEmotion,
-                characterRef.current?.default_asset_id ?? null,
-              ),
-            );
-            setDialogueJa(MOOD_PRESETS[fallbackEmotion].dialogueJa);
-            setDialogueVi(MOOD_PRESETS[fallbackEmotion].dialogueVi);
-          }
+          restoreVisualFromMessages(messagesRes.messages, characterRef.current, fallbackEmotion);
         } else {
-          const fallbackEmotion: EmotionKey = charId === 'miku_nakano' ? 'shy' : 'neutral';
           setHistory([]);
-          setActiveEmotion(fallbackEmotion);
-          setActiveAssetId(
-            resolvePreferredAssetId(
-              characterRef.current,
-              fallbackEmotion,
-              characterRef.current?.default_asset_id ?? null,
-            ),
-          );
-          setDialogueJa(MOOD_PRESETS[fallbackEmotion].dialogueJa);
-          setDialogueVi(MOOD_PRESETS[fallbackEmotion].dialogueVi);
+          restoreVisualFromMessages([], characterRef.current, fallbackEmotion);
         }
         setSubtitleRevision((r) => r + 1);
       }
@@ -1772,7 +1727,7 @@ export function useSidecarSession(
         connectSessionWs(connection, trimmedId, charName);
       }
     },
-    [character, connectSessionWs, connection, stopAudio, wsConnected],
+    [character, connectSessionWs, connection, restoreVisualFromMessages, stopAudio, wsConnected],
   );
 
   useEffect(() => {
