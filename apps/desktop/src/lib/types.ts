@@ -118,6 +118,8 @@ export interface MoodPreset {
 export interface DialogueHistoryEntry {
   id: string;
   timestamp: string;
+  createdAt?: string;
+  conversationId?: string;
   role?: 'user' | 'assistant';
   speaker: string;
   textJa: string;
@@ -227,6 +229,13 @@ export interface ConversationMessagesResponse {
   conversation: ConversationSummary;
   messages: StoredMessage[];
   total: number;
+}
+
+export interface CharacterJournalResponse {
+  character_id: string;
+  messages: StoredMessage[];
+  total: number;
+  conversation_count: number;
 }
 
 export interface AssistantThinkingPayload {

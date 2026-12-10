@@ -226,6 +226,8 @@ function mapStoredMessageToHistoryEntry(
   return {
     id: msg.id,
     timestamp: formattedTime,
+    createdAt: msg.created_at,
+    conversationId: msg.conversation_id,
     role: isUser ? 'user' : 'assistant',
     speaker: isUser ? 'Bạn' : characterDisplayName,
     textJa: msg.text,
@@ -288,6 +290,7 @@ export interface UseSidecarSessionResult {
   missingKeyError: string | null;
   spriteUrl: string | null;
   history: DialogueHistoryEntry[];
+  journalEntries: DialogueHistoryEntry[];
   activeProactiveNotice: ActiveProactiveNotice | null;
   isBootstrappingSprites: boolean;
   toastMessage: string | null;
@@ -374,6 +377,14 @@ export function useSidecarSession(
       emotionLabel: MOOD_PRESETS.shy.labelVi,
     },
   ]);
+  const [journalEntries, setJournalEntries] = useState<DialogueHistoryEntry[]>([]);
+
+  const appendLiveHistoryEntry = useCallback((entry: DialogueHistoryEntry) => {
+    setHistory((prev) => [entry, ...prev.slice(0, 49)]);
+    setJournalEntries((prev) =>
+      prev.some((item) => item.id === entry.id) ? prev : [entry, ...prev.slice(0, 299)],
+    );
+  }, []);
 
   const character = useMemo(
     () =>
@@ -538,22 +549,21 @@ export function useSidecarSession(
           if (!cleanTranscript) {
             return;
           }
-          setHistory((prev) => [
-            {
-              id: `voice-${envelope.turn_id ?? envelope.event_id}`,
-              timestamp: new Date().toLocaleTimeString('vi-VN', {
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-              }),
-              role: 'user',
-              speaker: 'Bạn',
-              textJa: cleanTranscript,
-              textVi: cleanTranscript,
-              emotionLabel: 'Giọng nói',
-            },
-            ...prev.slice(0, 49),
-          ]);
+          appendLiveHistoryEntry({
+            id: `voice-${envelope.turn_id ?? envelope.event_id}`,
+            timestamp: new Date().toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+            createdAt: envelope.timestamp || new Date().toISOString(),
+            conversationId: envelope.conversation_id || conversationIdRef.current,
+            role: 'user',
+            speaker: 'Bạn',
+            textJa: cleanTranscript,
+            textVi: cleanTranscript,
+            emotionLabel: 'Giọng nói',
+          });
         },
         onAssistantThinking: (_payload, envelope) => {
           activeTurnIdRef.current = envelope.turn_id ?? null;
@@ -572,22 +582,21 @@ export function useSidecarSession(
           setDialogueJa(payload.text);
           setDialogueVi(subVi);
           setSubtitleRevision((r) => r + 1);
-          setHistory((prev) => [
-            {
-              id: envelope.turn_id ?? envelope.event_id,
-              timestamp: new Date().toLocaleTimeString('vi-VN', {
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-              }),
-              role: 'assistant',
-              speaker: activeSpeaker,
-              textJa: payload.text,
-              textVi: subVi,
-              emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
-            },
-            ...prev.slice(0, 49),
-          ]);
+          appendLiveHistoryEntry({
+            id: envelope.turn_id ?? envelope.event_id,
+            timestamp: new Date().toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+            createdAt: envelope.timestamp || new Date().toISOString(),
+            conversationId: envelope.conversation_id || conversationIdRef.current,
+            role: 'assistant',
+            speaker: activeSpeaker,
+            textJa: payload.text,
+            textVi: subVi,
+            emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
+          });
         },
         onSubtitleSegment: (payload) => {
           if (payload.locale === 'vi-VN' && payload.text) {
@@ -755,22 +764,21 @@ export function useSidecarSession(
           setDialogueJa(replyJa);
           setDialogueVi(subtitleVi);
           setSubtitleRevision((r) => r + 1);
-          setHistory((prev) => [
-            {
-              id: `proactive-${eventId}`,
-              timestamp: new Date().toLocaleTimeString('vi-VN', {
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-              }),
-              role: 'assistant',
-              speaker: activeSpeaker,
-              textJa: replyJa,
-              textVi: subtitleVi,
-              emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
-            },
-            ...prev.slice(0, 49),
-          ]);
+          appendLiveHistoryEntry({
+            id: `proactive-${eventId}`,
+            timestamp: new Date().toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+            createdAt: envelope.timestamp || new Date().toISOString(),
+            conversationId: envelope.conversation_id || conversationIdRef.current,
+            role: 'assistant',
+            speaker: activeSpeaker,
+            textJa: replyJa,
+            textVi: subtitleVi,
+            emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
+          });
         },
         onTurnCompleted: (payload) => {
           const prevTurnId = activeTurnIdRef.current;
@@ -823,7 +831,7 @@ export function useSidecarSession(
       wsRef.current = wsClient;
       wsClient.connect();
     },
-    [enqueueEphemeralAudioChunk, notifyPlaceholder, refreshCharacters],
+    [appendLiveHistoryEntry, enqueueEphemeralAudioChunk, notifyPlaceholder, refreshCharacters],
   );
 
   connectSessionWsRef.current = connectSessionWs;
@@ -874,9 +882,24 @@ export function useSidecarSession(
       conversationIdRef.current = effectiveConversationId;
       setConversationId(effectiveConversationId);
 
-      const messagesRes = await api
-        .getConversationMessages(effectiveConversationId)
-        .catch(() => null);
+      const [messagesRes, journalRes] = await Promise.all([
+        api.getConversationMessages(effectiveConversationId).catch(() => null),
+        typeof api.getCharacterJournal === 'function'
+          ? api.getCharacterJournal(resolvedCharId, 300).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      if (
+        journalRes &&
+        Array.isArray(journalRes.messages) &&
+        activeCharacterIdRef.current === resolvedCharId
+      ) {
+        setJournalEntries(
+          journalRes.messages
+            .map((m) => mapStoredMessageToHistoryEntry(m, charDisplayName))
+            .reverse(),
+        );
+      }
 
       if (messagesRes && messagesRes.messages.length > 0) {
         const mapped = messagesRes.messages
@@ -921,6 +944,7 @@ export function useSidecarSession(
         setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
         setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
         setHistory([]);
+      setJournalEntries([]);
       }
 
       connectSessionWs(conn, effectiveConversationId, charDisplayName);
@@ -1128,6 +1152,7 @@ export function useSidecarSession(
       setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
       setSubtitleRevision((r) => r + 1);
       setHistory([]);
+      setJournalEntries([]);
       setSpriteRefreshNonce((n) => n + 1);
       setIsBootstrappingSprites(false);
       if (bootstrapTimeoutRef.current !== null) {
@@ -1148,9 +1173,21 @@ export function useSidecarSession(
         conversationIdRef.current = nextConvId;
         setConversationId(nextConvId);
 
-        const messagesRes = await api.getConversationMessages(nextConvId).catch(() => null);
+        const [messagesRes, journalRes] = await Promise.all([
+          api.getConversationMessages(nextConvId).catch(() => null),
+          typeof api.getCharacterJournal === 'function'
+            ? api.getCharacterJournal(characterId, 300).catch(() => null)
+            : Promise.resolve(null),
+        ]);
         if (activeCharacterIdRef.current !== characterId) {
           return;
+        }
+        if (journalRes && Array.isArray(journalRes.messages)) {
+          setJournalEntries(
+            journalRes.messages
+              .map((m) => mapStoredMessageToHistoryEntry(m, charDisplayName))
+              .reverse(),
+          );
         }
         if (messagesRes && messagesRes.messages.length > 0) {
           const mapped = messagesRes.messages
@@ -1446,22 +1483,21 @@ export function useSidecarSession(
       setMissingKeyError(null);
       const charId = character?.character_id ?? activeCharacterIdRef.current;
 
-      setHistory((prev) => [
-        {
-          id: `user-${Date.now()}`,
-          timestamp: new Date().toLocaleTimeString('vi-VN', {
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          }),
-          role: 'user',
-          speaker: 'Bạn',
-          textJa: cleanText,
-          textVi: cleanText,
-          emotionLabel: 'Bạn',
-        },
-        ...prev.slice(0, 49),
-      ]);
+      appendLiveHistoryEntry({
+        id: `user-${Date.now()}`,
+        timestamp: new Date().toLocaleTimeString('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+        createdAt: new Date().toISOString(),
+        conversationId: conversationIdRef.current,
+        role: 'user',
+        speaker: 'Bạn',
+        textJa: cleanText,
+        textVi: cleanText,
+        emotionLabel: 'Bạn',
+      });
 
       const sent = wsRef.current?.sendUserTextSubmit(cleanText, charId) ?? false;
       if (!sent) {
@@ -1477,22 +1513,21 @@ export function useSidecarSession(
               setActiveAssetId(res.asset_id);
               setDialogueJa(res.text);
               setDialogueVi(subVi);
-              setHistory((prev) => [
-                {
-                  id: res.turn_id,
-                  timestamp: new Date().toLocaleTimeString('vi-VN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  }),
-                  role: 'assistant',
-                  speaker: charDisplayName,
-                  textJa: res.text,
-                  textVi: subVi,
-                  emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
-                },
-                ...prev.slice(0, 49),
-              ]);
+              appendLiveHistoryEntry({
+                id: res.turn_id,
+                timestamp: new Date().toLocaleTimeString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                }),
+                createdAt: new Date().toISOString(),
+                conversationId: conversationIdRef.current,
+                role: 'assistant',
+                speaker: charDisplayName,
+                textJa: res.text,
+                textVi: subVi,
+                emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
+              });
               setTurnCompletedCount((c) => c + 1);
             })
             .catch((err: unknown) => {
@@ -1511,7 +1546,7 @@ export function useSidecarSession(
         }
       }
     },
-    [character, conversationId, notifyPlaceholder, stopAudio],
+    [appendLiveHistoryEntry, character, conversationId, notifyPlaceholder, stopAudio],
   );
 
   const cancelActiveTurn = useCallback(() => {
@@ -1650,6 +1685,7 @@ export function useSidecarSession(
     missingKeyError,
     spriteUrl,
     history,
+    journalEntries,
     activeProactiveNotice,
     isBootstrappingSprites,
     toastMessage,

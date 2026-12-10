@@ -2,6 +2,7 @@ import type {
   ActiveCharacterResponse,
   AutoBootstrapAssetsResponse,
   AutoDiscoverAssetRequest,
+  CharacterJournalResponse,
   CharactersListResponse,
   ConversationMessagesResponse,
   ConversationsListResponse,
@@ -287,6 +288,27 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể tải lịch sử hội thoại'));
     }
     return (await res.json()) as ConversationMessagesResponse;
+  }
+
+  async getCharacterJournal(
+    characterId: string,
+    limit = 300,
+  ): Promise<CharacterJournalResponse | null> {
+    const params = new URLSearchParams({
+      character_id: characterId,
+      limit: String(limit),
+    });
+    const res = await fetch(`${this.baseUrl}/api/v1/conversations/journal?${params.toString()}`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (res.status === 404) {
+      return null;
+    }
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể tải nhật ký hội thoại'));
+    }
+    return (await res.json()) as CharacterJournalResponse;
   }
 
   async submitConversationTurn(
