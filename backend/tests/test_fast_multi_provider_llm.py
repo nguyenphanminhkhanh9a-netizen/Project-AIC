@@ -31,6 +31,7 @@ from app.providers.groq_stt import GroqWhisperSTTProvider
 from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.openai_compatible_llm import (
     OpenAICompatibleLLMProvider,
+    is_safe_fast_lane_prompt,
     parse_openai_compatible_json,
     probe_openai_compatible_connection,
 )
@@ -788,3 +789,185 @@ async def test_adversarial_fr41_ollama_failure_never_fails_over_to_byok(tmp_path
 
     await byok.aclose()
     await local.aclose()
+
+
+def test_is_safe_fast_lane_prompt_precision_and_safety() -> None:
+    assert is_safe_fast_lane_prompt("Xin chào Miku") is True
+    assert is_safe_fast_lane_prompt("hello!") is True
+    assert is_safe_fast_lane_prompt("em ăn cơm chưa?") is True
+
+    assert is_safe_fast_lane_prompt("bài toán khó nhất hiện nay") is False
+    assert is_safe_fast_lane_prompt("hôm nay mình chán quá chẳng muốn làm gì") is False
+    assert is_safe_fast_lane_prompt("mình đang phân vân nên chọn hướng nào") is False
+    assert is_safe_fast_lane_prompt("tiếp") is False
+
+
+@pytest.mark.asyncio
+async def test_gpt_oss_adaptive_reasoning_lanes_and_user_message_merge() -> None:
+    captured_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_bodies.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "reply_ja": "うん、頑張ろうね。",
+                                    "subtitle_vi": "Ừ, cùng cố gắng nhé.",
+                                    "emotion": "comforting",
+                                    "intensity": 0.7,
+                                }
+                            )
+                        },
+                    }
+                ]
+            },
+        )
+
+    provider = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        model_id="openai/gpt-oss-120b",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_adaptive_test_key",
+        transport=httpx.MockTransport(handler),
+    )
+
+    # 1. Safe Fast-Lane greeting -> reasoning_effort="low", max_tokens=640
+    await provider.generate_turn("hello")
+    assert captured_bodies[0]["reasoning_effort"] == "low"
+    assert captured_bodies[0]["max_tokens"] == 640
+
+    # 2. Accuracy Lane + consecutive user message merge after Stop button
+    await provider.generate_turn(
+        "mình đang buồn quá",
+        context=[
+            {"role": "user", "text": "bài toán khó nhất hiện nay"},
+            {"role": "user", "text": "tư vấn giúp mình với"},
+        ],
+    )
+    second_body = captured_bodies[1]
+    assert second_body["reasoning_effort"] == "medium"
+    assert second_body["max_tokens"] == 1536
+    user_messages = [m for m in second_body["messages"] if m["role"] == "user"]
+    assert len(user_messages) == 1
+    assert user_messages[0]["content"] == (
+        "bài toán khó nhất hiện nay\ntư vấn giúp mình với\nmình đang buồn quá"
+    )
+
+    # 3. Trailing context user identical to prompt is deduplicated
+    await provider.generate_turn(
+        "bài toán khó nhất hiện nay",
+        context=[{"role": "user", "text": "bài toán khó nhất hiện nay"}],
+    )
+    third_users = [m for m in captured_bodies[2]["messages"] if m["role"] == "user"]
+    assert len(third_users) == 1
+    assert third_users[0]["content"] == "bài toán khó nhất hiện nay"
+
+
+@pytest.mark.asyncio
+async def test_partial_json_plain_text_recovery_and_length_low_effort_retry() -> None:
+    call_idx = 0
+    captured_bodies: list[dict[str, Any]] = []
+
+    def handler_truncated(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {
+                            "content": '{"reply_ja": "大丈夫だよ、焦らなくていいよ。", "subtitle_vi": "Không sao đâu, đừng vội nhé'
+                        },
+                    }
+                ]
+            },
+        )
+
+    provider_truncated = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        model_id="openai/gpt-oss-120b",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_truncated_key",
+        transport=httpx.MockTransport(handler_truncated),
+    )
+    turn_truncated = await provider_truncated.generate_turn("Mình đang lo lắng quá")
+    assert turn_truncated.text == "大丈夫だよ、焦らなくていいよ。"
+    assert turn_truncated.subtitle_translations["vi-VN"] == "Không sao đâu, đừng vội nhé"
+
+    def handler_plain(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": "<think>short</think>\nMình luôn ở đây lắng nghe cậu."
+                        },
+                    }
+                ]
+            },
+        )
+
+    provider_plain = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        model_id="openai/gpt-oss-120b",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_plain_key",
+        transport=httpx.MockTransport(handler_plain),
+    )
+    turn_plain = await provider_plain.generate_turn("Mình hơi mệt")
+    assert turn_plain.text == "Mình luôn ở đây lắng nghe cậu."
+    assert turn_plain.emotion.label == "neutral"
+
+    def handler_length_retry(request: httpx.Request) -> httpx.Response:
+        nonlocal call_idx
+        call_idx += 1
+        captured_bodies.append(json.loads(request.content.decode("utf-8")))
+        if call_idx == 1:
+            return httpx.Response(
+                200,
+                json={"choices": [{"finish_reason": "length", "message": {"content": ""}}]},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "reply_ja": "整理できたよ。",
+                                    "subtitle_vi": "Mình sắp xếp xong rồi.",
+                                    "emotion": "happy",
+                                    "intensity": 0.65,
+                                }
+                            )
+                        },
+                    }
+                ]
+            },
+        )
+
+    provider_retry = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        model_id="openai/gpt-oss-120b",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_retry_key",
+        transport=httpx.MockTransport(handler_length_retry),
+    )
+    turn_retry = await provider_retry.generate_turn("Hãy phân tích bài toán này giúp mình")
+    assert call_idx == 2
+    assert captured_bodies[0]["reasoning_effort"] == "medium"
+    assert captured_bodies[1]["reasoning_effort"] == "low"
+    assert captured_bodies[1]["max_tokens"] == 1536
+    assert turn_retry.text == "整理できたよ。"
+    assert turn_retry.subtitle_translations["vi-VN"] == "Mình sắp xếp xong rồi."

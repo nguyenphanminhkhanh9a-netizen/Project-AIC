@@ -67,7 +67,75 @@ OPENAI_COMPATIBLE_DEFAULT_MODELS: dict[str, str] = {
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_THINK_RE = re.compile(r"<think>.*$", re.IGNORECASE | re.DOTALL)
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_WHITESPACE_COLLAPSE_RE = re.compile(r"\s+")
 _TRANSIENT_HTTP_STATUSES = frozenset({500, 502, 503, 504})
+
+_SAFE_FAST_LANE_PHRASES: frozenset[str] = frozenset(
+    {
+        "hello",
+        "hi",
+        "hey",
+        "xin chào",
+        "chào",
+        "chào em",
+        "chào bạn",
+        "chào miku",
+        "chào sora",
+        "xin chào miku",
+        "xin chào sora",
+        "chào buổi sáng",
+        "chào buổi trưa",
+        "chào buổi tối",
+        "ngủ ngon",
+        "chúc ngủ ngon",
+        "tạm biệt",
+        "bye",
+        "cảm ơn",
+        "cảm ơn em",
+        "cảm ơn nhiều",
+        "thanks",
+        "thank you",
+        "ok",
+        "okay",
+        "ừ",
+        "ừm",
+        "vâng",
+        "được rồi",
+        "em ăn cơm chưa",
+        "ăn cơm chưa",
+        "bạn ăn cơm chưa",
+        "em khỏe không",
+        "bạn khỏe không",
+        "miku ơi",
+        "sora ơi",
+    }
+)
+
+
+def is_safe_fast_lane_prompt(prompt: str) -> bool:
+    """Return True ONLY for short, unambiguous greeting/social prompts."""
+    if not isinstance(prompt, str):
+        return False
+    collapsed = _WHITESPACE_COLLAPSE_RE.sub(" ", prompt.strip().lower())
+    norm = collapsed.rstrip("!?.…~♪♫,;: ")
+    if not norm or len(norm) > 36 or len(norm.split()) > 6:
+        return False
+    return norm in _SAFE_FAST_LANE_PHRASES
+
+
+def _is_gpt_oss_model(model_id: str) -> bool:
+    return "gpt-oss" in model_id.lower()
+
+
+def _is_qwen3_model(model_id: str) -> bool:
+    return "qwen3" in model_id.lower()
+
+
+def _is_reasoning_model(model_id: str) -> bool:
+    lower = model_id.lower()
+    return any(
+        token in lower for token in ("gpt-oss", "qwen3", "deepseek-r1", "qwq", "/o1", "/o3")
+    )
 
 _PROVIDER_LABELS: dict[str, str] = {
     "groq": "Groq",
@@ -143,6 +211,119 @@ def parse_openai_compatible_json(raw_text: str) -> dict[str, Any]:
     }
 
 
+def _extract_partial_json_string_field(text: str, key: str) -> str | None:
+    """Extract a string field value from a possibly truncated JSON object."""
+    key_match = re.search(rf'"{re.escape(key)}"\s*:\s*"', text)
+    if key_match is None:
+        return None
+    idx = key_match.end()
+    chars: list[str] = []
+    escape_map = {
+        '"': '"',
+        "\\": "\\",
+        "/": "/",
+        "b": "\b",
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+    }
+    length = len(text)
+    while idx < length:
+        ch = text[idx]
+        if ch == '"':
+            break
+        if ch == "\\":
+            if idx + 1 >= length:
+                break
+            nxt = text[idx + 1]
+            if nxt == "u":
+                hex_part = text[idx + 2 : idx + 6]
+                if len(hex_part) == 4 and all(c in "0123456789abcdefABCDEF" for c in hex_part):
+                    chars.append(chr(int(hex_part, 16)))
+                    idx += 6
+                    continue
+                break
+            chars.append(escape_map.get(nxt, nxt))
+            idx += 2
+            continue
+        chars.append(ch)
+        idx += 1
+    result = "".join(chars).strip()
+    return result if result else None
+
+
+def _recover_partial_or_plain_turn(
+    raw_content: str,
+    finish_reason: str | None = None,
+) -> dict[str, Any] | None:
+    """Recover a valid turn dict from truncated JSON or plain-text model output."""
+    if not isinstance(raw_content, str) or not raw_content.strip():
+        return None
+
+    cleaned = _THINK_BLOCK_RE.sub("", raw_content).strip()
+    if "<think>" in cleaned.lower():
+        cleaned = _UNCLOSED_THINK_RE.sub("", cleaned).strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+    if not cleaned:
+        return None
+
+    if cleaned.startswith("{"):
+        reply_ja = _extract_partial_json_string_field(cleaned, "reply_ja")
+        subtitle_vi = _extract_partial_json_string_field(cleaned, "subtitle_vi")
+        if not reply_ja and not subtitle_vi:
+            return None
+        final_ja = reply_ja or subtitle_vi or ""
+        final_vi = subtitle_vi or reply_ja or ""
+        raw_emotion = _extract_partial_json_string_field(cleaned, "emotion")
+        emotion = _normalize_emotion(raw_emotion)
+        intensity_match = re.search(r'"intensity"\s*:\s*([0-9]+(?:\.[0-9]+)?)', cleaned)
+        raw_intensity = float(intensity_match.group(1)) if intensity_match else 0.5
+        intensity = _normalize_intensity(raw_intensity)
+        return {
+            "reply_ja": final_ja,
+            "subtitle_vi": final_vi,
+            "emotion": emotion,
+            "intensity": intensity,
+        }
+
+    if cleaned.startswith("["):
+        return None
+
+    if len(cleaned) >= 2:
+        _ = finish_reason
+        return {
+            "reply_ja": cleaned,
+            "subtitle_vi": cleaned,
+            "emotion": "neutral",
+            "intensity": 0.55,
+        }
+
+    return None
+
+
+def _append_merged_message(
+    messages: list[dict[str, str]],
+    role: str,
+    content: str,
+    *,
+    dedupe_identical_user: bool = False,
+) -> None:
+    clean = content.strip()
+    if not clean:
+        return
+    if role == "user" and messages and messages[-1]["role"] == "user":
+        prev = messages[-1]["content"]
+        if dedupe_identical_user and prev.strip() == clean:
+            return
+        messages[-1]["content"] = f"{prev}\n{clean}"
+        return
+    messages.append({"role": role, "content": clean})
+
+
 def _build_openai_messages(
     prompt: str,
     context: list[dict[str, Any]] | None,
@@ -173,10 +354,23 @@ def _build_openai_messages(
             oai_role = "assistant" if role_raw in ("assistant", "model") else "user"
             text_val = item.get("text")
             if isinstance(text_val, str) and text_val.strip():
-                messages.append({"role": oai_role, "content": text_val})
+                _append_merged_message(messages, oai_role, text_val)
 
-    messages.append({"role": "user", "content": prompt})
+    _append_merged_message(messages, "user", prompt, dedupe_identical_user=True)
     return messages
+
+
+def _extract_first_choice_finish_reason(payload: Any) -> str | None:
+    if not isinstance(payload, dict):
+        return None
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return None
+    first = choices[0]
+    if not isinstance(first, dict):
+        return None
+    reason = first.get("finish_reason")
+    return reason if isinstance(reason, str) else None
 
 
 def _parse_chat_completion_payload(payload: Any) -> AssistantTurn:
@@ -199,7 +393,17 @@ def _parse_chat_completion_payload(payload: Any) -> AssistantTurn:
     if not isinstance(raw_content, str):
         raise LLMProviderError("invalid_model_output", "AI trả về nội dung rỗng.")
 
-    normalized = parse_openai_compatible_json(raw_content)
+    finish_reason = first.get("finish_reason")
+    finish_reason_str = finish_reason if isinstance(finish_reason, str) else None
+
+    try:
+        normalized = parse_openai_compatible_json(raw_content)
+    except LLMProviderError:
+        recovered = _recover_partial_or_plain_turn(raw_content, finish_reason_str)
+        if recovered is None:
+            raise
+        normalized = recovered
+
     return AssistantTurn(
         text=normalized["reply_ja"],
         output_language=DEFAULT_OUTPUT_LANGUAGE,
@@ -271,17 +475,35 @@ class OpenAICompatibleLLMProvider:
         messages: list[dict[str, str]],
         *,
         include_optional_flags: bool,
+        fast_lane: bool = False,
+        retry_low_effort: bool = False,
     ) -> dict[str, Any]:
+        is_gpt_oss = _is_gpt_oss_model(self._model_id)
+        is_qwen3 = _is_qwen3_model(self._model_id)
+        is_reasoning = _is_reasoning_model(self._model_id)
+
+        if fast_lane:
+            effective_max_tokens = max(self._max_tokens, 640) if is_gpt_oss else self._max_tokens
+        elif is_reasoning:
+            effective_max_tokens = max(self._max_tokens, 1536)
+        else:
+            effective_max_tokens = max(self._max_tokens, 768)
+
         body: dict[str, Any] = {
             "model": self._model_id,
             "messages": messages,
-            "max_tokens": self._max_tokens,
+            "max_tokens": effective_max_tokens,
             "temperature": self._temperature,
         }
         if include_optional_flags:
             body["response_format"] = {"type": "json_object"}
-            if "qwen3" in self._model_id.lower():
-                body["reasoning_effort"] = "none"
+            if fast_lane:
+                if is_qwen3:
+                    body["reasoning_effort"] = "none"
+                elif is_gpt_oss:
+                    body["reasoning_effort"] = "low"
+            elif is_reasoning:
+                body["reasoning_effort"] = "low" if retry_low_effort else "medium"
         if self.provider_id == "ollama":
             body["keep_alive"] = self._ollama_keep_alive
         return body
@@ -292,6 +514,9 @@ class OpenAICompatibleLLMProvider:
         target_url: str,
         headers: dict[str, str],
         messages: list[dict[str, str]],
+        *,
+        fast_lane: bool,
+        retry_low_effort: bool = False,
     ) -> httpx.Response:
         include_optional = True
         response: httpx.Response | None = None
@@ -299,7 +524,12 @@ class OpenAICompatibleLLMProvider:
         label = _PROVIDER_LABELS.get(self.provider_id, self.provider_id)
 
         for attempt in range(self._max_retries + 1):
-            body = self._build_request_body(messages, include_optional_flags=include_optional)
+            body = self._build_request_body(
+                messages,
+                include_optional_flags=include_optional,
+                fast_lane=fast_lane,
+                retry_low_effort=retry_low_effort,
+            )
             try:
                 response = await client.post(
                     target_url,
@@ -343,29 +573,38 @@ class OpenAICompatibleLLMProvider:
             )
         return response
 
-    async def generate_turn(
+    async def _dispatch_chat_request(
         self,
-        prompt: str,
-        context: list[dict[str, Any]] | None = None,
-        system_instruction: str | None = None,
-    ) -> AssistantTurn:
-        """Call `{base_url}/chat/completions` and return a normalized `AssistantTurn`."""
-        if not prompt or not prompt.strip():
-            raise ValueError("Prompt must not be empty.")
-
-        target_url = f"{self._base_url}/chat/completions"
-        headers = self._build_headers()
-        messages = _build_openai_messages(prompt.strip(), context, system_instruction)
-
+        target_url: str,
+        headers: dict[str, str],
+        messages: list[dict[str, str]],
+        *,
+        fast_lane: bool,
+        retry_low_effort: bool = False,
+    ) -> Any:
         if self._client is not None:
-            response = await self._send_with_client(self._client, target_url, headers, messages)
+            response = await self._send_with_client(
+                self._client,
+                target_url,
+                headers,
+                messages,
+                fast_lane=fast_lane,
+                retry_low_effort=retry_low_effort,
+            )
         else:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(self._timeout_seconds),
                 follow_redirects=False,
                 transport=self._transport,
             ) as temp_client:
-                response = await self._send_with_client(temp_client, target_url, headers, messages)
+                response = await self._send_with_client(
+                    temp_client,
+                    target_url,
+                    headers,
+                    messages,
+                    fast_lane=fast_lane,
+                    retry_low_effort=retry_low_effort,
+                )
 
         label = _PROVIDER_LABELS.get(self.provider_id, self.provider_id)
         if response.status_code in (401, 403):
@@ -396,14 +635,53 @@ class OpenAICompatibleLLMProvider:
             )
 
         try:
-            response_json = response.json()
+            return response.json()
         except ValueError as exc:
             raise LLMProviderError(
                 "invalid_model_output",
                 f"Phản hồi HTTP từ {label} không phải JSON hợp lệ.",
             ) from exc
 
-        return _parse_chat_completion_payload(response_json)
+    async def generate_turn(
+        self,
+        prompt: str,
+        context: list[dict[str, Any]] | None = None,
+        system_instruction: str | None = None,
+    ) -> AssistantTurn:
+        """Call `{base_url}/chat/completions` and return a normalized `AssistantTurn`."""
+        if not prompt or not prompt.strip():
+            raise ValueError("Prompt must not be empty.")
+
+        clean_prompt = prompt.strip()
+        fast_lane = is_safe_fast_lane_prompt(clean_prompt)
+        target_url = f"{self._base_url}/chat/completions"
+        headers = self._build_headers()
+        messages = _build_openai_messages(clean_prompt, context, system_instruction)
+
+        response_json = await self._dispatch_chat_request(
+            target_url,
+            headers,
+            messages,
+            fast_lane=fast_lane,
+            retry_low_effort=False,
+        )
+
+        try:
+            return _parse_chat_completion_payload(response_json)
+        except LLMProviderError as exc:
+            if (
+                exc.error_code == "invalid_model_output"
+                and _extract_first_choice_finish_reason(response_json) == "length"
+            ):
+                retry_json = await self._dispatch_chat_request(
+                    target_url,
+                    headers,
+                    messages,
+                    fast_lane=False,
+                    retry_low_effort=True,
+                )
+                return _parse_chat_completion_payload(retry_json)
+            raise
 
 
 async def probe_openai_compatible_connection(

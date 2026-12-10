@@ -585,6 +585,8 @@ LLM cloud API là đường chạy mặc định. Chọn provider/model theo ch�
 
 Local LLM là provider tùy chọn cho người dùng muốn offline/kiểm soát dữ liệu và có phần cứng phù hợp. Không tự chuyển qua local nếu người dùng chưa cấu hình.
 
+- **Adaptive Reasoning Budget (Safe Fast-Lane + Accuracy-First Default):** Trên đúng một model OpenAI-compatible do người dùng đã chọn (tuyệt đối không tự failover chéo model/provider theo FR-41), adapter áp dụng phân làn an toàn không tốn thêm lượt gọi LLM: các câu chào hỏi/xã giao cực ngắn chắc chắn (`is_safe_fast_lane_prompt`) chạy làn nhanh (`reasoning_effort="low"`/`"none"`), còn toàn bộ câu tâm sự, an ủi, tư vấn, suy luận, giải thích mặc định chạy làn chính xác (`reasoning_effort="medium"` kèm ngân sách token rộng `>= 1536` cho reasoning models hoặc `>= 768` cho non-reasoning models), gộp các tin nhắn `user` liên tiếp sau khi bấm Dừng, và có lưới đỡ khôi phục JSON bị cắt cụt / văn bản thuần + tối đa 1 lần retry `low` trên cùng model nếu `finish_reason="length"` trả content rỗng.
+
 ### STT
 
 Ưu tiên cloud STT API khi hỗ trợ tốt ngôn ngữ đầu vào, streaming, latency và privacy. `faster-whisper` là local adapter tùy chọn, không phải dependency bắt buộc của bản phát hành mặc định. Luôn giữ text fallback.
