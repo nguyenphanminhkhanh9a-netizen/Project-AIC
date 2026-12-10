@@ -524,6 +524,23 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         </aside>
 
         <div className="settings-content" role="tabpanel" aria-label={SUB_TABS.find((t) => t.id === activeSubTab)?.label}>
+          {feedback && (
+            <div
+              className={`settings-ok-bar ${
+                feedback.kind === 'error' ? 'settings-ok-bar--error' : ''
+              }`}
+              role={feedback.kind === 'error' ? 'alert' : 'status'}
+              aria-live="polite"
+            >
+              <div className="settings-ok-bar-left">
+                <span className="settings-ok-badge" aria-hidden="true">
+                  {feedback.kind === 'error' ? '!' : <IconCheck size={12} />}
+                </span>
+                <span>{feedback.message}</span>
+              </div>
+            </div>
+          )}
+
           {activeSubTab === 'brain' && (
             <>
               <div className="settings-section">
@@ -762,11 +779,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                   )}
                 </div>
 
-                {(feedback || currentStatus === 'configured') && (
+                {!feedback && currentStatus === 'configured' && (
                   <div
-                    className={`settings-ok-bar ${
-                      feedback?.kind === 'error' ? 'settings-ok-bar--error' : ''
-                    }`}
+                    className="settings-ok-bar"
                     role="status"
                     aria-live="polite"
                   >
@@ -774,11 +789,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       <span className="settings-ok-badge" aria-hidden="true">
                         <IconCheck size={12} />
                       </span>
-                      <span>
-                        {feedback
-                          ? feedback.message
-                          : `Kết nối ổn định · ${currentPreset.shortName}`}
-                      </span>
+                      <span>{`Kết nối ổn định · ${currentPreset.shortName}`}</span>
                     </div>
                   </div>
                 )}

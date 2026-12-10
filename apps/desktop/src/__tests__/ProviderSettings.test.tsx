@@ -447,4 +447,32 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     expect(brainTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: /Bộ não AI/i })).toBeInTheDocument();
   });
+
+  it('displays feedback banner visibly on Giọng nói & Micro tab', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={[]}
+        supportedModels={{ gemini: ['gemini-2.5-flash'] }}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={{ kind: 'success', message: 'Đã lưu cấu hình giọng nói TTS thành công.' }}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onSaveTts={vi.fn().mockResolvedValue(true)}
+        onSaveStt={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Đã lưu cấu hình giọng nói TTS thành công.',
+    );
+  });
 });

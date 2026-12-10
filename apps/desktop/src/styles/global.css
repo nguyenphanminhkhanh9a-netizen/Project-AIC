@@ -4215,6 +4215,13 @@ body.overlay-mode #root {
   color: var(--status-error);
 }
 
+.settings-ok-bar--error .settings-ok-badge {
+  background: rgba(239, 68, 68, 0.22);
+  color: var(--status-error);
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .settings-advanced-wrap {
   border-radius: var(--radius-lg);
   background: var(--bg-card);
