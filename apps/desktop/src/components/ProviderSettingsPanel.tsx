@@ -18,20 +18,19 @@ import type {
   PublicConfigResponse,
 } from '../lib/types';
 import {
+  IconAlert,
   IconArrowLeft,
   IconBell,
   IconCheck,
-  IconChevronDown,
-  IconChevronRight,
   IconCpu,
   IconExternalLink,
   IconLayers,
   IconMic,
   IconRefresh,
   IconShield,
-  IconSliders,
   IconTrash,
   IconUndo,
+  IconX,
 } from './Icons';
 import { ProactivePanel } from './ProactivePanel';
 
@@ -208,7 +207,15 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onBackToStage,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<SettingsSubTabId>(initialTab);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [dismissedFeedback, setDismissedFeedback] = useState<ProviderFeedback | null>(null);
+  const activeFeedback = feedback && feedback !== dismissedFeedback ? feedback : null;
+
+  const handleSelectSubTab = (tabId: SettingsSubTabId) => {
+    if (tabId !== activeSubTab && feedback) {
+      setDismissedFeedback(feedback);
+    }
+    setActiveSubTab(tabId);
+  };
 
   const llmProfiles = profiles.filter((p) => p.capability === 'llm');
   const activeLlmProfile =
@@ -500,7 +507,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                   role="tab"
                   aria-selected={isActive}
                   className={`settings-nav-item ${isActive ? 'settings-nav-item--active' : ''}`}
-                  onClick={() => setActiveSubTab(tab.id)}
+                  onClick={() => handleSelectSubTab(tab.id)}
                 >
                   <span className="settings-nav-icon">{tab.icon}</span>
                   <span className="settings-nav-text">
@@ -524,20 +531,32 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         </aside>
 
         <div className="settings-content" role="tabpanel" aria-label={SUB_TABS.find((t) => t.id === activeSubTab)?.label}>
-          {feedback && (
+          {activeFeedback && (
             <div
               className={`settings-ok-bar ${
-                feedback.kind === 'error' ? 'settings-ok-bar--error' : ''
+                activeFeedback.kind === 'error' ? 'settings-ok-bar--error' : ''
               }`}
-              role={feedback.kind === 'error' ? 'alert' : 'status'}
+              role={activeFeedback.kind === 'error' ? 'alert' : 'status'}
               aria-live="polite"
             >
               <div className="settings-ok-bar-left">
                 <span className="settings-ok-badge" aria-hidden="true">
-                  {feedback.kind === 'error' ? '!' : <IconCheck size={12} />}
+                  {activeFeedback.kind === 'error' ? (
+                    <IconAlert size={12} />
+                  ) : (
+                    <IconCheck size={12} />
+                  )}
                 </span>
-                <span>{feedback.message}</span>
+                <span>{activeFeedback.message}</span>
               </div>
+              <button
+                type="button"
+                className="settings-ok-dismiss"
+                aria-label="Đóng thông báo"
+                onClick={() => setDismissedFeedback(activeFeedback)}
+              >
+                <IconX size={14} />
+              </button>
             </div>
           )}
 
@@ -779,7 +798,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                   )}
                 </div>
 
-                {!feedback && currentStatus === 'configured' && (
+                {!activeFeedback && currentStatus === 'configured' && (
                   <div
                     className="settings-ok-bar"
                     role="status"
@@ -795,40 +814,32 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 )}
               </form>
 
-              <div className="settings-advanced-wrap">
-                <button
-                  type="button"
-                  className="settings-advanced-toggle"
-                  aria-expanded={advancedOpen}
-                  onClick={() => setAdvancedOpen((prev) => !prev)}
-                >
-                  <span className="settings-advanced-toggle-left">
-                    <IconSliders size={15} />
-                    <span>Cài đặt nâng cao (Địa chỉ máy chủ &amp; thông tin hệ thống)</span>
-                  </span>
-                  {advancedOpen ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
-                </button>
-                {advancedOpen && (
-                  <div className="settings-advanced-body">
-                    {!isLocalOllama && (
-                      <label className="settings-field">
-                        <span className="settings-field-label">Địa chỉ máy chủ (Base URL)</span>
-                        <input
-                          type="url"
-                          className="settings-input"
-                          value={selectedBaseUrl}
-                          onChange={(e) => setSelectedBaseUrl(e.target.value)}
-                          placeholder={currentPreset.defaultBaseUrl}
-                        />
-                      </label>
-                    )}
-                    {config && (
-                      <div className="settings-runtime-footer">
-                        <span>Ngôn ngữ thoại: {config.default_output_language}</span>
-                        <span>Phụ đề: {config.default_subtitle_languages.join(', ')}</span>
-                        <span>Phiên bản máy chủ: v{config.version}</span>
-                      </div>
-                    )}
+              <div className="settings-section" aria-label="Cài đặt nâng cao">
+                <div className="settings-section-head">
+                  <div>
+                    <h3 className="settings-section-title">Cài đặt nâng cao</h3>
+                    <p className="settings-section-subtitle">
+                      Địa chỉ máy chủ API và thông tin vận hành hệ thống
+                    </p>
+                  </div>
+                </div>
+                {!isLocalOllama && (
+                  <label className="settings-field">
+                    <span className="settings-field-label">Địa chỉ máy chủ (Base URL)</span>
+                    <input
+                      type="url"
+                      className="settings-input"
+                      value={selectedBaseUrl}
+                      onChange={(e) => setSelectedBaseUrl(e.target.value)}
+                      placeholder={currentPreset.defaultBaseUrl}
+                    />
+                  </label>
+                )}
+                {config && (
+                  <div className="settings-runtime-footer">
+                    <span>Ngôn ngữ thoại: {config.default_output_language}</span>
+                    <span>Phụ đề: {config.default_subtitle_languages.join(', ')}</span>
+                    <span>Phiên bản máy chủ: v{config.version}</span>
                   </div>
                 )}
               </div>
@@ -1251,7 +1262,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                           void onSaveSttByok(sttLanguage);
                         }}
                       >
-                        {isSubmitting ? 'Đang lưu…' : 'Dùng Gemini Audio STT (BYOK)'}
+                        {isSubmitting ? 'Đang lưu…' : 'Dùng Gemini Audio STT'}
                       </button>
                     </div>
                   )}

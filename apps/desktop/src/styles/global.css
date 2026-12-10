@@ -675,8 +675,8 @@ input {
   position: relative;
   z-index: 25;
   padding: 10px 20px;
-  background: var(--status-error-soft);
-  border-bottom: 1px solid var(--status-error);
+  background: var(--bg-elevated);
+  border-bottom: 1px solid rgba(239, 68, 68, 0.35);
   color: var(--text-primary);
   font-size: 13px;
   display: flex;
@@ -686,8 +686,8 @@ input {
 }
 
 .sidecar-banner--warn {
-  background: var(--status-warn-soft);
-  border-bottom-color: var(--status-warn);
+  background: var(--bg-elevated);
+  border-bottom-color: rgba(251, 191, 36, 0.35);
 }
 
 .banner-btn {
@@ -709,11 +709,11 @@ input {
   padding: 10px 18px;
   border-radius: var(--radius-pill);
   background: var(--bg-elevated);
-  border: 1px solid var(--accent-pink);
+  border: 1px solid var(--border-medium);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 500;
-  box-shadow: var(--shadow-dialogue);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
 .bootstrap-status-pill {
@@ -727,8 +727,8 @@ input {
   gap: 8px;
   padding: 6px 14px;
   border-radius: var(--radius-pill);
-  background: rgba(27, 20, 36, 0.82);
-  border: 1px solid var(--border-pink-subtle);
+  background: rgba(18, 19, 24, 0.92);
+  border: 1px solid var(--border-subtle);
   backdrop-filter: var(--blur-glass);
   color: var(--text-secondary);
   font-size: 11px;
@@ -978,14 +978,6 @@ body.overlay-mode #root {
   font-weight: 600;
 }
 
-.status-pill {
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  font-weight: 600;
-  border: 1px solid transparent;
-}
-
 .status-pill-missing {
   background: var(--bg-elevated);
   border-color: var(--border-pink-subtle);
@@ -1031,9 +1023,9 @@ body.overlay-mode #root {
 }
 
 .access-mode-card.active {
-  border-color: var(--accent-pink);
-  background: var(--accent-pink-soft);
-  box-shadow: 0 0 0 1px var(--border-pink-medium);
+  border-color: var(--border-pink-medium);
+  background: linear-gradient(155deg, rgba(235, 111, 158, 0.08), var(--bg-surface) 75%);
+  box-shadow: none;
 }
 
 .access-mode-card.planned {
@@ -1175,25 +1167,27 @@ body.overlay-mode #root {
   border-radius: var(--radius-sm);
   font-size: 12px;
   line-height: 1.45;
-  border: 1px solid transparent;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
 }
 
 .settings-alert-success {
-  background: var(--status-online-soft);
-  border-color: rgba(74, 222, 128, 0.35);
-  color: var(--status-online);
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
 }
 
 .settings-alert-error {
-  background: var(--status-error-soft);
-  border-color: rgba(251, 113, 133, 0.38);
-  color: var(--status-error);
+  background: var(--bg-surface);
+  border-color: rgba(239, 68, 68, 0.28);
+  color: var(--text-primary);
 }
 
 .settings-alert-info {
-  background: var(--accent-pink-soft);
-  border-color: var(--border-pink-medium);
-  color: var(--accent-pink-light);
+  background: var(--bg-surface);
+  border-color: var(--border-medium);
+  color: var(--text-primary);
 }
 
 .settings-actions-row {
@@ -2191,15 +2185,15 @@ body.overlay-mode #root {
 }
 
 .memory-switch-btn--on {
-  background: var(--status-online-soft);
-  border-color: rgba(74, 222, 128, 0.45);
-  color: var(--status-online);
+  background: var(--accent-pink-soft);
+  border-color: var(--border-pink-medium);
+  color: var(--accent-pink-light);
 }
 
 .memory-switch-btn--off {
-  background: var(--status-warn-soft);
-  border-color: rgba(251, 191, 36, 0.45);
-  color: var(--status-warn);
+  background: var(--bg-elevated);
+  border-color: var(--border-medium);
+  color: var(--text-secondary);
 }
 
 .memory-hud-summary {
@@ -2503,8 +2497,8 @@ body.overlay-mode #root {
   z-index: 22;
   padding: 12px 16px;
   border-radius: var(--radius-lg);
-  background: var(--glass-dialogue-bg);
-  border: 1px solid var(--border-pink-medium);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-medium);
   backdrop-filter: var(--blur-glass);
   box-shadow: var(--shadow-dialogue);
   display: flex;
@@ -2600,8 +2594,8 @@ body.overlay-mode #root {
 }
 
 .proactive-toggle-chip--on {
-  border-color: var(--accent-pink);
-  background: var(--accent-pink-soft);
+  border-color: var(--border-pink-medium);
+  background: linear-gradient(155deg, rgba(235, 111, 158, 0.08), var(--bg-surface) 75%);
   color: var(--text-primary);
 }
 
@@ -2609,7 +2603,12 @@ body.overlay-mode #root {
   font-size: 10px;
   padding: 2px 7px;
   border-radius: var(--radius-pill);
-  background: rgba(17, 13, 22, 0.55);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+}
+
+.proactive-toggle-chip--on .proactive-toggle-state {
+  background: var(--accent-pink-soft);
   color: var(--accent-pink-light);
 }
 
@@ -2628,8 +2627,8 @@ body.overlay-mode #root {
   color: var(--text-secondary);
   padding: 8px 12px;
   border-radius: var(--radius-sm);
-  background: rgba(17, 13, 22, 0.55);
-  border: 1px solid var(--border-pink-subtle);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 .proactive-list,
@@ -3891,9 +3890,9 @@ body.overlay-mode #root {
   border-radius: var(--radius-pill);
   font-size: 10.5px;
   font-weight: 700;
-  background: linear-gradient(135deg, #ff5c93, #ff85b3);
-  color: #ffffff;
-  border: 1px solid rgba(255, 160, 198, 0.55);
+  background: var(--accent-pink-gradient);
+  color: var(--text-on-accent);
+  border: none;
 }
 
 .messenger-session-cta {
@@ -4187,7 +4186,7 @@ body.overlay-mode #root {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
 .settings-ok-bar-left {
@@ -4211,15 +4210,33 @@ body.overlay-mode #root {
 
 .settings-ok-bar--error {
   border-color: rgba(239, 68, 68, 0.28);
-  background: var(--status-error-soft);
-  color: var(--status-error);
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 .settings-ok-bar--error .settings-ok-badge {
-  background: rgba(239, 68, 68, 0.22);
-  color: var(--status-error);
-  font-size: 12px;
-  font-weight: 700;
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+.settings-ok-dismiss {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.settings-ok-dismiss:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
 }
 
 .settings-advanced-wrap {

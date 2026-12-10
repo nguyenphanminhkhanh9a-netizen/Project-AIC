@@ -86,7 +86,7 @@ describe('STT Settings Section (M2 Task 2.3)', () => {
     expect(langSelect.value).toBe('vi');
 
     // Default BYOK STT action passes default 'vi'
-    fireEvent.click(screen.getByRole('button', { name: /Dùng Gemini Audio STT \(BYOK\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Dùng Gemini Audio STT/i }));
     await waitFor(() => {
       expect(onSaveSttByok).toHaveBeenCalledWith('vi');
     });

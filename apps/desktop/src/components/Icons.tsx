@@ -195,3 +195,18 @@ export const IconClock: React.FC<IconProps> = ({ size = 15, className }) => (
     <polyline points="12 6 12 12 16 14" />
   </svg>
 );
+
+export const IconX: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <line x1="18" y1="6" x2="6" y2="18" />
+    <line x1="6" y1="6" x2="18" y2="18" />
+  </svg>
+);
+
+export const IconAlert: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <circle cx="12" cy="12" r="10" />
+    <line x1="12" y1="8" x2="12" y2="12" />
+    <line x1="12" y1="16" x2="12.01" y2="16" />
+  </svg>
+);

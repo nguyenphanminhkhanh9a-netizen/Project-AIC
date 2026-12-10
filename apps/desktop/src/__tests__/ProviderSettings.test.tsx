@@ -446,12 +446,13 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     await user.click(brainTab);
     expect(brainTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: /Bộ não AI/i })).toBeInTheDocument();
+    expect(screen.getByLabelText('Địa chỉ máy chủ (Base URL)')).toBeInTheDocument();
   });
 
-  it('displays feedback banner visibly on Giọng nói & Micro tab', async () => {
+  it('displays feedback banner on active tab, allows dismissing via close button, and hides stale feedback on tab switch', async () => {
     const user = userEvent.setup();
 
-    render(
+    const { rerender } = render(
       <ProviderSettingsPanel
         profiles={[]}
         accessModes={[]}
@@ -461,6 +462,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
         vaultError={null}
         isLoading={false}
         isSubmitting={false}
+        initialTab="voice"
         feedback={{ kind: 'success', message: 'Đã lưu cấu hình giọng nói TTS thành công.' }}
         onSaveAndTest={vi.fn().mockResolvedValue(true)}
         onDeleteCredential={vi.fn().mockResolvedValue(true)}
@@ -470,9 +472,37 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
       />,
     );
 
-    await user.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
     expect(screen.getByRole('status')).toHaveTextContent(
       'Đã lưu cấu hình giọng nói TTS thành công.',
     );
+
+    // Clicking dismiss closes the banner immediately
+    await user.click(screen.getByRole('button', { name: 'Đóng thông báo' }));
+    expect(screen.queryByText('Đã lưu cấu hình giọng nói TTS thành công.')).not.toBeInTheDocument();
+
+    // New feedback object appears again and auto-hides when switching to another sub-tab
+    rerender(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={[]}
+        supportedModels={{ gemini: ['gemini-2.5-flash'] }}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        initialTab="voice"
+        feedback={{ kind: 'error', message: 'Lỗi kết nối TTS.' }}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onSaveTts={vi.fn().mockResolvedValue(true)}
+        onSaveStt={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Lỗi kết nối TTS.');
+    await user.click(screen.getByRole('tab', { name: /Sticker màn hình/i }));
+    expect(screen.queryByText('Lỗi kết nối TTS.')).not.toBeInTheDocument();
   });
 });

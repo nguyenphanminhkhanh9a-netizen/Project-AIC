@@ -12,6 +12,7 @@ import type {
   RepeatRule,
   UpdateProactiveSettingsRequest,
 } from '../lib/types';
+import { IconAlert, IconCheck } from './Icons';
 
 export interface ProactivePanelProps {
   settings: ProactiveSettingsPublic | null;
@@ -250,14 +251,24 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
       </div>
 
       {errorMessage && (
-        <div className="settings-alert settings-alert-error" role="alert">
-          {errorMessage}
+        <div className="settings-ok-bar settings-ok-bar--error" role="alert">
+          <div className="settings-ok-bar-left">
+            <span className="settings-ok-badge" aria-hidden="true">
+              <IconAlert size={12} />
+            </span>
+            <span>{errorMessage}</span>
+          </div>
         </div>
       )}
 
       {feedbackMessage && (
-        <div className="settings-alert settings-alert-success" role="status">
-          {feedbackMessage}
+        <div className="settings-ok-bar" role="status">
+          <div className="settings-ok-bar-left">
+            <span className="settings-ok-badge" aria-hidden="true">
+              <IconCheck size={12} />
+            </span>
+            <span>{feedbackMessage}</span>
+          </div>
         </div>
       )}
 
@@ -329,7 +340,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
           </label>
 
           <label className="settings-field">
-            <span className="settings-field-label">Múi giờ (IANA Timezone)</span>
+            <span className="settings-field-label">Múi giờ</span>
             <input
               type="text"
               list="proactive-timezones-list"
@@ -416,7 +427,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
           </button>
           <button
             type="button"
-            className="overlay-btn"
+            className="overlay-btn-secondary"
             disabled={isSaving || isLoading}
             onClick={() => {
               void onEvaluateTriggers();
