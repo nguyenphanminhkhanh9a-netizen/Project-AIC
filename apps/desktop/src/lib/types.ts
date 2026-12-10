@@ -131,6 +131,16 @@ export interface OverlayState {
   visible: boolean;
   alwaysOnTop: boolean;
   clickThrough: boolean;
+  autoShowOnMinimize?: boolean;
+  width?: number;
+  height?: number;
+}
+
+export interface OverlayGeometry {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export type AIAccessMode = 'byok_direct' | 'local' | 'managed_gateway';

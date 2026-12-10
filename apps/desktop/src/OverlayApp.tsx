@@ -10,6 +10,7 @@ import {
   getOverlayState,
   hideOverlay,
   listenOverlayStateChanged,
+  resetOverlayGeometry,
   setOverlayAlwaysOnTop,
 } from './lib/tauriBridge';
 
@@ -110,6 +111,9 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
         void setOverlayAlwaysOnTop(next).then((updated) => {
           setAlwaysOnTop(updated.alwaysOnTop);
         });
+      }}
+      onResetGeometry={() => {
+        void resetOverlayGeometry();
       }}
       onHideOverlay={() => {
         void hideOverlay();

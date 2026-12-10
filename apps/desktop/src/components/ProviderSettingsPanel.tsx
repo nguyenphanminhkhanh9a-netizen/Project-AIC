@@ -49,6 +49,9 @@ interface ProviderSettingsPanelProps {
   }) => Promise<boolean>;
   onRefreshModels?: (profileId: string, provider?: LlmBrainProvider) => Promise<boolean>;
   onDeleteCredential: (profileId: string) => Promise<boolean>;
+  overlayAutoShowOnMinimize?: boolean;
+  onToggleOverlayAutoShow?: (enabled: boolean) => void | Promise<void>;
+  onResetOverlayGeometry?: () => void | Promise<void>;
   proactive?: UseProactiveResult;
   onBackToStage: () => void;
 }
@@ -154,6 +157,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onSaveModelOnly,
   onRefreshModels,
   onDeleteCredential,
+  overlayAutoShowOnMinimize = true,
+  onToggleOverlayAutoShow,
+  onResetOverlayGeometry,
   proactive,
   onBackToStage,
 }) => {
@@ -1071,6 +1077,48 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {(onToggleOverlayAutoShow || onResetOverlayGeometry) && (
+        <div className="settings-section" aria-label="Sticker Overlay trên màn hình">
+          <div className="settings-section-head">
+            <div>
+              <h3 className="settings-section-title">Sticker Overlay trên màn hình</h3>
+              <p className="settings-section-subtitle">
+                Kéo thả Sticker tự do mọi góc · Kéo xuống nút ✕ giữa đáy màn hình hoặc chuột phải
+                để ẩn · Kéo góc dưới-phải hoặc Ctrl + lăn chuột để đổi kích cỡ.
+              </p>
+            </div>
+          </div>
+
+          <div className="settings-actions-row">
+            {onToggleOverlayAutoShow && (
+              <label className="disclosure-checkbox-row">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-checked={overlayAutoShowOnMinimize}
+                  checked={overlayAutoShowOnMinimize}
+                  onChange={(e) => {
+                    void onToggleOverlayAutoShow(e.target.checked);
+                  }}
+                />
+                <span>Tự động hiện Sticker Overlay khi thu nhỏ ứng dụng</span>
+              </label>
+            )}
+            {onResetOverlayGeometry && (
+              <button
+                type="button"
+                className="overlay-btn"
+                onClick={() => {
+                  void onResetOverlayGeometry();
+                }}
+              >
+                Đặt lại vị trí &amp; kích cỡ mặc định
+              </button>
+            )}
+          </div>
         </div>
       )}
 

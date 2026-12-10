@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for Project AIC Main Window and Character Overlay",
-  "windows": ["main", "overlay"],
+  "windows": ["main", "overlay", "overlay-dismiss"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging"

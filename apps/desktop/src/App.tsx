@@ -16,7 +16,9 @@ import { useSidecarSession } from './hooks/useSidecarSession';
 import {
   getOverlayState,
   listenOverlayStateChanged,
+  resetOverlayGeometry,
   setOverlayAlwaysOnTop,
+  setOverlayAutoShow,
   setOverlayClickThrough,
   toggleOverlay,
 } from './lib/tauriBridge';
@@ -438,6 +440,13 @@ export function App() {
             onSaveModelOnly={providerSettings.saveModelOnly}
             onRefreshModels={providerSettings.refreshAvailableModels}
             onDeleteCredential={providerSettings.deleteCredential}
+            overlayAutoShowOnMinimize={overlayState.autoShowOnMinimize ?? true}
+            onToggleOverlayAutoShow={(enabled) => {
+              void setOverlayAutoShow(enabled).then(setOverlayState);
+            }}
+            onResetOverlayGeometry={() => {
+              void resetOverlayGeometry().then(setOverlayState);
+            }}
             proactive={proactiveState}
             onBackToStage={() => {
               clearMissingKeyError();

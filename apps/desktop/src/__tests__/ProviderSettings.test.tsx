@@ -366,4 +366,43 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(sessionSetSpy).not.toHaveBeenCalled();
   });
+
+  it('renders Sticker Overlay auto-show switch and geometry reset button in settings', async () => {
+    const onToggleOverlayAutoShow = vi.fn();
+    const onResetOverlayGeometry = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={[]}
+        supportedModels={{ gemini: ['gemini-2.5-flash'] }}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        overlayAutoShowOnMinimize={true}
+        onToggleOverlayAutoShow={onToggleOverlayAutoShow}
+        onResetOverlayGeometry={onResetOverlayGeometry}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    const autoShowSwitch = screen.getByRole('switch', {
+      name: /Tự động hiện Sticker Overlay khi thu nhỏ ứng dụng/i,
+    });
+    expect(autoShowSwitch).toBeChecked();
+    await user.click(autoShowSwitch);
+    expect(onToggleOverlayAutoShow).toHaveBeenCalledWith(false);
+
+    const resetBtn = screen.getByRole('button', {
+      name: /Đặt lại vị trí & kích cỡ mặc định/i,
+    });
+    await user.click(resetBtn);
+    expect(onResetOverlayGeometry).toHaveBeenCalledTimes(1);
+  });
 });
