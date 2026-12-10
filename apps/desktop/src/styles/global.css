@@ -3296,10 +3296,93 @@ body.overlay-mode #root {
 
 .overlay-root {
   cursor: grab;
+  transition: transform 0.16s ease, opacity 0.16s ease;
 }
 
 .overlay-root:active {
   cursor: grabbing;
+}
+
+.overlay-root--dismiss-armed {
+  transform: scale(0.92);
+  opacity: 0.72;
+}
+
+.overlay-resize-handle {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 22px;
+  height: 22px;
+  border-right: 2.5px solid rgba(255, 160, 198, 0.72);
+  border-bottom: 2.5px solid rgba(255, 160, 198, 0.72);
+  border-bottom-right-radius: 8px;
+  opacity: 0;
+  cursor: nwse-resize;
+  z-index: 4;
+  transition: opacity 0.16s ease, border-color 0.16s ease;
+}
+
+.overlay-root:hover .overlay-resize-handle,
+.overlay-root--resizing .overlay-resize-handle {
+  opacity: 0.65;
+}
+
+.overlay-resize-handle:hover {
+  opacity: 1 !important;
+  border-color: var(--accent-pink-light);
+}
+
+.overlay-dismiss-root {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  user-select: none;
+  pointer-events: none;
+}
+
+.overlay-dismiss-circle {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: rgba(24, 17, 32, 0.78);
+  backdrop-filter: blur(14px);
+  border: 1.5px solid rgba(255, 160, 198, 0.42);
+  box-shadow: 0 10px 28px rgba(8, 5, 14, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease,
+    border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.overlay-dismiss-circle--hovered {
+  transform: scale(1.15);
+  background: rgba(244, 63, 94, 0.85);
+  border-color: rgba(254, 205, 211, 0.9);
+  box-shadow: 0 0 28px rgba(244, 63, 94, 0.65);
+}
+
+.overlay-dismiss-x {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  color: #ffffff;
+}
+
+.overlay-dismiss-label {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(24, 17, 32, 0.86);
+  color: #fecdd3;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .overlay-sprite-stage .sprite-crossfade-shell {

@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OverlayApp } from '../OverlayApp';
+import { OverlayDismissApp } from '../OverlayDismissApp';
 import { CharacterOverlay } from '../components/CharacterOverlay';
 import { MOOD_PRESETS } from '../hooks/useSidecarSession';
 import { resolveOverlaySubtitleColor } from '../lib/characterTheme';
@@ -75,6 +76,22 @@ class FakeOverlayWebSocket {
   }
 }
 
+function dispatchPointer(
+  target: Element,
+  type: 'pointerdown' | 'pointermove' | 'pointerup',
+  opts: { button?: number; pointerId?: number; screenX?: number; screenY?: number },
+): void {
+  const ev = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    button: opts.button ?? 0,
+    screenX: opts.screenX ?? 0,
+    screenY: opts.screenY ?? 0,
+  });
+  Object.defineProperty(ev, 'pointerId', { value: opts.pointerId ?? 1 });
+  target.dispatchEvent(ev);
+}
+
 describe('CharacterOverlay (Minimal Transparent Spec)', () => {
   it('renders only sprite + Vietnamese subtitle with zero visible buttons or boxes', () => {
     const { container } = render(
@@ -99,7 +116,7 @@ describe('CharacterOverlay (Minimal Transparent Spec)', () => {
 
     const root = container.querySelector('.overlay-root') as HTMLElement;
     expect(root.style.getPropertyValue('--overlay-subtitle-color')).toBe('#ffd1dc');
-    expect(root.querySelector('[data-tauri-drag-region]')).toBeInTheDocument();
+    expect(root.querySelector('[data-tauri-drag-region]')).not.toBeInTheDocument();
   });
 
   it('hides subtitle line completely when subtitleVi is empty', () => {
@@ -412,12 +429,22 @@ describe('OverlayApp (Dual-Window SessionHub Sync)', () => {
     ).toBe(true);
   });
 
-  it('triggers startCurrentWindowDragging on left mouse down (button 0) and opens menu without dragging on right click (button 2)', () => {
-    const dragSpy = vi
+  it('uses custom pointer drag (begin/update/finish) without startCurrentWindowDragging and opens menu on right click', async () => {
+    const startWindowDragSpy = vi
       .spyOn(tauriBridge, 'startCurrentWindowDragging')
       .mockResolvedValue(undefined);
+    const beginSpy = vi
+      .spyOn(tauriBridge, 'beginOverlayDrag')
+      .mockResolvedValue({ x: 100, y: 200, width: 420, height: 640 });
+    const updateSpy = vi.spyOn(tauriBridge, 'updateOverlayDrag').mockResolvedValue(true);
+    const finishSpy = vi.spyOn(tauriBridge, 'finishOverlayDrag').mockResolvedValue({
+      visible: true,
+      alwaysOnTop: true,
+      clickThrough: false,
+    });
+    const onResetGeometry = vi.fn();
 
-    render(
+    const { container } = render(
       <CharacterOverlay
         characterName="Nakano Miku"
         spriteUrl="blob:overlay-drag-test"
@@ -426,17 +453,102 @@ describe('OverlayApp (Dual-Window SessionHub Sync)', () => {
         alwaysOnTop={true}
         onFocusMainWindow={vi.fn()}
         onToggleAlwaysOnTop={vi.fn()}
+        onResetGeometry={onResetGeometry}
         onHideOverlay={vi.fn()}
       />,
     );
 
-    const spriteStage = screen.getByLabelText('Nakano Miku');
-    fireEvent.mouseDown(spriteStage, { button: 0 });
-    expect(dragSpy).toHaveBeenCalledTimes(1);
+    const root = container.querySelector('.overlay-root') as HTMLElement;
+    act(() => {
+      dispatchPointer(root, 'pointerdown', { button: 0, pointerId: 1, screenX: 10, screenY: 20 });
+    });
+    await waitFor(() => {
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+    });
 
-    fireEvent.mouseDown(spriteStage, { button: 2 });
-    fireEvent.contextMenu(spriteStage, { clientX: 80, clientY: 90 });
-    expect(dragSpy).toHaveBeenCalledTimes(1);
+    act(() => {
+      dispatchPointer(root, 'pointermove', { pointerId: 1, screenX: 50, screenY: 90 });
+    });
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(140, 270);
+    });
+    expect(root.className).toContain('overlay-root--dismiss-armed');
+
+    act(() => {
+      dispatchPointer(root, 'pointerup', { pointerId: 1, screenX: 55, screenY: 95 });
+    });
+    expect(finishSpy).toHaveBeenCalledWith(145, 275);
+    expect(startWindowDragSpy).not.toHaveBeenCalled();
+
+    fireEvent.contextMenu(root, { clientX: 80, clientY: 90 });
     expect(screen.getByRole('menu', { name: 'Điều khiển Character Overlay' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Ẩn Overlay' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đặt lại kích cỡ mặc định' }));
+    expect(onResetGeometry).toHaveBeenCalledTimes(1);
+  });
+
+  it('resizes Sticker via bottom-right handle drag and Ctrl+wheel keeping 420/640 ratio', async () => {
+    const setSizeSpy = vi.spyOn(tauriBridge, 'setOverlaySize').mockResolvedValue({
+      visible: true,
+      alwaysOnTop: true,
+      clickThrough: false,
+      width: 444,
+      height: 677,
+    });
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 420 });
+
+    render(
+      <CharacterOverlay
+        characterName="Nakano Miku"
+        spriteUrl="blob:overlay-resize-test"
+        emotionLabel="Vui vẻ"
+        subtitleVi="Co giãn tự do"
+        alwaysOnTop={true}
+        onFocusMainWindow={vi.fn()}
+        onToggleAlwaysOnTop={vi.fn()}
+        onHideOverlay={vi.fn()}
+      />,
+    );
+
+    const handle = screen.getByLabelText('Kéo để thay đổi kích cỡ Sticker');
+    act(() => {
+      dispatchPointer(handle, 'pointerdown', { button: 0, pointerId: 2, screenX: 400 });
+      dispatchPointer(handle, 'pointermove', { pointerId: 2, screenX: 440 });
+      dispatchPointer(handle, 'pointerup', { pointerId: 2, screenX: 440 });
+    });
+
+    await waitFor(() => {
+      expect(setSizeSpy).toHaveBeenCalledWith(460, Math.round(460 / (420 / 640)));
+    });
+
+    const spriteStage = screen.getByLabelText('Nakano Miku');
+    fireEvent.wheel(spriteStage, { ctrlKey: true, deltaY: -100 });
+    expect(setSizeSpy).toHaveBeenCalledWith(444, Math.round(444 / (420 / 640)));
+  });
+
+  it('updates OverlayDismissApp hover state when receiving overlay-dismiss-hover events', async () => {
+    let hoverListener: ((hovered: boolean) => void) | null = null;
+    vi.spyOn(tauriBridge, 'listenOverlayDismissHover').mockImplementation(async (handler) => {
+      hoverListener = handler;
+      return () => {};
+    });
+
+    render(<OverlayDismissApp />);
+
+    await waitFor(() => {
+      expect(hoverListener).not.toBeNull();
+    });
+
+    expect(screen.queryByText('Thả để ẩn')).not.toBeInTheDocument();
+    act(() => {
+      hoverListener?.(true);
+    });
+    expect(screen.getByText('Thả để ẩn')).toBeInTheDocument();
+
+    act(() => {
+      hoverListener?.(false);
+    });
+    expect(screen.queryByText('Thả để ẩn')).not.toBeInTheDocument();
   });
 });

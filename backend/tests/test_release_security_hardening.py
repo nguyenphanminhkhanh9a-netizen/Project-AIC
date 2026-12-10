@@ -351,7 +351,7 @@ class TestTauriPackagingAndSecurityConfig:
 
     def test_tauri_capabilities_follow_least_privilege(self) -> None:
         caps = json.loads(TAURI_CAPABILITIES_PATH.read_text(encoding="utf-8"))
-        assert caps["windows"] == ["main", "overlay"]
+        assert caps["windows"] == ["main", "overlay", "overlay-dismiss"]
 
         permissions = caps["permissions"]
         assert permissions == ["core:default", "core:window:allow-start-dragging"]

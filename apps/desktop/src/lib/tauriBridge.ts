@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { OverlayState, SidecarConnectionInfo, SidecarStatus } from './types';
+import type { OverlayGeometry, OverlayState, SidecarConnectionInfo, SidecarStatus } from './types';
 
 declare global {
   interface Window {
@@ -12,6 +12,9 @@ const DEFAULT_OVERLAY_STATE: OverlayState = {
   visible: false,
   alwaysOnTop: true,
   clickThrough: false,
+  autoShowOnMinimize: true,
+  width: 420,
+  height: 640,
 };
 
 export function isTauriRuntime(): boolean {
@@ -118,4 +121,62 @@ export async function startCurrentWindowDragging(): Promise<void> {
   } catch {
     // Ignore outside native window drag contexts
   }
+}
+
+export async function beginOverlayDrag(): Promise<OverlayGeometry> {
+  if (!isTauriRuntime()) {
+    return {
+      x: 0,
+      y: 0,
+      width: typeof window !== 'undefined' ? window.innerWidth || 420 : 420,
+      height: typeof window !== 'undefined' ? window.innerHeight || 640 : 640,
+    };
+  }
+  return invoke<OverlayGeometry>('begin_overlay_drag');
+}
+
+export async function updateOverlayDrag(x: number, y: number): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  return invoke<boolean>('update_overlay_drag', { x, y });
+}
+
+export async function finishOverlayDrag(x: number, y: number): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE };
+  }
+  return invoke<OverlayState>('finish_overlay_drag', { x, y });
+}
+
+export async function setOverlaySize(width: number, height: number): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE, width, height };
+  }
+  return invoke<OverlayState>('set_overlay_size', { width, height });
+}
+
+export async function setOverlayAutoShow(enabled: boolean): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE, autoShowOnMinimize: enabled };
+  }
+  return invoke<OverlayState>('set_overlay_auto_show', { enabled });
+}
+
+export async function resetOverlayGeometry(): Promise<OverlayState> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_OVERLAY_STATE };
+  }
+  return invoke<OverlayState>('reset_overlay_geometry');
+}
+
+export async function listenOverlayDismissHover(
+  handler: (hovered: boolean) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<{ hovered?: boolean }>('overlay-dismiss-hover', (event) => {
+    handler(Boolean(event.payload?.hovered));
+  });
 }
