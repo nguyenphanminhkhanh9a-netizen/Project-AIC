@@ -77,6 +77,13 @@ class CleanupEmptyConversationsResponse(BaseModel):
     deleted_count: int
 
 
+class DeleteConversationResponse(BaseModel):
+    """Response payload for DELETE /api/v1/conversations/{conversation_id}."""
+
+    deleted: bool
+    conversation_id: str
+
+
 class StoredMessagePublic(BaseModel):
     """Public representation of a persisted message row."""
 
@@ -397,6 +404,56 @@ async def cleanup_empty_conversations(
         )
 
     return CleanupEmptyConversationsResponse(deleted_count=deleted_count)
+
+
+@router.delete(
+    "/{conversation_id}",
+    response_model=DeleteConversationResponse,
+    summary="Delete a single conversation session and its messages",
+)
+async def delete_conversation(
+    conversation_id: str,
+    request: Request,
+    character_id: str | None = None,
+    _token: str = Depends(verify_session_token),
+) -> DeleteConversationResponse:
+    """Delete a persisted conversation and cascade-delete all child messages."""
+    if character_id is not None:
+        try:
+            validate_safe_identifier(character_id, "character_id")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error": "invalid_character_id", "message": str(exc)},
+            ) from exc
+
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        conv_repo = ConversationRepository(conn)
+        existing = await conv_repo.get(conversation_id)
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "error": "conversation_not_found",
+                    "message": f"Không tìm thấy cuộc hội thoại '{conversation_id}'.",
+                },
+            )
+        if character_id is not None and existing.character_id != character_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error": "character_conversation_mismatch",
+                    "message": (
+                        f"Cuộc hội thoại '{conversation_id}' thuộc về nhân vật "
+                        f"'{existing.character_id}', không thể xóa từ '{character_id}'."
+                    ),
+                },
+            )
+        await conv_repo.delete(conversation_id)
+
+    return DeleteConversationResponse(deleted=True, conversation_id=conversation_id)
 
 
 @router.get(

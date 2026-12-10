@@ -57,6 +57,24 @@ from app.storage.repositories import (
 
 logger = logging.getLogger("project_aic.orchestrator")
 _SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_WHITESPACE_COLLAPSE_RE = re.compile(r"\s+")
+_GENERIC_TITLES = frozenset({"cuộc trò chuyện mới", "default conversation"})
+
+
+def _derive_conversation_title(text: str, max_len: int = 60) -> str:
+    collapsed = _WHITESPACE_COLLAPSE_RE.sub(" ", text).strip()
+    if len(collapsed) <= max_len:
+        return collapsed
+    return f"{collapsed[: max_len - 1].rstrip()}…"
+
+
+def _is_generic_conversation_title(title: str | None) -> bool:
+    if title is None:
+        return True
+    normalized = title.strip().lower()
+    if not normalized:
+        return True
+    return normalized in _GENERIC_TITLES or normalized.startswith("trò chuyện cùng ")
 
 
 class OrchestratorTurnError(RuntimeError):
@@ -235,9 +253,14 @@ class ConversationOrchestrator:
                         ConversationRecord(
                             id=conversation_id,
                             character_id=character_id,
-                            title=clean_text[:60],
+                            title=_derive_conversation_title(clean_text),
                             status="active",
                         )
+                    )
+                elif _is_generic_conversation_title(existing_conv.title):
+                    await conv_repo.update_title(
+                        conversation_id,
+                        _derive_conversation_title(clean_text),
                     )
 
                 prior_messages = await msg_repo.list_recent_by_conversation(

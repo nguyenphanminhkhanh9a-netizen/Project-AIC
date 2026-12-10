@@ -15,6 +15,7 @@ export interface StageSubtitleStripProps {
   missingKeyError?: string | null;
   chatCollapsed?: boolean;
   onToggleHandsFree?: () => void;
+  onCancelTurn?: () => void;
   onOpenSettings?: () => void;
   onPlaceholderAction?: (message: string) => void;
 }
@@ -54,6 +55,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
   missingKeyError = null,
   chatCollapsed = false,
   onToggleHandsFree,
+  onCancelTurn,
   onOpenSettings,
   onPlaceholderAction,
 }) => {
@@ -113,6 +115,17 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
         <div className="stage-companion-divider" aria-hidden="true" />
 
         <div className="stage-companion-right">
+          {(isThinking || isSpeakingAudio) && (
+            <button
+              type="button"
+              className="stage-stop-pill"
+              aria-label="Dừng trả lời"
+              title="Dừng Miku đang suy nghĩ hoặc đang nói"
+              onClick={() => onCancelTurn?.()}
+            >
+              ⏹ Dừng
+            </button>
+          )}
           <button
             type="button"
             className={`stage-mic-pill ptt-btn handsfree-btn ${

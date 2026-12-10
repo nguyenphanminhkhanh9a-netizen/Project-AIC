@@ -34,9 +34,11 @@ export interface MessengerChatPanelProps {
   conversations?: ConversationSummary[];
   activeConversationId?: string;
   onSendMessage: (text: string) => void;
+  onCancelTurn?: () => void;
   onToggleMute?: () => void;
   onNewConversation?: () => void;
   onSelectConversation?: (conversationId: string) => void | Promise<void>;
+  onDeleteConversation?: (conversationId: string) => void | Promise<unknown>;
   onCollapseChat?: () => void;
   onResizeStart?: (event: React.PointerEvent<HTMLDivElement>) => void;
   onResizeKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
@@ -84,9 +86,11 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   conversations = [],
   activeConversationId = '',
   onSendMessage,
+  onCancelTurn,
   onToggleMute,
   onNewConversation,
   onSelectConversation,
+  onDeleteConversation,
   onCollapseChat,
   onResizeStart,
   onResizeKeyDown,
@@ -96,6 +100,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   const [draftText, setDraftText] = useState('');
   const [viewMode, setViewMode] = useState<'chat' | 'history'>('chat');
   const [historyQuery, setHistoryQuery] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
   const isNearBottomRef = useRef(true);
@@ -112,7 +117,15 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   useEffect(() => {
     setViewMode('chat');
     setHistoryQuery('');
+    setConfirmDeleteId(null);
   }, [characterId]);
+
+  // Clear delete confirmation when leaving history view
+  useEffect(() => {
+    if (viewMode !== 'history') {
+      setConfirmDeleteId(null);
+    }
+  }, [viewMode]);
 
   // `history` from useSidecarSession is newest-first; reverse for natural top->bottom chat order.
   const chronologicalMessages = useMemo(() => [...history].reverse(), [history]);
@@ -352,34 +365,97 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
                     </span>
                   </div>
                   <div className="messenger-history-sessions">
-                    {group.sessions.map((session) => (
-                      <button
-                        key={session.conversationId}
-                        type="button"
-                        className={`messenger-session-card ${
-                          session.isCurrent ? 'messenger-session-card--active' : ''
-                        }`}
-                        aria-current={session.isCurrent ? 'true' : undefined}
-                        onClick={() => {
-                          void onSelectConversation?.(session.conversationId);
-                          setViewMode('chat');
-                        }}
-                      >
-                        <div className="messenger-session-card-top">
-                          <span className="messenger-session-title">{session.title}</span>
-                          {session.isCurrent ? (
-                            <span className="messenger-session-badge">Đang mở</span>
-                          ) : (
-                            <span className="messenger-session-cta">Chat tiếp →</span>
+                    {group.sessions.map((session) => {
+                      const isConfirming = confirmDeleteId === session.conversationId;
+                      return (
+                        <div
+                          key={session.conversationId}
+                          className={`messenger-session-card ${
+                            session.isCurrent ? 'messenger-session-card--active' : ''
+                          }`}
+                        >
+                          <div className="messenger-session-card-row">
+                            <button
+                              type="button"
+                              className="messenger-session-open-btn"
+                              aria-current={session.isCurrent ? 'true' : undefined}
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                void onSelectConversation?.(session.conversationId);
+                                setViewMode('chat');
+                              }}
+                            >
+                              <div className="messenger-session-card-top">
+                                <span className="messenger-session-title">{session.title}</span>
+                                {session.isCurrent ? (
+                                  <span className="messenger-session-badge">Đang mở</span>
+                                ) : (
+                                  <span className="messenger-session-cta">Chat tiếp →</span>
+                                )}
+                              </div>
+                              <p className="messenger-session-preview">{session.lastMessagePreview}</p>
+                              <div className="messenger-session-meta">
+                                <span>{session.messageCount} tin nhắn</span>
+                                <span>{session.updatedTime}</span>
+                              </div>
+                            </button>
+                            {onDeleteConversation && (
+                              <button
+                                type="button"
+                                className="messenger-session-delete-btn"
+                                aria-label={`Xóa phiên ${session.title}`}
+                                title="Xóa phiên trò chuyện"
+                                onClick={() => setConfirmDeleteId(session.conversationId)}
+                              >
+                                <svg
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M3 6h18" />
+                                  <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                                  <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                                </svg>
+                              </button>
+                            )}
+                          </div>
+                          {isConfirming && (
+                            <div
+                              className="messenger-session-confirm-bar"
+                              role="region"
+                              aria-label="Xác nhận xóa phiên trò chuyện"
+                            >
+                              <span className="messenger-session-confirm-text">Xóa phiên này?</span>
+                              <div className="messenger-session-confirm-actions">
+                                <button
+                                  type="button"
+                                  className="messenger-session-confirm-danger"
+                                  onClick={() => {
+                                    setConfirmDeleteId(null);
+                                    void onDeleteConversation?.(session.conversationId);
+                                  }}
+                                >
+                                  Xác nhận xóa
+                                </button>
+                                <button
+                                  type="button"
+                                  className="messenger-session-confirm-cancel"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                >
+                                  Hủy
+                                </button>
+                              </div>
+                            </div>
                           )}
                         </div>
-                        <p className="messenger-session-preview">{session.lastMessagePreview}</p>
-                        <div className="messenger-session-meta">
-                          <span>{session.messageCount} tin nhắn</span>
-                          <span>{session.updatedTime}</span>
-                        </div>
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               ))
@@ -489,28 +565,48 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
             }
             aria-label={`Nhập tin nhắn cho ${characterDisplayName}`}
           />
-          <button
-            type="submit"
-            className="messenger-send-circle-btn"
-            aria-label="Gửi"
-            title="Gửi tin nhắn"
-            disabled={isThinking || draftText.trim().length === 0}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          {isThinking || isSpeakingAudio ? (
+            <button
+              type="button"
+              className="messenger-stop-circle-btn"
+              aria-label="Dừng trả lời"
+              title="Dừng Miku đang suy nghĩ hoặc đang nói"
+              onClick={() => onCancelTurn?.()}
             >
-              <path d="M22 2 11 13" />
-              <path d="m22 2-7 20-4-9-9-4Z" />
-            </svg>
-          </button>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <rect x="5" y="5" width="14" height="14" rx="2.5" />
+              </svg>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="messenger-send-circle-btn"
+              aria-label="Gửi"
+              title="Gửi tin nhắn"
+              disabled={draftText.trim().length === 0}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M22 2 11 13" />
+                <path d="m22 2-7 20-4-9-9-4Z" />
+              </svg>
+            </button>
+          )}
         </form>
       )}
     </aside>

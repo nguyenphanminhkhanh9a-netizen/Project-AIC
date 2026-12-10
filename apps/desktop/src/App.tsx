@@ -85,6 +85,7 @@ export function App() {
     cancelActiveTurn,
     startNewConversation,
     switchConversation,
+    deleteConversation,
     toggleMute,
     clearMissingKeyError,
     notifyPlaceholder,
@@ -332,6 +333,7 @@ export function App() {
             onToggleHandsFree={() => {
               void toggleHandsFree();
             }}
+            onCancelTurn={cancelActiveTurn}
             onOpenSettings={() => {
               clearMissingKeyError();
               setActiveTab('settings');
@@ -528,6 +530,7 @@ export function App() {
             conversations={conversations}
             activeConversationId={conversationId}
             onSendMessage={sendMessage}
+            onCancelTurn={cancelActiveTurn}
             onToggleMute={toggleMute}
             onNewConversation={() => {
               void startNewConversation();
@@ -535,6 +538,7 @@ export function App() {
             onSelectConversation={(targetConvId) => {
               void switchConversation(targetConvId);
             }}
+            onDeleteConversation={deleteConversation}
             onCollapseChat={() => setChatCollapsed(true)}
             onResizeStart={handleChatResizeStart}
             onResizeKeyDown={handleChatResizeKeyDown}

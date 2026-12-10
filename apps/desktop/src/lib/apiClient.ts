@@ -298,6 +298,29 @@ export class SidecarApiClient {
     return (await res.json()) as { deleted_count: number };
   }
 
+  async deleteConversation(
+    conversationId: string,
+    characterId?: string,
+  ): Promise<{ deleted: boolean; conversation_id: string }> {
+    const encodedId = encodeURIComponent(conversationId);
+    const params = new URLSearchParams();
+    if (characterId) {
+      params.set('character_id', characterId);
+    }
+    const qs = params.toString();
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/conversations/${encodedId}${qs ? `?${qs}` : ''}`,
+      {
+        method: 'DELETE',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể xóa phiên trò chuyện'));
+    }
+    return (await res.json()) as { deleted: boolean; conversation_id: string };
+  }
+
   async getConversationMessages(
     conversationId: string,
   ): Promise<ConversationMessagesResponse | null> {
