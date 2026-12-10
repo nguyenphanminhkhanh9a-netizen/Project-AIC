@@ -2,13 +2,13 @@ import React from 'react';
 import type { CharacterSummary, DockTabId } from '../lib/types';
 
 interface DockPlaceholderPanelProps {
-  tab: Exclude<DockTabId, 'stage' | 'settings' | 'journal'>;
+  tab: Exclude<DockTabId, 'stage' | 'settings'>;
   character: CharacterSummary | null;
   onBackToStage: () => void;
 }
 
 const TAB_COPY: Record<
-  Exclude<DockTabId, 'stage' | 'settings' | 'journal'>,
+  Exclude<DockTabId, 'stage' | 'settings'>,
   { milestone: string; title: string; description: string }
 > = {
   memory: {

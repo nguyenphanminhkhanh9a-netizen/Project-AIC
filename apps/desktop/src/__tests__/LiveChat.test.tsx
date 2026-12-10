@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -361,7 +361,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     expect(screen.getByRole('heading', { name: 'Cài đặt AI Provider' })).toBeInTheDocument();
   });
 
-  it('hydrates real SQLite history in Journal tab and creates new conversation', async () => {
+  it('hydrates real SQLite history in MessengerChatPanel and creates new conversation', async () => {
     const createdSpy = vi.fn();
     vi.stubGlobal(
       'fetch',
@@ -374,13 +374,10 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
       expect(screen.getByText('「元気だよ。」')).toBeInTheDocument();
     });
 
-    const dock = screen.getByLabelText('Điều hướng chính');
-    await user.click(within(dock).getByRole('button', { name: 'Nhật ký' }));
-    expect(screen.getByRole('heading', { name: 'Nhật ký hội thoại' })).toBeInTheDocument();
     expect(screen.getAllByText('Hôm nay cậu thế nào?').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('“Mình khỏe lắm.”')).toBeInTheDocument();
+    expect(screen.getAllByText('“Mình khỏe lắm.”').length).toBeGreaterThanOrEqual(1);
 
-    await user.click(screen.getByRole('button', { name: 'Hội thoại mới' }));
+    await user.click(screen.getByRole('button', { name: '+ Mới' }));
     await waitFor(() => {
       expect(createdSpy).toHaveBeenCalledTimes(1);
     });

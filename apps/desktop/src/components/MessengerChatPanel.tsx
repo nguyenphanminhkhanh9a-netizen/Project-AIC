@@ -38,7 +38,6 @@ export interface MessengerChatPanelProps {
   onNewConversation?: () => void;
   onSelectConversation?: (conversationId: string) => void | Promise<void>;
   onCollapseChat?: () => void;
-  onOpenFullJournal?: () => void;
   onResizeStart?: (event: React.PointerEvent<HTMLDivElement>) => void;
   onResizeKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
   onOpenSettings: () => void;
@@ -89,7 +88,6 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   onNewConversation,
   onSelectConversation,
   onCollapseChat,
-  onOpenFullJournal,
   onResizeStart,
   onResizeKeyDown,
   onOpenSettings,
@@ -104,7 +102,10 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
 
   const shortName = resolveCharacterShortName(characterDisplayName);
   const shortKanji = resolveCharacterShortKanji(characterId, characterDisplayName);
-  const statusLabel = resolveMessengerStatus(voiceState, isThinking, isSpeakingAudio);
+  const statusLabel =
+    viewMode === 'history'
+      ? 'Chọn phiên để mở & chat tiếp'
+      : resolveMessengerStatus(voiceState, isThinking, isSpeakingAudio);
   const latencyLabel = formatLatencyBadge(lastTurnLatency);
 
   // Reset to chat view when switching characters
@@ -120,16 +121,26 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
     journalEntries && journalEntries.length > 0 ? journalEntries : history;
   const normalizedHistoryQuery = historyQuery.trim().toLowerCase();
 
+  const allSessionDayGroups = useMemo(
+    () =>
+      buildConversationSessionGroups(
+        conversations,
+        effectiveJournalEntries,
+        activeConversationId,
+      ),
+    [conversations, effectiveJournalEntries, activeConversationId],
+  );
+
+  const totalSessionCount = useMemo(
+    () => allSessionDayGroups.reduce((sum, group) => sum + group.sessions.length, 0),
+    [allSessionDayGroups],
+  );
+
   const sessionDayGroups = useMemo(() => {
-    const groups = buildConversationSessionGroups(
-      conversations,
-      effectiveJournalEntries,
-      activeConversationId,
-    );
     if (!normalizedHistoryQuery) {
-      return groups;
+      return allSessionDayGroups;
     }
-    return groups
+    return allSessionDayGroups
       .map((group) => ({
         ...group,
         sessions: group.sessions.filter((session) => {
@@ -147,7 +158,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
         }),
       }))
       .filter((group) => group.sessions.length > 0);
-  }, [conversations, effectiveJournalEntries, activeConversationId, normalizedHistoryQuery]);
+  }, [allSessionDayGroups, normalizedHistoryQuery]);
 
   const handleThreadScroll = () => {
     const el = threadRef.current;
@@ -280,15 +291,24 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
           </div>
         </div>
 
-        {latencyLabel && (
+        {(latencyLabel || viewMode === 'history') && (
           <div className="messenger-header-sub">
-            <span
-              className="vn-latency-pill"
-              data-testid="latency-pill"
-              title="Độ trễ phản hồi (NFR-03)"
-            >
-              {latencyLabel}
-            </span>
+            {latencyLabel ? (
+              <span
+                className="vn-latency-pill"
+                data-testid="latency-pill"
+                title="Độ trễ phản hồi (NFR-03)"
+              >
+                {latencyLabel}
+              </span>
+            ) : (
+              <span aria-hidden="true" />
+            )}
+            {viewMode === 'history' && (
+              <span className="messenger-history-count">
+                {totalSessionCount} phiên đã lưu
+              </span>
+            )}
           </div>
         )}
       </header>
@@ -307,20 +327,10 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
               type="search"
               className="settings-input messenger-inchat-search"
               aria-label="Tìm kiếm phiên trò chuyện"
-              placeholder="Tìm phiên hoặc nội dung…"
+              placeholder="Tìm phiên hoặc nội dung tin…"
               value={historyQuery}
               onChange={(e) => setHistoryQuery(e.target.value)}
             />
-            {onOpenFullJournal && (
-              <button
-                type="button"
-                className="messenger-icon-btn"
-                title="Mở tab Nhật ký toàn màn hình"
-                onClick={onOpenFullJournal}
-              >
-                Nhật ký đầy đủ
-              </button>
-            )}
           </div>
 
           <div ref={threadRef} className="messenger-thread" role="region" aria-label="Danh sách phiên trò chuyện theo ngày">
@@ -335,7 +345,12 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
             ) : (
               sessionDayGroups.map((group) => (
                 <div key={group.dateKey} className="messenger-history-day-group">
-                  <div className="messenger-history-day-label">{group.label}</div>
+                  <div className="messenger-history-day-header">
+                    <span className="messenger-history-day-label">{group.label}</span>
+                    <span className="messenger-history-day-count">
+                      {group.sessions.length} phiên
+                    </span>
+                  </div>
                   <div className="messenger-history-sessions">
                     {group.sessions.map((session) => (
                       <button

@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { CharactersPanel } from '../components/CharactersPanel';
-import { JournalPanel } from '../components/JournalPanel';
 import { MessengerChatPanel } from '../components/MessengerChatPanel';
 import { StageSubtitleStrip } from '../components/StageSubtitleStrip';
 import type {
@@ -211,7 +210,6 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
         activeConversationId="conv-1"
         onSendMessage={vi.fn()}
         onSelectConversation={onSelectConversation}
-        onOpenFullJournal={vi.fn()}
         onOpenSettings={vi.fn()}
         onPlaceholderAction={vi.fn()}
       />,
@@ -220,8 +218,11 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     expect(container.querySelector('.messenger-composer')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Lịch sử' }));
-    // Composer must be completely hidden when viewing history
+    // Composer must be completely hidden when viewing history, and no Nhật ký đầy đủ button
     expect(container.querySelector('.messenger-composer')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Nhật ký đầy đủ' })).toBeNull();
+    expect(screen.getByText('Chọn phiên để mở & chat tiếp')).toBeInTheDocument();
+    expect(screen.getByText('2 phiên đã lưu')).toBeInTheDocument();
 
     const historyView = screen.getByLabelText('Lịch sử phiên trò chuyện');
     const dayLabels = Array.from(historyView.querySelectorAll('.messenger-history-day-label')).map(
@@ -229,6 +230,7 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     );
     expect(dayLabels.some((label) => /Hôm nay/.test(label))).toBe(true);
     expect(dayLabels.some((label) => /Hôm qua/.test(label))).toBe(true);
+    expect(within(historyView).getAllByText('1 phiên')).toHaveLength(2);
     expect(within(historyView).getByText('Đang mở')).toBeInTheDocument();
 
     const search = within(historyView).getByLabelText('Tìm kiếm phiên trò chuyện');
@@ -422,84 +424,7 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     expect(onSelectScene).toHaveBeenCalledWith('sunset_warm');
   });
 
-  it('supports JournalPanel unified ChatBubble view, day grouping, expand/collapse all, and keyword search', async () => {
-    const now = new Date();
-    const todayIso = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0, 0).toISOString();
-    const oldIso = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 3, 20, 0, 0).toISOString();
-
-    const entries: DialogueHistoryEntry[] = [
-      {
-        id: 'j-1',
-        timestamp: '09:00',
-        createdAt: todayIso,
-        conversationId: 'conv-today',
-        role: 'user',
-        speaker: 'Bạn',
-        textJa: 'Hôm nay học gì đây?',
-        textVi: 'Hôm nay học gì đây?',
-        emotionLabel: 'Bạn',
-      },
-      {
-        id: 'j-2',
-        timestamp: '09:01',
-        createdAt: todayIso,
-        conversationId: 'conv-today',
-        role: 'assistant',
-        speaker: 'Nakano Miku',
-        textJa: '歴史の勉強をしよう。',
-        textVi: 'Chúng ta cùng học lịch sử nhé.',
-        emotionLabel: 'Vui vẻ',
-      },
-      {
-        id: 'j-3',
-        timestamp: '20:00',
-        createdAt: oldIso,
-        conversationId: 'conv-old',
-        role: 'assistant',
-        speaker: 'Nakano Miku',
-        textJa: 'おやすみ。',
-        textVi: 'Chúc ngủ ngon.',
-        emotionLabel: 'An ủi',
-      },
-    ];
-
-    const user = userEvent.setup();
-    render(
-      <JournalPanel
-        conversationId="conv-today"
-        characterId="miku_nakano"
-        characterName="Nakano Miku"
-        history={entries}
-        onNewConversation={vi.fn()}
-        onBackToStage={vi.fn()}
-      />,
-    );
-
-    const log = screen.getByRole('log', { name: 'Danh sách tin nhắn đã lưu' });
-    expect(log.querySelectorAll('article.chat-bubble-row')).toHaveLength(3);
-    expect(log.querySelector('article[data-role="user"]')).toHaveTextContent('Hôm nay học gì đây?');
-    expect(log.querySelector('article[data-role="assistant"]')).toHaveTextContent('Chúng ta cùng học lịch sử nhé.');
-
-    // Collapse all -> Expand all
-    await user.click(screen.getByRole('button', { name: 'Thu gọn tất cả' }));
-    expect(screen.queryByText('Chúc ngủ ngon.')).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Mở rộng tất cả' }));
-    expect(screen.getByText('Chúc ngủ ngon.')).toBeInTheDocument();
-
-    // Keyword search filters entries and updates match count
-    const searchInput = screen.getByLabelText('Tìm kiếm trong nhật ký');
-    fireEvent.change(searchInput, { target: { value: 'lịch sử' } });
-    expect(screen.getByText('1 kết quả')).toBeInTheDocument();
-    expect(screen.getByText('Chúng ta cùng học lịch sử nhé.')).toBeInTheDocument();
-    expect(screen.queryByText('Chúc ngủ ngon.')).not.toBeInTheDocument();
-
-    // Clear search restores all entries
-    await user.click(screen.getByRole('button', { name: 'Xóa từ khóa tìm kiếm' }));
-    expect(screen.getByText('Chúc ngủ ngon.')).toBeInTheDocument();
-  });
-
-  it('switches conversation from Lịch sử and from JournalPanel Mở phiên & chat tiếp → while syncing Overlay conversationId', async () => {
+  it('switches conversation from Lịch sử while verifying 4-tab Dock (no Nhật ký tab) and syncing Overlay conversationId', async () => {
     const now = new Date();
     const todayIso = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 11, 0, 0).toISOString();
     const yesterdayIso = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 20, 0, 0).toISOString();
@@ -739,9 +664,24 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
       expect(screen.getAllByText('Hôm nay cũng cố gắng nhé.').length).toBeGreaterThanOrEqual(1);
     });
 
-    // Open Lịch sử in Messenger panel and verify composer is hidden
+    // Verify left dock has exactly 4 tabs (Sân khấu, Ký ức, Nhân vật, Cài đặt) and NO Nhật ký tab
+    const dock = screen.getByLabelText('Điều hướng chính');
+    const dockButtons = within(dock).getAllByRole('button');
+    expect(dockButtons.map((btn) => btn.textContent?.trim())).toEqual([
+      'Sân khấu',
+      'Ký ức',
+      'Nhân vật',
+      'Cài đặt',
+    ]);
+    expect(within(dock).queryByRole('button', { name: 'Nhật ký' })).toBeNull();
+
+    // Open Lịch sử in Messenger panel and verify composer is hidden & no Nhật ký đầy đủ button
     await user.click(screen.getByRole('button', { name: 'Lịch sử' }));
     expect(document.querySelector('.messenger-composer')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Nhật ký đầy đủ' })).toBeNull();
+    expect(screen.getByText('Chọn phiên để mở & chat tiếp')).toBeInTheDocument();
+    expect(screen.getByText('2 phiên đã lưu')).toBeInTheDocument();
+
     const historyView = screen.getByLabelText('Lịch sử phiên trò chuyện');
     await user.click(within(historyView).getByRole('button', { name: /Phiên hôm qua/i }));
 
@@ -753,19 +693,5 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     expect(emitSyncSpy).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-yesterday' }),
     );
-
-    // Open full Journal tab and click Mở phiên & chat tiếp → on Phiên hôm nay
-    const dock = screen.getByLabelText('Điều hướng chính');
-    await user.click(within(dock).getByRole('button', { name: 'Nhật ký' }));
-    const resumeButtons = screen.getAllByRole('button', { name: /Mở phiên & chat tiếp/i });
-    expect(resumeButtons.length).toBeGreaterThanOrEqual(1);
-    await user.click(resumeButtons[0]);
-
-    await waitFor(() => {
-      expect(screen.getByLabelText('Khung nhắn tin với Nakano Miku')).toBeInTheDocument();
-    });
-    await waitFor(() => {
-      expect(screen.getAllByText('Hôm nay cũng cố gắng nhé.').length).toBeGreaterThanOrEqual(1);
-    });
   });
 });

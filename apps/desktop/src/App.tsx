@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CharactersPanel, type OnnxVoicePackStatus } from './components/CharactersPanel';
 import { CompanionStage } from './components/CompanionStage';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
-import { JournalPanel } from './components/JournalPanel';
 import { MemoryPanel } from './components/MemoryPanel';
 import { MessengerChatPanel } from './components/MessengerChatPanel';
 import { ProviderSettingsPanel } from './components/ProviderSettingsPanel';
@@ -443,24 +442,6 @@ export function App() {
               setActiveTab('stage');
             }}
           />
-        ) : activeTab === 'journal' ? (
-          <JournalPanel
-            conversationId={conversationId}
-            characterId={currentCharacterId}
-            characterName={characterName}
-            avatarUrl={spriteUrl}
-            history={journalEntries.length > 0 ? journalEntries : history}
-            conversations={conversations}
-            onNewConversation={() => {
-              void startNewConversation();
-            }}
-            onResumeConversation={(targetConvId) => {
-              void switchConversation(targetConvId);
-              setChatCollapsed(false);
-              setActiveTab('stage');
-            }}
-            onBackToStage={() => setActiveTab('stage')}
-          />
         ) : activeTab === 'character' ? (
           <CharactersPanel
             character={character}
@@ -555,7 +536,6 @@ export function App() {
               void switchConversation(targetConvId);
             }}
             onCollapseChat={() => setChatCollapsed(true)}
-            onOpenFullJournal={() => setActiveTab('journal')}
             onResizeStart={handleChatResizeStart}
             onResizeKeyDown={handleChatResizeKeyDown}
             onOpenSettings={() => {
