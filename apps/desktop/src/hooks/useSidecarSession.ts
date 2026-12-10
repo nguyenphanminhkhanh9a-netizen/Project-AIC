@@ -1745,13 +1745,19 @@ export function useSidecarSession(
     if (!enableAudioPlayback) {
       return;
     }
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     void listenStageSyncRequest(() => {
       broadcastStageSync();
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, [enableAudioPlayback, broadcastStageSync]);
@@ -1768,6 +1774,7 @@ export function useSidecarSession(
     if (enableAudioPlayback) {
       return;
     }
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     void listenStageStateSync((snapshot) => {
       if (snapshot.conversationId && snapshot.conversationId !== conversationIdRef.current) {
@@ -1790,7 +1797,6 @@ export function useSidecarSession(
         );
         if (matched) {
           characterRef.current = matched;
-          setCharacter(matched);
         } else {
           void refreshCharactersRef.current?.();
         }
@@ -1811,9 +1817,14 @@ export function useSidecarSession(
       }
       setSubtitleRevision((r) => Math.max(r + 1, snapshot.subtitleRevision));
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, [enableAudioPlayback]);

@@ -3498,7 +3498,6 @@ body.overlay-mode #root {
   .stage-subtitle-strip {
     bottom: 10px;
     padding: 6px 14px;
-    max-height: 66px;
   }
 
   .stage-workspace--messenger .character-stage-slot {

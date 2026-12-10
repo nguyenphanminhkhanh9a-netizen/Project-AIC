@@ -228,7 +228,7 @@ describe('OverlayApp (Dual-Window SessionHub Sync)', () => {
         if (url.endsWith('/api/v1/characters')) {
           return new Response(
             JSON.stringify({
-              total: 1,
+              total: 2,
               characters: [
                 {
                   character_id: 'miku_nakano',
@@ -270,6 +270,40 @@ describe('OverlayApp (Dual-Window SessionHub Sync)', () => {
                       emotion: 'happy',
                       intensity: 0.7,
                       outfit: 'school_uniform',
+                      pose: 'standing',
+                      action: 'idle',
+                      asset_type: 'sprite_full',
+                      is_core: true,
+                      status: 'ready',
+                      tags: [],
+                      priority: 100,
+                    },
+                  ],
+                },
+                {
+                  character_id: 'sora_kurosaki',
+                  display_name: 'Sora Kurosaki',
+                  schema_version: '1.0',
+                  default_locale: 'ja-JP',
+                  default_outfit: 'autumn_coat',
+                  description: 'Stargazer',
+                  default_asset_id: 'sora_core_neutral',
+                  asset_count: 1,
+                  outfits: ['autumn_coat'],
+                  fallbacks: {
+                    default_asset_id: 'sora_core_neutral',
+                    emotion_fallbacks: {},
+                    state_fallbacks: {},
+                  },
+                  assets: [
+                    {
+                      asset_id: 'sora_core_happy',
+                      path: 'assets/core/happy.webp',
+                      format: 'webp',
+                      state: 'speaking',
+                      emotion: 'happy',
+                      intensity: 0.75,
+                      outfit: 'autumn_coat',
                       pose: 'standing',
                       action: 'idle',
                       asset_type: 'sprite_full',
@@ -346,6 +380,35 @@ describe('OverlayApp (Dual-Window SessionHub Sync)', () => {
     });
     expect(
       vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes('/assets/custom_shy_v1')),
+    ).toBe(true);
+  });
+
+  it('syncs cross-character switch (miku_nakano -> sora_kurosaki) via stageSyncBridge without throwing', async () => {
+    render(<OverlayApp />);
+
+    await waitFor(() => {
+      expect(FakeOverlayWebSocket.instances).toHaveLength(1);
+    });
+
+    await emitStageStateSync({
+      conversationId: 'conv-sora-1',
+      characterId: 'sora_kurosaki',
+      emotion: 'happy',
+      assetId: 'sora_core_happy',
+      dialogueVi: 'Chào bạn, mình là Sora đây.',
+      subtitleRevision: 8,
+      transitionMs: 260,
+      updatedAt: Date.now(),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Sora Kurosaki')).toBeInTheDocument();
+      expect(screen.getByText('Chào bạn, mình là Sora đây.')).toBeInTheDocument();
+    });
+    expect(
+      vi.mocked(fetch).mock.calls.some(([u]) =>
+        String(u).includes('/characters/sora_kurosaki/assets/sora_core_happy'),
+      ),
     ).toBe(true);
   });
 
