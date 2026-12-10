@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { OverlayGeometry } from '../lib/types';
 import {
   beginOverlayDrag,
   finishOverlayDrag,
@@ -37,6 +38,7 @@ interface DragSession {
   lastWinX: number;
   lastWinY: number;
   ready: boolean;
+  beginPromise: Promise<OverlayGeometry | null>;
 }
 
 interface ResizeSession {
@@ -157,6 +159,7 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
       }
     }
 
+    const beginPromise = beginOverlayDrag().catch(() => null);
     const session: DragSession = {
       pointerId: event.pointerId,
       startScreenX: event.screenX,
@@ -166,22 +169,23 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
       lastWinX: 0,
       lastWinY: 0,
       ready: false,
+      beginPromise,
     };
     dragRef.current = session;
 
-    void beginOverlayDrag()
-      .then((geo) => {
-        if (dragRef.current !== session) {
-          return;
-        }
-        stickerWidthRef.current = geo.width;
-        session.startWinX = geo.x;
-        session.startWinY = geo.y;
-        session.lastWinX = geo.x + (session.lastWinX - session.startWinX);
-        session.lastWinY = geo.y + (session.lastWinY - session.startWinY);
-        session.ready = true;
-      })
-      .catch(() => {});
+    void beginPromise.then((geo) => {
+      if (!geo || dragRef.current !== session) {
+        return;
+      }
+      stickerWidthRef.current = geo.width;
+      const dx = session.lastWinX;
+      const dy = session.lastWinY;
+      session.startWinX = geo.x;
+      session.startWinY = geo.y;
+      session.lastWinX = geo.x + dx;
+      session.lastWinY = geo.y + dy;
+      session.ready = true;
+    });
   };
 
   const handleRootPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -231,9 +235,16 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
     setDismissArmed(false);
     const dx = event.screenX - session.startScreenX;
     const dy = event.screenY - session.startScreenY;
-    const finalX = session.ready ? session.startWinX + dx : session.lastWinX;
-    const finalY = session.ready ? session.startWinY + dy : session.lastWinY;
-    void finishOverlayDrag(finalX, finalY).catch(() => {});
+    if (session.ready) {
+      void finishOverlayDrag(session.startWinX + dx, session.startWinY + dy).catch(() => {});
+      return;
+    }
+    void session.beginPromise.then((geo) => {
+      if (!geo) {
+        return;
+      }
+      void finishOverlayDrag(geo.x + dx, geo.y + dy).catch(() => {});
+    });
   };
 
   const handleResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
