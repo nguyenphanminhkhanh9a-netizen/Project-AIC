@@ -57,6 +57,7 @@ export function App() {
     missingKeyError,
     spriteUrl,
     history,
+    journalEntries,
     activeProactiveNotice,
     isBootstrappingSprites,
     toastMessage,
@@ -343,7 +344,8 @@ export function App() {
         ) : activeTab === 'journal' ? (
           <JournalPanel
             conversationId={conversationId}
-            history={history}
+            characterName={characterName}
+            history={journalEntries.length > 0 ? journalEntries : history}
             onNewConversation={() => {
               void startNewConversation();
             }}

@@ -91,6 +91,15 @@ class ConversationMessagesResponse(BaseModel):
     total: int
 
 
+class CharacterJournalResponse(BaseModel):
+    """Response payload for GET /api/v1/conversations/journal."""
+
+    character_id: str
+    messages: list[StoredMessagePublic]
+    total: int
+    conversation_count: int
+
+
 class SubmitTurnRequest(BaseModel):
     """Request payload for POST /api/v1/conversations/{conversation_id}/turns."""
 
@@ -218,6 +227,43 @@ async def list_conversations(
 
     summaries = [_to_summary(r) for r in records]
     return ConversationsListResponse(conversations=summaries, total=len(summaries))
+
+
+@router.get(
+    "/journal",
+    response_model=CharacterJournalResponse,
+    summary="List merged chronological journal messages for a character",
+)
+async def get_character_journal(
+    request: Request,
+    character_id: str = "miku_nakano",
+    limit: int = 300,
+    _token: str = Depends(verify_session_token),
+) -> CharacterJournalResponse:
+    """Return all saved messages for `character_id` across sessions, strictly isolated by character."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    bounded_limit = max(1, min(1000, limit))
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        msg_repo = MessageRepository(conn)
+        records = await msg_repo.list_by_character(character_id, limit=bounded_limit)
+
+    messages = [_to_message_public(r) for r in records]
+    conversation_count = len({r.conversation_id for r in records})
+    return CharacterJournalResponse(
+        character_id=character_id,
+        messages=messages,
+        total=len(messages),
+        conversation_count=conversation_count,
+    )
 
 
 @router.post(

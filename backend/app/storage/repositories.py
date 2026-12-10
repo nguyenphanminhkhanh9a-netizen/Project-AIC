@@ -383,6 +383,45 @@ class MessageRepository:
             )
         return result
 
+    async def list_by_character(
+        self,
+        character_id: str,
+        limit: int = 300,
+    ) -> list[MessageRecord]:
+        """Fetch up to `limit` most recent messages across all conversations of `character_id` in chronological order."""
+        if limit <= 0:
+            return []
+        cursor = await self.conn.execute(
+            """
+            SELECT m.id, m.conversation_id, m.role, m.text, m.locale, m.metadata_json, m.created_at
+            FROM messages m
+            INNER JOIN conversations c ON c.id = m.conversation_id
+            WHERE c.character_id = ?
+            ORDER BY m.created_at DESC, m.rowid DESC
+            LIMIT ?;
+            """,
+            (character_id, limit),
+        )
+        rows = list(await cursor.fetchall())
+        result: list[MessageRecord] = []
+        for r in reversed(rows):
+            try:
+                meta = json.loads(r["metadata_json"])
+            except (json.JSONDecodeError, TypeError):
+                meta = {}
+            result.append(
+                MessageRecord(
+                    id=r["id"],
+                    conversation_id=r["conversation_id"],
+                    role=r["role"],
+                    text=r["text"],
+                    locale=r["locale"],
+                    metadata_json=meta,
+                    created_at=r["created_at"],
+                )
+            )
+        return result
+
     async def count_by_conversation(self, conversation_id: str) -> int:
         """Count total messages belonging to a conversation."""
         cursor = await self.conn.execute(

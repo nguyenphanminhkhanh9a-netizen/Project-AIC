@@ -92,6 +92,30 @@ fn should_auto_show_overlay_on_minimize(
     !was_minimized && is_minimized && !overlay_visible
 }
 
+fn hide_overlay_internal(
+    app: &AppHandle,
+    state: &Arc<Mutex<OverlayState>>,
+) -> Result<OverlayState, String> {
+    let overlay = get_overlay_window(app)?;
+    let mut guard = state
+        .lock()
+        .map_err(|_| "Overlay state lock poisoned".to_string())?;
+    overlay
+        .hide()
+        .map_err(|err| format!("Không thể ẩn Overlay: {}", err))?;
+    guard.visible = false;
+    let _ = app.emit("overlay-state-changed", &*guard);
+    Ok(guard.clone())
+}
+
+fn should_auto_hide_overlay_on_restore(
+    was_minimized: bool,
+    is_minimized: bool,
+    overlay_visible: bool,
+) -> bool {
+    was_minimized && !is_minimized && overlay_visible
+}
+
 #[tauri::command]
 fn show_overlay(
     app: AppHandle,
@@ -105,16 +129,7 @@ fn hide_overlay(
     app: AppHandle,
     state: tauri::State<'_, Arc<Mutex<OverlayState>>>,
 ) -> Result<OverlayState, String> {
-    let overlay = get_overlay_window(&app)?;
-    let mut guard = state
-        .lock()
-        .map_err(|_| "Overlay state lock poisoned".to_string())?;
-    overlay
-        .hide()
-        .map_err(|err| format!("Không thể ẩn Overlay: {}", err))?;
-    guard.visible = false;
-    let _ = app.emit("overlay-state-changed", &*guard);
-    Ok(guard.clone())
+    hide_overlay_internal(&app, state.inner())
 }
 
 #[tauri::command]
@@ -143,7 +158,10 @@ fn toggle_overlay(
 }
 
 #[tauri::command]
-fn focus_main_window(app: AppHandle) -> Result<(), String> {
+fn focus_main_window(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<Mutex<OverlayState>>>,
+) -> Result<(), String> {
     let main_window = app
         .get_webview_window("main")
         .ok_or_else(|| "Không tìm thấy Cửa sổ Chính.".to_string())?;
@@ -156,6 +174,7 @@ fn focus_main_window(app: AppHandle) -> Result<(), String> {
     main_window
         .set_focus()
         .map_err(|err| format!("Không thể chuyển focus về Cửa sổ Chính: {}", err))?;
+    let _ = hide_overlay_internal(&app, state.inner());
     Ok(())
 }
 
@@ -242,17 +261,26 @@ pub fn run() {
                             .lock()
                             .map(|g| g.visible)
                             .unwrap_or(false);
-                        if !window_app_exiting.load(Ordering::SeqCst)
-                            && should_auto_show_overlay_on_minimize(
+                        if !window_app_exiting.load(Ordering::SeqCst) {
+                            if should_auto_show_overlay_on_minimize(
                                 prev_minimized,
                                 is_minimized,
                                 overlay_visible,
-                            )
-                        {
-                            let _ = show_overlay_internal(
-                                window.app_handle(),
-                                &window_overlay_state,
-                            );
+                            ) {
+                                let _ = show_overlay_internal(
+                                    window.app_handle(),
+                                    &window_overlay_state,
+                                );
+                            } else if should_auto_hide_overlay_on_restore(
+                                prev_minimized,
+                                is_minimized,
+                                overlay_visible,
+                            ) {
+                                let _ = hide_overlay_internal(
+                                    window.app_handle(),
+                                    &window_overlay_state,
+                                );
+                            }
                         }
                     }
                     WindowEvent::Destroyed => {
@@ -293,7 +321,9 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{should_auto_show_overlay_on_minimize, OverlayState};
+    use super::{
+        should_auto_hide_overlay_on_restore, should_auto_show_overlay_on_minimize, OverlayState,
+    };
 
     #[test]
     fn overlay_default_state_disables_click_through_and_enables_always_on_top() {
@@ -310,5 +340,14 @@ mod tests {
         assert!(!should_auto_show_overlay_on_minimize(true, true, false));
         assert!(!should_auto_show_overlay_on_minimize(true, false, false));
         assert!(!should_auto_show_overlay_on_minimize(false, false, false));
+    }
+
+    #[test]
+    fn auto_hide_overlay_triggers_only_on_minimized_to_restored_when_visible() {
+        assert!(should_auto_hide_overlay_on_restore(true, false, true));
+        assert!(!should_auto_hide_overlay_on_restore(true, false, false));
+        assert!(!should_auto_hide_overlay_on_restore(false, false, true));
+        assert!(!should_auto_hide_overlay_on_restore(true, true, true));
+        assert!(!should_auto_hide_overlay_on_restore(false, true, true));
     }
 }
