@@ -66,12 +66,11 @@ fn get_overlay_state(state: tauri::State<'_, Arc<Mutex<OverlayState>>>) -> Resul
         .map_err(|_| "Overlay state lock poisoned".to_string())
 }
 
-#[tauri::command]
-fn show_overlay(
-    app: AppHandle,
-    state: tauri::State<'_, Arc<Mutex<OverlayState>>>,
+fn show_overlay_internal(
+    app: &AppHandle,
+    state: &Arc<Mutex<OverlayState>>,
 ) -> Result<OverlayState, String> {
-    let overlay = get_overlay_window(&app)?;
+    let overlay = get_overlay_window(app)?;
     let mut guard = state
         .lock()
         .map_err(|_| "Overlay state lock poisoned".to_string())?;
@@ -83,6 +82,22 @@ fn show_overlay(
     guard.visible = true;
     let _ = app.emit("overlay-state-changed", &*guard);
     Ok(guard.clone())
+}
+
+fn should_auto_show_overlay_on_minimize(
+    was_minimized: bool,
+    is_minimized: bool,
+    overlay_visible: bool,
+) -> bool {
+    !was_minimized && is_minimized && !overlay_visible
+}
+
+#[tauri::command]
+fn show_overlay(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<Mutex<OverlayState>>>,
+) -> Result<OverlayState, String> {
+    show_overlay_internal(&app, state.inner())
 }
 
 #[tauri::command]
@@ -185,6 +200,7 @@ pub fn run() {
     let sidecar_manager = Arc::new(SidecarManager::new());
     let overlay_state = Arc::new(Mutex::new(OverlayState::default()));
     let app_exiting = Arc::new(AtomicBool::new(false));
+    let main_was_minimized = Arc::new(AtomicBool::new(false));
     let setup_manager = Arc::clone(&sidecar_manager);
     let event_manager = Arc::clone(&sidecar_manager);
     let window_overlay_state = Arc::clone(&overlay_state);
@@ -216,13 +232,39 @@ pub fn run() {
                 return;
             }
 
-            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
-                window_app_exiting.store(true, Ordering::SeqCst);
-                if let Some(overlay) = window.app_handle().get_webview_window("overlay") {
-                    let _ = overlay.destroy();
-                }
-                if let Some(manager) = window.try_state::<Arc<SidecarManager>>() {
-                    manager.shutdown();
+            if window.label() == "main" {
+                match event {
+                    WindowEvent::Resized(_) => {
+                        let is_minimized = window.is_minimized().unwrap_or(false);
+                        let prev_minimized =
+                            main_was_minimized.swap(is_minimized, Ordering::SeqCst);
+                        let overlay_visible = window_overlay_state
+                            .lock()
+                            .map(|g| g.visible)
+                            .unwrap_or(false);
+                        if !window_app_exiting.load(Ordering::SeqCst)
+                            && should_auto_show_overlay_on_minimize(
+                                prev_minimized,
+                                is_minimized,
+                                overlay_visible,
+                            )
+                        {
+                            let _ = show_overlay_internal(
+                                window.app_handle(),
+                                &window_overlay_state,
+                            );
+                        }
+                    }
+                    WindowEvent::Destroyed => {
+                        window_app_exiting.store(true, Ordering::SeqCst);
+                        if let Some(overlay) = window.app_handle().get_webview_window("overlay") {
+                            let _ = overlay.destroy();
+                        }
+                        if let Some(manager) = window.try_state::<Arc<SidecarManager>>() {
+                            manager.shutdown();
+                        }
+                    }
+                    _ => {}
                 }
             }
         })
@@ -251,7 +293,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::OverlayState;
+    use super::{should_auto_show_overlay_on_minimize, OverlayState};
 
     #[test]
     fn overlay_default_state_disables_click_through_and_enables_always_on_top() {
@@ -259,5 +301,14 @@ mod tests {
         assert!(!state.visible);
         assert!(state.always_on_top);
         assert!(!state.click_through);
+    }
+
+    #[test]
+    fn auto_show_overlay_triggers_only_on_unminimized_to_minimized_when_hidden() {
+        assert!(should_auto_show_overlay_on_minimize(false, true, false));
+        assert!(!should_auto_show_overlay_on_minimize(false, true, true));
+        assert!(!should_auto_show_overlay_on_minimize(true, true, false));
+        assert!(!should_auto_show_overlay_on_minimize(true, false, false));
+        assert!(!should_auto_show_overlay_on_minimize(false, false, false));
     }
 }

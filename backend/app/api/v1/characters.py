@@ -140,6 +140,7 @@ class AutoBootstrapAssetsRequest(BaseModel):
     """Request body for non-blocking per-character anime sprite auto-bootstrap."""
 
     remove_background: bool = True
+    fill_variants: bool = True
     conversation_id: str | None = Field(default=None, max_length=128)
 
 
@@ -150,6 +151,7 @@ class AutoBootstrapAssetsResponse(BaseModel):
     status: AutoBootstrapStatus
     started: bool
     missing_emotions: list[str]
+    missing_variant_slots: list[str] = Field(default_factory=list)
     existing_custom_emotions: list[str]
 
 
@@ -651,19 +653,21 @@ async def auto_bootstrap_character_assets(
     manager = _get_bootstrap_manager(request)
 
     async def _on_asset_ready(char_id: str, result: CustomAssetImportResult) -> None:
+        is_variant = "variant" in result.asset.tags or result.asset.asset_id.endswith(("_v1", "_v2"))
         await _broadcast_updated_visual_state(
             request,
             character_id=char_id,
             base_manifest=base_manifest,
             emotion=result.asset.emotion,
             conversation_id=opts.conversation_id,
-            turn_id="auto-bootstrap",
+            turn_id="auto-bootstrap-variant" if is_variant else "auto-bootstrap",
         )
 
     plan = await manager.start_bootstrap(
         character_id=character_id,
         base_manifest=base_manifest,
         remove_background=opts.remove_background,
+        fill_variants=opts.fill_variants,
         on_asset_ready=_on_asset_ready,
     )
     return AutoBootstrapAssetsResponse(
@@ -671,6 +675,7 @@ async def auto_bootstrap_character_assets(
         status=plan.status,
         started=plan.started,
         missing_emotions=plan.missing_emotions,
+        missing_variant_slots=plan.missing_variant_slots,
         existing_custom_emotions=plan.existing_custom_emotions,
     )
 

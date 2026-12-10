@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AudioQueuePlayer } from '../lib/audioQueue';
 
@@ -324,16 +324,11 @@ describe('Streaming Audio Queue, Echo Guard & NFR-03 Latency (M2 Task 2.2)', () 
 
     await waitFor(() => {
       expect(wsInstances.length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
     });
 
-    // Enable Hands-Free + Echo Guard
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Rảnh tay: TẮT/i }));
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Chống vọng loa/i }));
-    });
-    expect(screen.getByRole('button', { name: /Chống vọng loa: BẬT/i })).toBeTruthy();
+    // Echo Guard button must NOT be rendered in UI, while Echo Guard is active by default
+    expect(screen.queryByRole('button', { name: /Chống vọng loa/i })).toBeNull();
 
     // Emit TTS chunk + turn.completed with NFR-03 latency
     await act(async () => {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
@@ -392,3 +393,274 @@ def test_rotate_variants_endpoint_requires_auth(
         assert ok.status_code == 200
         assert ok.json()["character_id"] == "miku_nakano"
         assert ok.json()["reason"] == "variant_pool_fresh"
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_stage1_fills_v1_then_v2_deduped_and_preserves_miku_neutral_and_user_uploads(
+    tmp_path: Path,
+) -> None:
+    store = CustomAssetStore(custom_root=tmp_path / "custom")
+    base_manifest = _load_miku_manifest()
+
+    # Pre-seed a user_uploaded happy default sprite -> must never be overwritten.
+    user_happy = store.save_custom_asset(
+        "miku_nakano",
+        "happy",
+        _make_distinct_cqs_png(15, 220, 100),
+        state="speaking",
+        outfit=base_manifest.default_outfit,
+        slot="default",
+        tags=["user_uploaded"],
+    )
+
+    # 20 distinct candidates (more than enough for 3 remaining defaults + 10 variants)
+    candidate_imgs = {
+        f"https://safebooru.org/images/s{i}.png": _make_distinct_cqs_png(
+            30 + i * 10, 220 - i * 8, 40 + ((i * 37) % 190)
+        )
+        for i in range(1, 21)
+    }
+    posts_payload = [
+        {"id": 1000 + i, "file_url": f"https://safebooru.org/images/s{i}.png"}
+        for i in range(1, 21)
+    ]
+
+    class _FakeDownloader:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def download(self, url: str) -> bytes:
+            self.calls += 1
+            if "safebooru.org/index.php" in url:
+                return json.dumps(posts_payload).encode("utf-8")
+            return candidate_imgs[url]
+
+    class _NoopBg:
+        execution_provider = "CPUExecutionProvider"
+        model_name = "noop"
+
+        async def remove_background(
+            self, image_bytes: bytes, **kwargs: Any
+        ) -> tuple[bytes, dict[str, Any]]:
+            return image_bytes, {}
+
+        def release(self) -> None:
+            return None
+
+    fake_dl = _FakeDownloader()
+    fake_bg = _NoopBg()
+    callback_events: list[tuple[str, str]] = []
+
+    async def _on_ready(_char_id: str, result: Any) -> None:
+        is_variant = "variant" in result.asset.tags or result.asset.asset_id.endswith(("_v1", "_v2"))
+        callback_events.append((result.asset.asset_id, "variant" if is_variant else "default"))
+
+    manager = CharacterAssetBootstrapManager()
+    plan = await manager.start_bootstrap(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        fill_variants=True,
+        variant_delay_seconds=0.0,
+        custom_store=store,
+        on_asset_ready=_on_ready,
+        discover_fn=auto_discover_anime_asset,
+        discover_kwargs={
+            "downloader": fake_dl,
+            "bg_provider": fake_bg,
+            "bg_engine_override": "heuristic_fallback",
+        },
+    )
+    assert plan.status == "started"
+    assert plan.missing_emotions == ["shy", "pout", "comforting"]
+    assert plan.missing_variant_slots == [
+        "neutral:v1",
+        "happy:v1",
+        "shy:v1",
+        "pout:v1",
+        "comforting:v1",
+        "neutral:v2",
+        "happy:v2",
+        "shy:v2",
+        "pout:v2",
+        "comforting:v2",
+    ]
+
+    await manager.wait_for_character("miku_nakano")
+
+    # Verify Phase 1 defaults ran first, then all 5 v1s, then all 5 v2s
+    assert callback_events[:3] == [
+        ("custom_shy", "default"),
+        ("custom_pout", "default"),
+        ("custom_comforting", "default"),
+    ]
+    assert callback_events[3:8] == [
+        ("custom_neutral_v1", "variant"),
+        ("custom_happy_v1", "variant"),
+        ("custom_shy_v1", "variant"),
+        ("custom_pout_v1", "variant"),
+        ("custom_comforting_v1", "variant"),
+    ]
+    assert callback_events[8:13] == [
+        ("custom_neutral_v2", "variant"),
+        ("custom_happy_v2", "variant"),
+        ("custom_shy_v2", "variant"),
+        ("custom_pout_v2", "variant"),
+        ("custom_comforting_v2", "variant"),
+    ]
+
+    final_assets = {a.asset_id: a for a in store.load_custom_assets("miku_nakano")}
+    # 4 custom defaults (no custom_neutral) + 10 variants = 14 custom assets; core idle_neutral preserved
+    assert "custom_neutral" not in final_assets
+    assert len(final_assets) == 14
+    assert final_assets["custom_happy"].asset_id == user_happy.asset_id
+    assert "user_uploaded" in final_assets["custom_happy"].tags
+
+    # All 13 discovered sprites have 13 distinct booru_post IDs and 13 distinct WebP hashes
+    discovered_assets = [a for a in final_assets.values() if a.asset_id != "custom_happy"]
+    post_tags = {t for a in discovered_assets for t in a.tags if t.startswith("booru_post:")}
+    assert len(post_tags) == 13
+    file_hashes = set()
+    for a in final_assets.values():
+        resolved = store.resolve_custom_asset_file("miku_nakano", a.asset_id)
+        assert resolved is not None
+        file_hashes.add(hashlib.sha256(resolved[0].read_bytes()).hexdigest())
+    assert len(file_hashes) == 14
+
+    # Stage 2 check: calling start_bootstrap again returns already_complete with 0 network calls
+    calls_before = fake_dl.calls
+    second_plan = await manager.start_bootstrap(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        fill_variants=True,
+        variant_delay_seconds=0.0,
+        custom_store=store,
+        discover_fn=auto_discover_anime_asset,
+        discover_kwargs={"downloader": fake_dl, "bg_provider": fake_bg},
+    )
+    assert second_plan.status == "already_complete"
+    assert second_plan.missing_emotions == []
+    assert second_plan.missing_variant_slots == []
+    assert fake_dl.calls == calls_before
+
+
+@pytest.mark.asyncio
+async def test_rotate_stale_variant_returns_bootstrap_running_while_bootstrap_active(
+    tmp_path: Path,
+) -> None:
+    store = CustomAssetStore(custom_root=tmp_path / "custom")
+    base_manifest = _load_miku_manifest()
+    gate = asyncio.Event()
+
+    async def _slow_discover(
+        *,
+        character_id: str,
+        emotion: str,
+        base_manifest: CharacterManifest,
+        remove_background: bool = True,
+        custom_store: CustomAssetStore | None = None,
+        slot: str = "default",
+    ) -> Any:
+        from app.pipeline.custom_import import CustomAssetImportResult
+
+        await gate.wait()
+        target_store = custom_store if custom_store is not None else store
+        saved = target_store.save_custom_asset(
+            character_id,
+            emotion,
+            _make_webp_bytes((120, 140, 220, 255)),
+            state="speaking",
+            outfit=base_manifest.default_outfit,
+            slot=slot,
+        )
+        return CustomAssetImportResult(
+            asset=saved,
+            bg_removal_engine="heuristic_fallback",
+            width=64,
+            height=96,
+        )
+
+    manager = CharacterAssetBootstrapManager()
+    plan = await manager.start_bootstrap(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        fill_variants=True,
+        variant_delay_seconds=0.0,
+        custom_store=store,
+        discover_fn=_slow_discover,
+    )
+    assert plan.status == "started"
+
+    rotate_res = await manager.rotate_stale_variant(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        custom_store=store,
+        discover_fn=_slow_discover,
+    )
+    assert rotate_res.rotated is False
+    assert rotate_res.reason == "bootstrap_running"
+
+    gate.set()
+    await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_stage1_continues_when_one_variant_fails_network(
+    tmp_path: Path,
+) -> None:
+    store = CustomAssetStore(custom_root=tmp_path / "custom")
+    base_manifest = _load_miku_manifest()
+    for emo in ("happy", "shy", "pout", "comforting"):
+        store.save_custom_asset(
+            "miku_nakano",
+            emo,
+            _make_webp_bytes((100, 110, 120, 255)),
+            state="speaking",
+            outfit=base_manifest.default_outfit,
+            slot="default",
+        )
+
+    async def _flaky_variant_discover(
+        *,
+        character_id: str,
+        emotion: str,
+        base_manifest: CharacterManifest,
+        remove_background: bool = True,
+        custom_store: CustomAssetStore | None = None,
+        slot: str = "default",
+    ) -> Any:
+        from app.pipeline.custom_import import CustomAssetImportError, CustomAssetImportResult
+
+        if emotion == "shy" and slot == "v1":
+            raise CustomAssetImportError("auto_discover_network_error", "Transient failure", 502)
+        target_store = custom_store if custom_store is not None else store
+        saved = target_store.save_custom_asset(
+            character_id,
+            emotion,
+            _make_webp_bytes((150, 180, 210, 255)),
+            state="speaking",
+            outfit=base_manifest.default_outfit,
+            slot=slot,
+        )
+        return CustomAssetImportResult(
+            asset=saved,
+            bg_removal_engine="heuristic_fallback",
+            width=64,
+            height=96,
+        )
+
+    manager = CharacterAssetBootstrapManager()
+    plan = await manager.start_bootstrap(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        fill_variants=True,
+        variant_delay_seconds=0.0,
+        custom_store=store,
+        discover_fn=_flaky_variant_discover,
+    )
+    assert plan.status == "started"
+    await manager.wait_for_character("miku_nakano")
+
+    saved_ids = {a.asset_id for a in store.load_custom_assets("miku_nakano")}
+    assert "custom_shy_v1" not in saved_ids
+    assert "custom_neutral_v1" in saved_ids
+    assert "custom_comforting_v2" in saved_ids

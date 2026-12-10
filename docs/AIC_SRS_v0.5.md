@@ -298,7 +298,8 @@ Mức ưu tiên: **P0** = bắt buộc cho MVP; **P1** = quan trọng sau MVP; *
 - Visual Engine kiểm tra asset tồn tại trong manifest trước khi hiển thị.
 - Phải có fallback: emotion không có asset → neutral; scene không có background → default; effect không hợp lệ → bỏ qua.
 - **Multi-Variant Emotion Pool (1 Mặc định cố định + 2 Biến thể luân phiên):**
-  - Mỗi biểu cảm (`neutral`, `happy`, `shy`, `pout`, `comforting`) duy trì tối đa **3 ảnh cục bộ**: **1 ảnh mặc định cố định** (luôn sẵn sàng, ưu tiên dùng ngay nếu biến thể chưa tải xong hoặc mất mạng) và **2 ảnh biến thể phụ** được tự động tìm & tách nền ở chế độ nền lúc rảnh (idle) và luân phiên làm mới định kỳ (chống trùng lặp giữa tất cả các ô).
+  - Mỗi biểu cảm (`neutral`, `happy`, `shy`, `pout`, `comforting`) duy trì tối đa **3 ảnh cục bộ**: **1 ảnh mặc định cố định** (luôn sẵn sàng, ưu tiên dùng ngay nếu biến thể chưa tải xong hoặc mất mạng) và **2 ảnh biến thể phụ** được tự động tìm & tách nền ở chế độ nền và luân phiên làm mới định kỳ (chống trùng lặp giữa tất cả các ô).
+  - **Vận hành 2 giai đoạn an toàn:** Giai đoạn 1 (khi chưa đủ 2 biến thể `v1`/`v2` cho 5 biểu cảm) tự động nạp nền nối tiếp có giãn nhịp (`1.5s`/tấm, không chặn chat/voice và không làm giật nhân vật đang đứng trên sân khấu); Giai đoạn 2 (khi đã đủ 15 ảnh) dừng tải khi đang chat và chỉ luân phiên thay 1 biến thể cũ sau 24 giờ lúc máy rảnh (`45s` idle).
   - Trong lúc đang hội thoại: **KHÔNG** tải hay tách nền thời gian thực trong lượt nói; `Visual Engine` chỉ xoay vòng chống lặp từ các ảnh đã sẵn sàng trên đĩa (độ trễ 0ms).
   - Ảnh do người dùng tự tải từ máy (`user_uploaded`) luôn được tôn trọng, không bị luân phiên ghi đè.
 - Tránh đổi hình quá nhanh; cần debounce/minimum display duration và transition.

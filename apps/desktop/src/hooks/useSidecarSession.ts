@@ -159,6 +159,17 @@ function isCustomAsset(asset: CharacterAssetSummary | null | undefined): boolean
   return !asset.is_core || asset.asset_id.startsWith('custom_') || asset.priority >= 200;
 }
 
+function isVariantAsset(asset: CharacterAssetSummary | null | undefined): boolean {
+  if (!asset) {
+    return false;
+  }
+  return (
+    asset.tags.includes('variant') ||
+    asset.asset_id.endsWith('_v1') ||
+    asset.asset_id.endsWith('_v2')
+  );
+}
+
 export function resolvePreferredAssetId(
   character: CharacterSummary | null,
   emotion: EmotionKey,
@@ -495,7 +506,7 @@ export function useSidecarSession(
     }
     if (nextChar) {
       const preferred = resolveCharacterAssetForEmotion(nextChar, activeEmotionRef.current);
-      if (preferred && isCustomAsset(preferred)) {
+      if (preferred && isCustomAsset(preferred) && !isVariantAsset(preferred)) {
         setActiveAssetId((currentId) => {
           if (!currentId) {
             return preferred.asset_id;
@@ -585,6 +596,11 @@ export function useSidecarSession(
           }
         },
         onVisualState: (payload, envelope) => {
+          if (envelope.turn_id === 'auto-bootstrap-variant') {
+            void refreshCharacters();
+            return;
+          }
+
           if (envelope.turn_id === 'auto-bootstrap') {
             void refreshCharacters();
             if (payload.character_id && payload.character_id === activeCharacterIdRef.current) {
@@ -927,6 +943,7 @@ export function useSidecarSession(
             }
             if (
               (res.status === 'started' || res.status === 'already_running') &&
+              res.missing_emotions.length > 0 &&
               (res.missing_emotions.includes('neutral') ||
                 res.missing_emotions.includes(activeEmotionRef.current))
             ) {
@@ -1218,6 +1235,7 @@ export function useSidecarSession(
             }
             if (
               (res.status === 'started' || res.status === 'already_running') &&
+              res.missing_emotions.length > 0 &&
               (res.missing_emotions.includes('neutral') ||
                 res.missing_emotions.includes(activeEmotionRef.current))
             ) {

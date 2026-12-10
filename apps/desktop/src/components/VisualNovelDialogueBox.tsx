@@ -9,7 +9,6 @@ interface VisualNovelDialogueBoxProps {
   isSpeakingAudio?: boolean;
   isMuted?: boolean;
   handsFreeEnabled?: boolean;
-  echoGuardEnabled?: boolean;
   voiceState?: VoicePipelineState;
   micLevel?: number;
   voiceError?: string | null;
@@ -18,7 +17,6 @@ interface VisualNovelDialogueBoxProps {
   history: DialogueHistoryEntry[];
   onSendMessage: (text: string) => void;
   onToggleHandsFree?: () => void;
-  onToggleEchoGuard?: () => void;
   onToggleMute?: () => void;
   onOpenSettings: () => void;
   onPlaceholderAction: (message: string) => void;
@@ -80,7 +78,7 @@ function resolveVoiceStatusLabel(
     return `${shortName} đang nói…`;
   }
   if (voiceState === 'listening') {
-    return 'Đang lắng nghe rảnh tay';
+    return 'Micro đang tự động lắng nghe';
   }
   return null;
 }
@@ -93,7 +91,6 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
   isSpeakingAudio = false,
   isMuted = false,
   handsFreeEnabled = false,
-  echoGuardEnabled = false,
   voiceState = 'off',
   micLevel = 0,
   voiceError = null,
@@ -102,7 +99,6 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
   history,
   onSendMessage,
   onToggleHandsFree,
-  onToggleEchoGuard,
   onToggleMute,
   onOpenSettings,
   onPlaceholderAction,
@@ -164,17 +160,6 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
           </div>
 
           <div className="vn-header-actions">
-            {onToggleEchoGuard && (
-              <button
-                type="button"
-                className={`history-toggle ${echoGuardEnabled ? 'echo-guard-btn--active' : ''}`}
-                aria-pressed={echoGuardEnabled}
-                title={`Tạm ngưng mic khi ${shortName} đang nói để chống vọng loa ngoài (+250ms nhả tiếng)`}
-                onClick={onToggleEchoGuard}
-              >
-                {echoGuardEnabled ? 'Chống vọng loa: BẬT' : 'Chống vọng loa'}
-              </button>
-            )}
             {onToggleMute && (
               <button
                 type="button"
@@ -253,6 +238,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
             type="button"
             className={`ptt-btn handsfree-btn ${handsFreeEnabled ? 'handsfree-btn--active' : ''} ${voiceState === 'hearing_speech' ? 'handsfree-btn--hearing' : ''}`}
             aria-pressed={handsFreeEnabled}
+            title="Micro tự động lắng nghe khi bạn nói (không cần giữ nút). Bấm để tắt hoặc bật."
             style={
               handsFreeEnabled
                 ? ({ '--mic-ring-scale': String(ringScale) } as React.CSSProperties)
@@ -262,7 +248,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
               if (onToggleHandsFree) {
                 onToggleHandsFree();
               } else {
-                onPlaceholderAction('Chế độ Rảnh tay chỉ khả dụng trong Cửa sổ Chính.');
+                onPlaceholderAction('Chế độ Micro tự động chỉ khả dụng trong Cửa sổ Chính.');
               }
             }}
           >
@@ -271,7 +257,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
               <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
               <line x1="12" x2="12" y1="19" y2="22" />
             </svg>
-            <span>{handsFreeEnabled ? 'Rảnh tay: BẬT' : 'Rảnh tay: TẮT'}</span>
+            <span>{handsFreeEnabled ? 'Micro tự động: BẬT' : 'Micro tự động: TẮT'}</span>
           </button>
 
           <button

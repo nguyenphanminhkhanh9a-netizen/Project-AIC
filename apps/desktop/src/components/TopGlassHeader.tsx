@@ -94,7 +94,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
         {handsFreeEnabled && (
           <div
             className={`status-pill ${voiceState === 'hearing_speech' ? 'status-pill--online' : 'status-pill--warn'}`}
-            title="Micro rảnh tay đang bật"
+            title="Micro tự động đang bật"
           >
             <span className="status-dot" aria-hidden="true" />
             <span>
@@ -102,7 +102,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
                 ? 'Mic: Đang nghe…'
                 : voiceState === 'transcribing'
                   ? 'Mic: Đang dịch…'
-                  : 'Mic: Rảnh tay BẬT'}
+                  : 'Micro tự động: BẬT'}
             </span>
           </div>
         )}

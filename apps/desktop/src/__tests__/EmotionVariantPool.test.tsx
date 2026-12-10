@@ -425,4 +425,57 @@ describe('Multi-Variant Emotion Pool (1 Default + 2 Variants)', () => {
     expect(mock.getRotateCalls()).toBe(0);
     expect(screen.queryByText(/biến thể/i)).not.toBeInTheDocument();
   });
+
+  it('auto-bootstrap-variant refreshes characters silently without changing active stage sprite or showing banner', async () => {
+    const mock = createFetchMock();
+    vi.stubGlobal('fetch', mock.fetchMock);
+    vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket);
+    URL.createObjectURL = vi.fn(() => 'blob:mock-initial');
+    URL.revokeObjectURL = vi.fn();
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Sidecar Online/)).toBeInTheDocument();
+      expect(MockWebSocket.instances[0]?.sent.length ?? 0).toBeGreaterThan(0);
+    });
+
+    const charListCallsBefore = mock.fetchMock.mock.calls.filter(([u]) =>
+      String(u).endsWith('/api/v1/characters'),
+    ).length;
+    const fetchedCountBefore = mock.getFetchedAssetUrls().length;
+
+    const ws = MockWebSocket.instances[0];
+    await act(async () => {
+      ws.emitEvent({
+        id: 'evt-var-bg-1',
+        type: 'visual.state',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: 'auto-bootstrap-variant',
+        payload: {
+          character_id: 'miku_nakano',
+          emotion: 'happy',
+          intensity: 0.7,
+          asset_id: 'custom_happy_v1',
+          effects: [],
+          transition_ms: 250,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      const charListCallsAfter = mock.fetchMock.mock.calls.filter(([u]) =>
+        String(u).endsWith('/api/v1/characters'),
+      ).length;
+      expect(charListCallsAfter).toBeGreaterThan(charListCallsBefore);
+    });
+
+    // Must NOT jump stage sprite to custom_happy_v1 or show bootstrap banner
+    expect(mock.getFetchedAssetUrls().slice(fetchedCountBefore).some((u) => u.includes('custom_happy_v1'))).toBe(
+      false,
+    );
+    expect(
+      screen.queryByText(/Đang tự động tìm & tách nền ảnh anime/),
+    ).not.toBeInTheDocument();
+  });
 });
