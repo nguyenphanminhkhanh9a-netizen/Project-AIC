@@ -359,6 +359,7 @@ export interface AutoBootstrapAssetsResponse {
   status: AutoBootstrapStatus;
   started: boolean;
   missing_emotions: string[];
+  missing_variant_slots?: string[];
   existing_custom_emotions: string[];
 }
 

@@ -22,7 +22,7 @@ from typing import Any, Literal
 from urllib.parse import quote_plus
 
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.domain.character import AssetDefinition, CharacterManifest
 from app.domain.pipeline import BackgroundRemovalProvider
@@ -320,6 +320,16 @@ def _collect_existing_dedupe_sets(
     return post_ids, hashes
 
 
+def _is_variant_custom_asset(asset: AssetDefinition) -> bool:
+    """Return True if `asset` occupies a rotating variant slot (`v1`/`v2`)."""
+    return "variant" in asset.tags or asset.asset_id.endswith(("_v1", "_v2"))
+
+
+def _is_default_custom_asset(asset: AssetDefinition) -> bool:
+    """Return True if `asset` occupies the primary custom default slot (`custom_<emotion>`)."""
+    return asset.asset_id == f"custom_{asset.emotion}" and not _is_variant_custom_asset(asset)
+
+
 def _find_duplicate_custom_emotions(
     character_id: str,
     store: CustomAssetStore,
@@ -328,7 +338,11 @@ def _find_duplicate_custom_emotions(
     assets_by_emotion = {
         asset.emotion: asset
         for asset in store.load_custom_assets(character_id)
-        if asset.status == "ready" and asset.emotion in VALID_IMPORT_EMOTIONS
+        if (
+            asset.status == "ready"
+            and asset.emotion in VALID_IMPORT_EMOTIONS
+            and _is_default_custom_asset(asset)
+        )
     }
     if len(assets_by_emotion) < 2:
         return set()
@@ -533,6 +547,7 @@ class AutoBootstrapPlan(BaseModel):
     status: AutoBootstrapStatus
     started: bool
     missing_emotions: list[str]
+    missing_variant_slots: list[str] = Field(default_factory=list)
     existing_custom_emotions: list[str]
 
 
@@ -585,21 +600,25 @@ class CharacterAssetBootstrapManager:
         character_id: str,
         base_manifest: CharacterManifest,
         remove_background: bool = True,
+        fill_variants: bool = True,
+        variant_delay_seconds: float = 1.5,
         custom_store: CustomAssetStore | None = None,
         on_asset_ready: Callable[[str, CustomAssetImportResult], Awaitable[None]] | None = None,
         discover_fn: Callable[..., Awaitable[CustomAssetImportResult]] = auto_discover_anime_asset,
         discover_kwargs: dict[str, Any] | None = None,
     ) -> AutoBootstrapPlan:
-        """Start background discovery for missing emotions in priority order (`neutral` first)."""
+        """Start background discovery for missing defaults and Stage-1 rotating variants."""
         store = custom_store if custom_store is not None else CustomAssetStore()
         async with self._lock_for(character_id):
             existing_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
+            ready_assets = [
+                asset
+                for asset in existing_assets
+                if asset.status == "ready" and asset.emotion in VALID_IMPORT_EMOTIONS
+            ]
+            ready_by_id = {asset.asset_id: asset for asset in ready_assets}
             existing_emotions = sorted(
-                {
-                    asset.emotion
-                    for asset in existing_assets
-                    if asset.status == "ready" and asset.emotion in VALID_IMPORT_EMOTIONS
-                }
+                {asset.emotion for asset in ready_assets if _is_default_custom_asset(asset)}
             )
             duplicate_emotions = await asyncio.to_thread(
                 _find_duplicate_custom_emotions,
@@ -612,12 +631,22 @@ class CharacterAssetBootstrapManager:
                 for e in target_emotions
                 if e not in existing_emotions or e in duplicate_emotions
             ]
-            if not missing:
+
+            missing_variant_pairs: list[tuple[str, str]] = []
+            if fill_variants:
+                for slot_name in VARIANT_SLOTS:
+                    for emotion in BOOTSTRAP_EMOTION_ORDER:
+                        if f"custom_{emotion}_{slot_name}" not in ready_by_id:
+                            missing_variant_pairs.append((emotion, slot_name))
+            missing_variant_slots = [f"{e}:{s}" for e, s in missing_variant_pairs]
+
+            if not missing and not missing_variant_pairs:
                 return AutoBootstrapPlan(
                     character_id=character_id,
                     status="already_complete",
                     started=False,
                     missing_emotions=[],
+                    missing_variant_slots=[],
                     existing_custom_emotions=existing_emotions,
                 )
 
@@ -628,6 +657,7 @@ class CharacterAssetBootstrapManager:
                     status="already_running",
                     started=False,
                     missing_emotions=missing,
+                    missing_variant_slots=missing_variant_slots,
                     existing_custom_emotions=existing_emotions,
                 )
 
@@ -635,7 +665,9 @@ class CharacterAssetBootstrapManager:
                 self._run_loop(
                     character_id=character_id,
                     missing_emotions=missing,
+                    missing_variant_pairs=missing_variant_pairs,
                     replace_emotions=duplicate_emotions,
+                    variant_delay_seconds=max(0.0, float(variant_delay_seconds)),
                     base_manifest=base_manifest,
                     remove_background=remove_background,
                     store=store,
@@ -650,6 +682,7 @@ class CharacterAssetBootstrapManager:
                 status="started",
                 started=True,
                 missing_emotions=missing,
+                missing_variant_slots=missing_variant_slots,
                 existing_custom_emotions=existing_emotions,
             )
 
@@ -658,7 +691,9 @@ class CharacterAssetBootstrapManager:
         *,
         character_id: str,
         missing_emotions: list[str],
+        missing_variant_pairs: list[tuple[str, str]],
         replace_emotions: set[str],
+        variant_delay_seconds: float,
         base_manifest: CharacterManifest,
         remove_background: bool,
         store: CustomAssetStore,
@@ -673,15 +708,21 @@ class CharacterAssetBootstrapManager:
         accepts_exclude = (
             "exclude_post_ids" in sig.parameters and "exclude_hashes" in sig.parameters
         )
+        accepts_slot = "slot" in sig.parameters
         try:
+            # Phase 1: fill missing/duplicate default custom sprites
             for emotion in missing_emotions:
                 latest_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
-                existing_for_emotion = next(
-                    (a for a in latest_assets if a.emotion == emotion and a.status == "ready"),
+                existing_default = next(
+                    (
+                        a
+                        for a in latest_assets
+                        if a.emotion == emotion and a.status == "ready" and _is_default_custom_asset(a)
+                    ),
                     None,
                 )
-                if existing_for_emotion is not None:
-                    if "user_uploaded" in existing_for_emotion.tags:
+                if existing_default is not None:
+                    if "user_uploaded" in existing_default.tags:
                         continue
                     if emotion not in replace_emotions:
                         continue
@@ -690,6 +731,8 @@ class CharacterAssetBootstrapManager:
                 if accepts_exclude:
                     call_kwargs["exclude_post_ids"] = session_excluded_post_ids
                     call_kwargs["exclude_hashes"] = session_excluded_hashes
+                if accepts_slot:
+                    call_kwargs["slot"] = DEFAULT_CUSTOM_SLOT
 
                 try:
                     result = await discover_fn(
@@ -719,6 +762,54 @@ class CharacterAssetBootstrapManager:
                             emotion,
                             cb_exc,
                         )
+
+            # Phase 2: Stage-1 fill of missing rotating variants (v1 across 5 emotions, then v2)
+            for idx, (emotion, slot_name) in enumerate(missing_variant_pairs):
+                if variant_delay_seconds > 0 and (idx > 0 or missing_emotions):
+                    await asyncio.sleep(variant_delay_seconds)
+
+                latest_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
+                expected_id = f"custom_{emotion}_{slot_name}"
+                if any(a.asset_id == expected_id and a.status == "ready" for a in latest_assets):
+                    continue
+
+                call_kwargs = dict(discover_kwargs)
+                if accepts_exclude:
+                    call_kwargs["exclude_post_ids"] = session_excluded_post_ids
+                    call_kwargs["exclude_hashes"] = session_excluded_hashes
+                if accepts_slot:
+                    call_kwargs["slot"] = slot_name
+
+                try:
+                    result = await discover_fn(
+                        character_id=character_id,
+                        emotion=emotion,
+                        base_manifest=base_manifest,
+                        remove_background=remove_background,
+                        custom_store=store,
+                        **call_kwargs,
+                    )
+                except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                    logger.warning(
+                        "Auto-bootstrap variant skipped '%s/%s (%s)': %s",
+                        character_id,
+                        emotion,
+                        slot_name,
+                        exc,
+                    )
+                    continue
+
+                if on_asset_ready is not None:
+                    try:
+                        await on_asset_ready(character_id, result)
+                    except (RuntimeError, OSError, ValueError) as cb_exc:
+                        logger.warning(
+                            "Auto-bootstrap variant callback failed for '%s/%s (%s)': %s",
+                            character_id,
+                            emotion,
+                            slot_name,
+                            cb_exc,
+                        )
         except asyncio.CancelledError:
             logger.debug("Auto-bootstrap task cancelled for '%s'.", character_id)
             raise
@@ -741,6 +832,14 @@ class CharacterAssetBootstrapManager:
         """Fill one missing variant slot (`v1`/`v2`) or refresh the oldest stale variant during idle."""
         store = custom_store if custom_store is not None else CustomAssetStore()
         async with self._lock_for(character_id):
+            existing_task = self._tasks.get(character_id)
+            if existing_task is not None and not existing_task.done():
+                return RotateVariantsResult(
+                    character_id=character_id,
+                    rotated=False,
+                    reason="bootstrap_running",
+                )
+
             existing_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
             by_id = {
                 asset.asset_id: asset

@@ -104,6 +104,7 @@ async def test_bootstrap_prioritizes_neutral_and_skips_existing_user_assets(
     plan = await manager.start_bootstrap(
         character_id="sora_kurosaki",
         base_manifest=base_manifest,
+        fill_variants=False,
         custom_store=store,
         on_asset_ready=on_ready,
         discover_fn=fake_discover,
@@ -164,6 +165,7 @@ async def test_miku_bootstrap_preserves_core_neutral_and_discovers_four_emotions
     plan = await manager.start_bootstrap(
         character_id="miku_nakano",
         base_manifest=base_manifest,
+        fill_variants=False,
         custom_store=store,
         discover_fn=fake_discover,
     )
@@ -219,6 +221,7 @@ async def test_bootstrap_is_idempotent_while_running_and_after_completion(
     first = await manager.start_bootstrap(
         character_id="miku_nakano",
         base_manifest=base_manifest,
+        fill_variants=False,
         custom_store=store,
         discover_fn=slow_discover,
     )
@@ -228,6 +231,7 @@ async def test_bootstrap_is_idempotent_while_running_and_after_completion(
     second = await manager.start_bootstrap(
         character_id="miku_nakano",
         base_manifest=base_manifest,
+        fill_variants=False,
         custom_store=store,
         discover_fn=slow_discover,
     )
@@ -241,6 +245,7 @@ async def test_bootstrap_is_idempotent_while_running_and_after_completion(
     third = await manager.start_bootstrap(
         character_id="miku_nakano",
         base_manifest=base_manifest,
+        fill_variants=False,
         custom_store=store,
         discover_fn=slow_discover,
     )
@@ -292,6 +297,7 @@ async def test_bootstrap_continues_when_one_emotion_fails_network(
     plan = await manager.start_bootstrap(
         character_id="miku_nakano",
         base_manifest=base_manifest,
+        fill_variants=False,
         custom_store=store,
         discover_fn=flaky_discover,
     )
@@ -345,7 +351,7 @@ def test_auto_bootstrap_endpoint_requires_auth_and_validates_character(
         ok = client.post(
             "/api/v1/characters/miku_nakano/assets/auto-bootstrap",
             headers={"X-AIC-Session-Token": "test-bootstrap-token"},
-            json={"remove_background": True},
+            json={"remove_background": True, "fill_variants": False},
         )
         assert ok.status_code == 200
         body = ok.json()
@@ -426,6 +432,7 @@ async def test_auto_bootstrap_and_rediscover_never_duplicate_candidates(
     plan = await manager.start_bootstrap(
         character_id="miku_nakano",
         base_manifest=base_manifest,
+        fill_variants=False,
         custom_store=store,
         discover_fn=auto_discover_anime_asset,
         discover_kwargs={
@@ -534,6 +541,7 @@ async def test_bootstrap_detects_and_replaces_legacy_byte_duplicate_assets(
     plan = await manager.start_bootstrap(
         character_id="miku_nakano",
         base_manifest=base_manifest,
+        fill_variants=False,
         custom_store=store,
         discover_fn=fake_discover,
     )
