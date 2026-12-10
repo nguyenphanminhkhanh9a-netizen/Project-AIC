@@ -1012,6 +1012,7 @@ export function useSidecarSession(
           dialogueVi: MOOD_PRESETS.neutral.dialogueVi,
           transitionMs: 250,
           subtitleRevision: 1,
+          updatedAt: Date.now(),
         });
       } else {
         const [messagesRes, journalRes] = await Promise.all([

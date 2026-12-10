@@ -820,6 +820,7 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
         dialogueVi: 'Chào buổi chiều!',
         transitionMs: 250,
         subtitleRevision: 1,
+        updatedAt: Date.now(),
       });
     });
 
