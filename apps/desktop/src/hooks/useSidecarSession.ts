@@ -305,7 +305,10 @@ export interface UseSidecarSessionResult {
     slot?: CustomAssetSlot,
   ) => Promise<CustomAssetImportResponse>;
   rotateVariantsNow: () => Promise<RotateVariantsResponse>;
-  deleteCustomAsset: (assetId: string) => Promise<DeleteCustomAssetResponse>;
+  deleteCustomAsset: (
+    assetId: string,
+    options?: { autoRefill?: boolean; removeBackground?: boolean },
+  ) => Promise<DeleteCustomAssetResponse>;
   undoLastAsset: () => Promise<UndoCustomAssetResponse>;
   resetDiscoveryHistory: () => Promise<ResetDiscoveryHistoryResponse>;
   loadAssetThumbnail: (characterId: string, assetId: string) => Promise<string | null>;
@@ -1490,18 +1493,24 @@ export function useSidecarSession(
   }, [character, conversationId, refreshCharacters]);
 
   const deleteCustomAsset = useCallback(
-    async (assetId: string): Promise<DeleteCustomAssetResponse> => {
+    async (
+      assetId: string,
+      options?: { autoRefill?: boolean; removeBackground?: boolean },
+    ): Promise<DeleteCustomAssetResponse> => {
       const api = apiRef.current;
       if (!api) {
         throw new Error('Backend sidecar chưa sẵn sàng.');
       }
       const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
-      const result = await api.deleteCustomCharacterAsset(targetCharId, assetId);
+      const result = await api.deleteCustomCharacterAsset(targetCharId, assetId, {
+        ...options,
+        conversationId,
+      });
       setActiveAssetId((prev) => (prev === assetId ? null : prev));
       await refreshCharacters();
       return result;
     },
-    [character, refreshCharacters],
+    [character, conversationId, refreshCharacters],
   );
 
   const undoLastAsset = useCallback(async (): Promise<UndoCustomAssetResponse> => {
@@ -1935,6 +1944,28 @@ export function useSidecarSession(
     setMissingKeyError(null);
   }, []);
 
+  const missingVariantCount = useMemo(() => {
+    const assets = character?.assets ?? [];
+    if (!character) {
+      return 0;
+    }
+    const readyIds = new Set(
+      assets.filter((a) => a.status === 'ready').map((a) => a.asset_id),
+    );
+    const emotions: EmotionKey[] = ['neutral', 'happy', 'shy', 'pout', 'comforting'];
+    let missing = 0;
+    for (const emotion of emotions) {
+      for (const slot of ['v1', 'v2']) {
+        if (!readyIds.has(`custom_${emotion}_${slot}`)) {
+          missing += 1;
+        }
+      }
+    }
+    return missing;
+  }, [character]);
+
+  const idleAttemptSigRef = useRef<string | null>(null);
+
   useEffect(() => {
     const api = apiRef.current;
     if (
@@ -1949,7 +1980,13 @@ export function useSidecarSession(
       return;
     }
 
+    const attemptSig = `${activeCharacterId}:${missingVariantCount}:${turnCompletedCount}`;
+    if (missingVariantCount > 0 && idleAttemptSigRef.current === attemptSig) {
+      return;
+    }
+
     const timer = window.setTimeout(() => {
+      idleAttemptSigRef.current = attemptSig;
       void api
         .rotateCharacterVariants(activeCharacterId, {
           removeBackground: true,
@@ -1957,6 +1994,7 @@ export function useSidecarSession(
         })
         .then((res) => {
           if (res.rotated && isMountedRef.current) {
+            idleAttemptSigRef.current = null;
             void refreshCharacters();
           }
         })
@@ -1973,7 +2011,9 @@ export function useSidecarSession(
     conversationId,
     isSpeakingAudio,
     isThinking,
+    missingVariantCount,
     refreshCharacters,
+    turnCompletedCount,
     wsConnected,
   ]);
 

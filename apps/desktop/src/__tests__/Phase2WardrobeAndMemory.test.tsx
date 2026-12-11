@@ -156,7 +156,10 @@ describe('PR #43 Phase 2: Dynamic Wardrobe (Kiểu 1) & Memory Notebook', () => 
     // 5. Delete v1 variant
     await user.click(screen.getByRole('button', { name: 'Xóa biến thể v1' }));
     await waitFor(() => {
-      expect(onDeleteCustomAsset).toHaveBeenCalledWith('custom_happy_v1');
+      expect(onDeleteCustomAsset).toHaveBeenCalledWith('custom_happy_v1', {
+        autoRefill: true,
+        removeBackground: true,
+      });
     });
 
     // 6. Rotate variants button

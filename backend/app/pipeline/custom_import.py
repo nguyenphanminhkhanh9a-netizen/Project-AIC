@@ -48,6 +48,7 @@ from app.storage.custom_asset_store import (
     DEFAULT_CUSTOM_SLOT,
     VARIANT_SLOTS,
     CustomAssetStore,
+    resolve_custom_asset_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -85,8 +86,16 @@ _NEGATIVE_TAGS: frozenset[str] = frozenset(
         "manga",
         "monochrome",
         "greyscale",
+        "grayscale",
+        "black_and_white",
+        "screentones",
+        "spot_color",
         "sketch",
+        "rough_sketch",
         "lineart",
+        "ink",
+        "coloring_page",
+        "pencil",
         "chibi",
         "2girls",
         "3girls",
@@ -177,7 +186,7 @@ def score_discovery_candidate(
     if candidate.width > 0 and candidate.height > 0:
         if candidate.width < 512 or candidate.height < 768:
             return False, -999.0, False
-        if candidate.source == "konachan" and candidate.height < candidate.width * 0.92:
+        if candidate.height < candidate.width * 0.92:
             return False, -999.0, False
 
     score = min(float(max(0, candidate.score)), 40.0)
@@ -205,6 +214,42 @@ def score_discovery_candidate(
         score += 28.0
 
     return True, score, emotion_matched
+
+
+def is_monochrome_or_lineart(img: Image.Image) -> bool:
+    """Detect untagged black-and-white / grayscale manga or lineart (< 2ms on 128x128)."""
+    sample = img.convert("RGBA").resize((128, 128), Image.Resampling.BILINEAR)
+    raw_bytes = sample.tobytes()
+    opaque: list[tuple[int, int, int]] = []
+    non_white: list[tuple[int, int, int]] = []
+    for idx in range(0, len(raw_bytes), 4):
+        r = raw_bytes[idx]
+        g = raw_bytes[idx + 1]
+        b = raw_bytes[idx + 2]
+        a = raw_bytes[idx + 3]
+        if a <= 20:
+            continue
+        rgb = (r, g, b)
+        opaque.append(rgb)
+        if not (r > 240 and g > 240 and b > 240):
+            non_white.append(rgb)
+
+    if not opaque:
+        return True
+
+    measured = non_white if len(non_white) >= len(opaque) * 0.05 else opaque
+    total = len(measured)
+    colorful = 0
+    chroma_sum = 0
+    for r, g, b in measured:
+        chroma = max(r, g, b) - min(r, g, b)
+        chroma_sum += chroma
+        if chroma >= 24:
+            colorful += 1
+
+    colorful_ratio = colorful / total
+    avg_chroma = chroma_sum / total
+    return colorful_ratio < 0.08 or avg_chroma < 8.0
 
 BOOTSTRAP_EMOTION_ORDER: tuple[str, ...] = (
     "neutral",
@@ -311,6 +356,8 @@ async def import_custom_anime_asset(
     bg_engine_override: BgRemovalEngine | None = None,
     extra_tags: list[str] | None = None,
     slot: str = DEFAULT_CUSTOM_SLOT,
+    min_post_matting_height_ratio: float | None = None,
+    should_abort: Callable[[], bool] | None = None,
 ) -> CustomAssetImportResult:
     """Sanitize, optionally AI-mat, normalize to 1024x1536 WebP, and persist a custom sprite."""
     normalized_emotion = emotion.strip().lower()
@@ -376,6 +423,31 @@ async def import_custom_anime_asset(
         canvas_height=cfg.target_canvas_height,
     )
     normalized_img, alignment = await asyncio.to_thread(normalizer.normalize, working_img)
+    if min_post_matting_height_ratio is not None:
+        if alignment.bounding_box is None:
+            raise CustomAssetImportError(
+                "auto_discover_poor_framing",
+                "Bố cục nhân vật sau tách nền quá nhỏ hoặc bị cắt lệch.",
+                status_code=422,
+            )
+        x1, y1, x2, y2 = alignment.bounding_box
+        bbox_h = max(0, y2 - y1)
+        bbox_w = max(0, x2 - x1)
+        if (
+            normalized_img.height <= 0
+            or normalized_img.width <= 0
+            or (bbox_h / normalized_img.height) < min_post_matting_height_ratio
+            or (bbox_w / normalized_img.width) < 0.22
+        ):
+            raise CustomAssetImportError(
+                "auto_discover_poor_framing",
+                "Bố cục nhân vật sau tách nền quá nhỏ hoặc bị cắt lệch.",
+                status_code=422,
+            )
+
+    if should_abort is not None and should_abort():
+        raise asyncio.CancelledError("Slot refill aborted before save")
+
     webp_bytes = await asyncio.to_thread(_encode_webp_bytes, normalized_img)
 
     store = custom_store if custom_store is not None else CustomAssetStore()
@@ -819,6 +891,7 @@ async def auto_discover_anime_asset(
     exclude_post_ids: set[str] | None = None,
     exclude_hashes: set[str] | None = None,
     slot: str = DEFAULT_CUSTOM_SLOT,
+    should_abort: Callable[[], bool] | None = None,
 ) -> CustomAssetImportResult:
     """Discover a unique, high-aesthetic anime sprite across 3 sources with 3-layer dedup."""
     normalized_emotion = emotion.strip().lower()
@@ -895,13 +968,18 @@ async def auto_discover_anime_asset(
     last_network_error: Exception | None = None
     raw_pool: list[DiscoveryCandidate] = []
 
-    for source in DISCOVERY_SOURCES:
-        items, ok, err = await _fetch_source_candidates_cached(
-            character_id=character_id,
-            source=source,
-            safe_dl=safe_dl,
-            use_cache=use_cache,
-        )
+    source_results = await asyncio.gather(
+        *[
+            _fetch_source_candidates_cached(
+                character_id=character_id,
+                source=source,
+                safe_dl=safe_dl,
+                use_cache=use_cache,
+            )
+            for source in DISCOVERY_SOURCES
+        ]
+    )
+    for items, ok, err in source_results:
         if ok:
             any_network_success = True
         elif err is not None:
@@ -989,6 +1067,10 @@ async def auto_discover_anime_asset(
                     continue
 
                 clean_img = await asyncio.to_thread(sanitizer.sanitize_image, image_bytes)
+                if await asyncio.to_thread(is_monochrome_or_lineart, clean_img):
+                    last_reason = "Ứng viên là ảnh đen trắng / manga / lineart."
+                    continue
+
                 dhash_val = await asyncio.to_thread(compute_dhash, clean_img)
                 phash_val = await asyncio.to_thread(compute_phash, clean_img)
 
@@ -1037,6 +1119,8 @@ async def auto_discover_anime_asset(
                     bg_engine_override=bg_engine_override,
                     extra_tags=extra_tags,
                     slot=slot,
+                    min_post_matting_height_ratio=0.48,
+                    should_abort=should_abort,
                 )
 
                 saved_resolved = await asyncio.to_thread(
@@ -1141,6 +1225,102 @@ class CharacterAssetBootstrapManager:
     def __init__(self) -> None:
         self._locks: dict[str, asyncio.Lock] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._refill_tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self._refill_generations: dict[tuple[str, str], int] = {}
+
+    def cancel_slot_refill(self, character_id: str, asset_id: str) -> None:
+        """Invalidate and cancel any pending background refill for `(character_id, asset_id)`."""
+        key = (character_id, asset_id)
+        self._refill_generations[key] = self._refill_generations.get(key, 0) + 1
+        task = self._refill_tasks.get(key)
+        if task is not None and not task.done():
+            task.cancel()
+
+    def schedule_slot_refill(
+        self,
+        *,
+        character_id: str,
+        emotion: str,
+        slot: str,
+        base_manifest: CharacterManifest,
+        remove_background: bool = True,
+        custom_store: CustomAssetStore | None = None,
+        on_asset_ready: Callable[[str, CustomAssetImportResult], Awaitable[None]] | None = None,
+        discover_fn: Callable[..., Awaitable[CustomAssetImportResult]] = auto_discover_anime_asset,
+        discover_kwargs: dict[str, Any] | None = None,
+    ) -> bool:
+        """Schedule a cancellable background refill for a deleted variant slot (`v1`/`v2`)."""
+        if slot not in VARIANT_SLOTS:
+            return False
+
+        target_asset_id = resolve_custom_asset_id(emotion, slot)
+        key = (character_id, target_asset_id)
+        self.cancel_slot_refill(character_id, target_asset_id)
+        generation = self._refill_generations[key]
+        store = custom_store if custom_store is not None else CustomAssetStore()
+        extra_kwargs = dict(discover_kwargs) if discover_kwargs else {}
+
+        async def _run_refill() -> None:
+            def _should_abort() -> bool:
+                if self._refill_generations.get(key) != generation:
+                    return True
+                return store.resolve_custom_asset_file(character_id, target_asset_id) is not None
+
+            try:
+                if _should_abort():
+                    return
+
+                call_kwargs: dict[str, Any] = {
+                    **extra_kwargs,
+                    "slot": slot,
+                }
+                try:
+                    sig = inspect.signature(discover_fn)
+                    if "should_abort" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in sig.parameters.values()
+                    ):
+                        call_kwargs["should_abort"] = _should_abort
+                except (TypeError, ValueError):
+                    pass
+
+                result = await discover_fn(
+                    character_id=character_id,
+                    emotion=emotion,
+                    base_manifest=base_manifest,
+                    remove_background=remove_background,
+                    custom_store=store,
+                    **call_kwargs,
+                )
+                if self._refill_generations.get(key) != generation:
+                    return
+                if on_asset_ready is not None:
+                    await on_asset_ready(character_id, result)
+            except asyncio.CancelledError:
+                logger.debug("Cancelled slot refill for '%s/%s'", character_id, target_asset_id)
+            except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                logger.warning(
+                    "Slot refill skipped '%s/%s': %s",
+                    character_id,
+                    target_asset_id,
+                    exc,
+                )
+            finally:
+                current = self._refill_tasks.get(key)
+                if current is asyncio.current_task():
+                    self._refill_tasks.pop(key, None)
+
+        self._refill_tasks[key] = asyncio.create_task(
+            _run_refill(),
+            name=f"aic-slot-refill-{character_id}-{target_asset_id}",
+        )
+        return True
+
+    async def wait_for_slot_refill(self, character_id: str, asset_id: str) -> None:
+        """Await any active slot refill task for `(character_id, asset_id)` (primarily for tests)."""
+        task = self._refill_tasks.get((character_id, asset_id))
+        if task is not None:
+            await task
 
     def _lock_for(self, character_id: str) -> asyncio.Lock:
         lock = self._locks.get(character_id)
@@ -1503,10 +1683,14 @@ class CharacterAssetBootstrapManager:
             await task
 
     async def shutdown(self) -> None:
-        """Cancel and drain all active background bootstrap tasks cleanly."""
-        active_tasks = [task for task in self._tasks.values() if not task.done()]
+        """Cancel and drain all active background bootstrap and slot refill tasks cleanly."""
+        active_tasks = [
+            *[task for task in self._tasks.values() if not task.done()],
+            *[task for task in self._refill_tasks.values() if not task.done()],
+        ]
         for task in active_tasks:
             task.cancel()
         if active_tasks:
             await asyncio.gather(*active_tasks, return_exceptions=True)
         self._tasks.clear()
+        self._refill_tasks.clear()

@@ -552,11 +552,28 @@ export class SidecarApiClient {
   async deleteCustomCharacterAsset(
     characterId: string,
     assetId: string,
+    options?: {
+      autoRefill?: boolean;
+      removeBackground?: boolean;
+      conversationId?: string | null;
+    },
   ): Promise<DeleteCustomAssetResponse> {
     const encodedChar = encodeURIComponent(characterId);
     const encodedAsset = encodeURIComponent(assetId);
+    const params = new URLSearchParams();
+    if (options?.autoRefill) {
+      params.set('auto_refill', 'true');
+    }
+    if (typeof options?.removeBackground === 'boolean') {
+      params.set('remove_background', options.removeBackground ? 'true' : 'false');
+    }
+    if (options?.conversationId) {
+      params.set('conversation_id', options.conversationId);
+    }
+    const query = params.toString();
+    const suffix = query ? `?${query}` : '';
     const res = await fetch(
-      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/custom/${encodedAsset}`,
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/custom/${encodedAsset}${suffix}`,
       {
         method: 'DELETE',
         headers: this.authHeaders(),

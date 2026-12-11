@@ -250,4 +250,142 @@ describe('PR #44: Unified FloatingToast & Wardrobe Undo / Unhide', () => {
     expect(screen.getByRole('button', { name: 'Hoàn tác (2)' })).toBeInTheDocument();
     expect(onDismiss).not.toHaveBeenCalled();
   });
+
+  it('PR #44 hotfix: triggers autoRefill=true on variant delete, false on default reset, and uses info toast during AI loading', async () => {
+    const user = userEvent.setup();
+    const charWithV2: CharacterSummary = {
+      ...TEST_CHARACTER,
+      assets: [
+        ...TEST_CHARACTER.assets,
+        {
+          asset_id: 'custom_happy_v2',
+          path: 'custom_assets/custom_happy_v2.webp',
+          format: 'webp',
+          state: 'speaking',
+          emotion: 'happy',
+          intensity: 0.7,
+          outfit: 'school_uniform',
+          pose: 'portrait',
+          action: 'none',
+          asset_type: 'sprite_2d',
+          is_core: false,
+          status: 'ready',
+          tags: ['custom', 'variant', 'happy'],
+          priority: 200,
+        },
+      ],
+    };
+
+    const onDeleteCustomAsset = vi.fn().mockResolvedValue({
+      deleted: true,
+      asset_id: 'custom_happy_v2',
+      can_undo: true,
+      undo_count: 3,
+      auto_refill_scheduled: true,
+    });
+
+    let resolveDiscover!: (val: unknown) => void;
+    const onAutoDiscoverAsset = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDiscover = resolve;
+        }),
+    );
+
+    const Harness: React.FC = () => {
+      const [charState, setCharState] = React.useState<CharacterSummary>(charWithV2);
+      const handleDelete = async (
+        assetId: string,
+        opts?: { autoRefill?: boolean; removeBackground?: boolean },
+      ) => {
+        onDeleteCustomAsset(assetId, opts);
+        setCharState((prev) => ({
+          ...prev,
+          assets: prev.assets.filter((a) => a.asset_id !== assetId),
+        }));
+        return {
+          deleted: true,
+          asset_id: assetId,
+          can_undo: true,
+          undo_count: 3,
+          auto_refill_scheduled: Boolean(opts?.autoRefill),
+        };
+      };
+
+      return (
+        <ToastProvider>
+          <ToastViewport />
+          <CharactersPanel
+            character={charState}
+            characters={[charState]}
+            activeCharacterId="miku_nakano"
+            activeEmotion="happy"
+            activeAssetId="custom_happy"
+            onnxVoicePackStatus="configured"
+            undoCount={2}
+            onPreviewAsset={vi.fn()}
+            onDeleteCustomAsset={handleDelete}
+            onAutoDiscoverAsset={onAutoDiscoverAsset}
+            onUndoLastAsset={vi.fn()}
+            onOpenSettings={vi.fn()}
+            onBackToStage={vi.fn()}
+          />
+        </ToastProvider>
+      );
+    };
+
+    render(<Harness />);
+
+    // 1. Delete Biến thể 2 -> calls autoRefill: true, shows refilling state & info toast with Undo
+    await user.click(screen.getByRole('button', { name: 'Xóa biến thể v2' }));
+    await waitFor(() => {
+      expect(onDeleteCustomAsset).toHaveBeenCalledWith('custom_happy_v2', {
+        autoRefill: true,
+        removeBackground: true,
+      });
+    });
+
+    expect(screen.getByText('Đang tự tìm ảnh thay thế…')).toBeInTheDocument();
+    const infoToast = screen.getByRole('status');
+    expect(infoToast).toHaveClass('floating-toast--info');
+    expect(infoToast).toHaveTextContent('Đã ẩn ảnh không ưng ý (180 ngày)');
+    expect(screen.getAllByRole('button', { name: /Hoàn tác \(3\)/i }).length).toBeGreaterThanOrEqual(
+      1,
+    );
+
+    // 2. Reset Mặc định -> MUST NOT trigger autoRefill
+    await user.click(screen.getByRole('button', { name: 'Khôi phục ảnh mặc định' }));
+    await waitFor(() => {
+      expect(onDeleteCustomAsset).toHaveBeenCalledWith('custom_happy', {
+        autoRefill: false,
+      });
+    });
+
+    // 3. AI discover loading -> info toast (no progress bar / durationMs=0), then success toast (8000ms)
+    const aiButtons = screen.getAllByRole('button', { name: 'Đổi ảnh AI' });
+    await user.click(aiButtons[0]);
+    const loadingToast = screen.getByRole('status');
+    expect(loadingToast).toHaveClass('floating-toast--info');
+    expect(loadingToast).toHaveTextContent(/Đang tìm ảnh AI mới/);
+    expect(loadingToast.querySelector('.floating-toast-progress-bar')).toBeNull();
+
+    await act(async () => {
+      resolveDiscover({
+        asset: charWithV2.assets[0],
+        bg_removal_engine: 'isnet_directml',
+        width: 1024,
+        height: 1536,
+        can_undo: true,
+        undo_count: 4,
+      });
+    });
+
+    await waitFor(() => {
+      const doneToast = screen.getByRole('status');
+      expect(doneToast).toHaveClass('floating-toast--success');
+      expect(doneToast.querySelector('.floating-toast-progress-bar')).toHaveStyle({
+        animationDuration: '8000ms',
+      });
+    });
+  });
 });

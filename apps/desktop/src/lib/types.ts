@@ -378,6 +378,7 @@ export interface DeleteCustomAssetResponse {
   asset_id: string;
   can_undo?: boolean;
   undo_count?: number;
+  auto_refill_scheduled?: boolean;
 }
 
 export interface UndoCustomAssetResponse {

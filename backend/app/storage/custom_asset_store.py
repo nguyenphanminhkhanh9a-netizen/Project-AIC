@@ -446,6 +446,16 @@ class CustomAssetStore:
         with _MANIFEST_WRITE_LOCK:
             return len(self._load_undo_entries_unlocked(safe_char_id))
 
+    def peek_last_undo_asset_id(self, character_id: str) -> str | None:
+        """Return the `asset_id` of the latest undo snapshot without popping it."""
+        try:
+            safe_char_id = validate_safe_identifier(character_id, "character_id")
+        except ValueError:
+            return None
+        with _MANIFEST_WRITE_LOCK:
+            entries = self._load_undo_entries_unlocked(safe_char_id)
+            return entries[-1].asset_id if entries else None
+
     def capture_asset_snapshot(
         self,
         character_id: str,

@@ -53,7 +53,10 @@ export interface CharactersPanelProps {
     slot?: CustomAssetSlot,
   ) => Promise<CustomAssetImportResponse>;
   onRotateVariants?: () => Promise<RotateVariantsResponse | void>;
-  onDeleteCustomAsset?: (assetId: string) => Promise<DeleteCustomAssetResponse | void>;
+  onDeleteCustomAsset?: (
+    assetId: string,
+    options?: { autoRefill?: boolean; removeBackground?: boolean },
+  ) => Promise<DeleteCustomAssetResponse | void>;
   undoCount?: number;
   onUndoLastAsset?: () => Promise<UndoCustomAssetResponse>;
   onResetDiscoveryHistory?: () => Promise<ResetDiscoveryHistoryResponse>;
@@ -61,6 +64,16 @@ export interface CharactersPanelProps {
   onOpenSettings: () => void;
   onBackToStage: () => void;
 }
+
+interface WardrobeToastState {
+  variant: 'info' | 'success';
+  title: string;
+  subtitle?: string;
+  showUndo: boolean;
+  durationMs?: number;
+}
+
+const REFILL_TIMEOUT_MS = 90_000;
 
 const EMOTION_SLOTS: EmotionKey[] = ['neutral', 'happy', 'shy', 'pout', 'comforting'];
 
@@ -252,12 +265,85 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   const [isResettingHistory, setIsResettingHistory] = useState(false);
   const [localUndoCount, setLocalUndoCount] = useState<number>(undoCount);
   const [switchingCharacterId, setSwitchingCharacterId] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [wardrobeToast, setWardrobeToast] = useState<WardrobeToastState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [refillingSlots, setRefillingSlots] = useState<
+    Record<string, { badgeLabel: string; emotion: EmotionKey }>
+  >({});
+  const refillTimeoutsRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     setLocalUndoCount(undoCount);
   }, [undoCount, currentCharacterId]);
+
+  useEffect(() => {
+    const timeouts = refillTimeoutsRef.current;
+    return () => {
+      Object.values(timeouts).forEach((timerId) => window.clearTimeout(timerId));
+    };
+  }, []);
+
+  const clearRefillSlot = (fullKey: string) => {
+    const existingTimer = refillTimeoutsRef.current[fullKey];
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      delete refillTimeoutsRef.current[fullKey];
+    }
+    setRefillingSlots((prev) => {
+      if (!(fullKey in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[fullKey];
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const readyCustomIds = new Set(
+      assets.filter((a) => a.status === 'ready' && !a.is_core).map((a) => a.asset_id),
+    );
+    const completedEntries: Array<{ fullKey: string; badgeLabel: string; emotion: EmotionKey }> = [];
+
+    Object.entries(refillingSlots).forEach(([fullKey, info]) => {
+      const [charId, emotion, slotKey] = fullKey.split(':');
+      if (charId !== currentCharacterId) {
+        return;
+      }
+      if (readyCustomIds.has(`custom_${emotion}_${slotKey}`)) {
+        completedEntries.push({ fullKey, badgeLabel: info.badgeLabel, emotion: info.emotion });
+      }
+    });
+
+    if (completedEntries.length === 0) {
+      return;
+    }
+
+    completedEntries.forEach(({ fullKey }) => {
+      const existingTimer = refillTimeoutsRef.current[fullKey];
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+        delete refillTimeoutsRef.current[fullKey];
+      }
+    });
+
+    setRefillingSlots((prev) => {
+      const next = { ...prev };
+      completedEntries.forEach(({ fullKey }) => {
+        delete next[fullKey];
+      });
+      return next;
+    });
+
+    const latest = completedEntries[completedEntries.length - 1];
+    const emotionName = EMOTION_LABELS_VI[latest.emotion] ?? latest.emotion;
+    setWardrobeToast({
+      variant: 'success',
+      title: `Đã tự thay ảnh mới cho ${latest.badgeLabel} ("${emotionName}").`,
+      showUndo: localUndoCount > 0,
+      durationMs: 8000,
+    });
+  }, [assets, currentCharacterId, localUndoCount, refillingSlots]);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -266,7 +352,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   }, [activeEmotion]);
 
   useEffect(() => {
-    setStatusMessage(null);
+    setWardrobeToast(null);
     setErrorMessage(null);
   }, [character?.character_id]);
 
@@ -378,18 +464,29 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     }
 
     const emotionName = EMOTION_LABELS_VI[selectedEmotion] ?? selectedEmotion;
+    clearRefillSlot(`${currentCharacterId}:${selectedEmotion}:${slot}`);
     setBusySlotKey(slot);
     setErrorMessage(null);
-    setStatusMessage(`Đang cập nhật ảnh ${badgeLabel} cho biểu cảm "${emotionName}"…`);
+    setWardrobeToast({
+      variant: 'info',
+      title: `Đang cập nhật ảnh ${badgeLabel} cho biểu cảm "${emotionName}"…`,
+      showUndo: false,
+      durationMs: 0,
+    });
 
     try {
       const result = await onImportCustomAsset(selectedEmotion, file, removeBackground, slot);
       if (typeof result.undo_count === 'number') {
         setLocalUndoCount(result.undo_count);
       }
-      setStatusMessage(`Đã cập nhật ảnh ${badgeLabel} cho biểu cảm "${emotionName}".`);
+      setWardrobeToast({
+        variant: 'success',
+        title: `Đã cập nhật ảnh ${badgeLabel} cho biểu cảm "${emotionName}".`,
+        showUndo: true,
+        durationMs: 8000,
+      });
     } catch (err) {
-      setStatusMessage(null);
+      setWardrobeToast(null);
       setErrorMessage(err instanceof Error ? err.message : 'Không thể nạp ảnh anime.');
     } finally {
       setBusySlotKey(null);
@@ -401,17 +498,28 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
       return;
     }
     const emotionName = EMOTION_LABELS_VI[selectedEmotion] ?? selectedEmotion;
+    clearRefillSlot(`${currentCharacterId}:${selectedEmotion}:${slot}`);
     setBusySlotKey(slot);
     setErrorMessage(null);
-    setStatusMessage(`Đang tìm ảnh AI mới cho ${badgeLabel} (${emotionName})…`);
+    setWardrobeToast({
+      variant: 'info',
+      title: `Đang tìm ảnh AI mới cho ${badgeLabel} (${emotionName})…`,
+      showUndo: false,
+      durationMs: 0,
+    });
     try {
       const result = await onAutoDiscoverAsset(selectedEmotion, removeBackground, slot);
       if (typeof result.undo_count === 'number') {
         setLocalUndoCount(result.undo_count);
       }
-      setStatusMessage(`Đã cập nhật ảnh ${badgeLabel} cho biểu cảm "${emotionName}".`);
+      setWardrobeToast({
+        variant: 'success',
+        title: `Đã cập nhật ảnh ${badgeLabel} cho biểu cảm "${emotionName}".`,
+        showUndo: true,
+        durationMs: 8000,
+      });
     } catch (err) {
-      setStatusMessage(null);
+      setWardrobeToast(null);
       setErrorMessage(err instanceof Error ? err.message : 'Không thể tự tìm ảnh biểu cảm.');
     } finally {
       setBusySlotKey(null);
@@ -431,15 +539,41 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     setBusySlotKey(slotKey);
     setErrorMessage(null);
     try {
-      const result = await onDeleteCustomAsset(assetId);
+      const shouldRefill = !isDefaultSlot;
+      const result = await onDeleteCustomAsset(
+        assetId,
+        shouldRefill ? { autoRefill: true, removeBackground } : { autoRefill: false },
+      );
       if (result && typeof result.undo_count === 'number') {
         setLocalUndoCount(result.undo_count);
       }
-      setStatusMessage(
-        isDefaultSlot
-          ? `Đã khôi phục ảnh mặc định gốc cho biểu cảm "${emotionName}".`
-          : `Đã xóa ảnh ${badgeLabel} của biểu cảm "${emotionName}".`,
-      );
+      if (shouldRefill && result?.auto_refill_scheduled !== false) {
+        const refillKey = `${currentCharacterId}:${selectedEmotion}:${slotKey}`;
+        clearRefillSlot(refillKey);
+        setRefillingSlots((prev) => ({
+          ...prev,
+          [refillKey]: { badgeLabel, emotion: selectedEmotion },
+        }));
+        refillTimeoutsRef.current[refillKey] = window.setTimeout(() => {
+          clearRefillSlot(refillKey);
+        }, REFILL_TIMEOUT_MS);
+        setWardrobeToast({
+          variant: 'info',
+          title: 'Đã ẩn ảnh không ưng ý (180 ngày)',
+          subtitle: `Đang tự tìm ảnh thay thế cho ${badgeLabel}…`,
+          showUndo: true,
+          durationMs: 8000,
+        });
+      } else {
+        setWardrobeToast({
+          variant: 'success',
+          title: isDefaultSlot
+            ? `Đã khôi phục ảnh mặc định gốc cho biểu cảm "${emotionName}".`
+            : `Đã xóa ảnh ${badgeLabel} của biểu cảm "${emotionName}".`,
+          showUndo: true,
+          durationMs: 8000,
+        });
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không thể xóa ảnh biểu cảm.');
     } finally {
@@ -453,16 +587,31 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     }
     setIsRotatingVariants(true);
     setErrorMessage(null);
-    setStatusMessage('Đang làm mới biến thể biểu cảm…');
+    setWardrobeToast({
+      variant: 'info',
+      title: 'Đang làm mới biến thể biểu cảm…',
+      showUndo: false,
+      durationMs: 0,
+    });
     try {
       const result = await onRotateVariants();
       if (result && !result.rotated) {
-        setStatusMessage('Kho biến thể đã được cập nhật mới nhất.');
+        setWardrobeToast({
+          variant: 'success',
+          title: 'Kho biến thể đã được cập nhật mới nhất.',
+          showUndo: false,
+          durationMs: 4500,
+        });
       } else {
-        setStatusMessage('Đã làm mới một ảnh biến thể mới trong tủ ảnh.');
+        setWardrobeToast({
+          variant: 'success',
+          title: 'Đã làm mới một ảnh biến thể mới trong tủ ảnh.',
+          showUndo: true,
+          durationMs: 8000,
+        });
       }
     } catch (err) {
-      setStatusMessage(null);
+      setWardrobeToast(null);
       setErrorMessage(err instanceof Error ? err.message : 'Không thể làm mới biến thể.');
     } finally {
       setIsRotatingVariants(false);
@@ -479,12 +628,18 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
       const res = await onUndoLastAsset();
       setLocalUndoCount(res.remaining_undo_count);
       const restoredEmotion = res.asset.emotion as EmotionKey;
+      const suffixMatch = /_(v[12])$/.exec(res.asset.asset_id);
+      const restoredSlot = suffixMatch ? suffixMatch[1] : 'default';
+      clearRefillSlot(`${currentCharacterId}:${restoredEmotion}:${restoredSlot}`);
       setSelectedEmotion(restoredEmotion);
-      setStatusMessage(
-        `Đã khôi phục ảnh trước đó cho biểu cảm "${EMOTION_LABELS_VI[restoredEmotion] ?? restoredEmotion}".`,
-      );
+      setWardrobeToast({
+        variant: 'success',
+        title: `Đã khôi phục ảnh trước đó cho biểu cảm "${EMOTION_LABELS_VI[restoredEmotion] ?? restoredEmotion}".`,
+        showUndo: res.remaining_undo_count > 0,
+        durationMs: 8000,
+      });
     } catch (err) {
-      setStatusMessage(null);
+      setWardrobeToast(null);
       setErrorMessage(err instanceof Error ? err.message : 'Không thể hoàn tác ảnh trước đó.');
     } finally {
       setIsUndoing(false);
@@ -499,13 +654,17 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     setErrorMessage(null);
     try {
       const res = await onResetDiscoveryHistory();
-      setStatusMessage(
-        res.cleared_count > 0
-          ? `Đã mở lại ${res.cleared_count} ảnh từng ẩn — lần tìm tiếp theo có thể hiện lại.`
-          : 'Hiện chưa có ảnh nào bị ẩn trong lịch sử tìm kiếm.',
-      );
+      setWardrobeToast({
+        variant: 'success',
+        title:
+          res.cleared_count > 0
+            ? `Đã mở lại ${res.cleared_count} ảnh từng ẩn — lần tìm tiếp theo có thể hiện lại.`
+            : 'Hiện chưa có ảnh nào bị ẩn trong lịch sử tìm kiếm.',
+        showUndo: false,
+        durationMs: 4500,
+      });
     } catch (err) {
-      setStatusMessage(null);
+      setWardrobeToast(null);
       setErrorMessage(err instanceof Error ? err.message : 'Không thể mở lại ảnh đã ẩn.');
     } finally {
       setIsResettingHistory(false);
@@ -518,7 +677,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     }
     setSwitchingCharacterId(targetCharacterId);
     setErrorMessage(null);
-    setStatusMessage(null);
+    setWardrobeToast(null);
     try {
       await onSwitchCharacter(targetCharacterId);
     } catch (err) {
@@ -565,13 +724,15 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
         />
       )}
 
-      {statusMessage && (
+      {wardrobeToast && (
         <FloatingToastBanner
           toastId="characters-status-toast"
-          variant="success"
-          title={statusMessage}
+          variant={wardrobeToast.variant}
+          title={wardrobeToast.title}
+          subtitle={wardrobeToast.subtitle}
+          durationMs={wardrobeToast.durationMs}
           action={
-            localUndoCount > 0 && onUndoLastAsset
+            wardrobeToast.showUndo && localUndoCount > 0 && onUndoLastAsset
               ? {
                   label: `Hoàn tác (${localUndoCount})`,
                   onClick: handleUndoLast,
@@ -580,7 +741,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                 }
               : undefined
           }
-          onDismiss={() => setStatusMessage(null)}
+          onDismiss={() => setWardrobeToast(null)}
         />
       )}
 
@@ -819,6 +980,9 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                 : undefined;
               const isCurrent = Boolean(slotAsset && activeAssetId === slotAsset.asset_id);
               const isBusy = busySlotKey === slot.slotKey;
+              const isRefilling =
+                !slotAsset &&
+                Boolean(refillingSlots[`${currentCharacterId}:${selectedEmotion}:${slot.slotKey}`]);
               const inputRefKey = `${selectedEmotion}:${slot.slotKey}`;
 
               return (
@@ -867,14 +1031,22 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                       />
                     ) : (
                       <div className="wardrobe-portrait-empty">
-                        <span>{slotAsset ? 'Đang tải ảnh…' : 'Chưa có ảnh biến thể'}</span>
+                        <span>
+                          {slotAsset
+                            ? 'Đang tải ảnh…'
+                            : isRefilling
+                              ? 'Đang tự tìm ảnh thay thế…'
+                              : 'Chưa có ảnh biến thể'}
+                        </span>
                       </div>
                     )}
                   </button>
 
                   <div className="wardrobe-slot-meta">
                     <span className="wardrobe-slot-title">{slot.footerTitle}</span>
-                    <span className="wardrobe-slot-hint">{slot.footerHint}</span>
+                    <span className="wardrobe-slot-hint">
+                      {isRefilling ? 'Đang tự tìm ảnh mới…' : slot.footerHint}
+                    </span>
                   </div>
 
                   <div className="wardrobe-slot-actions">

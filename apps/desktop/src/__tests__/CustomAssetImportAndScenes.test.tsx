@@ -112,7 +112,7 @@ describe('M3 Task 3.2: Custom Anime Asset Import & Scene Switching', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Ngại ngùng/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Khôi phục ảnh mặc định' }));
     await waitFor(() => {
-      expect(onDeleteCustomAsset).toHaveBeenCalledWith('custom_shy');
+      expect(onDeleteCustomAsset).toHaveBeenCalledWith('custom_shy', { autoRefill: false });
     });
   });
 

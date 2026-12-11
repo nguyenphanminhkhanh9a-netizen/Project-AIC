@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,6 +22,7 @@ from app.pipeline.custom_import import (
     CustomAssetImportResult,
     DiscoveryCandidate,
     auto_discover_anime_asset,
+    is_monochrome_or_lineart,
     score_discovery_candidate,
 )
 from app.pipeline.security.safe_downloader import SafeDownloaderError
@@ -497,3 +500,252 @@ def test_failed_import_or_discover_does_not_push_undo_backup(
     )
     assert bad_disc.status_code == 422
     assert store.get_undo_stack_count("miku_nakano") == 0
+
+
+def test_score_discovery_candidate_rejects_landscape_across_all_3_sources() -> None:
+    for src in ("danbooru", "konachan", "safebooru"):
+        landscape = DiscoveryCandidate(
+            source=src,
+            raw_id="888",
+            post_id=f"{src}:888",
+            file_url=f"https://{src}.example/bg.jpg",
+            width=3041,
+            height=1710,
+            score=100,
+            tags=frozenset({"nakano_miku", "solo", "smile"}),
+        )
+        passed, score, _matched = score_discovery_candidate(landscape, "happy", "miku_nakano")
+        assert passed is False, f"{src} should reject landscape 3041x1710"
+        assert score == -999.0
+
+
+def test_is_monochrome_or_lineart_pixel_chroma_gate() -> None:
+    # Untagged grayscale manga page -> must be rejected
+    bw = Image.new("RGBA", (256, 384), (245, 245, 245, 255))
+    bw_draw = ImageDraw.Draw(bw)
+    bw_draw.rectangle([40, 40, 210, 340], fill=(90, 90, 90, 255))
+    bw_draw.rectangle([70, 80, 180, 220], fill=(25, 25, 25, 255))
+    assert is_monochrome_or_lineart(bw) is True
+
+    # Colorful anime character on large pure-white background -> must pass
+    color = Image.new("RGBA", (256, 384), (255, 255, 255, 255))
+    c_draw = ImageDraw.Draw(color)
+    c_draw.rectangle([80, 60, 176, 340], fill=(235, 110, 160, 255))
+    c_draw.ellipse([96, 80, 160, 144], fill=(95, 180, 245, 255))
+    assert is_monochrome_or_lineart(color) is False
+
+
+@pytest.mark.asyncio
+async def test_auto_discover_rejects_poor_post_matting_framing_and_picks_next(
+    tmp_path: Path,
+) -> None:
+    store = CustomAssetStore(custom_root=tmp_path / "custom")
+    pack_dir = Path(__file__).resolve().parents[1] / "app" / "resources" / "characters" / "miku_nakano"
+    base_manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+
+    tiny_cut_img = _make_distinct_portrait_png(101)
+    good_img = _make_distinct_portrait_png(102)
+    danbooru_posts = [
+        {
+            "id": 8101,
+            "file_url": "https://danbooru.donmai.us/data/tiny.png",
+            "rating": "g",
+            "tag_string": "nakano_miku solo smile upper_body",
+            "fav_count": 500,
+            "image_width": 900,
+            "image_height": 1200,
+        },
+        {
+            "id": 8102,
+            "file_url": "https://danbooru.donmai.us/data/good.png",
+            "rating": "g",
+            "tag_string": "nakano_miku solo smile upper_body",
+            "fav_count": 400,
+            "image_width": 900,
+            "image_height": 1200,
+        },
+    ]
+
+    class _FramingGateBg:
+        execution_provider = "CPUExecutionProvider"
+        model_name = "test-framing-bg"
+
+        async def remove_background(
+            self, image_bytes: bytes, **_kwargs: Any
+        ) -> tuple[bytes, dict[str, Any]]:
+            # First candidate becomes a tiny 240x180 figure at the bottom; second stays full-height
+            if image_bytes == tiny_cut_img:
+                tiny = Image.new("RGBA", (640, 860), (0, 0, 0, 0))
+                ImageDraw.Draw(tiny).rectangle([200, 680, 440, 860], fill=(220, 120, 160, 255))
+                buf = io.BytesIO()
+                tiny.save(buf, format="PNG")
+                return buf.getvalue(), {}
+            return image_bytes, {}
+
+        def release(self) -> None:
+            return None
+
+    dl = _FakeMultiSourceDownloader(
+        {
+            "https://danbooru.donmai.us/posts.json?tags=nakano_miku+rating%3Ag&limit=100&page=1": json.dumps(
+                danbooru_posts
+            ).encode("utf-8"),
+            "https://danbooru.donmai.us/posts.json?tags=nakano_miku+rating%3Ag&limit=100&page=2": b"[]",
+            "https://danbooru.donmai.us/data/tiny.png": tiny_cut_img,
+            "https://danbooru.donmai.us/data/good.png": good_img,
+        }
+    )
+
+    result = await auto_discover_anime_asset(
+        character_id="miku_nakano",
+        emotion="happy",
+        base_manifest=base_manifest,
+        remove_background=True,
+        custom_store=store,
+        downloader=dl,  # type: ignore[arg-type]
+        bg_provider=_FramingGateBg(),
+    )
+    assert "booru_post:danbooru:8102" in result.asset.tags
+
+
+def test_history_preserves_source_sha256_and_fills_missing_perceptual_hashes(
+    isolated_client: tuple[TestClient, dict[str, str], Path],
+) -> None:
+    client, headers, _custom_dir = isolated_client
+    store = CustomAssetStore()
+    legacy_bytes = _make_distinct_portrait_png(66)
+    original_src_hash = "a" * 64
+    # Seed an asset that has `source_sha256` but intentionally lacks `dhash:`/`phash:` tags
+    store.save_custom_asset(
+        "miku_nakano",
+        "shy",
+        legacy_bytes,
+        state="speaking",
+        outfit="school_uniform",
+        slot="v1",
+        tags=["auto_discovered", "source:danbooru", "booru_post:danbooru:6601", f"source_sha256:{original_src_hash}"],
+    )
+
+    del_resp = client.delete(
+        "/api/v1/characters/miku_nakano/assets/custom/custom_shy_v1",
+        headers=headers,
+    )
+    assert del_resp.status_code == 200
+    history = store.load_discovery_history("miku_nakano")
+    entry = next(e for e in history if e.post_id == "danbooru:6601")
+    assert entry.sha256 == original_src_hash
+    assert entry.dhash is not None
+    assert entry.phash is not None
+
+
+@pytest.mark.asyncio
+async def test_delete_variant_auto_refill_and_undo_cancellation(
+    isolated_client: tuple[TestClient, dict[str, str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.v1 import characters as characters_api
+    from app.main import app as fastapi_app
+
+    client, headers, _custom_dir = isolated_client
+    store = CustomAssetStore()
+    old_bytes = _make_distinct_portrait_png(71)
+    store.save_custom_asset(
+        "miku_nakano",
+        "happy",
+        old_bytes,
+        state="speaking",
+        outfit="school_uniform",
+        slot="v2",
+        tags=["auto_discovered", "source:danbooru", "booru_post:danbooru:7101"],
+    )
+    # Also seed a default asset so we can verify `auto_refill=true` does NOT trigger for default
+    store.save_custom_asset(
+        "miku_nakano",
+        "pout",
+        _make_distinct_portrait_png(72),
+        state="speaking",
+        outfit="school_uniform",
+        slot="default",
+        tags=["user_uploaded"],
+    )
+
+    refill_started = threading.Event()
+    allow_refill_finish = threading.Event()
+
+    async def _slow_discover(**kwargs: Any) -> CustomAssetImportResult:
+        refill_started.set()
+        while not allow_refill_finish.is_set():
+            await asyncio.sleep(0.01)
+        should_abort = kwargs.get("should_abort")
+        if callable(should_abort) and should_abort():
+            raise asyncio.CancelledError("aborted")
+        pack_dir = Path(__file__).resolve().parents[1] / "app" / "resources" / "characters" / "miku_nakano"
+        manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+        return await import_custom_anime_asset(
+            _make_distinct_portrait_png(73),
+            character_id="miku_nakano",
+            emotion=kwargs["emotion"],
+            base_manifest=manifest,
+            remove_background=False,
+            custom_store=store,
+            slot=kwargs["slot"],
+            should_abort=should_abort,
+        )
+
+    from app.pipeline.custom_import import import_custom_anime_asset
+
+    monkeypatch.setattr(characters_api, "auto_discover_anime_asset", _slow_discover)
+
+    # 1. Default slot with auto_refill=true MUST NOT schedule refill
+    del_default = client.delete(
+        "/api/v1/characters/miku_nakano/assets/custom/custom_pout?auto_refill=true",
+        headers=headers,
+    )
+    assert del_default.status_code == 200
+    assert del_default.json()["auto_refill_scheduled"] is False
+
+    # 2. Variant v2 with auto_refill=true schedules refill, then Undo cancels it cleanly
+    del_v2 = client.delete(
+        "/api/v1/characters/miku_nakano/assets/custom/custom_happy_v2?auto_refill=true",
+        headers=headers,
+    )
+    assert del_v2.status_code == 200
+    assert del_v2.json()["auto_refill_scheduled"] is True
+    undo_before = del_v2.json()["undo_count"]
+
+    for _ in range(200):
+        if refill_started.is_set():
+            break
+        await asyncio.sleep(0.01)
+    assert refill_started.is_set()
+
+    undo_resp = client.post(
+        "/api/v1/characters/miku_nakano/assets/custom/undo-last",
+        headers=headers,
+    )
+    assert undo_resp.status_code == 200
+    assert undo_resp.json()["asset"]["asset_id"] == "custom_happy_v2"
+    assert undo_resp.json()["remaining_undo_count"] == undo_before - 1
+
+    allow_refill_finish.set()
+    await asyncio.sleep(0.05)
+    # Old asset must still be intact (not overwritten by aborted refill)
+    resolved = store.resolve_custom_asset_file("miku_nakano", "custom_happy_v2")
+    assert resolved is not None
+    assert resolved[0].read_bytes() == old_bytes
+
+    # 3. Verify refill completes & does NOT push an extra undo entry when not cancelled
+    del_v2_again = client.delete(
+        "/api/v1/characters/miku_nakano/assets/custom/custom_happy_v2?auto_refill=true",
+        headers=headers,
+    )
+    assert del_v2_again.status_code == 200
+    assert del_v2_again.json()["auto_refill_scheduled"] is True
+    undo_after_delete = del_v2_again.json()["undo_count"]
+    for _ in range(200):
+        if store.resolve_custom_asset_file("miku_nakano", "custom_happy_v2") is not None:
+            break
+        await asyncio.sleep(0.01)
+    assert store.resolve_custom_asset_file("miku_nakano", "custom_happy_v2") is not None
+    assert store.get_undo_stack_count("miku_nakano") == undo_after_delete
+    _ = fastapi_app
