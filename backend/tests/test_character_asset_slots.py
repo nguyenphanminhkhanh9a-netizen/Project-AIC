@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from PIL import Image
 from app.core import config as app_config
 from app.domain.events import EventType
 from app.main import app
+from app.pipeline.custom_import import CustomAssetImportResult
 
 
 def _make_png_bytes(color: tuple[int, int, int, int]) -> bytes:
@@ -47,7 +49,9 @@ class _FakeDownloader:
 
 
 @pytest.fixture()
-def isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def isolated_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[tuple[TestClient, dict[str, str]]]:
     token = "test-slot-token-123456"
     monkeypatch.setenv("AIC_SESSION_TOKEN", token)
     monkeypatch.setattr(app_config.settings, "session_token", token)
@@ -122,7 +126,7 @@ def test_auto_discover_v2_excludes_existing_and_delete_v1_reverts_to_clean_emoti
     from app.api.v1 import characters as characters_api
     from app.pipeline.custom_import import auto_discover_anime_asset as real_auto_discover
 
-    async def _wrapped_auto_discover(**kwargs: Any):
+    async def _wrapped_auto_discover(**kwargs: Any) -> CustomAssetImportResult:
         captured_calls.append(kwargs)
         kwargs["downloader"] = _FakeDownloader(img1, img2)
         return await real_auto_discover(**kwargs)

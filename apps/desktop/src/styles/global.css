@@ -1750,15 +1750,15 @@ body.overlay-mode #root {
 }
 
 .voice-pack-pill.status-configured {
-  border-color: rgba(74, 222, 128, 0.4);
-  background: var(--status-online-soft);
-  color: var(--status-online);
+  border-color: var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
 }
 
 .voice-pack-pill.status-failed {
-  border-color: rgba(255, 92, 147, 0.5);
-  background: var(--accent-pink-soft);
-  color: var(--accent-pink-light);
+  border-color: rgba(239, 68, 68, 0.28);
+  background: var(--bg-card);
+  color: var(--text-secondary);
 }
 
 .btn-glass-subtle {
@@ -4679,7 +4679,7 @@ body.overlay-mode #root {
 
 .wardrobe-portrait-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 16px;
 }
 
@@ -4764,6 +4764,10 @@ body.overlay-mode #root {
   background: rgba(18, 19, 24, 0.88);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
+}
+
+.wardrobe-corner-pill--live .status-dot {
+  background: var(--status-online);
 }
 
 .wardrobe-slot-meta {
