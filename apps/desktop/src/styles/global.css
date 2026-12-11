@@ -1750,15 +1750,15 @@ body.overlay-mode #root {
 }
 
 .voice-pack-pill.status-configured {
-  border-color: rgba(74, 222, 128, 0.4);
-  background: var(--status-online-soft);
-  color: var(--status-online);
+  border-color: var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
 }
 
 .voice-pack-pill.status-failed {
-  border-color: rgba(255, 92, 147, 0.5);
-  background: var(--accent-pink-soft);
-  color: var(--accent-pink-light);
+  border-color: rgba(239, 68, 68, 0.28);
+  background: var(--bg-card);
+  color: var(--text-secondary);
 }
 
 .btn-glass-subtle {
@@ -4354,5 +4354,604 @@ body.overlay-mode #root {
   .settings-vault-card {
     padding: 10px;
     font-size: 11px;
+  }
+}
+
+/* ==========================================================================
+   PR #43: Obsidian & Sakura Mist Characters Wardrobe (Kiểu 1) & Memory Notebook
+   ========================================================================== */
+
+.characters-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.characters-top-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 16px;
+}
+
+.wardrobe-top-card {
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wardrobe-controls-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.wardrobe-control-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wardrobe-section-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.companion-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.companion-card {
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.companion-card--active {
+  border-color: var(--border-pink-medium);
+  background: linear-gradient(155deg, rgba(235, 111, 158, 0.08), var(--bg-surface) 75%);
+}
+
+.companion-card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.companion-avatar-box {
+  width: 48px;
+  height: 48px;
+  border-radius: 11px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.companion-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.companion-avatar-fallback {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.companion-identity {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.companion-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.companion-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.companion-desc {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.companion-switch-btn {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-medium);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.companion-switch-btn:hover:not(:disabled) {
+  border-color: var(--border-pink-medium);
+  color: var(--text-primary);
+}
+
+.companion-bond-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.companion-bond-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.companion-bond-track {
+  flex: 1;
+}
+
+.wardrobe-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.wardrobe-chip {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.wardrobe-chip:hover {
+  border-color: var(--border-medium);
+  color: var(--text-primary);
+}
+
+.wardrobe-chip--active {
+  border-color: var(--border-pink-medium);
+  background: var(--accent-pink-soft);
+  color: var(--accent-pink-light);
+  font-weight: 600;
+}
+
+.wardrobe-main-card {
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.wardrobe-main-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.wardrobe-main-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wardrobe-main-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wardrobe-main-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wardrobe-bg-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.wardrobe-switch-track {
+  width: 34px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-medium);
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.wardrobe-switch-track.is-on {
+  background: var(--accent-pink);
+  border-color: var(--accent-pink);
+  justify-content: flex-end;
+}
+
+.wardrobe-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.wardrobe-emotion-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.wardrobe-emotion-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.wardrobe-emotion-tab:hover {
+  border-color: var(--border-medium);
+  color: var(--text-primary);
+}
+
+.wardrobe-emotion-tab--active {
+  border-color: var(--border-pink-medium);
+  background: var(--accent-pink-soft);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.wardrobe-emotion-count {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.wardrobe-emotion-tab--active .wardrobe-emotion-count {
+  background: rgba(235, 111, 158, 0.22);
+  color: var(--accent-pink-light);
+}
+
+.wardrobe-portrait-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.wardrobe-slot-card {
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.15s ease;
+}
+
+.wardrobe-slot-card--current {
+  border-color: var(--border-pink-medium);
+}
+
+.wardrobe-portrait-frame {
+  position: relative;
+  width: 100%;
+  height: 272px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: radial-gradient(circle at 50% 30%, #191b22 0%, #111217 100%);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.wardrobe-portrait-frame:disabled {
+  cursor: default;
+}
+
+.wardrobe-portrait-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+}
+
+.wardrobe-portrait-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wardrobe-corner-pill {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wardrobe-corner-pill--sakura {
+  background: var(--accent-pink);
+  color: var(--text-on-accent);
+}
+
+.wardrobe-corner-pill--muted {
+  background: rgba(18, 19, 24, 0.85);
+  border: 1px solid var(--border-medium);
+  color: var(--text-secondary);
+}
+
+.wardrobe-corner-pill--live {
+  left: auto;
+  right: 10px;
+  background: rgba(18, 19, 24, 0.88);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.wardrobe-corner-pill--live .status-dot {
+  background: var(--status-online);
+}
+
+.wardrobe-slot-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wardrobe-slot-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.wardrobe-slot-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.wardrobe-slot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wardrobe-action-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.wardrobe-action-btn:hover:not(:disabled) {
+  border-color: var(--border-medium);
+}
+
+.wardrobe-action-btn--ai {
+  border-color: var(--border-pink-subtle);
+  background: var(--accent-pink-soft);
+  color: var(--accent-pink-light);
+}
+
+.wardrobe-action-btn--ai:hover:not(:disabled) {
+  border-color: var(--border-pink-medium);
+}
+
+.wardrobe-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wardrobe-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.wardrobe-icon-btn--danger {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.25);
+}
+
+.wardrobe-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Memory Notebook (PR #43) */
+
+.memory-importance-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.memory-importance-btn {
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.memory-importance-btn.is-active {
+  background: var(--accent-pink-soft);
+  border-color: var(--border-pink-medium);
+  color: var(--accent-pink-light);
+  font-weight: 600;
+}
+
+.memory-filter-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.memory-type-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.memory-filter-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.memory-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.memory-search-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.memory-search-input {
+  padding-left: 32px;
+  min-width: 210px;
+}
+
+.memory-status-select {
+  min-width: 165px;
+}
+
+.memory-cards-grid-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.memory-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.memory-card-content--clean {
+  font-size: 14px;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+@media (max-width: 980px) {
+  .characters-top-grid,
+  .wardrobe-controls-card,
+  .memory-cards-grid-2col {
+    grid-template-columns: 1fr;
   }
 }

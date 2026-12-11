@@ -79,6 +79,7 @@ export function App() {
     switchCharacter,
     importCustomAsset,
     autoDiscoverAsset,
+    rotateVariantsNow,
     deleteCustomAsset,
     loadAssetThumbnail,
     releaseSpriteUrl,
@@ -470,6 +471,7 @@ export function App() {
             onSelectScene={selectScene}
             onImportCustomAsset={importCustomAsset}
             onAutoDiscoverAsset={autoDiscoverAsset}
+            onRotateVariants={rotateVariantsNow}
             onDeleteCustomAsset={deleteCustomAsset}
             onLoadThumbnail={loadAssetThumbnail}
             onOpenSettings={() => setActiveTab('settings')}

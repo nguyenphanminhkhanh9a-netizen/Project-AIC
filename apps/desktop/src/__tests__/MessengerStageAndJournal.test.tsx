@@ -414,15 +414,17 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
       />,
     );
 
-    const moodSection = screen.getByLabelText('Tâm trạng hiện tại và Độ thân thiết');
-    expect(within(moodSection).getByText('Ngại ngùng · shy')).toBeInTheDocument();
-    expect(within(moodSection).getByText('Độ thân thiết · Bond Lv.6')).toBeInTheDocument();
-    expect(within(moodSection).getByText('48%')).toBeInTheDocument();
+    const charPanel = screen.getByLabelText('Hồ sơ nhân vật');
+    expect(within(charPanel).getByText('Thân thiết Lv.6')).toBeInTheDocument();
+    expect(within(charPanel).getByRole('progressbar', { name: 'Độ thân thiết Nakano Miku' })).toHaveAttribute(
+      'aria-valuenow',
+      '48',
+    );
 
-    await user.click(within(moodSection).getByRole('button', { name: 'Vui vẻ' }));
+    await user.click(within(charPanel).getAllByRole('button', { name: 'Vui vẻ' })[0]);
     expect(onSelectEmotion).toHaveBeenCalledWith('happy');
 
-    await user.click(screen.getByRole('button', { name: 'Hoàng Hôn Ấm' }));
+    await user.click(screen.getByRole('button', { name: 'Hoàng hôn ấm' }));
     expect(onSelectScene).toHaveBeenCalledWith('sunset_warm');
   });
 

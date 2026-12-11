@@ -409,7 +409,10 @@ describe('Multi-Variant Emotion Pool (1 Default + 2 Variants)', () => {
       />,
     );
 
-    expect(screen.getByText('1 mặc định + 2 biến thể')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Vui vẻ\s*3/i })).toBeInTheDocument();
+    expect(screen.getByText('Mặc định')).toBeInTheDocument();
+    expect(screen.getByText('Biến thể 1')).toBeInTheDocument();
+    expect(screen.getByText('Biến thể 2')).toBeInTheDocument();
   });
 
   it('OverlayApp NEVER calls rotate-variants and remains minimal', async () => {

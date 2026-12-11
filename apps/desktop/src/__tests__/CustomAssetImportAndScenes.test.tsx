@@ -88,25 +88,29 @@ describe('M3 Task 3.2: Custom Anime Asset Import & Scene Switching', () => {
       />,
     );
 
-    // Only 1 slot (`shy`) has custom_shy -> only 1 "Xóa ảnh custom" button should render
-    const deleteButtons = screen.getAllByRole('button', { name: 'Xóa ảnh custom' });
-    expect(deleteButtons).toHaveLength(1);
-    expect(screen.getByText('Ảnh Anime Custom')).toBeInTheDocument();
+    // Only `shy` has custom_shy -> "Khôi phục ảnh mặc định" is enabled for shy
+    const restoreBtn = screen.getByRole('button', { name: 'Khôi phục ảnh mặc định' });
+    expect(restoreBtn).not.toBeDisabled();
+    expect(screen.getByText('Ảnh chính · Ngại ngùng')).toBeInTheDocument();
 
-    // Upload an anime image for `Bình tĩnh` (`neutral`)
-    const fileInput = screen.getByLabelText('Chọn file ảnh anime cho Bình tĩnh');
+    // Switch to `Bình tĩnh` (`neutral`) tab and upload an anime image into default slot
+    fireEvent.click(screen.getByRole('tab', { name: /Bình tĩnh/i }));
+    expect(screen.getByRole('button', { name: 'Khôi phục ảnh mặc định' })).toBeDisabled();
+
+    const fileInput = screen.getByLabelText('Tải ảnh Mặc định từ máy');
     const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'miku.png', {
       type: 'image/png',
     });
     fireEvent.change(fileInput, { target: { files: [file] } });
 
     await waitFor(() => {
-      expect(onImportCustomAsset).toHaveBeenCalledWith('neutral', file, true);
+      expect(onImportCustomAsset).toHaveBeenCalledWith('neutral', file, true, 'default');
     });
-    expect(await screen.findByRole('status')).toHaveTextContent('IS-Net DirectML (GPU)');
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã cập nhật ảnh Mặc định');
 
-    // Click "Xóa ảnh custom" for shy
-    fireEvent.click(deleteButtons[0]);
+    // Switch back to `Ngại ngùng` and click "Khôi phục ảnh mặc định"
+    fireEvent.click(screen.getByRole('tab', { name: /Ngại ngùng/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Khôi phục ảnh mặc định' }));
     await waitFor(() => {
       expect(onDeleteCustomAsset).toHaveBeenCalledWith('custom_shy');
     });

@@ -10,6 +10,7 @@ import type {
   CreateMemoryRequest,
   CreateReminderRequest,
   CustomAssetImportResponse,
+  CustomAssetSlot,
   DeleteCustomAssetResponse,
   DeleteMemoryResponse,
   DeleteReminderResponse,
@@ -437,6 +438,7 @@ export class SidecarApiClient {
     emotion: EmotionKey,
     removeBackground = true,
     conversationId?: string,
+    slot?: CustomAssetSlot,
   ): Promise<CustomAssetImportResponse> {
     const encodedChar = encodeURIComponent(characterId);
     const formData = new FormData();
@@ -445,6 +447,9 @@ export class SidecarApiClient {
     formData.append('remove_background', removeBackground ? 'true' : 'false');
     if (conversationId) {
       formData.append('conversation_id', conversationId);
+    }
+    if (slot) {
+      formData.append('slot', slot);
     }
 
     const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/assets/import`, {

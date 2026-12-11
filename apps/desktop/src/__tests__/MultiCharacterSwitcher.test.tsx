@@ -639,14 +639,14 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
     const charPanel = await screen.findByLabelText('Hồ sơ nhân vật');
     await waitFor(() => {
-      expect(within(charPanel).getByText('Độ thân thiết · Bond Lv.5')).toBeInTheDocument();
+      expect(within(charPanel).getByText('Thân thiết Lv.5')).toBeInTheDocument();
     });
     const soraCard = await screen.findByLabelText('Thẻ nhân vật Sora Kurosaki');
     const mikuCard = screen.getByLabelText('Thẻ nhân vật Nakano Miku');
     expect(within(mikuCard).getByText('Đang chọn')).toBeInTheDocument();
 
     // Switch to Sora Kurosaki via 1-click button
-    await user.click(within(soraCard).getByRole('button', { name: 'Chọn nhân vật' }));
+    await user.click(within(soraCard).getByRole('button', { name: 'Chuyển sang' }));
 
     await waitFor(() => {
       expect(state.activeSwitchCalls).toContainEqual({
@@ -658,14 +658,13 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
 
     // CharactersPanel Bond Lv must reflect Sora's isolated profile with zero Miku data
     await waitFor(() => {
-      expect(within(charPanel).getByText('Độ thân thiết · Bond Lv.2')).toBeInTheDocument();
-      expect(within(charPanel).getByText('35%')).toBeInTheDocument();
+      expect(within(charPanel).getByText('Thân thiết Lv.2')).toBeInTheDocument();
+      expect(
+        within(charPanel).getByRole('progressbar', { name: 'Độ thân thiết Sora Kurosaki' }),
+      ).toHaveAttribute('aria-valuenow', '35');
     });
-    expect(within(charPanel).queryByText('Độ thân thiết · Bond Lv.5')).not.toBeInTheDocument();
+    expect(within(charPanel).queryByText('Thân thiết Lv.5')).not.toBeInTheDocument();
 
-    // CharactersPanel active metadata switched to Sora
-    expect(screen.getByText('sora_kurosaki')).toBeInTheDocument();
-    expect(screen.getByText('autumn_coat')).toBeInTheDocument();
     expect(within(soraCard).getByText('Đang chọn')).toBeInTheDocument();
 
     // MemoryPanel queries character_id=sora_kurosaki and shows zero Miku memories
@@ -790,7 +789,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
 
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
     const soraCard = await screen.findByLabelText('Thẻ nhân vật Sora Kurosaki');
-    await user.click(within(soraCard).getByRole('button', { name: 'Chọn nhân vật' }));
+    await user.click(within(soraCard).getByRole('button', { name: 'Chuyển sang' }));
 
     await waitFor(() => {
       expect(document.querySelector('.brand-subtitle')).toHaveTextContent('Sora Kurosaki');

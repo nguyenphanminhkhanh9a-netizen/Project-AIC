@@ -544,11 +544,12 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
     const charPanel = await screen.findByLabelText('Hồ sơ nhân vật');
     await waitFor(() => {
-      expect(within(charPanel).getByText('Độ thân thiết · Bond Lv.4')).toBeInTheDocument();
-      expect(within(charPanel).getByText('64%')).toBeInTheDocument();
+      expect(within(charPanel).getByText('Thân thiết Lv.4')).toBeInTheDocument();
     });
 
-    const progress = within(charPanel).getByRole('progressbar');
+    const progress = within(charPanel).getByRole('progressbar', {
+      name: 'Độ thân thiết Nakano Miku',
+    });
     expect(progress).toHaveAttribute('aria-valuenow', '64');
     const fill = progress.querySelector('.bond-fill') as HTMLElement;
     expect(fill).toHaveStyle({ width: '64%' });
@@ -608,9 +609,8 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
 
-    // 1. Create manual memory
+    // 1. Create manual memory (memory_key hidden -> always null)
     await user.selectOptions(within(panel).getByLabelText('Loại ký ức'), 'routine');
-    await user.type(within(panel).getByLabelText('Khóa ký ức (tùy chọn)'), 'night_tea');
     await user.type(
       within(panel).getByLabelText('Nội dung ký ức'),
       'Thường nghe nhạc lofi lúc 22h tối',
@@ -623,9 +623,9 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     expect(store.createBodies[0]).toMatchObject({
       character_id: 'miku_nakano',
       memory_type: 'routine',
-      memory_key: 'night_tea',
       content: 'Thường nghe nhạc lofi lúc 22h tối',
     });
+    expect(store.createBodies[0]?.memory_key).toBeUndefined();
     await waitFor(() => {
       expect(within(panel).getByText('Thường nghe nhạc lofi lúc 22h tối')).toBeInTheDocument();
     });
@@ -643,7 +643,8 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     });
 
     await user.selectOptions(within(panel).getByLabelText('Lọc theo trạng thái'), 'active');
-    await user.selectOptions(within(panel).getByLabelText('Lọc theo loại'), 'routine');
+    const typeFilterGroup = within(panel).getByRole('group', { name: 'Lọc theo loại' });
+    await user.click(within(typeFilterGroup).getByRole('button', { name: 'Thói quen' }));
     await waitFor(() => {
       expect(
         store.listCalls.some(
@@ -656,7 +657,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     // Reset filter to all
     await user.selectOptions(within(panel).getByLabelText('Lọc theo trạng thái'), 'all');
-    await user.selectOptions(within(panel).getByLabelText('Lọc theo loại'), 'all');
+    await user.click(within(typeFilterGroup).getByRole('button', { name: 'Tất cả' }));
     await waitFor(() => {
       expect(within(panel).getByText('Đang ôn thi JLPT N2 trong năm nay')).toBeInTheDocument();
     });
@@ -736,8 +737,14 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
 
-    // 1. Changelog & Undo
-    expect(within(panel).getByText(/create · auto_extractor · v1/)).toBeInTheDocument();
+    // 1. Collapsible Changelog & Undo
+    const changelogToggle = within(panel).getByRole('button', {
+      name: /Lịch sử chỉnh sửa & Hoàn tác/i,
+    });
+    expect(changelogToggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(changelogToggle);
+    expect(changelogToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(panel).getByText(/Đã thêm · Tự động/)).toBeInTheDocument();
     await user.click(within(panel).getByRole('button', { name: 'Hoàn tác' }));
 
     await waitFor(() => {
@@ -745,7 +752,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
       expect(
         within(panel).getByText('Thích uống trà xanh rang hojicha vào buổi tối'),
       ).toBeInTheDocument();
-      expect(within(panel).getByText(/undo · user · v2/)).toBeInTheDocument();
+      expect(within(panel).getByText(/Đã hoàn tác · Bạn/)).toBeInTheDocument();
     });
 
     // 2. Toggle memory_enabled -> PATCH /api/v1/memories/settings
@@ -768,7 +775,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     createObjSpy.mockClear();
     revokeObjSpy.mockClear();
 
-    await user.click(within(panel).getByRole('button', { name: 'Xuất JSON' }));
+    await user.click(within(panel).getByRole('button', { name: /Sao lưu \(\.json\)/i }));
 
     await waitFor(() => {
       expect(store.exportCalls).toBe(1);
