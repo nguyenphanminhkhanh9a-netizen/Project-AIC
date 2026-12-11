@@ -477,16 +477,9 @@ async def test_auto_bootstrap_and_rediscover_never_duplicate_candidates(
         bg_provider=fake_bg,
         bg_engine_override="heuristic_fallback",
     )
-    assert any(
-        t
-        in {
-            "booru_post:105",
-            "booru_post:safebooru:105",
-            "booru_post:106",
-            "booru_post:safebooru:106",
-        }
-        for t in rediscover_res.asset.tags
-    )
+    rediscover_tags = {t for t in rediscover_res.asset.tags if t.startswith("booru_post:")}
+    assert len(rediscover_tags) == 1
+    assert rediscover_tags.isdisjoint(booru_tags)
 
 
 @pytest.mark.asyncio

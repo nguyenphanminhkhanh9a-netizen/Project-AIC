@@ -402,3 +402,98 @@ def test_five_step_undo_ring_buffer_unreject_and_reset_discovery_history(
     assert reset_resp.status_code == 200
     assert reset_resp.json()["cleared_count"] >= 1
     assert store.load_discovery_history("miku_nakano") == []
+
+
+@pytest.mark.asyncio
+async def test_auto_discover_skips_corrupt_candidate_raising_sanitization_error(
+    tmp_path: Path,
+) -> None:
+    store = CustomAssetStore(custom_root=tmp_path / "custom")
+    pack_dir = Path(__file__).resolve().parents[1] / "app" / "resources" / "characters" / "miku_nakano"
+    base_manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+
+    good_img = _make_distinct_portrait_png(42)
+    danbooru_posts = [
+        {
+            "id": 7771,
+            "file_url": "https://danbooru.donmai.us/data/corrupt.png",
+            "rating": "g",
+            "tag_string": "nakano_miku solo smile upper_body",
+            "fav_count": 300,
+            "image_width": 1000,
+            "image_height": 1400,
+        },
+        {
+            "id": 7772,
+            "file_url": "https://danbooru.donmai.us/data/good.png",
+            "rating": "g",
+            "tag_string": "nakano_miku solo smile upper_body",
+            "fav_count": 250,
+            "image_width": 1000,
+            "image_height": 1400,
+        },
+    ]
+
+    dl = _FakeMultiSourceDownloader(
+        {
+            "https://danbooru.donmai.us/posts.json?tags=nakano_miku+rating%3Ag&limit=100&page=1": json.dumps(
+                danbooru_posts
+            ).encode("utf-8"),
+            "https://danbooru.donmai.us/posts.json?tags=nakano_miku+rating%3Ag&limit=100&page=2": b"[]",
+            "https://danbooru.donmai.us/data/corrupt.png": b"<html>not an image</html>",
+            "https://danbooru.donmai.us/data/good.png": good_img,
+        }
+    )
+
+    result = await auto_discover_anime_asset(
+        character_id="miku_nakano",
+        emotion="happy",
+        base_manifest=base_manifest,
+        remove_background=False,
+        custom_store=store,
+        downloader=dl,  # type: ignore[arg-type]
+        bg_engine_override="heuristic_fallback",
+    )
+    assert "booru_post:danbooru:7772" in result.asset.tags
+
+
+def test_failed_import_or_discover_does_not_push_undo_backup(
+    isolated_client: tuple[TestClient, dict[str, str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.v1 import characters as characters_api
+
+    client, headers, _custom_dir = isolated_client
+    seed_img = _make_distinct_portrait_png(55)
+    imp = client.post(
+        "/api/v1/characters/miku_nakano/assets/import",
+        headers=headers,
+        data={"emotion": "happy", "remove_background": "false", "slot": "default"},
+        files={"file": ("seed.png", seed_img, "image/png")},
+    )
+    assert imp.status_code == 200
+    assert imp.json()["undo_count"] == 0
+
+    # Failed upload (corrupt bytes) must not push a snapshot to undo stack
+    bad_imp = client.post(
+        "/api/v1/characters/miku_nakano/assets/import",
+        headers=headers,
+        data={"emotion": "happy", "remove_background": "false", "slot": "default"},
+        files={"file": ("bad.png", b"not-an-image", "image/png")},
+    )
+    assert bad_imp.status_code in {400, 422}
+    store = CustomAssetStore()
+    assert store.get_undo_stack_count("miku_nakano") == 0
+
+    # Failed auto-discover must not push a snapshot to undo stack either
+    async def _fail_discover(**_kwargs: Any) -> Any:
+        raise CustomAssetImportError("auto_discover_quality_rejected", "failed", status_code=422)
+
+    monkeypatch.setattr(characters_api, "auto_discover_anime_asset", _fail_discover)
+    bad_disc = client.post(
+        "/api/v1/characters/miku_nakano/assets/auto-discover",
+        headers=headers,
+        json={"emotion": "happy", "remove_background": False, "slot": "default"},
+    )
+    assert bad_disc.status_code == 422
+    assert store.get_undo_stack_count("miku_nakano") == 0

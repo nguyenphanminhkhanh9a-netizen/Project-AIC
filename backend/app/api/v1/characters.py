@@ -673,16 +673,16 @@ async def import_character_asset(
         )
 
     store = CustomAssetStore()
+    target_asset_id = resolve_custom_asset_id(emotion, normalized_slot)
+    pre_snapshot = None
     try:
-        target_asset_id = resolve_custom_asset_id(emotion, normalized_slot)
-        await asyncio.to_thread(
-            store.push_undo_backup,
+        pre_snapshot = await asyncio.to_thread(
+            store.capture_asset_snapshot,
             character_id,
             target_asset_id,
-            action_kind="replace",
         )
     except ValueError:
-        pass
+        pre_snapshot = None
 
     try:
         result = await import_custom_anime_asset(
@@ -700,6 +700,17 @@ async def import_character_asset(
             status_code=exc.status_code,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+
+    if pre_snapshot is not None:
+        snap_asset, snap_bytes = pre_snapshot
+        await asyncio.to_thread(
+            store.push_undo_backup,
+            character_id,
+            target_asset_id,
+            action_kind="replace",
+            asset_snapshot=snap_asset,
+            raw_bytes_snapshot=snap_bytes,
+        )
 
     undo_count = await asyncio.to_thread(store.get_undo_stack_count, character_id)
     await _broadcast_updated_visual_state(
@@ -750,23 +761,16 @@ async def auto_discover_character_asset(
         )
 
     store = CustomAssetStore()
+    target_asset_id = resolve_custom_asset_id(body.emotion, normalized_slot)
+    pre_snapshot = None
     try:
-        target_asset_id = resolve_custom_asset_id(body.emotion, normalized_slot)
-        await asyncio.to_thread(
-            _record_existing_asset_history,
-            store,
+        pre_snapshot = await asyncio.to_thread(
+            store.capture_asset_snapshot,
             character_id,
             target_asset_id,
-            status_kind="seen",
-        )
-        await asyncio.to_thread(
-            store.push_undo_backup,
-            character_id,
-            target_asset_id,
-            action_kind="replace",
         )
     except ValueError:
-        pass
+        pre_snapshot = None
 
     exclude_post_ids, exclude_hashes = await asyncio.to_thread(
         _collect_existing_custom_exclusions,
@@ -789,6 +793,33 @@ async def auto_discover_character_asset(
             status_code=exc.status_code,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+
+    if pre_snapshot is not None:
+        snap_asset, snap_bytes = pre_snapshot
+        post_id = next(
+            (t.split(":", 1)[1] for t in snap_asset.tags if t.startswith("booru_post:")),
+            "",
+        )
+        source = post_id.split(":", 1)[0] if ":" in post_id else "custom"
+        import hashlib
+
+        await asyncio.to_thread(
+            store.record_discovery_history,
+            character_id,
+            source=source,
+            post_id=post_id,
+            sha256=hashlib.sha256(snap_bytes).hexdigest(),
+            emotion=snap_asset.emotion,
+            status="seen",
+        )
+        await asyncio.to_thread(
+            store.push_undo_backup,
+            character_id,
+            target_asset_id,
+            action_kind="replace",
+            asset_snapshot=snap_asset,
+            raw_bytes_snapshot=snap_bytes,
+        )
 
     undo_count = await asyncio.to_thread(store.get_undo_stack_count, character_id)
     await _broadcast_updated_visual_state(

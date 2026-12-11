@@ -100,6 +100,7 @@ export function App() {
     toggleMute,
     clearMissingKeyError,
     notifyPlaceholder,
+    clearToastMessage,
     retryConnect,
     broadcastStageSync,
   } = useSidecarSession({ enableAudioPlayback: true });
@@ -310,7 +311,7 @@ export function App() {
           variant="info"
           title={toastMessage}
           durationMs={4000}
-          onDismiss={() => {}}
+          onDismiss={clearToastMessage}
         />
       )}
 

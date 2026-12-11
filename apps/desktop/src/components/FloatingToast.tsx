@@ -37,6 +37,7 @@ interface ToastContextValue {
   toasts: FloatingToastRecord[];
   pushToast: (toast: FloatingToastInput) => string;
   dismissToast: (id: string) => void;
+  removeToast: (id: string) => void;
   clearToasts: () => void;
 }
 
@@ -50,16 +51,20 @@ function defaultToastDurationMs(variant: FloatingToastVariant): number {
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<FloatingToastRecord[]>([]);
+  const toastsRef = useRef<FloatingToastRecord[]>(toasts);
+  toastsRef.current = toasts;
   const counterRef = useRef(0);
 
+  const removeToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
   const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target?.onDismiss) {
-        target.onDismiss();
-      }
-      return prev.filter((item) => item.id !== id);
-    });
+    const target = toastsRef.current.find((item) => item.id === id);
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+    if (target?.onDismiss) {
+      target.onDismiss();
+    }
   }, []);
 
   const clearToasts = useCallback(() => {
@@ -83,8 +88,8 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const value = useMemo<ToastContextValue>(
-    () => ({ toasts, pushToast, dismissToast, clearToasts }),
-    [toasts, pushToast, dismissToast, clearToasts],
+    () => ({ toasts, pushToast, dismissToast, removeToast, clearToasts }),
+    [toasts, pushToast, dismissToast, removeToast, clearToasts],
   );
 
   return <ToastContext.Provider value={value}>{children}</ToastContext.Provider>;
@@ -236,35 +241,48 @@ export const FloatingToastBanner: React.FC<FloatingToastBannerProps> = ({
   const resolvedDuration = durationMs ?? defaultToastDurationMs(variant);
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
+  const actionRef = useRef(action);
+  actionRef.current = action;
+  const actionKey = action
+    ? `${action.label}|${Boolean(action.disabled)}|${action.icon ?? ''}`
+    : '';
 
   const pushToast = ctx?.pushToast;
-  const dismissToast = ctx?.dismissToast;
+  const removeToast = ctx?.removeToast;
 
   useEffect(() => {
-    if (!pushToast || !dismissToast) {
+    if (!pushToast || !removeToast) {
       return;
     }
+    const stableAction: FloatingToastAction | undefined = actionRef.current
+      ? {
+          label: actionRef.current.label,
+          disabled: actionRef.current.disabled,
+          icon: actionRef.current.icon,
+          onClick: () => actionRef.current?.onClick(),
+        }
+      : undefined;
     pushToast({
       id: toastId,
       variant,
       title,
       subtitle,
       durationMs: resolvedDuration,
-      action,
+      action: stableAction,
       onDismiss: () => onDismissRef.current(),
     });
     return () => {
-      dismissToast(toastId);
+      removeToast(toastId);
     };
   }, [
     pushToast,
-    dismissToast,
+    removeToast,
     toastId,
     variant,
     title,
     subtitle,
     resolvedDuration,
-    action,
+    actionKey,
   ]);
 
   if (ctx) {

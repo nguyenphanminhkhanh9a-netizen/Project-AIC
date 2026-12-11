@@ -446,12 +446,36 @@ class CustomAssetStore:
         with _MANIFEST_WRITE_LOCK:
             return len(self._load_undo_entries_unlocked(safe_char_id))
 
+    def capture_asset_snapshot(
+        self,
+        character_id: str,
+        asset_id: str,
+    ) -> tuple[AssetDefinition, bytes] | None:
+        """Capture an in-memory snapshot of an existing custom asset before overwriting."""
+        safe_char_id = validate_safe_identifier(character_id, "character_id")
+        safe_asset_id = validate_safe_identifier(asset_id, "asset_id")
+        char_dir = self._character_dir(safe_char_id)
+        with _MANIFEST_WRITE_LOCK:
+            existing_assets = self.load_custom_assets(safe_char_id)
+            target_asset = next((a for a in existing_assets if a.asset_id == safe_asset_id), None)
+            if target_asset is None:
+                return None
+            try:
+                src_path = CharacterPackLoader.safe_resolve_path(char_dir, target_asset.path)
+            except ValueError:
+                return None
+            if not src_path.is_file():
+                return None
+            return target_asset, src_path.read_bytes()
+
     def push_undo_backup(
         self,
         character_id: str,
         asset_id: str,
         *,
         action_kind: Literal["replace", "delete"] = "replace",
+        asset_snapshot: AssetDefinition | None = None,
+        raw_bytes_snapshot: bytes | None = None,
     ) -> int:
         """Snapshot the current custom asset (if present) into the 5-step LIFO undo ring buffer."""
         safe_char_id = validate_safe_identifier(character_id, "character_id")
@@ -461,23 +485,30 @@ class CustomAssetStore:
         stack_path = self._undo_stack_path(safe_char_id)
 
         with _MANIFEST_WRITE_LOCK:
-            existing_assets = self.load_custom_assets(safe_char_id)
-            target_asset = next((a for a in existing_assets if a.asset_id == safe_asset_id), None)
             entries = self._load_undo_entries_unlocked(safe_char_id)
-            if target_asset is None:
-                return len(entries)
-
-            try:
-                src_path = CharacterPackLoader.safe_resolve_path(char_dir, target_asset.path)
-            except ValueError:
-                return len(entries)
-            if not src_path.is_file():
-                return len(entries)
+            if asset_snapshot is not None and raw_bytes_snapshot is not None:
+                target_asset = asset_snapshot
+                raw_bytes = raw_bytes_snapshot
+            else:
+                existing_assets = self.load_custom_assets(safe_char_id)
+                loaded_asset = next(
+                    (a for a in existing_assets if a.asset_id == safe_asset_id), None
+                )
+                if loaded_asset is None:
+                    return len(entries)
+                try:
+                    src_path = CharacterPackLoader.safe_resolve_path(char_dir, loaded_asset.path)
+                except ValueError:
+                    return len(entries)
+                if not src_path.is_file():
+                    return len(entries)
+                target_asset = loaded_asset
+                raw_bytes = src_path.read_bytes()
 
             backup_id = uuid.uuid4().hex[:12]
             file_name = f"{backup_id}.webp"
             backup_path = CharacterPackLoader.safe_resolve_path(undo_dir, file_name)
-            _atomic_write_bytes(backup_path, src_path.read_bytes())
+            _atomic_write_bytes(backup_path, raw_bytes)
 
             slot = DEFAULT_CUSTOM_SLOT
             for suffix in VARIANT_SLOTS:

@@ -1079,7 +1079,12 @@ async def auto_discover_anime_asset(
                         exclude_hashes.add(saved_hash)
 
                 return result
-            except (SafeDownloaderError, SSRFSecurityError, CustomAssetImportError) as exc:
+            except (
+                SafeDownloaderError,
+                SSRFSecurityError,
+                CustomAssetImportError,
+                ImageSanitizationError,
+            ) as exc:
                 last_reason = str(exc)
                 continue
 

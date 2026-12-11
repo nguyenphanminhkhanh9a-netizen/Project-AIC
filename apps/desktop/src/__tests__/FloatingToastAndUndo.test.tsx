@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -205,5 +206,48 @@ describe('PR #44: Unified FloatingToast & Wardrobe Undo / Unhide', () => {
     const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
     expect(emojiRegex.test(toastSrc)).toBe(false);
     expect(emojiRegex.test(charSrc)).toBe(false);
+  });
+
+  it('does not prematurely dismiss toast under React.StrictMode or inline action re-renders', () => {
+    const onDismiss = vi.fn();
+    const onUndo = vi.fn();
+
+    const { rerender } = render(
+      <React.StrictMode>
+        <ToastProvider>
+          <ToastViewport />
+          <FloatingToastBanner
+            toastId="strict-toast"
+            variant="success"
+            title="Đã cập nhật ảnh"
+            action={{ label: 'Hoàn tác (2)', onClick: onUndo, icon: 'undo' }}
+            onDismiss={onDismiss}
+          />
+        </ToastProvider>
+      </React.StrictMode>,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Đã cập nhật ảnh');
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // Re-render with a fresh inline action object reference
+    rerender(
+      <React.StrictMode>
+        <ToastProvider>
+          <ToastViewport />
+          <FloatingToastBanner
+            toastId="strict-toast"
+            variant="success"
+            title="Đã cập nhật ảnh"
+            action={{ label: 'Hoàn tác (2)', onClick: () => onUndo(), icon: 'undo' }}
+            onDismiss={onDismiss}
+          />
+        </ToastProvider>
+      </React.StrictMode>,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Đã cập nhật ảnh');
+    expect(screen.getByRole('button', { name: 'Hoàn tác (2)' })).toBeInTheDocument();
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 });

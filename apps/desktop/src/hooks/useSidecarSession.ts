@@ -320,6 +320,7 @@ export interface UseSidecarSessionResult {
   stopAudio: () => void;
   clearMissingKeyError: () => void;
   notifyPlaceholder: (message: string) => void;
+  clearToastMessage: () => void;
   retryConnect: () => Promise<void>;
   broadcastStageSync: () => void;
   requestStageSync: () => void;
@@ -587,6 +588,14 @@ export function useSidecarSession(
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
     }, 3800);
+  }, []);
+
+  const clearToastMessage = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastMessage(null);
   }, []);
 
   const refreshCharacters = useCallback(async () => {
@@ -2166,6 +2175,7 @@ export function useSidecarSession(
     stopAudio,
     clearMissingKeyError,
     notifyPlaceholder,
+    clearToastMessage,
     retryConnect,
     broadcastStageSync,
     requestStageSync,
