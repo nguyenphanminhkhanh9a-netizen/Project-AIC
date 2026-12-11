@@ -5,22 +5,24 @@ import type {
   CharacterSummary,
   CustomAssetImportResponse,
   CustomAssetSlot,
+  DeleteCustomAssetResponse,
   EmotionKey,
   MoodPreset,
   RelationshipProfilePublic,
+  ResetDiscoveryHistoryResponse,
   RotateVariantsResponse,
   ScenePresetId,
+  UndoCustomAssetResponse,
 } from '../lib/types';
+import { FloatingToastBanner } from './FloatingToast';
 import {
-  IconAlert,
   IconArrowLeft,
-  IconCheck,
+  IconClock,
   IconRefresh,
   IconTrash,
   IconUndo,
   IconUpload,
   IconWand,
-  IconX,
 } from './Icons';
 
 export type OnnxVoicePackStatus = 'configured' | 'failed' | 'unconfigured';
@@ -51,7 +53,10 @@ export interface CharactersPanelProps {
     slot?: CustomAssetSlot,
   ) => Promise<CustomAssetImportResponse>;
   onRotateVariants?: () => Promise<RotateVariantsResponse | void>;
-  onDeleteCustomAsset?: (assetId: string) => Promise<void>;
+  onDeleteCustomAsset?: (assetId: string) => Promise<DeleteCustomAssetResponse | void>;
+  undoCount?: number;
+  onUndoLastAsset?: () => Promise<UndoCustomAssetResponse>;
+  onResetDiscoveryHistory?: () => Promise<ResetDiscoveryHistoryResponse>;
   onLoadThumbnail?: (characterId: string, assetId: string) => Promise<string | null>;
   onOpenSettings: () => void;
   onBackToStage: () => void;
@@ -223,6 +228,9 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   onAutoDiscoverAsset,
   onRotateVariants,
   onDeleteCustomAsset,
+  undoCount = 0,
+  onUndoLastAsset,
+  onResetDiscoveryHistory,
   onLoadThumbnail,
   onOpenSettings,
   onBackToStage,
@@ -240,9 +248,16 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   const [removeBackground, setRemoveBackground] = useState(true);
   const [busySlotKey, setBusySlotKey] = useState<string | null>(null);
   const [isRotatingVariants, setIsRotatingVariants] = useState(false);
+  const [isUndoing, setIsUndoing] = useState(false);
+  const [isResettingHistory, setIsResettingHistory] = useState(false);
+  const [localUndoCount, setLocalUndoCount] = useState<number>(undoCount);
   const [switchingCharacterId, setSwitchingCharacterId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLocalUndoCount(undoCount);
+  }, [undoCount, currentCharacterId]);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -368,7 +383,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     setStatusMessage(`Đang cập nhật ảnh ${badgeLabel} cho biểu cảm "${emotionName}"…`);
 
     try {
-      await onImportCustomAsset(selectedEmotion, file, removeBackground, slot);
+      const result = await onImportCustomAsset(selectedEmotion, file, removeBackground, slot);
+      if (typeof result.undo_count === 'number') {
+        setLocalUndoCount(result.undo_count);
+      }
       setStatusMessage(`Đã cập nhật ảnh ${badgeLabel} cho biểu cảm "${emotionName}".`);
     } catch (err) {
       setStatusMessage(null);
@@ -387,7 +405,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     setErrorMessage(null);
     setStatusMessage(`Đang tìm ảnh AI mới cho ${badgeLabel} (${emotionName})…`);
     try {
-      await onAutoDiscoverAsset(selectedEmotion, removeBackground, slot);
+      const result = await onAutoDiscoverAsset(selectedEmotion, removeBackground, slot);
+      if (typeof result.undo_count === 'number') {
+        setLocalUndoCount(result.undo_count);
+      }
       setStatusMessage(`Đã cập nhật ảnh ${badgeLabel} cho biểu cảm "${emotionName}".`);
     } catch (err) {
       setStatusMessage(null);
@@ -410,7 +431,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     setBusySlotKey(slotKey);
     setErrorMessage(null);
     try {
-      await onDeleteCustomAsset(assetId);
+      const result = await onDeleteCustomAsset(assetId);
+      if (result && typeof result.undo_count === 'number') {
+        setLocalUndoCount(result.undo_count);
+      }
       setStatusMessage(
         isDefaultSlot
           ? `Đã khôi phục ảnh mặc định gốc cho biểu cảm "${emotionName}".`
@@ -442,6 +466,49 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
       setErrorMessage(err instanceof Error ? err.message : 'Không thể làm mới biến thể.');
     } finally {
       setIsRotatingVariants(false);
+    }
+  };
+
+  const handleUndoLast = async () => {
+    if (!onUndoLastAsset || isUndoing) {
+      return;
+    }
+    setIsUndoing(true);
+    setErrorMessage(null);
+    try {
+      const res = await onUndoLastAsset();
+      setLocalUndoCount(res.remaining_undo_count);
+      const restoredEmotion = res.asset.emotion as EmotionKey;
+      setSelectedEmotion(restoredEmotion);
+      setStatusMessage(
+        `Đã khôi phục ảnh trước đó cho biểu cảm "${EMOTION_LABELS_VI[restoredEmotion] ?? restoredEmotion}".`,
+      );
+    } catch (err) {
+      setStatusMessage(null);
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể hoàn tác ảnh trước đó.');
+    } finally {
+      setIsUndoing(false);
+    }
+  };
+
+  const handleResetDiscoveryHistory = async () => {
+    if (!onResetDiscoveryHistory || isResettingHistory) {
+      return;
+    }
+    setIsResettingHistory(true);
+    setErrorMessage(null);
+    try {
+      const res = await onResetDiscoveryHistory();
+      setStatusMessage(
+        res.cleared_count > 0
+          ? `Đã mở lại ${res.cleared_count} ảnh từng ẩn — lần tìm tiếp theo có thể hiện lại.`
+          : 'Hiện chưa có ảnh nào bị ẩn trong lịch sử tìm kiếm.',
+      );
+    } catch (err) {
+      setStatusMessage(null);
+      setErrorMessage(err instanceof Error ? err.message : 'Không thể mở lại ảnh đã ẩn.');
+    } finally {
+      setIsResettingHistory(false);
     }
   };
 
@@ -489,41 +556,32 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
       </div>
 
       {errorMessage && (
-        <div className="settings-ok-bar settings-ok-bar--error" role="alert">
-          <div className="settings-ok-bar-left">
-            <span className="settings-ok-badge" aria-hidden="true">
-              <IconAlert size={12} />
-            </span>
-            <span>{errorMessage}</span>
-          </div>
-          <button
-            type="button"
-            className="settings-ok-dismiss"
-            aria-label="Đóng thông báo"
-            onClick={() => setErrorMessage(null)}
-          >
-            <IconX size={14} />
-          </button>
-        </div>
+        <FloatingToastBanner
+          toastId="characters-error-toast"
+          variant="error"
+          title="Không thể cập nhật tủ ảnh"
+          subtitle={errorMessage}
+          onDismiss={() => setErrorMessage(null)}
+        />
       )}
 
       {statusMessage && (
-        <div className="settings-ok-bar" role="status" aria-live="polite">
-          <div className="settings-ok-bar-left">
-            <span className="settings-ok-badge" aria-hidden="true">
-              <IconCheck size={12} />
-            </span>
-            <span>{statusMessage}</span>
-          </div>
-          <button
-            type="button"
-            className="settings-ok-dismiss"
-            aria-label="Đóng thông báo"
-            onClick={() => setStatusMessage(null)}
-          >
-            <IconX size={14} />
-          </button>
-        </div>
+        <FloatingToastBanner
+          toastId="characters-status-toast"
+          variant="success"
+          title={statusMessage}
+          action={
+            localUndoCount > 0 && onUndoLastAsset
+              ? {
+                  label: `Hoàn tác (${localUndoCount})`,
+                  onClick: handleUndoLast,
+                  disabled: isUndoing,
+                  icon: 'undo',
+                }
+              : undefined
+          }
+          onDismiss={() => setStatusMessage(null)}
+        />
       )}
 
       <div className="characters-top-grid">
@@ -673,6 +731,42 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                 </span>
                 <span>Tự tách nền khi tải ảnh</span>
               </button>
+              {onUndoLastAsset && localUndoCount > 0 && (
+                <button
+                  type="button"
+                  className="overlay-btn-secondary"
+                  disabled={isUndoing || busySlotKey !== null || isRotatingVariants}
+                  onClick={() => {
+                    void handleUndoLast();
+                  }}
+                >
+                  <IconUndo size={14} />
+                  <span>{isUndoing ? 'Đang hoàn tác…' : `Hoàn tác (${localUndoCount})`}</span>
+                </button>
+              )}
+              {onResetDiscoveryHistory && (
+                <div className="wardrobe-tooltip-anchor">
+                  <button
+                    type="button"
+                    className="overlay-btn-secondary"
+                    aria-describedby="wardrobe-unhide-tooltip"
+                    disabled={isResettingHistory || busySlotKey !== null}
+                    onClick={() => {
+                      void handleResetDiscoveryHistory();
+                    }}
+                  >
+                    <IconClock size={14} />
+                    <span>{isResettingHistory ? 'Đang mở lại…' : 'Mở lại ảnh đã ẩn'}</span>
+                  </button>
+                  <div
+                    id="wardrobe-unhide-tooltip"
+                    role="tooltip"
+                    className="wardrobe-tooltip-popover"
+                  >
+                    Cho phép hiện lại những ảnh bạn từng bỏ qua hoặc xóa khi đổi ảnh mới.
+                  </div>
+                </div>
+              )}
               {onRotateVariants && (
                 <button
                   type="button"

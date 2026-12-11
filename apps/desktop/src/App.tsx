@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CharactersPanel, type OnnxVoicePackStatus } from './components/CharactersPanel';
+import {
+  FloatingToastBanner,
+  ToastProvider,
+  ToastViewport,
+} from './components/FloatingToast';
 import { CompanionStage } from './components/CompanionStage';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
 import { MemoryPanel } from './components/MemoryPanel';
@@ -70,6 +75,7 @@ export function App() {
     conversations,
     activeProactiveNotice,
     isBootstrappingSprites,
+    assetUndoCount,
     toastMessage,
     isLoading,
     dismissProactiveNotice,
@@ -81,6 +87,8 @@ export function App() {
     autoDiscoverAsset,
     rotateVariantsNow,
     deleteCustomAsset,
+    undoLastAsset,
+    resetDiscoveryHistory,
     loadAssetThumbnail,
     releaseSpriteUrl,
     sendMessage,
@@ -267,8 +275,10 @@ export function App() {
     null;
 
   return (
-    <div className="app-shell">
-      <TopGlassHeader
+    <ToastProvider>
+      <div className="app-shell">
+        <ToastViewport />
+        <TopGlassHeader
         characterName={characterName}
         sidecarState={sidecarStatus.state}
         host={connection?.host ?? sidecarStatus.host}
@@ -295,9 +305,13 @@ export function App() {
       />
 
       {toastMessage && (
-        <div className="toast-notice" role="status" aria-live="polite">
-          {toastMessage}
-        </div>
+        <FloatingToastBanner
+          toastId="stage-placeholder-toast"
+          variant="info"
+          title={toastMessage}
+          durationMs={4000}
+          onDismiss={() => {}}
+        />
       )}
 
       <main
@@ -473,6 +487,9 @@ export function App() {
             onAutoDiscoverAsset={autoDiscoverAsset}
             onRotateVariants={rotateVariantsNow}
             onDeleteCustomAsset={deleteCustomAsset}
+            undoCount={assetUndoCount}
+            onUndoLastAsset={undoLastAsset}
+            onResetDiscoveryHistory={resetDiscoveryHistory}
             onLoadThumbnail={loadAssetThumbnail}
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}
@@ -561,7 +578,8 @@ export function App() {
           />
         )}
       </main>
-    </div>
+      </div>
+    </ToastProvider>
   );
 }
 

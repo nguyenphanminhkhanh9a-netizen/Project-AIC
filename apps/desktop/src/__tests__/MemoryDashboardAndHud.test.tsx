@@ -695,7 +695,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     });
     await waitFor(() => {
       expect(
-        within(panel).getByText(/Đã chuyển ký ức sang trạng thái đã xóa/),
+        screen.getByText(/Đã chuyển ký ức sang trạng thái đã xóa/),
       ).toBeInTheDocument();
     });
   });
@@ -715,7 +715,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     await user.type(within(panel).getByLabelText('Nội dung ký ức'), sensitiveInput);
     await user.click(within(panel).getByRole('button', { name: 'Lưu ký ức' }));
 
-    const alert = await within(panel).findByRole('alert');
+    const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/bộ lọc an toàn/i);
     expect(alert.textContent).toMatch(/API key hoặc token bí mật/i);
     // Zero-echo: the sensitive token must NEVER appear in the alert, memory cards, or HUD

@@ -8,10 +8,9 @@ import type {
   RelationshipProfilePublic,
   UpdateMemoryRequest,
 } from '../lib/types';
+import { FloatingToastBanner } from './FloatingToast';
 import {
-  IconAlert,
   IconArrowLeft,
-  IconCheck,
   IconChevronDown,
   IconChevronRight,
   IconClock,
@@ -171,6 +170,16 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
   const [editImportance, setEditImportance] = useState<number>(0.7);
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
+  const [dismissedFeedback, setDismissedFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDismissedError(null);
+  }, [errorMessage]);
+
+  useEffect(() => {
+    setDismissedFeedback(null);
+  }, [feedbackMessage]);
 
   // Zero-echo privacy: clear sensitive text from input boxes immediately if blocked
   useEffect(() => {
@@ -317,26 +326,22 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
         </div>
       </div>
 
-      {errorMessage && (
-        <div className="settings-ok-bar settings-ok-bar--error" role="alert">
-          <div className="settings-ok-bar-left">
-            <span className="settings-ok-badge" aria-hidden="true">
-              <IconAlert size={12} />
-            </span>
-            <span>{errorMessage}</span>
-          </div>
-        </div>
+      {errorMessage && dismissedError !== errorMessage && (
+        <FloatingToastBanner
+          toastId="memory-error-toast"
+          variant="error"
+          title={errorMessage}
+          onDismiss={() => setDismissedError(errorMessage)}
+        />
       )}
 
-      {feedbackMessage && (
-        <div className="settings-ok-bar" role="status" aria-live="polite">
-          <div className="settings-ok-bar-left">
-            <span className="settings-ok-badge" aria-hidden="true">
-              <IconCheck size={12} />
-            </span>
-            <span>{feedbackMessage}</span>
-          </div>
-        </div>
+      {feedbackMessage && dismissedFeedback !== feedbackMessage && (
+        <FloatingToastBanner
+          toastId="memory-feedback-toast"
+          variant="success"
+          title={feedbackMessage}
+          onDismiss={() => setDismissedFeedback(feedbackMessage)}
+        />
       )}
 
       <form

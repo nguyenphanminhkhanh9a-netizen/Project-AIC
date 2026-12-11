@@ -7,7 +7,7 @@ import hashlib
 import logging
 import re
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
@@ -28,6 +28,7 @@ from app.pipeline.custom_import import (
     CustomAssetImportResult,
     RotateVariantsResult,
     auto_discover_anime_asset,
+    clear_discovery_candidate_cache,
     import_custom_anime_asset,
 )
 from app.storage.character_pack import CharacterPackLoader
@@ -35,6 +36,7 @@ from app.storage.custom_asset_store import (
     DEFAULT_CUSTOM_SLOT,
     VARIANT_SLOTS,
     CustomAssetStore,
+    resolve_custom_asset_id,
     validate_safe_identifier,
 )
 from app.storage.database import DatabaseManager, db_manager
@@ -82,6 +84,7 @@ class CharacterSummary(BaseModel):
         description="Validated asset descriptors (pack-relative paths only)",
     )
     fallbacks: FallbackConfig = Field(description="Dynamic fallback rules")
+    undo_count: int = Field(default=0, ge=0, description="Available LIFO undo snapshots (0..5)")
 
 
 class CharactersListResponse(BaseModel):
@@ -98,6 +101,8 @@ class CustomAssetImportResponse(BaseModel):
     bg_removal_engine: BgRemovalEngine
     width: int = Field(ge=1)
     height: int = Field(ge=1)
+    can_undo: bool = False
+    undo_count: int = Field(default=0, ge=0)
 
 
 class AutoDiscoverAssetRequest(BaseModel):
@@ -124,6 +129,69 @@ def _validate_custom_slot(slot: str) -> str:
             },
         )
     return normalized
+
+
+def _record_existing_asset_history(
+    store: CustomAssetStore,
+    character_id: str,
+    asset_id: str,
+    *,
+    status_kind: str,
+) -> None:
+    """Record an existing custom asset into `discovery_history.json` as `seen` or `rejected`."""
+    assets = store.load_custom_assets(character_id)
+    target = next((a for a in assets if a.asset_id == asset_id), None)
+    if target is None:
+        return
+
+    source = "custom"
+    post_id = ""
+    sha256 = ""
+    dhash_val: int | None = None
+    phash_val: int | None = None
+
+    for tag in target.tags:
+        if tag.startswith("source:"):
+            source = tag[len("source:") :].strip() or source
+        elif tag.startswith("booru_post:"):
+            post_id = tag[len("booru_post:") :].strip()
+        elif tag.startswith("source_sha256:"):
+            sha256 = tag[len("source_sha256:") :].strip().lower()
+        elif tag.startswith("dhash:"):
+            try:
+                dhash_val = int(tag[len("dhash:") :].strip(), 16)
+            except ValueError:
+                pass
+        elif tag.startswith("phash:"):
+            try:
+                phash_val = int(tag[len("phash:") :].strip(), 16)
+            except ValueError:
+                pass
+
+    if not sha256:
+        resolved = store.resolve_custom_asset_file(character_id, asset_id)
+        if resolved is not None:
+            try:
+                sha256 = hashlib.sha256(resolved[0].read_bytes()).hexdigest()
+            except OSError:
+                sha256 = ""
+
+    if not post_id and not sha256:
+        return
+
+    normalized_status: Literal["seen", "rejected"] = (
+        "rejected" if status_kind == "rejected" else "seen"
+    )
+    store.record_discovery_history(
+        character_id,
+        source=source,
+        post_id=post_id,
+        sha256=sha256,
+        dhash=dhash_val,
+        phash=phash_val,
+        emotion=target.emotion,
+        status=normalized_status,
+    )
 
 
 def _collect_existing_custom_exclusions(character_id: str) -> tuple[set[str], set[str]]:
@@ -155,6 +223,22 @@ class DeleteCustomAssetResponse(BaseModel):
 
     deleted: bool
     asset_id: str
+    can_undo: bool = False
+    undo_count: int = Field(default=0, ge=0)
+
+
+class UndoCustomAssetResponse(BaseModel):
+    """Response returned after popping and restoring the latest undo snapshot."""
+
+    restored: bool
+    asset: CharacterAssetSummary
+    remaining_undo_count: int = Field(default=0, ge=0)
+
+
+class ResetDiscoveryHistoryResponse(BaseModel):
+    """Response returned after clearing seen/rejected discovery history."""
+
+    cleared_count: int = Field(default=0, ge=0)
 
 
 class ActiveCharacterResponse(BaseModel):
@@ -286,6 +370,7 @@ def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSumma
                     for asset in manifest.assets
                 ],
                 fallbacks=manifest.fallbacks,
+                undo_count=CustomAssetStore().get_undo_stack_count(manifest.character_id),
             )
         )
 
@@ -587,6 +672,18 @@ async def import_character_asset(
             },
         )
 
+    store = CustomAssetStore()
+    try:
+        target_asset_id = resolve_custom_asset_id(emotion, normalized_slot)
+        await asyncio.to_thread(
+            store.push_undo_backup,
+            character_id,
+            target_asset_id,
+            action_kind="replace",
+        )
+    except ValueError:
+        pass
+
     try:
         result = await import_custom_anime_asset(
             raw_bytes,
@@ -594,6 +691,7 @@ async def import_character_asset(
             emotion=emotion,
             base_manifest=base_manifest,
             remove_background=remove_background,
+            custom_store=store,
             extra_tags=["user_uploaded"],
             slot=normalized_slot,
         )
@@ -603,6 +701,7 @@ async def import_character_asset(
             detail={"code": exc.code, "message": exc.message},
         ) from exc
 
+    undo_count = await asyncio.to_thread(store.get_undo_stack_count, character_id)
     await _broadcast_updated_visual_state(
         request,
         character_id=character_id,
@@ -615,6 +714,8 @@ async def import_character_asset(
         bg_removal_engine=result.bg_removal_engine,
         width=result.width,
         height=result.height,
+        can_undo=undo_count > 0,
+        undo_count=undo_count,
     )
 
 
@@ -648,6 +749,25 @@ async def auto_discover_character_asset(
             detail={"code": "character_not_found", "message": "Character pack not found."},
         )
 
+    store = CustomAssetStore()
+    try:
+        target_asset_id = resolve_custom_asset_id(body.emotion, normalized_slot)
+        await asyncio.to_thread(
+            _record_existing_asset_history,
+            store,
+            character_id,
+            target_asset_id,
+            status_kind="seen",
+        )
+        await asyncio.to_thread(
+            store.push_undo_backup,
+            character_id,
+            target_asset_id,
+            action_kind="replace",
+        )
+    except ValueError:
+        pass
+
     exclude_post_ids, exclude_hashes = await asyncio.to_thread(
         _collect_existing_custom_exclusions,
         character_id,
@@ -659,6 +779,7 @@ async def auto_discover_character_asset(
             emotion=body.emotion,
             base_manifest=base_manifest,
             remove_background=body.remove_background,
+            custom_store=store,
             exclude_post_ids=exclude_post_ids,
             exclude_hashes=exclude_hashes,
             slot=normalized_slot,
@@ -669,6 +790,7 @@ async def auto_discover_character_asset(
             detail={"code": exc.code, "message": exc.message},
         ) from exc
 
+    undo_count = await asyncio.to_thread(store.get_undo_stack_count, character_id)
     await _broadcast_updated_visual_state(
         request,
         character_id=character_id,
@@ -681,6 +803,8 @@ async def auto_discover_character_asset(
         bg_removal_engine=result.bg_removal_engine,
         width=result.width,
         height=result.height,
+        can_undo=undo_count > 0,
+        undo_count=undo_count,
     )
 
 
@@ -781,6 +905,79 @@ async def rotate_character_variants(
     )
 
 
+@router.post(
+    "/{character_id}/assets/custom/undo-last",
+    response_model=UndoCustomAssetResponse,
+    summary="Restore the latest replaced or deleted custom anime sprite",
+)
+async def undo_last_custom_asset(
+    request: Request,
+    character_id: str,
+    conversation_id: str | None = None,
+    _token: str = Depends(verify_session_token),
+) -> UndoCustomAssetResponse:
+    """Pop the latest snapshot from the 5-step undo ring buffer and broadcast `visual.state`."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    store = CustomAssetStore()
+    popped = await asyncio.to_thread(store.pop_undo_backup, character_id)
+    if popped is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "undo_backup_not_found",
+                "message": "Không còn bước hoàn tác nào cho nhân vật này.",
+            },
+        )
+
+    restored_asset, remaining_count = popped
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is not None:
+        await _broadcast_updated_visual_state(
+            request,
+            character_id=character_id,
+            base_manifest=base_manifest,
+            emotion=restored_asset.emotion,
+            conversation_id=conversation_id,
+        )
+
+    return UndoCustomAssetResponse(
+        restored=True,
+        asset=_to_asset_summary(restored_asset),
+        remaining_undo_count=remaining_count,
+    )
+
+
+@router.delete(
+    "/{character_id}/assets/discovery-history",
+    response_model=ResetDiscoveryHistoryResponse,
+    summary="Clear hidden/seen discovery history for a character",
+)
+async def reset_character_discovery_history(
+    character_id: str,
+    _token: str = Depends(verify_session_token),
+) -> ResetDiscoveryHistoryResponse:
+    """Clear `discovery_history.json` and RAM candidate cache so skipped/deleted images can reappear."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    cleared = await asyncio.to_thread(CustomAssetStore().reset_discovery_history, character_id)
+    clear_discovery_candidate_cache(character_id)
+    return ResetDiscoveryHistoryResponse(cleared_count=cleared)
+
+
 @router.delete(
     "/{character_id}/assets/custom/{asset_id}",
     response_model=DeleteCustomAssetResponse,
@@ -803,13 +1000,29 @@ async def delete_custom_character_asset(
             detail={"code": "invalid_identifier", "message": str(exc)},
         ) from exc
 
-    deleted = await asyncio.to_thread(CustomAssetStore().delete_custom_asset, character_id, asset_id)
+    store = CustomAssetStore()
+    await asyncio.to_thread(
+        _record_existing_asset_history,
+        store,
+        character_id,
+        asset_id,
+        status_kind="rejected",
+    )
+    await asyncio.to_thread(
+        store.push_undo_backup,
+        character_id,
+        asset_id,
+        action_kind="delete",
+    )
+
+    deleted = await asyncio.to_thread(store.delete_custom_asset, character_id, asset_id)
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "custom_asset_not_found", "message": "Custom asset not found."},
         )
 
+    undo_count = await asyncio.to_thread(store.get_undo_stack_count, character_id)
     characters_dir = resolve_characters_dir()
     base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
     if base_manifest is not None:
@@ -822,7 +1035,12 @@ async def delete_custom_character_asset(
             conversation_id=conversation_id,
         )
 
-    return DeleteCustomAssetResponse(deleted=True, asset_id=asset_id)
+    return DeleteCustomAssetResponse(
+        deleted=True,
+        asset_id=asset_id,
+        can_undo=undo_count > 0,
+        undo_count=undo_count,
+    )
 
 
 @router.get(

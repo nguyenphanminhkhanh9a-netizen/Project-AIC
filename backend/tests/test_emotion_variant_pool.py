@@ -24,6 +24,7 @@ from app.pipeline.custom_import import (
     CharacterAssetBootstrapManager,
     auto_discover_anime_asset,
 )
+from app.pipeline.security.safe_downloader import SafeDownloaderError
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import (
     CUSTOM_ASSET_PRIORITY,
@@ -40,10 +41,34 @@ def _make_webp_bytes(color: tuple[int, int, int, int]) -> bytes:
 
 
 def _make_distinct_cqs_png(r: int, g: int, b: int) -> bytes:
+    import hashlib
+    import random
+
+    from PIL import ImageDraw
+
+    digest = hashlib.sha256(f"{r}:{g}:{b}".encode()).digest()
+    rng = random.Random(int.from_bytes(digest[:8], "big"))
     img = Image.new("RGBA", (640, 960), (0, 0, 0, 0))
-    for y in range(100, 920):
-        for x in range(180, 460):
-            img.putpixel((x, y), (r, g, b, 255))
+    draw = ImageDraw.Draw(img)
+    # Fill central character silhouette with a high-entropy 5x8 checker/mosaic
+    # derived from the SHA-256 digest so dHash & pHash stay far apart (> 12).
+    cols, rows = 5, 8
+    cell_w = 320 // cols
+    cell_h = 830 // rows
+    for row in range(rows):
+        for col in range(cols):
+            bit_idx = row * cols + col
+            is_bright = bool((digest[bit_idx // 8] >> (bit_idx % 8)) & 1)
+            base_lum = 235 if is_bright else 25
+            fill = (
+                max(10, min(250, (base_lum + rng.randint(-20, 20) + r) // 2)),
+                max(10, min(250, (base_lum + rng.randint(-20, 20) + g) // 2)),
+                max(10, min(250, (base_lum + rng.randint(-20, 20) + b) // 2)),
+                255,
+            )
+            x0 = 160 + col * cell_w
+            y0 = 90 + row * cell_h
+            draw.rectangle([x0, y0, x0 + cell_w, y0 + cell_h], fill=fill)
     buf = BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
@@ -267,7 +292,9 @@ async def test_rotate_stale_variant_fills_missing_then_rotates_oldest_preserving
                 raise OSError("Simulated offline")
             if "safebooru.org/index.php" in url:
                 return json.dumps(posts_payload).encode("utf-8")
-            return candidate_imgs[url]
+            if url in candidate_imgs:
+                return candidate_imgs[url]
+            raise SafeDownloaderError(f"Unmocked URL: {url}")
 
     class _NoopBg:
         execution_provider = "CPUExecutionProvider"
@@ -433,7 +460,9 @@ async def test_bootstrap_stage1_fills_v1_then_v2_deduped_and_preserves_miku_neut
             self.calls += 1
             if "safebooru.org/index.php" in url:
                 return json.dumps(posts_payload).encode("utf-8")
-            return candidate_imgs[url]
+            if url in candidate_imgs:
+                return candidate_imgs[url]
+            raise SafeDownloaderError(f"Unmocked URL: {url}")
 
     class _NoopBg:
         execution_provider = "CPUExecutionProvider"

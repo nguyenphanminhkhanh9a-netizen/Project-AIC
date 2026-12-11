@@ -20,17 +20,20 @@ import type {
   ConversationSummary,
   CustomAssetImportResponse,
   CustomAssetSlot,
+  DeleteCustomAssetResponse,
   DialogueHistoryEntry,
   EmotionKey,
   HealthResponse,
   MoodPreset,
   PublicConfigResponse,
+  ResetDiscoveryHistoryResponse,
   RotateVariantsResponse,
   ScenePresetId,
   SidecarConnectionInfo,
   SidecarStatus,
   StoredMessage,
   TurnLatencyMetrics,
+  UndoCustomAssetResponse,
   VisualStatePayload,
 } from '../lib/types';
 import { SidecarWsClient } from '../lib/wsClient';
@@ -281,6 +284,7 @@ export interface UseSidecarSessionResult {
   conversations: ConversationSummary[];
   activeProactiveNotice: ActiveProactiveNotice | null;
   isBootstrappingSprites: boolean;
+  assetUndoCount: number;
   toastMessage: string | null;
   isLoading: boolean;
   dismissProactiveNotice: () => void;
@@ -301,7 +305,9 @@ export interface UseSidecarSessionResult {
     slot?: CustomAssetSlot,
   ) => Promise<CustomAssetImportResponse>;
   rotateVariantsNow: () => Promise<RotateVariantsResponse>;
-  deleteCustomAsset: (assetId: string) => Promise<void>;
+  deleteCustomAsset: (assetId: string) => Promise<DeleteCustomAssetResponse>;
+  undoLastAsset: () => Promise<UndoCustomAssetResponse>;
+  resetDiscoveryHistory: () => Promise<ResetDiscoveryHistoryResponse>;
   loadAssetThumbnail: (characterId: string, assetId: string) => Promise<string | null>;
   releaseSpriteUrl: (url: string) => void;
   sendMessage: (text: string) => void;
@@ -1475,18 +1481,43 @@ export function useSidecarSession(
   }, [character, conversationId, refreshCharacters]);
 
   const deleteCustomAsset = useCallback(
-    async (assetId: string): Promise<void> => {
+    async (assetId: string): Promise<DeleteCustomAssetResponse> => {
       const api = apiRef.current;
       if (!api) {
         throw new Error('Backend sidecar chưa sẵn sàng.');
       }
       const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
-      await api.deleteCustomCharacterAsset(targetCharId, assetId);
+      const result = await api.deleteCustomCharacterAsset(targetCharId, assetId);
       setActiveAssetId((prev) => (prev === assetId ? null : prev));
       await refreshCharacters();
+      return result;
     },
     [character, refreshCharacters],
   );
+
+  const undoLastAsset = useCallback(async (): Promise<UndoCustomAssetResponse> => {
+    const api = apiRef.current;
+    if (!api) {
+      throw new Error('Backend sidecar chưa sẵn sàng.');
+    }
+    const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
+    const result = await api.undoLastCustomAsset(targetCharId, conversationId);
+    await refreshCharacters();
+    const restoredEmotion = result.asset.emotion as EmotionKey;
+    setActiveEmotion(restoredEmotion);
+    setActiveAssetId(result.asset.asset_id);
+    setSpriteRefreshNonce((n) => n + 1);
+    return result;
+  }, [character, conversationId, refreshCharacters]);
+
+  const resetDiscoveryHistory = useCallback(async (): Promise<ResetDiscoveryHistoryResponse> => {
+    const api = apiRef.current;
+    if (!api) {
+      throw new Error('Backend sidecar chưa sẵn sàng.');
+    }
+    const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
+    return api.resetDiscoveryHistory(targetCharId);
+  }, [character]);
 
   const loadAssetThumbnail = useCallback(
     async (characterId: string, assetId: string): Promise<string | null> => {
@@ -2108,6 +2139,7 @@ export function useSidecarSession(
     conversations,
     activeProactiveNotice,
     isBootstrappingSprites,
+    assetUndoCount: character?.undo_count ?? 0,
     toastMessage,
     isLoading,
     dismissProactiveNotice,
@@ -2120,6 +2152,8 @@ export function useSidecarSession(
     autoDiscoverAsset,
     rotateVariantsNow,
     deleteCustomAsset,
+    undoLastAsset,
+    resetDiscoveryHistory,
     loadAssetThumbnail,
     releaseSpriteUrl,
     sendMessage,

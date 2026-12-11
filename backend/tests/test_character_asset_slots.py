@@ -17,6 +17,7 @@ from app.core import config as app_config
 from app.domain.events import EventType
 from app.main import app
 from app.pipeline.custom_import import CustomAssetImportResult
+from app.pipeline.security.safe_downloader import SafeDownloaderError
 
 
 def _make_png_bytes(color: tuple[int, int, int, int]) -> bytes:
@@ -45,7 +46,7 @@ class _FakeDownloader:
             return self._post1
         if url.endswith("/2.png"):
             return self._post2
-        raise AssertionError(f"Unexpected URL: {url}")
+        raise SafeDownloaderError(f"Unexpected URL: {url}")
 
 
 @pytest.fixture()
@@ -174,7 +175,10 @@ def test_auto_discover_v2_excludes_existing_and_delete_v1_reverts_to_clean_emoti
     finally:
         app.state.session_hub = orig_hub
     assert del_resp.status_code == 200
-    assert del_resp.json() == {"deleted": True, "asset_id": "custom_happy_v1"}
+    del_body = del_resp.json()
+    assert del_body["deleted"] is True
+    assert del_body["asset_id"] == "custom_happy_v1"
+    assert del_body["can_undo"] is True
     assert len(broadcast_events) == 1
     _, env = broadcast_events[0]
     assert env.type == EventType.VISUAL_STATE

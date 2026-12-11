@@ -655,7 +655,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
       max_messages_per_day: 5,
     });
     expect(
-      await within(section).findByText('Đã lưu cài đặt đồng hành chủ động.'),
+      await screen.findByText('Đã lưu cài đặt đồng hành chủ động.'),
     ).toBeInTheDocument();
 
     // Evaluate triggers button
@@ -663,7 +663,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     await waitFor(() => {
       expect(store.evaluateCalls).toBe(1);
       expect(
-        within(section).getByText(/Đã kiểm tra 2 điều kiện: 1 đã gửi, 1 hoãn, 0 bỏ qua/),
+        screen.getByText(/Đã kiểm tra 2 điều kiện: 1 đã gửi, 1 hoãn, 0 bỏ qua/),
       ).toBeInTheDocument();
     });
 
