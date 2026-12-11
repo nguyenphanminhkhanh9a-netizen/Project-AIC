@@ -189,6 +189,10 @@ async def build_orchestrator_from_state(
             ai_router.set_route(AICapability.STT, stt_route)
 
     memory_service = get_memory_service_from_state(state, resolved_db=resolved_db)
+    visual_rotation_state = getattr(state, "visual_rotation_state", None)
+    if not isinstance(visual_rotation_state, dict):
+        visual_rotation_state = {}
+        state.visual_rotation_state = visual_rotation_state
 
     return ConversationOrchestrator(
         db_manager=resolved_db,
@@ -197,4 +201,5 @@ async def build_orchestrator_from_state(
         characters_dir=characters_dir,
         audio_store=audio_store,
         memory_service=memory_service,
+        visual_rotation_state=visual_rotation_state,
     )

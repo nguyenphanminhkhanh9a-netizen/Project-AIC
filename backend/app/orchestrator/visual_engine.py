@@ -9,9 +9,11 @@ into safe `VisualState` payloads:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from app.domain.asset_resolver import CharacterAssetResolver
+from app.domain.character import AssetDefinition
 from app.domain.contracts import VisualState
 
 ALLOWED_VISUAL_EFFECTS: frozenset[str] = frozenset(
@@ -73,6 +75,16 @@ def _compute_transition_ms(intensity: float) -> int:
     return max(MIN_TRANSITION_MS, min(MAX_TRANSITION_MS, ms))
 
 
+_VARIANT_SUFFIX_RE = re.compile(r"_v(\d+)$")
+
+
+def _variant_sort_key(asset: AssetDefinition) -> tuple[int, str]:
+    match = _VARIANT_SUFFIX_RE.search(asset.asset_id)
+    if match is not None:
+        return int(match.group(1)), asset.asset_id
+    return 999_999, asset.asset_id
+
+
 class EmotionVisualEngine:
     """Pure, deterministic engine mapping emotion + intensity to `VisualState`."""
 
@@ -86,7 +98,7 @@ class EmotionVisualEngine:
         emotion: str,
         previous_asset_id: str | None,
     ) -> str:
-        """Select from ready `[default, v1, v2]` pool with zero-network anti-repeat rotation."""
+        """Select from ready `[default, v1, v2, ...]` pool with zero-network anti-repeat rotation."""
         variants = sorted(
             (
                 asset
@@ -94,9 +106,9 @@ class EmotionVisualEngine:
                 if asset.status == "ready"
                 and asset.emotion == emotion
                 and asset.asset_id != default_asset_id
-                and ("variant" in asset.tags or asset.asset_id.endswith(("_v1", "_v2")))
+                and ("variant" in asset.tags or bool(_VARIANT_SUFFIX_RE.search(asset.asset_id)))
             ),
-            key=lambda a: a.asset_id,
+            key=_variant_sort_key,
         )
         pool_ids = [default_asset_id, *(variant.asset_id for variant in variants)]
         if len(pool_ids) <= 1:
@@ -104,7 +116,7 @@ class EmotionVisualEngine:
         if previous_asset_id and previous_asset_id in pool_ids:
             idx = pool_ids.index(previous_asset_id)
             return pool_ids[(idx + 1) % len(pool_ids)]
-        return default_asset_id
+        return pool_ids[0]
 
     def resolve_visual_state(
         self,

@@ -947,11 +947,26 @@ async def rotate_character_variants(
 
     payload = body if body is not None else RotateVariantsRequest()
     manager = _get_bootstrap_manager(request)
+
+    async def _on_variant_rotated(
+        char_id: str,
+        result: CustomAssetImportResult,
+    ) -> None:
+        await _broadcast_updated_visual_state(
+            request,
+            character_id=char_id,
+            base_manifest=base_manifest,
+            emotion=result.asset.emotion,
+            conversation_id=payload.conversation_id,
+            turn_id="auto-bootstrap-variant",
+        )
+
     return await manager.rotate_stale_variant(
         character_id=character_id,
         base_manifest=base_manifest,
         max_age_hours=payload.max_age_hours,
         remove_background=payload.remove_background,
+        on_asset_ready=_on_variant_rotated,
     )
 
 

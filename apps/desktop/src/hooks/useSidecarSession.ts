@@ -89,6 +89,10 @@ export const MOOD_PRESETS: Record<EmotionKey, MoodPreset> = {
 
 const DEFAULT_CONVERSATION_ID = 'm0-main-stage-session';
 const IDLE_VARIANT_REFRESH_MS = 45_000;
+const IDLE_VARIANT_CONTINUE_MS = 120_000;
+const IDLE_VARIANT_BOOTSTRAP_WAIT_MS = 60_000;
+const IDLE_VARIANT_BACKOFF_MS = 600_000;
+const IDLE_VARIANT_FRESH_RECHECK_MS = 1_800_000;
 const VALID_EMOTIONS: ReadonlySet<string> = new Set([
   'neutral',
   'shy',
@@ -1944,28 +1948,6 @@ export function useSidecarSession(
     setMissingKeyError(null);
   }, []);
 
-  const missingVariantCount = useMemo(() => {
-    const assets = character?.assets ?? [];
-    if (!character) {
-      return 0;
-    }
-    const readyIds = new Set(
-      assets.filter((a) => a.status === 'ready').map((a) => a.asset_id),
-    );
-    const emotions: EmotionKey[] = ['neutral', 'happy', 'shy', 'pout', 'comforting'];
-    let missing = 0;
-    for (const emotion of emotions) {
-      for (const slot of ['v1', 'v2']) {
-        if (!readyIds.has(`custom_${emotion}_${slot}`)) {
-          missing += 1;
-        }
-      }
-    }
-    return missing;
-  }, [character]);
-
-  const idleAttemptSigRef = useRef<string | null>(null);
-
   useEffect(() => {
     const api = apiRef.current;
     if (
@@ -1980,40 +1962,59 @@ export function useSidecarSession(
       return;
     }
 
-    const attemptSig = `${activeCharacterId}:${missingVariantCount}:${turnCompletedCount}`;
-    if (missingVariantCount > 0 && idleAttemptSigRef.current === attemptSig) {
-      return;
-    }
+    let cancelled = false;
+    let timerId: number | null = null;
 
-    const timer = window.setTimeout(() => {
-      idleAttemptSigRef.current = attemptSig;
-      void api
-        .rotateCharacterVariants(activeCharacterId, {
-          removeBackground: true,
-          conversationId,
-        })
-        .then((res) => {
-          if (res.rotated && isMountedRef.current) {
-            idleAttemptSigRef.current = null;
-            void refreshCharacters();
-          }
-        })
-        .catch(() => {
-          // Non-fatal: keep existing default/variant sprites when offline
-        });
-    }, IDLE_VARIANT_REFRESH_MS);
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) {
+        return;
+      }
+      timerId = window.setTimeout(() => {
+        if (cancelled) {
+          return;
+        }
+        void api
+          .rotateCharacterVariants(activeCharacterId, {
+            removeBackground: true,
+            conversationId,
+          })
+          .then((res) => {
+            if (cancelled || !isMountedRef.current) {
+              return;
+            }
+            if (res.rotated) {
+              void refreshCharacters();
+              scheduleNext(IDLE_VARIANT_CONTINUE_MS);
+            } else if (res.reason === 'variant_pool_fresh') {
+              scheduleNext(IDLE_VARIANT_FRESH_RECHECK_MS);
+            } else if (res.reason === 'bootstrap_running') {
+              scheduleNext(IDLE_VARIANT_BOOTSTRAP_WAIT_MS);
+            } else {
+              scheduleNext(IDLE_VARIANT_BACKOFF_MS);
+            }
+          })
+          .catch(() => {
+            if (!cancelled && isMountedRef.current) {
+              scheduleNext(IDLE_VARIANT_BACKOFF_MS);
+            }
+          });
+      }, delayMs);
+    };
+
+    scheduleNext(IDLE_VARIANT_REFRESH_MS);
 
     return () => {
-      window.clearTimeout(timer);
+      cancelled = true;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
     };
   }, [
     activeCharacterId,
     conversationId,
     isSpeakingAudio,
     isThinking,
-    missingVariantCount,
     refreshCharacters,
-    turnCompletedCount,
     wsConnected,
   ]);
 

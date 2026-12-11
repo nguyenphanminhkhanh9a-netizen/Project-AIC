@@ -693,3 +693,189 @@ async def test_bootstrap_stage1_continues_when_one_variant_fails_network(
     assert "custom_shy_v1" not in saved_ids
     assert "custom_neutral_v1" in saved_ids
     assert "custom_comforting_v2" in saved_ids
+
+
+def test_visual_engine_natural_variant_sorting_and_deleted_fallback() -> None:
+    from app.domain.asset_resolver import CharacterAssetResolver
+    from app.domain.character import AssetDefinition, Resolution
+    from app.orchestrator.visual_engine import EmotionVisualEngine
+
+    base_manifest = _load_miku_manifest()
+
+    def _make_var(asset_id: str) -> AssetDefinition:
+        return AssetDefinition(
+            asset_id=asset_id,
+            path=f"custom_assets/{asset_id}.webp",
+            format="webp",
+            state="speaking",
+            emotion="happy",
+            intensity=0.7,
+            outfit=base_manifest.default_outfit,
+            pose="portrait",
+            action="none",
+            asset_type="sprite_2d",
+            is_core=False,
+            status="ready",
+            tags=["custom", "variant", "happy"],
+            priority=200,
+            resolution=Resolution(width=1024, height=1536),
+        )
+
+    # Deliberately insert v10 before v2 and v3 to verify natural numeric sort
+    custom_default = _make_var("custom_happy")
+    custom_default.tags = ["custom", "happy"]
+    manifest_with_many = base_manifest.model_copy(
+        update={
+            "assets": [
+                *base_manifest.assets,
+                custom_default,
+                _make_var("custom_happy_v10"),
+                _make_var("custom_happy_v2"),
+                _make_var("custom_happy_v1"),
+                _make_var("custom_happy_v3"),
+            ]
+        }
+    )
+    engine = EmotionVisualEngine(CharacterAssetResolver(manifest_with_many))
+
+    seen: list[str] = []
+    prev: str | None = None
+    for _ in range(6):
+        state = engine.resolve_visual_state(
+            character_id="miku_nakano",
+            emotion="happy",
+            previous_asset_id=prev,
+        )
+        seen.append(state.asset_id)
+        prev = state.asset_id
+
+    assert seen == [
+        "custom_happy",
+        "custom_happy_v1",
+        "custom_happy_v2",
+        "custom_happy_v3",
+        "custom_happy_v10",
+        "custom_happy",
+    ]
+
+    # If previous_asset_id was deleted from manifest, fallback safely to default
+    fallback = engine.resolve_visual_state(
+        character_id="miku_nakano",
+        emotion="happy",
+        previous_asset_id="custom_happy_deleted_v99",
+    )
+    assert fallback.asset_id == "custom_happy"
+
+
+@pytest.mark.asyncio
+async def test_rest_turns_rotate_per_emotion_across_fresh_orchestrator_instances(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+    from fastapi.testclient import TestClient
+
+    from app.core import config as app_config
+    from app.core.credential_store import InMemoryCredentialStore, build_byok_credential_ref
+    from app.main import create_app
+    from app.storage.database import DatabaseManager
+    from app.storage.migrations import run_migrations
+    from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
+
+    token = "test-rotation-token-123"
+    db_path = tmp_path / "rot.db"
+    custom_dir = tmp_path / "custom"
+    monkeypatch.setenv("AIC_SESSION_TOKEN", token)
+    monkeypatch.setattr(app_config.settings, "session_token", token)
+    monkeypatch.setattr(app_config.settings, "custom_characters_dir", str(custom_dir))
+    monkeypatch.setattr(app_config.settings, "database_path", str(db_path))
+
+    test_db = DatabaseManager(db_path=str(db_path))
+    base_manifest = _load_miku_manifest()
+    store = CustomAssetStore(custom_root=custom_dir)
+    for emo, slots in (
+        ("shy", ("default", "v1", "v2")),
+        ("happy", ("default", "v1")),
+        ("comforting", ("default",)),
+    ):
+        for slot in slots:
+            store.save_custom_asset(
+                "miku_nakano",
+                emo,
+                _make_webp_bytes((120, 150, 220, 255)),
+                state="speaking",
+                outfit=base_manifest.default_outfit,
+                slot=slot,
+            )
+
+    cred_store = InMemoryCredentialStore()
+    cred_ref = build_byok_credential_ref("gemini", "llm_gemini_default")
+    cred_store.set(cred_ref, "AIzaFakeKey1234567890")
+    async with test_db.get_connection() as conn:
+        await run_migrations(conn)
+        await ProviderProfileRepository(conn).upsert(
+            ProviderProfileRecord(
+                profile_id="llm_gemini_default",
+                capability="llm",
+                provider="gemini",
+                model_id="gemini-2.5-flash",
+                access_mode="byok_direct",
+                credential_ref=cred_ref,
+                base_url="https://generativelanguage.googleapis.com",
+                disclosure_accepted=True,
+                status="configured",
+            )
+        )
+
+    emotion_sequence = iter(["shy", "happy", "shy", "comforting", "shy", "happy"])
+
+    def _gemini_handler(_request: httpx.Request) -> httpx.Response:
+        emo = next(emotion_sequence)
+        body = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "text": json.dumps(
+                                    {
+                                        "reply_ja": f"こんにちは ({emo})",
+                                        "subtitle_vi": f"Xin chào ({emo})",
+                                        "emotion": emo,
+                                        "intensity": 0.7,
+                                    }
+                                )
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+        return httpx.Response(200, json=body)
+
+    test_app = create_app()
+    test_app.state.db_manager = test_db
+    test_app.state.credential_store = cred_store
+    test_app.state.gemini_llm_transport = httpx.MockTransport(_gemini_handler)
+    test_app.state.resolve_provider_dns = False
+    test_app.state.visual_rotation_state = {}
+
+    asset_ids: list[str] = []
+    with TestClient(test_app) as client:
+        for idx in range(6):
+            resp = client.post(
+                "/api/v1/conversations/conv-rot-1/turns",
+                headers={"X-AIC-Session-Token": token},
+                json={"character_id": "miku_nakano", "text": f"turn {idx}"},
+            )
+            assert resp.status_code == 200, resp.text
+            asset_ids.append(resp.json()["asset_id"])
+
+    assert asset_ids == [
+        "custom_shy",
+        "custom_happy",
+        "custom_shy_v1",
+        "custom_comforting",
+        "custom_shy_v2",
+        "custom_happy_v1",
+    ]

@@ -484,4 +484,70 @@ describe('Multi-Variant Emotion Pool (1 Default + 2 Variants)', () => {
       screen.queryByText(/Đang tự động tìm & tách nền ảnh anime/),
     ).not.toBeInTheDocument();
   });
+
+  it('continues recursive idle rotation at 120s when rotated=true and backs off to 30m when variant_pool_fresh', async () => {
+    vi.useFakeTimers();
+    try {
+      let rotateCallCount = 0;
+      const baseMock = createFetchMock();
+      const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.includes('/assets/rotate-variants') && method === 'POST') {
+          rotateCallCount += 1;
+          const rotated = rotateCallCount === 1;
+          return new Response(
+            JSON.stringify({
+              character_id: 'miku_nakano',
+              rotated,
+              reason: rotated ? 'stale_variant_rotated' : 'variant_pool_fresh',
+            }),
+            { status: 200 },
+          );
+        }
+        return baseMock.fetchMock(input, init);
+      });
+      vi.stubGlobal('fetch', customFetch);
+      vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket);
+      URL.createObjectURL = vi.fn(() => 'blob:mock-variant');
+      URL.revokeObjectURL = vi.fn();
+
+      render(<App />);
+
+      // Flush initial async hydration & MockWebSocket auto-open + session.ready
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+
+      const ws = MockWebSocket.instances[0];
+      expect(ws).toBeDefined();
+      expect(ws.sent.length).toBeGreaterThan(0);
+
+      // 1. First tick at 45s -> rotated: true
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45_000);
+      });
+      expect(rotateCallCount).toBe(1);
+
+      // 2. Continue after 120s -> returns variant_pool_fresh
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(rotateCallCount).toBe(2);
+
+      // 3. Must NOT spam after another 120s when pool is fresh
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(rotateCallCount).toBe(2);
+
+      // 4. Re-checks after 30 minutes (1_800_000 ms total since call #2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_680_000);
+      });
+      expect(rotateCallCount).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
