@@ -361,10 +361,13 @@ export interface CustomAssetImportResponse {
   height: number;
 }
 
+export type CustomAssetSlot = 'default' | 'v1' | 'v2';
+
 export interface AutoDiscoverAssetRequest {
   emotion: EmotionKey;
   remove_background: boolean;
   conversation_id?: string | null;
+  slot?: CustomAssetSlot;
 }
 
 export interface DeleteCustomAssetResponse {

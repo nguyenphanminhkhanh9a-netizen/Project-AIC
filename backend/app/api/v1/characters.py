@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import re
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -29,7 +31,12 @@ from app.pipeline.custom_import import (
     import_custom_anime_asset,
 )
 from app.storage.character_pack import CharacterPackLoader
-from app.storage.custom_asset_store import CustomAssetStore, validate_safe_identifier
+from app.storage.custom_asset_store import (
+    DEFAULT_CUSTOM_SLOT,
+    VARIANT_SLOTS,
+    CustomAssetStore,
+    validate_safe_identifier,
+)
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import AppSettingRepository
@@ -99,6 +106,48 @@ class AutoDiscoverAssetRequest(BaseModel):
     emotion: str = Field(min_length=1, max_length=32)
     remove_background: bool = True
     conversation_id: str | None = Field(default=None, max_length=128)
+    slot: str = Field(default=DEFAULT_CUSTOM_SLOT, min_length=1, max_length=16)
+
+
+_VALID_CUSTOM_SLOTS: frozenset[str] = frozenset({DEFAULT_CUSTOM_SLOT, *VARIANT_SLOTS})
+
+
+def _validate_custom_slot(slot: str) -> str:
+    """Validate and normalize a custom asset slot identifier (`default`, `v1`, `v2`)."""
+    normalized = slot.strip().lower()
+    if normalized not in _VALID_CUSTOM_SLOTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_slot",
+                "message": "Vị trí ảnh không hợp lệ (chỉ hỗ trợ default, v1, v2).",
+            },
+        )
+    return normalized
+
+
+def _collect_existing_custom_exclusions(character_id: str) -> tuple[set[str], set[str]]:
+    """Collect existing custom asset post IDs and SHA-256 hashes to avoid duplicate discoveries."""
+    store = CustomAssetStore()
+    post_ids: set[str] = set()
+    hashes: set[str] = set()
+    for asset in store.load_custom_assets(character_id):
+        for tag in asset.tags:
+            if tag.startswith("booru_post:"):
+                val = tag[len("booru_post:") :].strip()
+                if val:
+                    post_ids.add(val)
+            elif tag.startswith("source_sha256:"):
+                val = tag[len("source_sha256:") :].strip()
+                if val:
+                    hashes.add(val)
+        resolved = store.resolve_custom_asset_file(character_id, asset.asset_id)
+        if resolved is not None:
+            try:
+                hashes.add(hashlib.sha256(resolved[0].read_bytes()).hexdigest())
+            except OSError:
+                continue
+    return post_ids, hashes
 
 
 class DeleteCustomAssetResponse(BaseModel):
@@ -506,6 +555,7 @@ async def import_character_asset(
     emotion: Annotated[str, Form(...)],
     remove_background: Annotated[bool, Form()] = True,
     conversation_id: Annotated[str | None, Form()] = None,
+    slot: Annotated[str, Form()] = DEFAULT_CUSTOM_SLOT,
     _token: str = Depends(verify_session_token),
 ) -> CustomAssetImportResponse:
     """Upload a PNG/JPG/WebP anime image, run IS-Net/fallback matting + 1024x1536 normalization, and save."""
@@ -516,6 +566,8 @@ async def import_character_asset(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "invalid_character_id", "message": str(exc)},
         ) from exc
+
+    normalized_slot = _validate_custom_slot(slot)
 
     characters_dir = resolve_characters_dir()
     base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
@@ -543,6 +595,7 @@ async def import_character_asset(
             base_manifest=base_manifest,
             remove_background=remove_background,
             extra_tags=["user_uploaded"],
+            slot=normalized_slot,
         )
     except CustomAssetImportError as exc:
         raise HTTPException(
@@ -585,6 +638,8 @@ async def auto_discover_character_asset(
             detail={"code": "invalid_character_id", "message": str(exc)},
         ) from exc
 
+    normalized_slot = _validate_custom_slot(body.slot)
+
     characters_dir = resolve_characters_dir()
     base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
     if base_manifest is None:
@@ -593,12 +648,20 @@ async def auto_discover_character_asset(
             detail={"code": "character_not_found", "message": "Character pack not found."},
         )
 
+    exclude_post_ids, exclude_hashes = await asyncio.to_thread(
+        _collect_existing_custom_exclusions,
+        character_id,
+    )
+
     try:
         result = await auto_discover_anime_asset(
             character_id=character_id,
             emotion=body.emotion,
             base_manifest=base_manifest,
             remove_background=body.remove_background,
+            exclude_post_ids=exclude_post_ids,
+            exclude_hashes=exclude_hashes,
+            slot=normalized_slot,
         )
     except CustomAssetImportError as exc:
         raise HTTPException(
@@ -750,7 +813,7 @@ async def delete_custom_character_asset(
     characters_dir = resolve_characters_dir()
     base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
     if base_manifest is not None:
-        reverted_emotion = asset_id.removeprefix("custom_") or "neutral"
+        reverted_emotion = re.sub(r"_v\d+$", "", asset_id.removeprefix("custom_")) or "neutral"
         await _broadcast_updated_visual_state(
             request,
             character_id=character_id,

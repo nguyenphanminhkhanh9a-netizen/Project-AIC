@@ -19,11 +19,13 @@ import type {
   CharacterSummary,
   ConversationSummary,
   CustomAssetImportResponse,
+  CustomAssetSlot,
   DialogueHistoryEntry,
   EmotionKey,
   HealthResponse,
   MoodPreset,
   PublicConfigResponse,
+  RotateVariantsResponse,
   ScenePresetId,
   SidecarConnectionInfo,
   SidecarStatus,
@@ -291,11 +293,14 @@ export interface UseSidecarSessionResult {
     emotion: EmotionKey,
     file: File,
     removeBackground: boolean,
+    slot?: CustomAssetSlot,
   ) => Promise<CustomAssetImportResponse>;
   autoDiscoverAsset: (
     emotion: EmotionKey,
     removeBackground: boolean,
+    slot?: CustomAssetSlot,
   ) => Promise<CustomAssetImportResponse>;
+  rotateVariantsNow: () => Promise<RotateVariantsResponse>;
   deleteCustomAsset: (assetId: string) => Promise<void>;
   loadAssetThumbnail: (characterId: string, assetId: string) => Promise<string | null>;
   releaseSpriteUrl: (url: string) => void;
@@ -1404,6 +1409,7 @@ export function useSidecarSession(
       emotion: EmotionKey,
       file: File,
       removeBackground: boolean,
+      slot?: CustomAssetSlot,
     ): Promise<CustomAssetImportResponse> => {
       const api = apiRef.current;
       if (!api) {
@@ -1416,6 +1422,7 @@ export function useSidecarSession(
         emotion,
         removeBackground,
         conversationId,
+        slot,
       );
       await refreshCharacters();
       setActiveEmotion(emotion);
@@ -1427,7 +1434,11 @@ export function useSidecarSession(
   );
 
   const autoDiscoverAsset = useCallback(
-    async (emotion: EmotionKey, removeBackground: boolean): Promise<CustomAssetImportResponse> => {
+    async (
+      emotion: EmotionKey,
+      removeBackground: boolean,
+      slot?: CustomAssetSlot,
+    ): Promise<CustomAssetImportResponse> => {
       const api = apiRef.current;
       if (!api) {
         throw new Error('Backend sidecar chưa sẵn sàng.');
@@ -1437,6 +1448,7 @@ export function useSidecarSession(
         emotion,
         remove_background: removeBackground,
         conversation_id: conversationId,
+        ...(slot ? { slot } : {}),
       });
       await refreshCharacters();
       setActiveEmotion(emotion);
@@ -1446,6 +1458,21 @@ export function useSidecarSession(
     },
     [character, conversationId, refreshCharacters],
   );
+
+  const rotateVariantsNow = useCallback(async (): Promise<RotateVariantsResponse> => {
+    const api = apiRef.current;
+    if (!api) {
+      throw new Error('Backend sidecar chưa sẵn sàng.');
+    }
+    const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
+    const result = await api.rotateCharacterVariants(targetCharId, {
+      maxAgeHours: 0,
+      removeBackground: true,
+      conversationId,
+    });
+    await refreshCharacters();
+    return result;
+  }, [character, conversationId, refreshCharacters]);
 
   const deleteCustomAsset = useCallback(
     async (assetId: string): Promise<void> => {
@@ -2091,6 +2118,7 @@ export function useSidecarSession(
     switchCharacter,
     importCustomAsset,
     autoDiscoverAsset,
+    rotateVariantsNow,
     deleteCustomAsset,
     loadAssetThumbnail,
     releaseSpriteUrl,

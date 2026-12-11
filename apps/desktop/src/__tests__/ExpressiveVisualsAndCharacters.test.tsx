@@ -194,14 +194,15 @@ describe('M3 Task 3.1: Expressive Visuals, Overlay Auto-Fade & CharactersPanel',
       />,
     );
 
+    expect(screen.getByText('Nhân vật & Tủ ảnh biểu cảm')).toBeInTheDocument();
     expect(screen.getByText('Nakano Miku')).toBeInTheDocument();
-    expect(screen.getByText('miku_nakano')).toBeInTheDocument();
-    expect(screen.getByText('ONNX Voice Pack: Sẵn sàng')).toBeInTheDocument();
-    expect(screen.getByText('2 sprites')).toBeInTheDocument();
+    expect(screen.getByText('Giọng nói: Sẵn sàng')).toBeInTheDocument();
 
-    const shyCard = screen.getByText('miku_core_speaking_shy').closest('button');
-    expect(shyCard).not.toBeNull();
-    fireEvent.click(shyCard!);
+    fireEvent.click(screen.getByRole('tab', { name: /Ngại ngùng/i }));
+    const shyPreviewBtn = screen.getByRole('button', {
+      name: 'Xem thử Mặc định trên Sân khấu',
+    });
+    fireEvent.click(shyPreviewBtn);
 
     expect(onPreviewAsset).toHaveBeenCalledTimes(1);
     expect(onPreviewAsset).toHaveBeenCalledWith(SAMPLE_CHARACTER.assets[1]);
