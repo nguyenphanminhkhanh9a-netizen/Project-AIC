@@ -68,6 +68,8 @@ export interface CharacterSummary {
   assets: CharacterAssetSummary[];
   fallbacks: FallbackConfig;
   undo_count?: number;
+  auto_rotate_all?: boolean;
+  paused_rotation_emotions?: string[];
 }
 
 export interface CharactersListResponse {
@@ -389,6 +391,17 @@ export interface UndoCustomAssetResponse {
 
 export interface ResetDiscoveryHistoryResponse {
   cleared_count: number;
+}
+
+export interface UpdateRotationSettingsRequest {
+  auto_rotate_all?: boolean;
+  paused_emotions?: string[];
+}
+
+export interface RotationSettingsResponse {
+  character_id: string;
+  auto_rotate_all: boolean;
+  paused_emotions: string[];
 }
 
 export type AutoBootstrapStatus = 'started' | 'already_running' | 'already_complete';

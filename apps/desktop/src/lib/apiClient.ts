@@ -29,7 +29,9 @@ import type {
   ProactiveTriggerKind,
   ProviderProfilePublic,
   ResetDiscoveryHistoryResponse,
+  RotationSettingsResponse,
   UndoCustomAssetResponse,
+  UpdateRotationSettingsRequest,
   ProviderProfilesResponse,
   ProviderTestResponse,
   PublicConfigResponse,
@@ -619,6 +621,30 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể mở lại ảnh đã ẩn'));
     }
     return (await res.json()) as ResetDiscoveryHistoryResponse;
+  }
+
+  async updateCharacterRotationSettings(
+    characterId: string,
+    payload: UpdateRotationSettingsRequest,
+  ): Promise<RotationSettingsResponse> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/rotation-settings`,
+      {
+        method: 'PATCH',
+        headers: {
+          ...this.authHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(
+        await this.extractErrorMessage(res, 'Không thể cập nhật cài đặt tự tìm ảnh mới'),
+      );
+    }
+    return (await res.json()) as RotationSettingsResponse;
   }
 
   async listMemories(

@@ -11,13 +11,16 @@ import type {
   RelationshipProfilePublic,
   ResetDiscoveryHistoryResponse,
   RotateVariantsResponse,
+  RotationSettingsResponse,
   ScenePresetId,
   UndoCustomAssetResponse,
+  UpdateRotationSettingsRequest,
 } from '../lib/types';
 import { FloatingToastBanner } from './FloatingToast';
 import {
   IconArrowLeft,
   IconClock,
+  IconLock,
   IconRefresh,
   IconTrash,
   IconUndo,
@@ -60,6 +63,9 @@ export interface CharactersPanelProps {
   undoCount?: number;
   onUndoLastAsset?: () => Promise<UndoCustomAssetResponse>;
   onResetDiscoveryHistory?: () => Promise<ResetDiscoveryHistoryResponse>;
+  onUpdateRotationSettings?: (
+    payload: UpdateRotationSettingsRequest,
+  ) => Promise<RotationSettingsResponse>;
   onLoadThumbnail?: (characterId: string, assetId: string) => Promise<string | null>;
   onOpenSettings: () => void;
   onBackToStage: () => void;
@@ -192,7 +198,7 @@ function buildWardrobeSlots(
       footerHint: variantAsset
         ? isUserUploaded
           ? 'Ảnh bạn tự tải'
-          : 'Tự xoay vòng khi rảnh'
+          : 'Tự tìm ảnh mới khi rảnh'
         : 'Chưa có ảnh',
       asset: variantAsset,
       hasCustomDefault: false,
@@ -244,6 +250,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   undoCount = 0,
   onUndoLastAsset,
   onResetDiscoveryHistory,
+  onUpdateRotationSettings,
   onLoadThumbnail,
   onOpenSettings,
   onBackToStage,
@@ -263,6 +270,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   const [isRotatingVariants, setIsRotatingVariants] = useState(false);
   const [isUndoing, setIsUndoing] = useState(false);
   const [isResettingHistory, setIsResettingHistory] = useState(false);
+  const [isSavingRotationPrefs, setIsSavingRotationPrefs] = useState(false);
   const [localUndoCount, setLocalUndoCount] = useState<number>(undoCount);
   const [switchingCharacterId, setSwitchingCharacterId] = useState<string | null>(null);
   const [wardrobeToast, setWardrobeToast] = useState<WardrobeToastState | null>(null);
@@ -272,6 +280,20 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   >({});
   const refillTimeoutsRef = useRef<Record<string, number>>({});
   const isUndoingRef = useRef(false);
+
+  const autoRotateAll = character?.auto_rotate_all ?? true;
+  const pausedEmotionsSet = useMemo(
+    () =>
+      new Set(
+        (character?.paused_rotation_emotions ?? []).map((e) => e.trim().toLowerCase()),
+      ),
+    [character?.paused_rotation_emotions],
+  );
+  const isSelectedEmotionPaused = pausedEmotionsSet.has(selectedEmotion);
+  const isSelectedEmotionLocked = !autoRotateAll || isSelectedEmotionPaused;
+  const allEmotionsPaused =
+    !autoRotateAll || EMOTION_SLOTS.every((emo) => pausedEmotionsSet.has(emo));
+  const selectedEmotionLabel = EMOTION_LABELS_VI[selectedEmotion] ?? selectedEmotion;
 
   useEffect(() => {
     setLocalUndoCount(undoCount);
@@ -544,7 +566,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     setBusySlotKey(slotKey);
     setErrorMessage(null);
     try {
-      const shouldRefill = !isDefaultSlot;
+      const shouldRefill = !isDefaultSlot && autoRotateAll && !isSelectedEmotionPaused;
       const result = await onDeleteCustomAsset(
         assetId,
         shouldRefill ? { autoRefill: true, removeBackground } : { autoRefill: false },
@@ -569,6 +591,14 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           showUndo: true,
           durationMs: 8000,
         });
+      } else if (!isDefaultSlot && !shouldRefill) {
+        setWardrobeToast({
+          variant: 'info',
+          title: `Đã xóa ảnh ${badgeLabel} của biểu cảm "${emotionName}".`,
+          subtitle: 'Không tự tìm ảnh thay thế do biểu cảm này đang tắt tự tìm ảnh mới.',
+          showUndo: true,
+          durationMs: 8000,
+        });
       } else {
         setWardrobeToast({
           variant: 'success',
@@ -583,6 +613,80 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
       setErrorMessage(err instanceof Error ? err.message : 'Không thể xóa ảnh biểu cảm.');
     } finally {
       setBusySlotKey(null);
+    }
+  };
+
+  const handleToggleGlobalRotation = async () => {
+    if (!onUpdateRotationSettings || isSavingRotationPrefs) {
+      return;
+    }
+    const nextEnabled = !autoRotateAll;
+    setIsSavingRotationPrefs(true);
+    setErrorMessage(null);
+    try {
+      await onUpdateRotationSettings({ auto_rotate_all: nextEnabled });
+      if (!nextEnabled) {
+        setWardrobeToast({
+          variant: 'info',
+          title: 'Đã tắt tự tìm ảnh mới cho tất cả biểu cảm — giữ nguyên các ảnh hiện có.',
+          showUndo: false,
+          durationMs: 4500,
+        });
+      } else {
+        setWardrobeToast({
+          variant: 'success',
+          title: 'Đã bật tự tìm ảnh mới cho tủ ảnh biểu cảm.',
+          showUndo: false,
+          durationMs: 4500,
+        });
+      }
+    } catch (err) {
+      setWardrobeToast(null);
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Không thể cập nhật cài đặt tự tìm ảnh mới.',
+      );
+    } finally {
+      setIsSavingRotationPrefs(false);
+    }
+  };
+
+  const handleToggleSelectedEmotionRotation = async () => {
+    if (!onUpdateRotationSettings || isSavingRotationPrefs || !autoRotateAll) {
+      return;
+    }
+    const nextPaused = new Set(pausedEmotionsSet);
+    const willPause = !nextPaused.has(selectedEmotion);
+    if (willPause) {
+      nextPaused.add(selectedEmotion);
+    } else {
+      nextPaused.delete(selectedEmotion);
+    }
+    setIsSavingRotationPrefs(true);
+    setErrorMessage(null);
+    try {
+      await onUpdateRotationSettings({ paused_emotions: Array.from(nextPaused).sort() });
+      if (willPause) {
+        setWardrobeToast({
+          variant: 'info',
+          title: `Đã giữ cố định biểu cảm "${selectedEmotionLabel}" — không tự tìm ảnh mới cho mục này.`,
+          showUndo: false,
+          durationMs: 4500,
+        });
+      } else {
+        setWardrobeToast({
+          variant: 'success',
+          title: `Đã bật lại tự tìm ảnh mới cho biểu cảm "${selectedEmotionLabel}".`,
+          showUndo: false,
+          durationMs: 4500,
+        });
+      }
+    } catch (err) {
+      setWardrobeToast(null);
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Không thể cập nhật cài đặt biểu cảm này.',
+      );
+    } finally {
+      setIsSavingRotationPrefs(false);
     }
   };
 
@@ -882,10 +986,39 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
             <div className="wardrobe-main-title-group">
               <h3 className="settings-section-title">Tủ ảnh biểu cảm</h3>
               <span className="wardrobe-main-hint">
-                Bấm vào ảnh bất kỳ để xem thử ngay trên Sân khấu &amp; Sticker
+                Bấm vào ảnh để xem thử trên Sân khấu &amp; Sticker
               </span>
             </div>
             <div className="wardrobe-main-actions">
+              {onUpdateRotationSettings && (
+                <div className="wardrobe-tooltip-anchor">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoRotateAll}
+                    aria-label="Tự tìm ảnh mới cho tất cả biểu cảm"
+                    aria-describedby="wardrobe-global-rotate-tooltip"
+                    disabled={isSavingRotationPrefs}
+                    className="wardrobe-bg-switch"
+                    onClick={() => {
+                      void handleToggleGlobalRotation();
+                    }}
+                  >
+                    <span className={`wardrobe-switch-track ${autoRotateAll ? 'is-on' : ''}`}>
+                      <span className="wardrobe-switch-thumb" />
+                    </span>
+                    <span>Tự tìm ảnh mới</span>
+                  </button>
+                  <div
+                    id="wardrobe-global-rotate-tooltip"
+                    role="tooltip"
+                    className="wardrobe-tooltip-popover"
+                  >
+                    Tự động tìm ảnh mới thay cho các biến thể cũ sau 24 giờ cho tất cả biểu cảm.
+                    Khi tắt, Miku vẫn xoay đều 3 ảnh sẵn có lúc trò chuyện.
+                  </div>
+                </div>
+              )}
               <button
                 type="button"
                 role="switch"
@@ -897,7 +1030,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                 <span className={`wardrobe-switch-track ${removeBackground ? 'is-on' : ''}`}>
                   <span className="wardrobe-switch-thumb" />
                 </span>
-                <span>Tự tách nền khi tải ảnh</span>
+                <span>Tự tách nền</span>
               </button>
               {onUndoLastAsset && localUndoCount > 0 && (
                 <button
@@ -939,7 +1072,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                 <button
                   type="button"
                   className="overlay-btn-secondary"
-                  disabled={isRotatingVariants || busySlotKey !== null}
+                  disabled={isRotatingVariants || busySlotKey !== null || allEmotionsPaused}
+                  title={
+                    allEmotionsPaused ? 'Đang tắt tự tìm ảnh mới cho tất cả biểu cảm' : undefined
+                  }
                   onClick={() => {
                     void handleRotateVariants();
                   }}
@@ -951,28 +1087,61 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
             </div>
           </div>
 
-          <div
-            className="wardrobe-emotion-tabs"
-            role="tablist"
-            aria-label="Biểu cảm trong tủ ảnh"
-          >
-            {dynamicEmotionList.map((emotionKey) => {
-              const isSelectedTab = selectedEmotion === emotionKey;
-              const count = countReadyImagesForEmotion(assets, emotionKey);
-              return (
-                <button
-                  key={emotionKey}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelectedTab}
-                  className={`wardrobe-emotion-tab ${isSelectedTab ? 'wardrobe-emotion-tab--active' : ''}`}
-                  onClick={() => setSelectedEmotion(emotionKey)}
+          <div className="wardrobe-emotion-bar">
+            <div
+              className="wardrobe-emotion-tabs"
+              role="tablist"
+              aria-label="Biểu cảm trong tủ ảnh"
+            >
+              {dynamicEmotionList.map((emotionKey) => {
+                const isSelectedTab = selectedEmotion === emotionKey;
+                const count = countReadyImagesForEmotion(assets, emotionKey);
+                const isTabLocked = !autoRotateAll || pausedEmotionsSet.has(emotionKey);
+                return (
+                  <button
+                    key={emotionKey}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelectedTab}
+                    className={`wardrobe-emotion-tab ${isSelectedTab ? 'wardrobe-emotion-tab--active' : ''}`}
+                    onClick={() => setSelectedEmotion(emotionKey)}
+                  >
+                    <span>{EMOTION_LABELS_VI[emotionKey] ?? emotionKey}</span>
+                    <span className="wardrobe-emotion-count">{count}</span>
+                    {isTabLocked && <IconLock size={11} className="wardrobe-tab-lock-icon" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            {onUpdateRotationSettings && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoRotateAll ? !isSelectedEmotionPaused : false}
+                disabled={isSavingRotationPrefs || !autoRotateAll}
+                className={`wardrobe-emotion-lock-pill ${!autoRotateAll ? 'is-disabled' : ''}`}
+                onClick={() => {
+                  void handleToggleSelectedEmotionRotation();
+                }}
+              >
+                <span
+                  className={`wardrobe-switch-track ${
+                    autoRotateAll && !isSelectedEmotionPaused ? 'is-on' : ''
+                  }`}
                 >
-                  <span>{EMOTION_LABELS_VI[emotionKey] ?? emotionKey}</span>
-                  <span className="wardrobe-emotion-count">{count}</span>
-                </button>
-              );
-            })}
+                  <span className="wardrobe-switch-thumb" />
+                </span>
+                {(!autoRotateAll || isSelectedEmotionPaused) && (
+                  <IconLock size={12} className="wardrobe-tab-lock-icon" />
+                )}
+                <span>
+                  {autoRotateAll
+                    ? `Tự tìm ảnh "${selectedEmotionLabel}"`
+                    : 'Đang tắt tìm ảnh mới'}
+                </span>
+              </button>
+            )}
           </div>
 
           <div
@@ -1051,9 +1220,19 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
 
                   <div className="wardrobe-slot-meta">
                     <span className="wardrobe-slot-title">{slot.footerTitle}</span>
-                    <span className="wardrobe-slot-hint">
-                      {isRefilling ? 'Đang tự tìm ảnh mới…' : slot.footerHint}
-                    </span>
+                    {isRefilling ? (
+                      <span className="wardrobe-slot-hint">Đang tự tìm ảnh mới…</span>
+                    ) : !slot.isDefaultSlot &&
+                      slotAsset &&
+                      !slotAsset.tags.includes('user_uploaded') &&
+                      isSelectedEmotionLocked ? (
+                      <span className="wardrobe-slot-hint wardrobe-slot-hint--locked">
+                        <IconLock size={11} />
+                        <span>Giữ nguyên ảnh này</span>
+                      </span>
+                    ) : (
+                      <span className="wardrobe-slot-hint">{slot.footerHint}</span>
+                    )}
                   </div>
 
                   <div className="wardrobe-slot-actions">

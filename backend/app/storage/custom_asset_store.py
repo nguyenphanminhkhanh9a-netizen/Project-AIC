@@ -97,6 +97,20 @@ class _UndoStackFile(BaseModel):
     entries: list[UndoBackupEntry] = Field(default_factory=list)
 
 
+class RotationPrefs(BaseModel):
+    """Per-character preferences controlling background auto-discovery/rotation."""
+
+    character_id: str
+    auto_rotate_all: bool = True
+    paused_emotions: list[str] = Field(default_factory=list)
+
+    def is_emotion_enabled(self, emotion: str) -> bool:
+        """Return True iff background auto-discovery is enabled for `emotion`."""
+        if not self.auto_rotate_all:
+            return False
+        return emotion.strip().lower() not in set(self.paused_emotions)
+
+
 def resolve_custom_asset_id(emotion: str, slot: str = DEFAULT_CUSTOM_SLOT) -> str:
     """Resolve canonical custom asset ID for `(emotion, slot)`."""
     safe_emotion = validate_safe_identifier(emotion.strip().lower(), "emotion")
@@ -822,3 +836,82 @@ class CustomAssetStore:
         ]
         merged.extend(custom_assets)
         return base_manifest.model_copy(update={"assets": merged})
+
+    def _rotation_prefs_path(self, character_id: str) -> Path:
+        char_dir = self._character_dir(character_id)
+        return CharacterPackLoader.safe_resolve_path(char_dir, "rotation_prefs.json")
+
+    def load_rotation_prefs(self, character_id: str) -> RotationPrefs:
+        """Load per-character auto-discovery preferences, defaulting to enabled."""
+        safe_char_id = validate_safe_identifier(character_id, "character_id")
+        prefs_path = self._rotation_prefs_path(safe_char_id)
+        with _MANIFEST_WRITE_LOCK:
+            if not prefs_path.is_file():
+                return RotationPrefs(
+                    character_id=safe_char_id,
+                    auto_rotate_all=True,
+                    paused_emotions=[],
+                )
+            try:
+                raw = json.loads(prefs_path.read_text(encoding="utf-8"))
+                parsed = RotationPrefs.model_validate(raw)
+                normalized = sorted(
+                    {item.strip().lower() for item in parsed.paused_emotions if item.strip()}
+                )
+                return RotationPrefs(
+                    character_id=safe_char_id,
+                    auto_rotate_all=bool(parsed.auto_rotate_all),
+                    paused_emotions=normalized,
+                )
+            except (OSError, ValueError) as exc:
+                logger.warning("Ignoring corrupt rotation_prefs for '%s': %s", safe_char_id, exc)
+                return RotationPrefs(
+                    character_id=safe_char_id,
+                    auto_rotate_all=True,
+                    paused_emotions=[],
+                )
+
+    def save_rotation_prefs(
+        self,
+        character_id: str,
+        *,
+        auto_rotate_all: bool | None = None,
+        paused_emotions: list[str] | None = None,
+    ) -> RotationPrefs:
+        """Atomically update and persist per-character auto-discovery preferences."""
+        safe_char_id = validate_safe_identifier(character_id, "character_id")
+        prefs_path = self._rotation_prefs_path(safe_char_id)
+        with _MANIFEST_WRITE_LOCK:
+            current = RotationPrefs(
+                character_id=safe_char_id,
+                auto_rotate_all=True,
+                paused_emotions=[],
+            )
+            if prefs_path.is_file():
+                try:
+                    raw = json.loads(prefs_path.read_text(encoding="utf-8"))
+                    current = RotationPrefs.model_validate(raw)
+                except (OSError, ValueError):
+                    pass
+
+            next_all = current.auto_rotate_all if auto_rotate_all is None else bool(auto_rotate_all)
+            next_paused_raw = (
+                current.paused_emotions if paused_emotions is None else paused_emotions
+            )
+            next_paused = sorted(
+                {item.strip().lower() for item in next_paused_raw if item.strip()}
+            )
+            updated = RotationPrefs(
+                character_id=safe_char_id,
+                auto_rotate_all=next_all,
+                paused_emotions=next_paused,
+            )
+            _atomic_write_bytes(
+                prefs_path,
+                json.dumps(updated.model_dump(mode="json"), indent=2).encode("utf-8"),
+            )
+            return updated
+
+    def is_emotion_auto_discovery_enabled(self, character_id: str, emotion: str) -> bool:
+        """Return True iff background auto-discovery/rotation is enabled for `(character_id, emotion)`."""
+        return self.load_rotation_prefs(character_id).is_emotion_enabled(emotion)

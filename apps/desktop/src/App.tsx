@@ -89,6 +89,7 @@ export function App() {
     deleteCustomAsset,
     undoLastAsset,
     resetDiscoveryHistory,
+    updateRotationSettings,
     loadAssetThumbnail,
     releaseSpriteUrl,
     sendMessage,
@@ -491,6 +492,7 @@ export function App() {
             undoCount={assetUndoCount}
             onUndoLastAsset={undoLastAsset}
             onResetDiscoveryHistory={resetDiscoveryHistory}
+            onUpdateRotationSettings={updateRotationSettings}
             onLoadThumbnail={loadAssetThumbnail}
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}

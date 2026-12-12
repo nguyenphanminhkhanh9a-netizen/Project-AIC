@@ -550,4 +550,42 @@ describe('Multi-Variant Emotion Pool (1 Default + 2 Variants)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('PR #45: makes zero rotate-variants calls when character.auto_rotate_all is false', async () => {
+    vi.useFakeTimers();
+    try {
+      let rotateCallCount = 0;
+      const baseMock = createFetchMock();
+      const pausedChar = { ...MIKU_WITH_VARIANTS, auto_rotate_all: false, paused_rotation_emotions: [] };
+      const customFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith('/api/v1/characters')) {
+          return new Response(JSON.stringify({ characters: [pausedChar], total: 1 }), {
+            status: 200,
+          });
+        }
+        if (url.includes('/assets/rotate-variants') && method === 'POST') {
+          rotateCallCount += 1;
+        }
+        return baseMock.fetchMock(input, init);
+      });
+      vi.stubGlobal('fetch', customFetch);
+      vi.stubGlobal('WebSocket', MockWebSocket as unknown as typeof WebSocket);
+      URL.createObjectURL = vi.fn(() => 'blob:mock-variant');
+      URL.revokeObjectURL = vi.fn();
+
+      render(<App />);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(45_000 + 120_000);
+      });
+      expect(rotateCallCount).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

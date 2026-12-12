@@ -23,6 +23,7 @@ from app.domain.events import EventEnvelope, EventType
 from app.orchestrator.visual_engine import EmotionVisualEngine
 from app.pipeline.custom_import import (
     MAX_IMPORT_IMAGE_BYTES,
+    VALID_IMPORT_EMOTIONS,
     AutoBootstrapStatus,
     BgRemovalEngine,
     CharacterAssetBootstrapManager,
@@ -88,6 +89,14 @@ class CharacterSummary(BaseModel):
     )
     fallbacks: FallbackConfig = Field(description="Dynamic fallback rules")
     undo_count: int = Field(default=0, ge=0, description="Available LIFO undo snapshots (0..5)")
+    auto_rotate_all: bool = Field(
+        default=True,
+        description="Whether background auto-discovery/rotation is enabled globally for this character",
+    )
+    paused_rotation_emotions: list[str] = Field(
+        default_factory=list,
+        description="Specific emotions paused from background auto-discovery/rotation",
+    )
 
 
 class CharactersListResponse(BaseModel):
@@ -257,6 +266,21 @@ class UndoCustomAssetResponse(BaseModel):
     remaining_undo_count: int = Field(default=0, ge=0)
 
 
+class UpdateRotationSettingsRequest(BaseModel):
+    """Request body for PATCH /api/v1/characters/{character_id}/assets/rotation-settings."""
+
+    auto_rotate_all: bool | None = None
+    paused_emotions: list[str] | None = None
+
+
+class RotationSettingsResponse(BaseModel):
+    """Persisted per-character auto-discovery/rotation lock settings."""
+
+    character_id: str
+    auto_rotate_all: bool
+    paused_emotions: list[str]
+
+
 class ResetDiscoveryHistoryResponse(BaseModel):
     """Response returned after clearing seen/rejected discovery history."""
 
@@ -361,6 +385,8 @@ def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSumma
             continue
 
         seen_ids.add(manifest.character_id)
+        custom_store = CustomAssetStore()
+        rotation_prefs = custom_store.load_rotation_prefs(manifest.character_id)
         summaries.append(
             CharacterSummary(
                 character_id=manifest.character_id,
@@ -392,7 +418,9 @@ def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSumma
                     for asset in manifest.assets
                 ],
                 fallbacks=manifest.fallbacks,
-                undo_count=CustomAssetStore().get_undo_stack_count(manifest.character_id),
+                undo_count=custom_store.get_undo_stack_count(manifest.character_id),
+                auto_rotate_all=rotation_prefs.auto_rotate_all,
+                paused_rotation_emotions=list(rotation_prefs.paused_emotions),
             )
         )
 
@@ -970,6 +998,71 @@ async def rotate_character_variants(
     )
 
 
+@router.patch(
+    "/{character_id}/assets/rotation-settings",
+    response_model=RotationSettingsResponse,
+    summary="Update per-character background auto-discovery/rotation lock settings",
+)
+async def update_character_rotation_settings(
+    request: Request,
+    character_id: str,
+    body: UpdateRotationSettingsRequest,
+    _token: str = Depends(verify_session_token),
+) -> RotationSettingsResponse:
+    """Persist global/per-emotion auto-discovery toggles and cancel paused background tasks."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+
+    normalized_paused: list[str] | None = None
+    if body.paused_emotions is not None:
+        cleaned: list[str] = []
+        for item in body.paused_emotions:
+            emo = item.strip().lower()
+            if emo not in VALID_IMPORT_EMOTIONS:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={
+                        "code": "invalid_emotion",
+                        "message": f"Cảm xúc '{item}' không hợp lệ.",
+                    },
+                )
+            cleaned.append(emo)
+        normalized_paused = cleaned
+
+    store = CustomAssetStore()
+    prefs = await asyncio.to_thread(
+        store.save_rotation_prefs,
+        character_id,
+        auto_rotate_all=body.auto_rotate_all,
+        paused_emotions=normalized_paused,
+    )
+
+    manager = _get_bootstrap_manager(request)
+    for emo in VALID_IMPORT_EMOTIONS:
+        if not prefs.is_emotion_enabled(emo):
+            for slot_name in VARIANT_SLOTS:
+                manager.cancel_slot_refill(character_id, resolve_custom_asset_id(emo, slot_name))
+
+    return RotationSettingsResponse(
+        character_id=prefs.character_id,
+        auto_rotate_all=prefs.auto_rotate_all,
+        paused_emotions=list(prefs.paused_emotions),
+    )
+
+
 @router.post(
     "/{character_id}/assets/custom/undo-last",
     response_model=UndoCustomAssetResponse,
@@ -1112,31 +1205,37 @@ async def delete_custom_character_asset(
             variant_match = re.match(r"^custom_([a-z0-9_]+)_(v[12])$", asset_id)
             if variant_match is not None:
                 target_emotion, target_slot = variant_match.group(1), variant_match.group(2)
-                manager = _get_bootstrap_manager(request)
-
-                async def _on_refill_ready(
-                    char_id: str,
-                    refill_result: CustomAssetImportResult,
-                ) -> None:
-                    await _broadcast_updated_visual_state(
-                        request,
-                        character_id=char_id,
-                        base_manifest=base_manifest,
-                        emotion=refill_result.asset.emotion,
-                        conversation_id=conversation_id,
-                        turn_id="auto-bootstrap-variant",
-                    )
-
-                auto_refill_scheduled = manager.schedule_slot_refill(
-                    character_id=character_id,
-                    emotion=target_emotion,
-                    slot=target_slot,
-                    base_manifest=base_manifest,
-                    remove_background=remove_background,
-                    custom_store=store,
-                    on_asset_ready=_on_refill_ready,
-                    discover_fn=auto_discover_anime_asset,
+                is_enabled = await asyncio.to_thread(
+                    store.is_emotion_auto_discovery_enabled,
+                    character_id,
+                    target_emotion,
                 )
+                if is_enabled:
+                    manager = _get_bootstrap_manager(request)
+
+                    async def _on_refill_ready(
+                        char_id: str,
+                        refill_result: CustomAssetImportResult,
+                    ) -> None:
+                        await _broadcast_updated_visual_state(
+                            request,
+                            character_id=char_id,
+                            base_manifest=base_manifest,
+                            emotion=refill_result.asset.emotion,
+                            conversation_id=conversation_id,
+                            turn_id="auto-bootstrap-variant",
+                        )
+
+                    auto_refill_scheduled = manager.schedule_slot_refill(
+                        character_id=character_id,
+                        emotion=target_emotion,
+                        slot=target_slot,
+                        base_manifest=base_manifest,
+                        remove_background=remove_background,
+                        custom_store=store,
+                        on_asset_ready=_on_refill_ready,
+                        discover_fn=auto_discover_anime_asset,
+                    )
 
     return DeleteCustomAssetResponse(
         deleted=True,
