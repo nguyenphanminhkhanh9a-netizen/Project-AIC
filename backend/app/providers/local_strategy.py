@@ -22,6 +22,7 @@ from app.domain.contracts import (
 from app.pipeline.security.ssrf_guard import SSRFSecurityError
 from app.providers.gemini_llm import LLMProviderError
 from app.providers.gemini_stt import STTProviderError
+from app.providers.gpt_sovits_manager import GPTSoVitsServerManager
 from app.providers.gpt_sovits_tts import (
     DEFAULT_GPT_SOVITS_BASE_URL,
     LocalGPTSoVitsTTSProvider,
@@ -60,6 +61,7 @@ class LocalAccessStrategy:
         onnx_tts_cache: dict[str, OnnxStyleBertVits2TTSProvider] | None = None,
         onnx_session_factory: Callable[[Path], Any] | None = None,
         onnx_phonemizer: JapanesePhonemizer | None = None,
+        gpt_sovits_manager: GPTSoVitsServerManager | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._http_client = http_client
@@ -75,6 +77,7 @@ class LocalAccessStrategy:
         )
         self._onnx_session_factory = onnx_session_factory
         self._onnx_phonemizer = onnx_phonemizer
+        self._gpt_sovits_manager = gpt_sovits_manager
 
     @staticmethod
     def _error_result(
@@ -377,6 +380,16 @@ class LocalAccessStrategy:
             )
             audio_bytes = await adapter.synthesize(text_to_speak, voice_profile_id)
         except TTSProviderError as exc:
+            if (
+                exc.error_code == "network_error"
+                and self._gpt_sovits_manager is not None
+                and self._gpt_sovits_manager.is_starting()
+            ):
+                return self._error_result(
+                    request.capability,
+                    "tts_server_starting",
+                    "Máy chủ giọng nói đang khởi động (khoảng 10 giây), Miku sẽ cất tiếng ở câu tiếp theo.",
+                )
             return self._error_result(request.capability, exc.error_code, exc.message)
 
         return AIExecutionResult(

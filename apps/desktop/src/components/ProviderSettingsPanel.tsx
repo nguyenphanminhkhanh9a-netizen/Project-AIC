@@ -372,6 +372,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const [ttsSyncFirstAudio, setTtsSyncFirstAudio] = useState<boolean>(
     ttsExtra.sync_first_audio_with_text !== false,
   );
+  const [ttsAutoStartServer, setTtsAutoStartServer] = useState<boolean>(
+    ttsExtra.auto_start_server !== false,
+  );
   const [ttsTopK, setTtsTopK] = useState<number>(
     typeof ttsExtra.top_k === 'number' ? ttsExtra.top_k : 20,
   );
@@ -431,6 +434,35 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       window.clearTimeout(timer);
     };
   }, [activeSubTab, ttsMode, localTtsEngine, ttsLocalUrl, onRefreshGptSovitsServerStatus]);
+
+  const currentServerState = gptSovitsServerStatus?.state;
+  useEffect(() => {
+    if (
+      activeSubTab !== 'voice' ||
+      ttsMode !== 'local' ||
+      localTtsEngine !== 'gpt_sovits' ||
+      currentServerState !== 'starting'
+    ) {
+      return;
+    }
+    const trimmedUrl = ttsLocalUrl.trim();
+    if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/.*)?$/i.test(trimmedUrl)) {
+      return;
+    }
+    const intervalId = window.setInterval(() => {
+      void onRefreshGptSovitsServerStatus?.(trimmedUrl);
+    }, 1500);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [
+    activeSubTab,
+    ttsMode,
+    localTtsEngine,
+    currentServerState,
+    ttsLocalUrl,
+    onRefreshGptSovitsServerStatus,
+  ]);
 
   const handleInspectPack = async () => {
     if (!onInspectGptSovitsPack) {
@@ -572,6 +604,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       setTtsVariant(String(localExtra.variant ?? 'A'));
       setTtsPrecision(localExtra.precision === 'fp16' ? 'fp16' : 'fp32');
       setTtsSyncFirstAudio(localExtra.sync_first_audio_with_text !== false);
+      setTtsAutoStartServer(localExtra.auto_start_server !== false);
       if (typeof localExtra.top_k === 'number') {
         setTtsTopK(localExtra.top_k);
       }
@@ -1183,7 +1216,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   aria-label="Thư mục gói giọng"
                                   value={ttsPackDir}
                                   onChange={(e) => setTtsPackDir(e.target.value)}
-                                  placeholder="D:\Voices\miku-gpt-sovits"
+                                  placeholder="Ví dụ: D:\Voices\miku-gpt-sovits (dán đường dẫn vào đây)"
                                 />
                                 <button
                                   type="button"
@@ -1201,6 +1234,15 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   Quét gói giọng
                                 </button>
                               </div>
+                            </label>
+
+                            <label className="disclosure-checkbox-row">
+                              <input
+                                type="checkbox"
+                                checked={ttsAutoStartServer}
+                                onChange={(e) => setTtsAutoStartServer(e.target.checked)}
+                              />
+                              <span>Tự động bật máy chủ giọng khi mở ứng dụng</span>
                             </label>
 
                             <div className="settings-actions-row">
@@ -1384,6 +1426,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   speedFactor: ttsSpeedFactor,
                                   textSplitMethod: 'cut0',
                                   syncFirstAudioWithText: ttsSyncFirstAudio,
+                                  autoStartServer: ttsAutoStartServer,
                                   emotionRefs: cleanedEmotionRefs,
                                 });
                               }}

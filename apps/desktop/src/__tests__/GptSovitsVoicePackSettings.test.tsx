@@ -325,8 +325,98 @@ describe('GPT-SoVITS Voice Pack Manager UI', () => {
           speedFactor: 1.0,
           textSplitMethod: 'cut0',
           syncFirstAudioWithText: true,
+          autoStartServer: true,
         }),
       );
     });
+
+    const autoStartCheckbox = screen.getByLabelText(
+      'Tự động bật máy chủ giọng khi mở ứng dụng',
+    ) as HTMLInputElement;
+    expect(autoStartCheckbox.checked).toBe(true);
+    fireEvent.click(autoStartCheckbox);
+    expect(autoStartCheckbox.checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu & Kiểm tra kết nối' }));
+    await waitFor(() => {
+      expect(onSaveAndTestTtsLocal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          autoStartServer: false,
+        }),
+      );
+    });
+  });
+
+  it('auto-polls server status every 1500ms while state is starting and stops when running', () => {
+    vi.useFakeTimers();
+    const onRefresh = vi.fn().mockResolvedValue(null);
+
+    const { rerender } = render(
+      <ProviderSettingsPanel
+        initialTab="voice"
+        profiles={[]}
+        accessModes={[]}
+        supportedModels={{}}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsLocal={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
+        gptSovitsServerStatus={{
+          state: 'starting',
+          managed: true,
+          base_url: 'http://127.0.0.1:9880',
+          pack_dir: MOCK_PACK.pack_dir,
+          variant: 'A',
+          precision: 'fp32',
+          pid: 1234,
+          last_error: null,
+        }}
+        onRefreshGptSovitsServerStatus={onRefresh}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    vi.advanceTimersByTime(3100);
+    expect(onRefresh).toHaveBeenCalledTimes(3); // 400ms debounce + 1500ms + 3000ms
+
+    rerender(
+      <ProviderSettingsPanel
+        initialTab="voice"
+        profiles={[]}
+        accessModes={[]}
+        supportedModels={{}}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsLocal={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
+        gptSovitsServerStatus={{
+          state: 'running',
+          managed: true,
+          base_url: 'http://127.0.0.1:9880',
+          pack_dir: MOCK_PACK.pack_dir,
+          variant: 'A',
+          precision: 'fp32',
+          pid: 1234,
+          last_error: null,
+        }}
+        onRefreshGptSovitsServerStatus={onRefresh}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    vi.advanceTimersByTime(4500);
+    expect(onRefresh).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
   });
 });
