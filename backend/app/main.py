@@ -21,6 +21,7 @@ from app.core.credential_store import OSKeyringCredentialStore
 from app.core.session_hub import SessionHub, get_session_hub
 from app.pipeline.custom_import import CharacterAssetBootstrapManager
 from app.proactive.scheduler import ProactiveScheduler
+from app.providers.gpt_sovits_manager import GPTSoVitsServerManager
 from app.storage.database import db_manager
 from app.storage.migrations import run_migrations
 
@@ -66,6 +67,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         bootstrap_manager = getattr(app.state, "asset_bootstrap_manager", None)
         if isinstance(bootstrap_manager, CharacterAssetBootstrapManager):
             await bootstrap_manager.shutdown()
+        gpt_sovits_manager = getattr(app.state, "gpt_sovits_manager", None)
+        if isinstance(gpt_sovits_manager, GPTSoVitsServerManager):
+            await gpt_sovits_manager.shutdown()
         audio_store = getattr(app.state, "audio_store", None)
         if isinstance(audio_store, EphemeralAudioStore):
             audio_store.clear()
@@ -94,6 +98,7 @@ def create_app() -> FastAPI:
     application.state.gemini_llm_transport = None
     application.state.tts_transport = None
     application.state.audio_store = EphemeralAudioStore()
+    application.state.gpt_sovits_manager = GPTSoVitsServerManager()
     application.state.resolve_provider_dns = True
     application.state.proactive_tick_interval_seconds = 30.0
     proactive_service = get_proactive_service_from_state(

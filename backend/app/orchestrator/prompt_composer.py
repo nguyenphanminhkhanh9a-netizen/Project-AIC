@@ -90,6 +90,7 @@ class PromptComposer:
             f"Default tone: {persona.default_tone}. {topics_line}\n\n"
             "Response Output Contract (STRICT JSON ONLY):\n"
             "- Always reply in character as Japanese-first (`ja-JP`) in `reply_ja`.\n"
+            "- For `reply_ja`, start with a short, natural opening sentence (~8-15 Japanese characters) before elaborating in subsequent sentences.\n"
             "- Provide natural, expressive Vietnamese subtitle translation in `subtitle_vi`.\n"
             "- Choose `emotion` strictly from: neutral, happy, shy, pout, comforting.\n"
             "- Set `intensity` as a float between 0.0 and 1.0.\n"

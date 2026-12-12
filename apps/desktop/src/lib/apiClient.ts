@@ -15,6 +15,7 @@ import type {
   DeleteMemoryResponse,
   DeleteReminderResponse,
   EmotionKey,
+  GptSovitsServerStatus,
   HealthResponse,
   M4MemoryStatus,
   M4MemoryType,
@@ -22,6 +23,7 @@ import type {
   MemoryChangelogResponse,
   MemoryExportResponse,
   MemoryPublic,
+  PreviewGptSovitsVoiceRequest,
   ProactiveDecisionKind,
   ProactiveEvaluateResponse,
   ProactiveEventsListResponse,
@@ -30,8 +32,10 @@ import type {
   ProviderProfilePublic,
   ResetDiscoveryHistoryResponse,
   RotationSettingsResponse,
+  StartGptSovitsServerRequest,
   UndoCustomAssetResponse,
   UpdateRotationSettingsRequest,
+  VoicePackInspectionResult,
   ProviderProfilesResponse,
   ProviderTestResponse,
   PublicConfigResponse,
@@ -981,5 +985,86 @@ export class SidecarApiClient {
       throw await this.buildApiError(res, 'Không thể kiểm tra kích hoạt chủ động');
     }
     return (await res.json()) as ProactiveEvaluateResponse;
+  }
+
+  async inspectGptSovitsPack(packDir: string): Promise<VoicePackInspectionResult> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/gpt-sovits/inspect-pack`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ pack_dir: packDir }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể quét thư mục gói giọng'));
+    }
+    return (await res.json()) as VoicePackInspectionResult;
+  }
+
+  async getGptSovitsServerStatus(baseUrl?: string): Promise<GptSovitsServerStatus> {
+    const params = new URLSearchParams();
+    if (baseUrl && baseUrl.trim()) {
+      params.set('base_url', baseUrl.trim());
+    }
+    const qs = params.toString();
+    const url = `${this.baseUrl}/api/v1/providers/tts/gpt-sovits/server/status${qs ? `?${qs}` : ''}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(
+        await this.extractErrorMessage(res, 'Không thể kiểm tra trạng thái máy chủ giọng'),
+      );
+    }
+    return (await res.json()) as GptSovitsServerStatus;
+  }
+
+  async startGptSovitsServer(
+    payload: StartGptSovitsServerRequest,
+  ): Promise<GptSovitsServerStatus> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/gpt-sovits/server/start`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể bật máy chủ giọng nói'));
+    }
+    return (await res.json()) as GptSovitsServerStatus;
+  }
+
+  async stopGptSovitsServer(port?: number): Promise<GptSovitsServerStatus> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/gpt-sovits/server/stop`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(port !== undefined ? { port } : {}),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể tắt máy chủ giọng nói'));
+    }
+    return (await res.json()) as GptSovitsServerStatus;
+  }
+
+  async previewGptSovitsVoice(payload: PreviewGptSovitsVoiceRequest): Promise<Blob> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/gpt-sovits/preview`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể tạo đoạn nghe thử giọng nói'));
+    }
+    return res.blob();
   }
 }

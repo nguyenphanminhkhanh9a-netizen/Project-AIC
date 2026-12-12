@@ -3,8 +3,13 @@ import { SidecarApiClient } from '../lib/apiClient';
 import type {
   AccessModeDescriptor,
   AIAccessMode,
+  GptSovitsEmotionRefEntry,
+  GptSovitsServerStatus,
+  PreviewGptSovitsVoiceRequest,
   ProviderProfilePublic,
   SidecarConnectionInfo,
+  StartGptSovitsServerRequest,
+  VoicePackInspectionResult,
 } from '../lib/types';
 
 export type LlmBrainProvider = 'gemini' | 'groq' | 'openrouter' | 'ollama';
@@ -31,6 +36,17 @@ export interface SaveTtsLocalParams {
   baseUrl: string;
   refAudioPath: string;
   promptText: string;
+  packDir?: string;
+  variant?: string;
+  precision?: 'fp32' | 'fp16';
+  topK?: number;
+  topP?: number;
+  temperature?: number;
+  repetitionPenalty?: number;
+  speedFactor?: number;
+  textSplitMethod?: string;
+  syncFirstAudioWithText?: boolean;
+  emotionRefs?: Record<string, GptSovitsEmotionRefEntry>;
 }
 
 export interface SaveTtsOnnxParams {
@@ -152,6 +168,11 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<ProviderFeedback | null>(null);
+  const [gptSovitsPack, setGptSovitsPack] = useState<VoicePackInspectionResult | null>(null);
+  const [gptSovitsServerStatus, setGptSovitsServerStatus] = useState<GptSovitsServerStatus | null>(
+    null,
+  );
+  const [isGptSovitsBusy, setIsGptSovitsBusy] = useState(false);
 
   const client = useMemo(
     () => (connection ? new SidecarApiClient(connection) : null),
@@ -409,6 +430,17 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       baseUrl,
       refAudioPath,
       promptText,
+      packDir,
+      variant,
+      precision,
+      topK,
+      topP,
+      temperature,
+      repetitionPenalty,
+      speedFactor,
+      textSplitMethod,
+      syncFirstAudioWithText,
+      emotionRefs,
     }: SaveTtsLocalParams): Promise<boolean> => {
       if (!client) {
         setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
@@ -417,6 +449,31 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       setIsSubmitting(true);
       setFeedback(null);
       try {
+        const extraConfig: Record<string, unknown> = {
+          tts_enabled: ttsEnabled,
+          ref_audio_path: refAudioPath.trim(),
+          prompt_text: promptText.trim(),
+          top_k: topK ?? 20,
+          top_p: topP ?? 0.85,
+          temperature: temperature ?? 0.75,
+          repetition_penalty: repetitionPenalty ?? 1.35,
+          speed_factor: speedFactor ?? 1.0,
+          text_split_method: textSplitMethod?.trim() || 'cut0',
+          sync_first_audio_with_text: syncFirstAudioWithText ?? true,
+        };
+        if (packDir !== undefined && packDir.trim()) {
+          extraConfig.pack_dir = packDir.trim();
+        }
+        if (variant !== undefined && variant.trim()) {
+          extraConfig.variant = variant.trim();
+        }
+        if (precision) {
+          extraConfig.precision = precision;
+        }
+        if (emotionRefs && Object.keys(emotionRefs).length > 0) {
+          extraConfig.emotion_refs = emotionRefs;
+        }
+
         const saved = await client.upsertProviderProfile({
           profile_id: 'tts_local_default',
           capability: 'tts',
@@ -425,11 +482,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
           access_mode: 'local',
           base_url: baseUrl.trim() || 'http://127.0.0.1:9880',
           disclosure_accepted: true,
-          extra_config: {
-            tts_enabled: ttsEnabled,
-            ref_audio_path: refAudioPath.trim(),
-            prompt_text: promptText.trim(),
-          },
+          extra_config: extraConfig,
         });
         upsertLocalProfile(saved);
         if (!ttsEnabled) {
@@ -677,6 +730,139 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client, upsertLocalProfile],
   );
 
+  const inspectGptSovitsPack = useCallback(
+    async (packDir: string): Promise<VoicePackInspectionResult | null> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return null;
+      }
+      setIsGptSovitsBusy(true);
+      try {
+        const result = await client.inspectGptSovitsPack(packDir);
+        setGptSovitsPack(result);
+        setFeedback({
+          kind: 'success',
+          message: `Đã quét gói giọng ${result.character} (${result.variants.length} phiên bản, ${result.references.length} mẫu thoại).`,
+        });
+        return result;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể quét gói giọng GPT-SoVITS.';
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      } finally {
+        setIsGptSovitsBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const refreshGptSovitsServerStatus = useCallback(
+    async (baseUrl?: string): Promise<GptSovitsServerStatus | null> => {
+      if (!client) {
+        return null;
+      }
+      try {
+        const status = await client.getGptSovitsServerStatus(baseUrl);
+        setGptSovitsServerStatus(status);
+        return status;
+      } catch {
+        return null;
+      }
+    },
+    [client],
+  );
+
+  const startGptSovitsServer = useCallback(
+    async (payload: StartGptSovitsServerRequest): Promise<GptSovitsServerStatus | null> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return null;
+      }
+      setIsGptSovitsBusy(true);
+      setGptSovitsServerStatus((prev) =>
+        prev
+          ? { ...prev, state: 'starting' }
+          : {
+              state: 'starting',
+              managed: true,
+              base_url: `http://127.0.0.1:${payload.port ?? 9880}`,
+              pack_dir: payload.pack_dir,
+              variant: payload.variant ?? null,
+              precision: payload.precision ?? 'fp32',
+              pid: null,
+              last_error: null,
+            },
+      );
+      try {
+        const status = await client.startGptSovitsServer(payload);
+        setGptSovitsServerStatus(status);
+        setFeedback({
+          kind: 'success',
+          message:
+            status.state === 'external_running'
+              ? `Máy chủ giọng nói đang chạy sẵn tại ${status.base_url}.`
+              : `Đã bật máy chủ giọng nói (${status.variant ?? 'A'} · ${(status.precision ?? 'fp32').toUpperCase()}).`,
+        });
+        return status;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể bật máy chủ giọng nói.';
+        setGptSovitsServerStatus((prev) =>
+          prev ? { ...prev, state: 'error', last_error: msg } : null,
+        );
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      } finally {
+        setIsGptSovitsBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const stopGptSovitsServer = useCallback(
+    async (port?: number): Promise<GptSovitsServerStatus | null> => {
+      if (!client) {
+        return null;
+      }
+      setIsGptSovitsBusy(true);
+      try {
+        const status = await client.stopGptSovitsServer(port);
+        setGptSovitsServerStatus(status);
+        setFeedback({
+          kind: 'info',
+          message: 'Đã tắt máy chủ giọng nói và giải phóng VRAM GPU.',
+        });
+        return status;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể tắt máy chủ giọng nói.';
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      } finally {
+        setIsGptSovitsBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const previewGptSovitsVoice = useCallback(
+    async (payload: PreviewGptSovitsVoiceRequest): Promise<Blob | null> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return null;
+      }
+      setIsGptSovitsBusy(true);
+      try {
+        return await client.previewGptSovitsVoice(payload);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể nghe thử giọng nói.';
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      } finally {
+        setIsGptSovitsBusy(false);
+      }
+    },
+    [client],
+  );
+
   return {
     profiles,
     accessModes,
@@ -688,6 +874,9 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     isLoading,
     isSubmitting,
     feedback,
+    gptSovitsPack,
+    gptSovitsServerStatus,
+    isGptSovitsBusy,
     refresh,
     saveAndTestProfile,
     saveAndTestTtsLocal,
@@ -699,5 +888,10 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     saveModelOnly,
     refreshAvailableModels,
     deleteCredential,
+    inspectGptSovitsPack,
+    refreshGptSovitsServerStatus,
+    startGptSovitsServer,
+    stopGptSovitsServer,
+    previewGptSovitsVoice,
   };
 }

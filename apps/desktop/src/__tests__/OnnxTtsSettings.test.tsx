@@ -84,7 +84,7 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
 
     // Switch back to GPT-SoVITS Cao cấp
     fireEvent.click(screen.getByRole('radio', { name: /GPT-SoVITS Cao cấp/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kiểm tra kết nối Local TTS/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kiểm tra kết nối/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsLocal).toHaveBeenCalledTimes(1);
     });

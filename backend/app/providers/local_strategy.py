@@ -318,12 +318,61 @@ class LocalAccessStrategy:
 
         ref_audio_path = str(extra.get("ref_audio_path", "")).strip()
         prompt_text = str(extra.get("prompt_text", "")).strip()
+        emotion = str(request.payload.get("emotion", "")).strip().lower()
+        emotion_refs = extra.get("emotion_refs")
+        if emotion and isinstance(emotion_refs, dict):
+            emotion_entry = emotion_refs.get(emotion)
+            if isinstance(emotion_entry, dict):
+                emo_ref_path = str(emotion_entry.get("ref_audio_path", "")).strip()
+                if emo_ref_path:
+                    ref_audio_path = emo_ref_path
+                    emo_prompt = str(emotion_entry.get("prompt_text", "")).strip()
+                    prompt_text = emo_prompt or prompt_text
+
+        raw_top_k = extra.get("top_k", 20)
+        top_k = (
+            int(raw_top_k)
+            if isinstance(raw_top_k, (int, float)) and not isinstance(raw_top_k, bool)
+            else 20
+        )
+        raw_top_p = extra.get("top_p", 0.85)
+        top_p = (
+            float(raw_top_p)
+            if isinstance(raw_top_p, (int, float)) and not isinstance(raw_top_p, bool)
+            else 0.85
+        )
+        raw_temp = extra.get("temperature", 0.75)
+        temperature = (
+            float(raw_temp)
+            if isinstance(raw_temp, (int, float)) and not isinstance(raw_temp, bool)
+            else 0.75
+        )
+        raw_rep = extra.get("repetition_penalty", 1.35)
+        repetition_penalty = (
+            float(raw_rep)
+            if isinstance(raw_rep, (int, float)) and not isinstance(raw_rep, bool)
+            else 1.35
+        )
+        raw_speed = extra.get("speed_factor", 1.0)
+        speed_factor = (
+            float(raw_speed)
+            if isinstance(raw_speed, (int, float)) and not isinstance(raw_speed, bool)
+            else 1.0
+        )
+        text_split_method = str(extra.get("text_split_method", "cut0")).strip() or "cut0"
 
         try:
             adapter = LocalGPTSoVitsTTSProvider(
                 base_url=safe_base_url,
                 ref_audio_path=ref_audio_path,
                 prompt_text=prompt_text,
+                top_k=top_k,
+                top_p=top_p,
+                temperature=temperature,
+                repetition_penalty=repetition_penalty,
+                speed_factor=speed_factor,
+                text_split_method=text_split_method,
+                client=self._http_client if self._transport is None else None,
                 transport=self._transport,
             )
             audio_bytes = await adapter.synthesize(text_to_speak, voice_profile_id)

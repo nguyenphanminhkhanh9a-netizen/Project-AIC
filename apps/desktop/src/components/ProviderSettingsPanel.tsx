@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { UseProactiveResult } from '../hooks/useProactive';
 import type {
   LlmBrainProvider,
@@ -13,9 +13,14 @@ import type {
 import type {
   AccessModeDescriptor,
   AIAccessMode,
+  GptSovitsEmotionRefEntry,
+  GptSovitsServerStatus,
+  PreviewGptSovitsVoiceRequest,
   ProviderProfilePublic,
   ProviderProfileStatus,
   PublicConfigResponse,
+  StartGptSovitsServerRequest,
+  VoicePackInspectionResult,
 } from '../lib/types';
 import { FloatingToastBanner } from './FloatingToast';
 import {
@@ -51,6 +56,16 @@ interface ProviderSettingsPanelProps {
   onSaveAndTestTtsLocal?: (params: SaveTtsLocalParams) => Promise<boolean>;
   onSaveAndTestTtsOnnx?: (params: SaveTtsOnnxParams) => Promise<boolean>;
   onSaveAndTestTtsCloud?: (params: SaveTtsCloudParams) => Promise<boolean>;
+  gptSovitsPack?: VoicePackInspectionResult | null;
+  gptSovitsServerStatus?: GptSovitsServerStatus | null;
+  isGptSovitsBusy?: boolean;
+  onInspectGptSovitsPack?: (packDir: string) => Promise<VoicePackInspectionResult | null>;
+  onRefreshGptSovitsServerStatus?: (baseUrl?: string) => Promise<GptSovitsServerStatus | null>;
+  onStartGptSovitsServer?: (
+    payload: StartGptSovitsServerRequest,
+  ) => Promise<GptSovitsServerStatus | null>;
+  onStopGptSovitsServer?: (port?: number) => Promise<GptSovitsServerStatus | null>;
+  onPreviewGptSovitsVoice?: (payload: PreviewGptSovitsVoiceRequest) => Promise<Blob | null>;
   characterId?: string;
   onSaveSttByok?: (sttLanguage?: SttLanguageOption) => Promise<boolean>;
   onSaveSttGroq?: (sttLanguage?: SttLanguageOption) => Promise<boolean>;
@@ -191,6 +206,14 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onSaveAndTestTtsLocal,
   onSaveAndTestTtsOnnx,
   onSaveAndTestTtsCloud,
+  gptSovitsPack = null,
+  gptSovitsServerStatus = null,
+  isGptSovitsBusy = false,
+  onInspectGptSovitsPack,
+  onRefreshGptSovitsServerStatus,
+  onStartGptSovitsServer,
+  onStopGptSovitsServer,
+  onPreviewGptSovitsVoice,
   characterId = 'miku_nakano',
   onSaveSttByok,
   onSaveSttGroq,
@@ -330,20 +353,166 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const [localTtsEngine, setLocalTtsEngine] = useState<'onnx_sbv2' | 'gpt_sovits'>(
     activeTtsProfile?.provider === 'onnx_sbv2' ? 'onnx_sbv2' : 'gpt_sovits',
   );
+  const ttsExtra = (ttsLocalProfile?.extra_config ?? {}) as Record<string, unknown>;
   const [ttsLocalUrl, setTtsLocalUrl] = useState<string>(
     ttsLocalProfile?.base_url ?? 'http://127.0.0.1:9880',
   );
   const [ttsRefAudioPath, setTtsRefAudioPath] = useState<string>(
-    String(
-      (ttsLocalProfile?.extra_config as { ref_audio_path?: string } | undefined)?.ref_audio_path ??
-        '',
-    ),
+    String(ttsExtra.ref_audio_path ?? ''),
   );
   const [ttsPromptText, setTtsPromptText] = useState<string>(
-    String(
-      (ttsLocalProfile?.extra_config as { prompt_text?: string } | undefined)?.prompt_text ?? '',
-    ),
+    String(ttsExtra.prompt_text ?? ''),
   );
+  const [ttsPackDir, setTtsPackDir] = useState<string>(String(ttsExtra.pack_dir ?? ''));
+  const [ttsVariant, setTtsVariant] = useState<string>(String(ttsExtra.variant ?? 'A'));
+  const [ttsPrecision, setTtsPrecision] = useState<'fp32' | 'fp16'>(
+    ttsExtra.precision === 'fp16' ? 'fp16' : 'fp32',
+  );
+  const [ttsSelectedRefName, setTtsSelectedRefName] = useState<string>('');
+  const [ttsSyncFirstAudio, setTtsSyncFirstAudio] = useState<boolean>(
+    ttsExtra.sync_first_audio_with_text !== false,
+  );
+  const [ttsTopK, setTtsTopK] = useState<number>(
+    typeof ttsExtra.top_k === 'number' ? ttsExtra.top_k : 20,
+  );
+  const [ttsTopP, setTtsTopP] = useState<number>(
+    typeof ttsExtra.top_p === 'number' ? ttsExtra.top_p : 0.85,
+  );
+  const [ttsTemperature, setTtsTemperature] = useState<number>(
+    typeof ttsExtra.temperature === 'number' ? ttsExtra.temperature : 0.75,
+  );
+  const [ttsSpeedFactor, setTtsSpeedFactor] = useState<number>(
+    typeof ttsExtra.speed_factor === 'number' ? ttsExtra.speed_factor : 1.0,
+  );
+  const [ttsEmotionRefs, setTtsEmotionRefs] = useState<Record<string, GptSovitsEmotionRefEntry>>(
+    () => {
+      const raw = ttsExtra.emotion_refs;
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        return raw as Record<string, GptSovitsEmotionRefEntry>;
+      }
+      return {};
+    },
+  );
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  const stopPreviewAudio = () => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.currentTime = 0;
+      previewAudioRef.current = null;
+    }
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setIsPreviewPlaying(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopPreviewAudio();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeSubTab !== 'voice' || ttsMode !== 'local' || localTtsEngine !== 'gpt_sovits') {
+      return;
+    }
+    const trimmedUrl = ttsLocalUrl.trim();
+    if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/.*)?$/i.test(trimmedUrl)) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void onRefreshGptSovitsServerStatus?.(trimmedUrl);
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [activeSubTab, ttsMode, localTtsEngine, ttsLocalUrl, onRefreshGptSovitsServerStatus]);
+
+  const handleInspectPack = async () => {
+    if (!onInspectGptSovitsPack) {
+      return;
+    }
+    const inspected = await onInspectGptSovitsPack(ttsPackDir);
+    if (!inspected) {
+      return;
+    }
+    setTtsPackDir(inspected.pack_dir);
+    setTtsVariant(inspected.recommended_variant || 'A');
+    setTtsPrecision(inspected.recommended_precision || 'fp32');
+    const chosenRef =
+      inspected.references.find((r) => r.name === inspected.recommended_reference) ??
+      inspected.references[0];
+    if (chosenRef) {
+      setTtsSelectedRefName(chosenRef.name);
+      setTtsRefAudioPath(chosenRef.audio_path);
+      setTtsPromptText(chosenRef.prompt_text);
+    }
+  };
+
+  const handleSelectReference = (refName: string) => {
+    setTtsSelectedRefName(refName);
+    const found = gptSovitsPack?.references.find((r) => r.name === refName);
+    if (found) {
+      setTtsRefAudioPath(found.audio_path);
+      setTtsPromptText(found.prompt_text);
+    }
+  };
+
+  const handlePreviewVoice = async () => {
+    if (isPreviewPlaying) {
+      stopPreviewAudio();
+      return;
+    }
+    if (!onPreviewGptSovitsVoice) {
+      return;
+    }
+    const blob = await onPreviewGptSovitsVoice({
+      base_url: ttsLocalUrl.trim() || 'http://127.0.0.1:9880',
+      ref_audio_path: ttsRefAudioPath.trim(),
+      prompt_text: ttsPromptText.trim(),
+      top_k: ttsTopK,
+      top_p: ttsTopP,
+      temperature: ttsTemperature,
+      repetition_penalty: 1.35,
+      speed_factor: ttsSpeedFactor,
+      text_split_method: 'cut0',
+    });
+    if (!blob) {
+      return;
+    }
+    stopPreviewAudio();
+    const objectUrl = URL.createObjectURL(blob);
+    previewUrlRef.current = objectUrl;
+    const audio = new Audio(objectUrl);
+    previewAudioRef.current = audio;
+    audio.onended = () => stopPreviewAudio();
+    audio.onerror = () => stopPreviewAudio();
+    setIsPreviewPlaying(true);
+    try {
+      await audio.play();
+    } catch {
+      stopPreviewAudio();
+    }
+  };
+
+  const parsedPortFromUrl = (() => {
+    try {
+      const u = new URL(ttsLocalUrl.trim() || 'http://127.0.0.1:9880');
+      const p = Number(u.port || '9880');
+      return Number.isInteger(p) && p >= 1024 && p <= 65535 ? p : 9880;
+    } catch {
+      return 9880;
+    }
+  })();
+
+  const serverRunning =
+    gptSovitsServerStatus?.state === 'running' ||
+    gptSovitsServerStatus?.state === 'external_running';
+  const serverStarting = gptSovitsServerStatus?.state === 'starting';
   const [ttsCloudProvider, setTtsCloudProvider] = useState<
     'openai_tts' | 'fish_audio' | 'gemini_tts'
   >((ttsCloudProfile?.provider as 'openai_tts' | 'fish_audio' | 'gemini_tts') ?? 'openai_tts');
@@ -396,11 +565,34 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     }
     if (ttsLocalProfile) {
       setTtsLocalUrl(ttsLocalProfile.base_url);
-      const localExtra = ttsLocalProfile.extra_config as
-        | { ref_audio_path?: string; prompt_text?: string }
-        | undefined;
-      setTtsRefAudioPath(String(localExtra?.ref_audio_path ?? ''));
-      setTtsPromptText(String(localExtra?.prompt_text ?? ''));
+      const localExtra = (ttsLocalProfile.extra_config ?? {}) as Record<string, unknown>;
+      setTtsRefAudioPath(String(localExtra.ref_audio_path ?? ''));
+      setTtsPromptText(String(localExtra.prompt_text ?? ''));
+      setTtsPackDir(String(localExtra.pack_dir ?? ''));
+      setTtsVariant(String(localExtra.variant ?? 'A'));
+      setTtsPrecision(localExtra.precision === 'fp16' ? 'fp16' : 'fp32');
+      setTtsSyncFirstAudio(localExtra.sync_first_audio_with_text !== false);
+      if (typeof localExtra.top_k === 'number') {
+        setTtsTopK(localExtra.top_k);
+      }
+      if (typeof localExtra.top_p === 'number') {
+        setTtsTopP(localExtra.top_p);
+      }
+      if (typeof localExtra.temperature === 'number') {
+        setTtsTemperature(localExtra.temperature);
+      }
+      if (typeof localExtra.speed_factor === 'number') {
+        setTtsSpeedFactor(localExtra.speed_factor);
+      }
+      if (
+        localExtra.emotion_refs &&
+        typeof localExtra.emotion_refs === 'object' &&
+        !Array.isArray(localExtra.emotion_refs)
+      ) {
+        setTtsEmotionRefs(localExtra.emotion_refs as Record<string, GptSovitsEmotionRefEntry>);
+      } else {
+        setTtsEmotionRefs({});
+      }
     }
     if (ttsCloudProfile) {
       setTtsCloudProvider(
@@ -952,63 +1144,436 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <>
-                          <label className="settings-field">
-                            <span className="settings-field-label">
-                              Địa chỉ GPT-SoVITS cục bộ (127.0.0.1)
-                            </span>
-                            <input
-                              type="text"
-                              className="settings-input"
-                              value={ttsLocalUrl}
-                              onChange={(e) => setTtsLocalUrl(e.target.value)}
-                              placeholder="http://127.0.0.1:9880"
-                            />
-                          </label>
-                          <div className="settings-fields-row">
+                        <div className="gpt-sovits-manager-stack">
+                          {/* Khối 1: Thư mục gói giọng & Máy chủ */}
+                          <div className="gpt-sovits-card">
+                            <div className="gpt-sovits-card-head">
+                              <span className="gpt-sovits-card-title">
+                                Thư mục gói giọng (BYOV) &amp; Máy chủ
+                              </span>
+                              <span
+                                className={`gpt-sovits-status-pill ${
+                                  serverRunning
+                                    ? 'is-running'
+                                    : serverStarting
+                                      ? 'is-starting'
+                                      : 'is-stopped'
+                                }`}
+                                data-testid="gpt-sovits-server-badge"
+                              >
+                                <span className="gpt-sovits-status-dot" aria-hidden="true" />
+                                <span>
+                                  {serverRunning
+                                    ? 'Đang chạy'
+                                    : serverStarting
+                                      ? 'Đang khởi động...'
+                                      : 'Chưa bật'}
+                                </span>
+                              </span>
+                            </div>
+
                             <label className="settings-field">
                               <span className="settings-field-label">
-                                Đường dẫn file mẫu (.wav) trên máy
+                                Thư mục gói giọng (Voice Pack)
                               </span>
-                              <input
-                                type="text"
-                                className="settings-input"
-                                value={ttsRefAudioPath}
-                                onChange={(e) => setTtsRefAudioPath(e.target.value)}
-                                placeholder="D:\voices\miku_ref.wav"
-                              />
+                              <div className="settings-key-row">
+                                <input
+                                  type="text"
+                                  className="settings-input"
+                                  aria-label="Thư mục gói giọng"
+                                  value={ttsPackDir}
+                                  onChange={(e) => setTtsPackDir(e.target.value)}
+                                  placeholder="D:\Voices\miku-gpt-sovits"
+                                />
+                                <button
+                                  type="button"
+                                  className="overlay-btn-secondary"
+                                  disabled={
+                                    isSubmitting ||
+                                    isGptSovitsBusy ||
+                                    !ttsPackDir.trim() ||
+                                    !onInspectGptSovitsPack
+                                  }
+                                  onClick={() => {
+                                    void handleInspectPack();
+                                  }}
+                                >
+                                  Quét gói giọng
+                                </button>
+                              </div>
                             </label>
-                            <label className="settings-field">
-                              <span className="settings-field-label">
-                                Câu thoại mẫu tiếng Nhật
+
+                            <div className="settings-actions-row">
+                              {!serverRunning ? (
+                                <button
+                                  type="button"
+                                  className="settings-primary-btn"
+                                  disabled={
+                                    isSubmitting ||
+                                    isGptSovitsBusy ||
+                                    serverStarting ||
+                                    !ttsPackDir.trim() ||
+                                    !onStartGptSovitsServer
+                                  }
+                                  onClick={() => {
+                                    void onStartGptSovitsServer?.({
+                                      pack_dir: ttsPackDir.trim(),
+                                      variant: ttsVariant,
+                                      precision: ttsPrecision,
+                                      device: 'cuda',
+                                      port: parsedPortFromUrl,
+                                    });
+                                  }}
+                                >
+                                  Bật máy chủ giọng
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="settings-danger-btn"
+                                    disabled={
+                                      isSubmitting || isGptSovitsBusy || !onStopGptSovitsServer
+                                    }
+                                    onClick={() => {
+                                      void onStopGptSovitsServer?.(parsedPortFromUrl);
+                                    }}
+                                  >
+                                    Tắt máy chủ
+                                  </button>
+                                  {ttsPackDir.trim() && onStartGptSovitsServer && (
+                                    <button
+                                      type="button"
+                                      className="overlay-btn-secondary"
+                                      disabled={isSubmitting || isGptSovitsBusy}
+                                      onClick={() => {
+                                        void onStartGptSovitsServer({
+                                          pack_dir: ttsPackDir.trim(),
+                                          variant: ttsVariant,
+                                          precision: ttsPrecision,
+                                          device: 'cuda',
+                                          port: parsedPortFromUrl,
+                                        });
+                                      }}
+                                    >
+                                      Áp dụng phiên bản / Khởi động lại
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Khối 2: Chọn giọng & Chất lượng âm thanh */}
+                          <div className="gpt-sovits-card">
+                            <div className="gpt-sovits-card-head">
+                              <span className="gpt-sovits-card-title">
+                                Chọn giọng &amp; Chất lượng âm thanh
                               </span>
+                            </div>
+
+                            <div className="settings-fields-row">
+                              <label className="settings-field">
+                                <span className="settings-field-label">
+                                  Phiên bản giọng (Variant)
+                                </span>
+                                <select
+                                  className="settings-select"
+                                  aria-label="Phiên bản giọng"
+                                  value={ttsVariant}
+                                  onChange={(e) => setTtsVariant(e.target.value)}
+                                >
+                                  {gptSovitsPack && gptSovitsPack.variants.length > 0 ? (
+                                    gptSovitsPack.variants.map((v) => (
+                                      <option key={v.id} value={v.id}>
+                                        {v.id === 'A'
+                                          ? 'A — Tự nhiên, rõ tiếng (Khuyên dùng)'
+                                          : v.id}
+                                      </option>
+                                    ))
+                                  ) : (
+                                    <option value={ttsVariant || 'A'}>
+                                      {ttsVariant === 'A' || !ttsVariant
+                                        ? 'A — Tự nhiên, rõ tiếng (Khuyên dùng)'
+                                        : ttsVariant}
+                                    </option>
+                                  )}
+                                </select>
+                              </label>
+
+                              <label className="settings-field">
+                                <span className="settings-field-label">Độ sạch âm thanh</span>
+                                <select
+                                  className="settings-select"
+                                  aria-label="Độ sạch âm thanh"
+                                  value={ttsPrecision}
+                                  onChange={(e) =>
+                                    setTtsPrecision(e.target.value === 'fp16' ? 'fp16' : 'fp32')
+                                  }
+                                >
+                                  <option value="fp32">
+                                    FP32 — Trong trẻo, chống rè (Khuyên dùng)
+                                  </option>
+                                  <option value="fp16">FP16 — Nhẹ VRAM</option>
+                                </select>
+                              </label>
+                            </div>
+
+                            {gptSovitsPack && gptSovitsPack.references.length > 0 && (
+                              <label className="settings-field">
+                                <span className="settings-field-label">Mẫu giọng mặc định</span>
+                                <select
+                                  className="settings-select"
+                                  aria-label="Mẫu giọng mặc định"
+                                  value={ttsSelectedRefName}
+                                  onChange={(e) => handleSelectReference(e.target.value)}
+                                >
+                                  {gptSovitsPack.references.map((r) => (
+                                    <option key={r.name} value={r.name}>
+                                      {`${r.name}${r.seconds ? ` (${r.seconds.toFixed(1)}s)` : ''} — ${
+                                        r.prompt_text.slice(0, 42) || r.audio_path
+                                      }`}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )}
+
+                            <label className="disclosure-checkbox-row">
                               <input
-                                type="text"
-                                className="settings-input"
-                                value={ttsPromptText}
-                                onChange={(e) => setTtsPromptText(e.target.value)}
-                                placeholder="こんにちは、中野三玖です。"
+                                type="checkbox"
+                                checked={ttsSyncFirstAudio}
+                                onChange={(e) => setTtsSyncFirstAudio(e.target.checked)}
                               />
+                              <span>
+                                Đồng bộ chữ và giọng nói — Chờ câu đầu sẵn sàng để chữ hiện ra
+                                cùng lúc Miku cất tiếng.
+                              </span>
                             </label>
                           </div>
+
+                          {/* Khối 3: Nút hành động chính */}
                           <div className="settings-actions-row">
                             <button
                               type="button"
                               className="settings-primary-btn"
                               disabled={isSubmitting}
                               onClick={() => {
+                                const cleanedEmotionRefs: Record<string, GptSovitsEmotionRefEntry> =
+                                  {};
+                                for (const [emo, entry] of Object.entries(ttsEmotionRefs)) {
+                                  if (entry.ref_audio_path.trim()) {
+                                    cleanedEmotionRefs[emo] = {
+                                      ref_audio_path: entry.ref_audio_path.trim(),
+                                      prompt_text: entry.prompt_text.trim(),
+                                    };
+                                  }
+                                }
                                 void onSaveAndTestTtsLocal({
                                   ttsEnabled,
                                   baseUrl: ttsLocalUrl,
                                   refAudioPath: ttsRefAudioPath,
                                   promptText: ttsPromptText,
+                                  packDir: ttsPackDir,
+                                  variant: ttsVariant,
+                                  precision: ttsPrecision,
+                                  topK: ttsTopK,
+                                  topP: ttsTopP,
+                                  temperature: ttsTemperature,
+                                  repetitionPenalty: 1.35,
+                                  speedFactor: ttsSpeedFactor,
+                                  textSplitMethod: 'cut0',
+                                  syncFirstAudioWithText: ttsSyncFirstAudio,
+                                  emotionRefs: cleanedEmotionRefs,
                                 });
                               }}
                             >
-                              Lưu &amp; Kiểm tra kết nối Local TTS
+                              Lưu &amp; Kiểm tra kết nối
+                            </button>
+
+                            <button
+                              type="button"
+                              className="overlay-btn-secondary"
+                              disabled={isGptSovitsBusy || !onPreviewGptSovitsVoice}
+                              onClick={() => {
+                                void handlePreviewVoice();
+                              }}
+                            >
+                              {isPreviewPlaying ? 'Dừng nghe thử' : 'Nghe thử giọng'}
                             </button>
                           </div>
-                        </>
+
+                          {/* Khối 4: Tinh chỉnh nâng cao */}
+                          <div className="gpt-sovits-card">
+                            <div className="gpt-sovits-card-head">
+                              <span className="gpt-sovits-card-title">Tinh chỉnh nâng cao</span>
+                            </div>
+
+                            <label className="settings-field">
+                              <span className="settings-field-label">
+                                Địa chỉ GPT-SoVITS cục bộ (127.0.0.1)
+                              </span>
+                              <input
+                                type="text"
+                                className="settings-input"
+                                aria-label="Địa chỉ máy chủ GPT-SoVITS"
+                                value={ttsLocalUrl}
+                                onChange={(e) => setTtsLocalUrl(e.target.value)}
+                                placeholder="http://127.0.0.1:9880"
+                              />
+                            </label>
+
+                            <div className="settings-fields-row">
+                              <label className="settings-field">
+                                <span className="settings-field-label">
+                                  Đường dẫn file mẫu (.wav) thủ công
+                                </span>
+                                <input
+                                  type="text"
+                                  className="settings-input"
+                                  aria-label="Đường dẫn file mẫu (.wav) thủ công"
+                                  value={ttsRefAudioPath}
+                                  onChange={(e) => setTtsRefAudioPath(e.target.value)}
+                                  placeholder="D:\voices\miku_ref.wav"
+                                />
+                              </label>
+                              <label className="settings-field">
+                                <span className="settings-field-label">
+                                  Câu thoại mẫu tiếng Nhật
+                                </span>
+                                <input
+                                  type="text"
+                                  className="settings-input"
+                                  aria-label="Câu thoại mẫu tiếng Nhật"
+                                  value={ttsPromptText}
+                                  onChange={(e) => setTtsPromptText(e.target.value)}
+                                  placeholder="こんにちは、中野三玖です。"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="gpt-sovits-params-grid">
+                              <label className="settings-field">
+                                <span className="settings-field-label">top_k</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={100}
+                                  step={1}
+                                  className="settings-input"
+                                  value={ttsTopK}
+                                  onChange={(e) =>
+                                    setTtsTopK(Math.max(1, Math.min(100, Number(e.target.value) || 20)))
+                                  }
+                                />
+                              </label>
+                              <label className="settings-field">
+                                <span className="settings-field-label">top_p</span>
+                                <input
+                                  type="number"
+                                  min={0.1}
+                                  max={1.0}
+                                  step={0.05}
+                                  className="settings-input"
+                                  value={ttsTopP}
+                                  onChange={(e) =>
+                                    setTtsTopP(
+                                      Math.max(0.1, Math.min(1.0, Number(e.target.value) || 0.85)),
+                                    )
+                                  }
+                                />
+                              </label>
+                              <label className="settings-field">
+                                <span className="settings-field-label">temperature</span>
+                                <input
+                                  type="number"
+                                  min={0.1}
+                                  max={1.5}
+                                  step={0.05}
+                                  className="settings-input"
+                                  value={ttsTemperature}
+                                  onChange={(e) =>
+                                    setTtsTemperature(
+                                      Math.max(0.1, Math.min(1.5, Number(e.target.value) || 0.75)),
+                                    )
+                                  }
+                                />
+                              </label>
+                              <label className="settings-field">
+                                <span className="settings-field-label">speed_factor</span>
+                                <input
+                                  type="number"
+                                  min={0.5}
+                                  max={2.0}
+                                  step={0.05}
+                                  className="settings-input"
+                                  value={ttsSpeedFactor}
+                                  onChange={(e) =>
+                                    setTtsSpeedFactor(
+                                      Math.max(0.5, Math.min(2.0, Number(e.target.value) || 1.0)),
+                                    )
+                                  }
+                                />
+                              </label>
+                            </div>
+
+                            <div className="gpt-sovits-emotion-refs">
+                              <span className="settings-field-label">
+                                Mẫu giọng riêng theo cảm xúc (để trống sẽ dùng mẫu mặc định)
+                              </span>
+                              {(
+                                [
+                                  { key: 'happy', label: 'Vui vẻ' },
+                                  { key: 'shy', label: 'Ngại ngùng' },
+                                  { key: 'comforting', label: 'An ủi' },
+                                  { key: 'pout', label: 'Giận dỗi' },
+                                ] as const
+                              ).map(({ key, label }) => {
+                                const entry = ttsEmotionRefs[key] ?? {
+                                  ref_audio_path: '',
+                                  prompt_text: '',
+                                };
+                                return (
+                                  <div key={key} className="gpt-sovits-emotion-row">
+                                    <span className="gpt-sovits-emotion-label">{label}</span>
+                                    <input
+                                      type="text"
+                                      className="settings-input"
+                                      aria-label={`Mẫu giọng ${label}`}
+                                      value={entry.ref_audio_path}
+                                      placeholder="Đường dẫn .wav (tùy chọn)"
+                                      onChange={(e) =>
+                                        setTtsEmotionRefs((prev) => ({
+                                          ...prev,
+                                          [key]: {
+                                            ref_audio_path: e.target.value,
+                                            prompt_text: entry.prompt_text,
+                                          },
+                                        }))
+                                      }
+                                    />
+                                    <input
+                                      type="text"
+                                      className="settings-input"
+                                      aria-label={`Câu thoại mẫu ${label}`}
+                                      value={entry.prompt_text}
+                                      placeholder="Câu thoại mẫu (tùy chọn)"
+                                      onChange={(e) =>
+                                        setTtsEmotionRefs((prev) => ({
+                                          ...prev,
+                                          [key]: {
+                                            ref_audio_path: entry.ref_audio_path,
+                                            prompt_text: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
                       )}
                     </div>
                   ) : (

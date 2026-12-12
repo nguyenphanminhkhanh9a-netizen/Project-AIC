@@ -450,6 +450,14 @@ export function App() {
             onSaveAndTestTtsLocal={providerSettings.saveAndTestTtsLocal}
             onSaveAndTestTtsOnnx={providerSettings.saveAndTestTtsOnnx}
             onSaveAndTestTtsCloud={providerSettings.saveAndTestTtsCloud}
+            gptSovitsPack={providerSettings.gptSovitsPack}
+            gptSovitsServerStatus={providerSettings.gptSovitsServerStatus}
+            isGptSovitsBusy={providerSettings.isGptSovitsBusy}
+            onInspectGptSovitsPack={providerSettings.inspectGptSovitsPack}
+            onRefreshGptSovitsServerStatus={providerSettings.refreshGptSovitsServerStatus}
+            onStartGptSovitsServer={providerSettings.startGptSovitsServer}
+            onStopGptSovitsServer={providerSettings.stopGptSovitsServer}
+            onPreviewGptSovitsVoice={providerSettings.previewGptSovitsVoice}
             characterId={currentCharacterId}
             onSaveSttByok={providerSettings.saveSttByok}
             onSaveSttGroq={providerSettings.saveSttGroq}

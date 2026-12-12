@@ -665,3 +665,75 @@ export interface ActiveProactiveNotice {
   emotion: EmotionKey;
   intensity: number;
 }
+
+export interface VoicePackVariant {
+  id: string;
+  gpt_path: string;
+  sovits_path: string;
+  exists: boolean;
+}
+
+export interface VoicePackReference {
+  name: string;
+  audio_path: string;
+  prompt_text: string;
+  seconds: number | null;
+  exists: boolean;
+}
+
+export interface VoicePackInspectionResult {
+  pack_dir: string;
+  character: string;
+  architecture: string;
+  default_variant: string;
+  variants: VoicePackVariant[];
+  references: VoicePackReference[];
+  recommended_variant: string;
+  recommended_reference: string;
+  recommended_precision: 'fp32' | 'fp16';
+  python_executable: string;
+}
+
+export type GptSovitsServerState =
+  | 'running'
+  | 'starting'
+  | 'stopped'
+  | 'external_running'
+  | 'error';
+
+export interface GptSovitsServerStatus {
+  state: GptSovitsServerState;
+  managed: boolean;
+  base_url: string;
+  pack_dir: string | null;
+  variant: string | null;
+  precision: 'fp32' | 'fp16' | null;
+  pid: number | null;
+  last_error: string | null;
+}
+
+export interface GptSovitsEmotionRefEntry {
+  ref_audio_path: string;
+  prompt_text: string;
+}
+
+export interface StartGptSovitsServerRequest {
+  pack_dir: string;
+  variant?: string;
+  precision?: 'fp32' | 'fp16';
+  device?: 'cuda' | 'cpu';
+  port?: number;
+}
+
+export interface PreviewGptSovitsVoiceRequest {
+  base_url: string;
+  text?: string;
+  ref_audio_path?: string;
+  prompt_text?: string;
+  top_k?: number;
+  top_p?: number;
+  temperature?: number;
+  repetition_penalty?: number;
+  speed_factor?: number;
+  text_split_method?: string;
+}
