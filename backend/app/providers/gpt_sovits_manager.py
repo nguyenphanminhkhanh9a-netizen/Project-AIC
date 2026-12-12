@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -389,6 +390,8 @@ class GPTSoVitsServerManager:
         self._poll_interval_seconds = poll_interval_seconds
         self._transport = transport
         self._process: asyncio.subprocess.Process | None = None
+        self._stderr_lines: deque[str] = deque(maxlen=40)
+        self._stderr_task: asyncio.Task[None] | None = None
         self._state: ServerStateLiteral = "stopped"
         self._port: int = 9880
         self._base_url: str = "http://127.0.0.1:9880"
@@ -663,15 +666,14 @@ class GPTSoVitsServerManager:
                 ) from exc
 
             self._process = proc
+            self._stderr_lines.clear()
+            if proc.stderr is not None:
+                self._stderr_task = asyncio.create_task(self._drain_stderr(proc.stderr))
             deadline = time.monotonic() + self._startup_timeout_seconds
             while time.monotonic() < deadline:
                 if proc.returncode is not None:
-                    stderr_tail = ""
-                    if proc.stderr is not None:
-                        with contextlib.suppress(Exception):
-                            raw_err = await proc.stderr.read()
-                            lines = raw_err.decode("utf-8", errors="replace").strip().splitlines()
-                            stderr_tail = " | ".join(lines[-4:])
+                    await self._cancel_stderr_task()
+                    stderr_tail = " | ".join(list(self._stderr_lines)[-4:])
                     self._process = None
                     self._state = "error"
                     self._last_error = (
@@ -700,6 +702,26 @@ class GPTSoVitsServerManager:
                 status_code=504,
             )
 
+    async def _drain_stderr(self, stream: asyncio.StreamReader) -> None:
+        """Continuously drain subprocess stderr into a bounded buffer to prevent pipe deadlock."""
+        with contextlib.suppress(OSError, ValueError):
+            while True:
+                line = await stream.readline()
+                if not line:
+                    break
+                decoded = line.decode("utf-8", errors="replace").strip()
+                if decoded:
+                    self._stderr_lines.append(decoded)
+
+    async def _cancel_stderr_task(self) -> None:
+        task = self._stderr_task
+        self._stderr_task = None
+        if task is not None:
+            if not task.done():
+                task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
     async def _stop_server_unlocked(self, port: int) -> None:
         target_url = f"http://127.0.0.1:{port}/control"
         with contextlib.suppress(httpx.HTTPError):
@@ -726,6 +748,7 @@ class GPTSoVitsServerManager:
                         with contextlib.suppress(Exception):
                             await proc.wait()
             self._process = None
+        await self._cancel_stderr_task()
         self._state = "stopped"
 
     async def stop_server(self, *, port: int | None = None) -> GptSovitsServerStatus:

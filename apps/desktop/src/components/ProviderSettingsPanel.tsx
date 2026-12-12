@@ -555,11 +555,32 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     }
     if (ttsLocalProfile) {
       setTtsLocalUrl(ttsLocalProfile.base_url);
-      const localExtra = ttsLocalProfile.extra_config as
-        | { ref_audio_path?: string; prompt_text?: string }
-        | undefined;
-      setTtsRefAudioPath(String(localExtra?.ref_audio_path ?? ''));
-      setTtsPromptText(String(localExtra?.prompt_text ?? ''));
+      const localExtra = (ttsLocalProfile.extra_config ?? {}) as Record<string, unknown>;
+      setTtsRefAudioPath(String(localExtra.ref_audio_path ?? ''));
+      setTtsPromptText(String(localExtra.prompt_text ?? ''));
+      setTtsPackDir(String(localExtra.pack_dir ?? ''));
+      setTtsVariant(String(localExtra.variant ?? 'A'));
+      setTtsPrecision(localExtra.precision === 'fp16' ? 'fp16' : 'fp32');
+      setTtsSyncFirstAudio(localExtra.sync_first_audio_with_text !== false);
+      if (typeof localExtra.top_k === 'number') {
+        setTtsTopK(localExtra.top_k);
+      }
+      if (typeof localExtra.top_p === 'number') {
+        setTtsTopP(localExtra.top_p);
+      }
+      if (typeof localExtra.temperature === 'number') {
+        setTtsTemperature(localExtra.temperature);
+      }
+      if (typeof localExtra.speed_factor === 'number') {
+        setTtsSpeedFactor(localExtra.speed_factor);
+      }
+      if (
+        localExtra.emotion_refs &&
+        typeof localExtra.emotion_refs === 'object' &&
+        !Array.isArray(localExtra.emotion_refs)
+      ) {
+        setTtsEmotionRefs(localExtra.emotion_refs as Record<string, GptSovitsEmotionRefEntry>);
+      }
     }
     if (ttsCloudProfile) {
       setTtsCloudProvider(
