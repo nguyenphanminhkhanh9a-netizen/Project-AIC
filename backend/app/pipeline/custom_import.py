@@ -1345,6 +1345,7 @@ class CharacterAssetBootstrapManager:
         """Start background discovery for missing defaults and Stage-1 rotating variants."""
         store = custom_store if custom_store is not None else CustomAssetStore()
         async with self._lock_for(character_id):
+            prefs = await asyncio.to_thread(store.load_rotation_prefs, character_id)
             existing_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
             ready_assets = [
                 asset
@@ -1355,6 +1356,16 @@ class CharacterAssetBootstrapManager:
             existing_emotions = sorted(
                 {asset.emotion for asset in ready_assets if _is_default_custom_asset(asset)}
             )
+            if not prefs.auto_rotate_all:
+                return AutoBootstrapPlan(
+                    character_id=character_id,
+                    status="already_complete",
+                    started=False,
+                    missing_emotions=[],
+                    missing_variant_slots=[],
+                    existing_custom_emotions=existing_emotions,
+                )
+
             duplicate_emotions = await asyncio.to_thread(
                 _find_duplicate_custom_emotions,
                 character_id,
@@ -1364,13 +1375,16 @@ class CharacterAssetBootstrapManager:
             missing = [
                 e
                 for e in target_emotions
-                if e not in existing_emotions or e in duplicate_emotions
+                if prefs.is_emotion_enabled(e)
+                and (e not in existing_emotions or e in duplicate_emotions)
             ]
 
             missing_variant_pairs: list[tuple[str, str]] = []
             if fill_variants:
                 for slot_name in VARIANT_SLOTS:
                     for emotion in BOOTSTRAP_EMOTION_ORDER:
+                        if not prefs.is_emotion_enabled(emotion):
+                            continue
                         if f"custom_{emotion}_{slot_name}" not in ready_by_id:
                             missing_variant_pairs.append((emotion, slot_name))
             missing_variant_slots = [f"{e}:{s}" for e, s in missing_variant_pairs]
@@ -1443,10 +1457,19 @@ class CharacterAssetBootstrapManager:
         accepts_exclude = (
             "exclude_post_ids" in sig.parameters and "exclude_hashes" in sig.parameters
         )
-        accepts_slot = "slot" in sig.parameters
+        accepts_slot = "slot" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+        accepts_should_abort = "should_abort" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
         try:
             # Phase 1: fill missing/duplicate default custom sprites
             for emotion in missing_emotions:
+                if not await asyncio.to_thread(
+                    store.is_emotion_auto_discovery_enabled, character_id, emotion
+                ):
+                    continue
                 latest_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
                 existing_default = next(
                     (
@@ -1468,6 +1491,10 @@ class CharacterAssetBootstrapManager:
                     call_kwargs["exclude_hashes"] = session_excluded_hashes
                 if accepts_slot:
                     call_kwargs["slot"] = DEFAULT_CUSTOM_SLOT
+                if accepts_should_abort:
+                    call_kwargs["should_abort"] = lambda emo=emotion: (
+                        not store.is_emotion_auto_discovery_enabled(character_id, emo)
+                    )
 
                 try:
                     result = await discover_fn(
@@ -1478,6 +1505,12 @@ class CharacterAssetBootstrapManager:
                         custom_store=store,
                         **call_kwargs,
                     )
+                except asyncio.CancelledError:
+                    if not await asyncio.to_thread(
+                        store.is_emotion_auto_discovery_enabled, character_id, emotion
+                    ):
+                        continue
+                    raise
                 except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
                     logger.warning(
                         "Auto-bootstrap skipped '%s/%s' (keeping fallback sprite): %s",
@@ -1503,6 +1536,11 @@ class CharacterAssetBootstrapManager:
                 if variant_delay_seconds > 0 and (idx > 0 or missing_emotions):
                     await asyncio.sleep(variant_delay_seconds)
 
+                if not await asyncio.to_thread(
+                    store.is_emotion_auto_discovery_enabled, character_id, emotion
+                ):
+                    continue
+
                 latest_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
                 expected_id = f"custom_{emotion}_{slot_name}"
                 if any(a.asset_id == expected_id and a.status == "ready" for a in latest_assets):
@@ -1514,6 +1552,10 @@ class CharacterAssetBootstrapManager:
                     call_kwargs["exclude_hashes"] = session_excluded_hashes
                 if accepts_slot:
                     call_kwargs["slot"] = slot_name
+                if accepts_should_abort:
+                    call_kwargs["should_abort"] = lambda emo=emotion: (
+                        not store.is_emotion_auto_discovery_enabled(character_id, emo)
+                    )
 
                 try:
                     result = await discover_fn(
@@ -1524,6 +1566,12 @@ class CharacterAssetBootstrapManager:
                         custom_store=store,
                         **call_kwargs,
                     )
+                except asyncio.CancelledError:
+                    if not await asyncio.to_thread(
+                        store.is_emotion_auto_discovery_enabled, character_id, emotion
+                    ):
+                        continue
+                    raise
                 except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
                     logger.warning(
                         "Auto-bootstrap variant skipped '%s/%s (%s)': %s",
@@ -1577,6 +1625,16 @@ class CharacterAssetBootstrapManager:
                     reason="bootstrap_running",
                 )
 
+            prefs = await asyncio.to_thread(store.load_rotation_prefs, character_id)
+            if not prefs.auto_rotate_all or not any(
+                prefs.is_emotion_enabled(emo) for emo in BOOTSTRAP_EMOTION_ORDER
+            ):
+                return RotateVariantsResult(
+                    character_id=character_id,
+                    rotated=False,
+                    reason="rotation_paused_by_user",
+                )
+
             existing_assets = await asyncio.to_thread(store.load_custom_assets, character_id)
             by_id = {
                 asset.asset_id: asset
@@ -1591,6 +1649,8 @@ class CharacterAssetBootstrapManager:
             # Priority 1: fill missing variant slots (`v1` then `v2`)
             for slot_name in VARIANT_SLOTS:
                 for emotion in BOOTSTRAP_EMOTION_ORDER:
+                    if not prefs.is_emotion_enabled(emotion):
+                        continue
                     expected_id = f"custom_{emotion}_{slot_name}"
                     if expected_id not in by_id:
                         target_emotion = emotion
@@ -1606,6 +1666,8 @@ class CharacterAssetBootstrapManager:
                 threshold = timedelta(hours=max(0.0, max_age_hours))
                 stale_candidates: list[tuple[datetime, str, str]] = []
                 for emotion in BOOTSTRAP_EMOTION_ORDER:
+                    if not prefs.is_emotion_enabled(emotion):
+                        continue
                     for slot_name in VARIANT_SLOTS:
                         asset = by_id.get(f"custom_{emotion}_{slot_name}")
                         if asset is None or "user_uploaded" in asset.tags:
@@ -1642,6 +1704,7 @@ class CharacterAssetBootstrapManager:
             if "should_abort" in sig.parameters or has_var_keyword:
                 call_kwargs["should_abort"] = lambda: (
                     self._refill_generations.get(key, 0) != start_gen
+                    or not store.is_emotion_auto_discovery_enabled(character_id, target_emotion)
                 )
 
             try:
@@ -1654,7 +1717,9 @@ class CharacterAssetBootstrapManager:
                     **call_kwargs,
                 )
             except asyncio.CancelledError:
-                if self._refill_generations.get(key, 0) != start_gen:
+                if self._refill_generations.get(key, 0) != start_gen or not await asyncio.to_thread(
+                    store.is_emotion_auto_discovery_enabled, character_id, target_emotion
+                ):
                     return RotateVariantsResult(
                         character_id=character_id,
                         rotated=False,
@@ -1679,7 +1744,9 @@ class CharacterAssetBootstrapManager:
                     reason="discovery_failed",
                 )
 
-            if self._refill_generations.get(key, 0) != start_gen:
+            if self._refill_generations.get(key, 0) != start_gen or not await asyncio.to_thread(
+                store.is_emotion_auto_discovery_enabled, character_id, target_emotion
+            ):
                 return RotateVariantsResult(
                     character_id=character_id,
                     rotated=False,

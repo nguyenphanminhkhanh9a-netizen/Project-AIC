@@ -873,3 +873,303 @@ async def test_rotate_stale_variant_respects_active_refill_and_user_cancellation
     assert resolved is not None
     assert resolved[0].read_bytes() == user_restored_bytes
     await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_rotation_settings_endpoint_auth_validation_and_persistence(
+    isolated_client: tuple[TestClient, dict[str, str], Path],
+) -> None:
+    client, headers, _custom_dir = isolated_client
+
+    # 401 without session token
+    unauth = client.patch(
+        "/api/v1/characters/miku_nakano/assets/rotation-settings",
+        json={"auto_rotate_all": False},
+    )
+    assert unauth.status_code == 401
+
+    # 422 on invalid emotion name
+    bad_emo = client.patch(
+        "/api/v1/characters/miku_nakano/assets/rotation-settings",
+        headers=headers,
+        json={"paused_emotions": ["excited_nonexistent"]},
+    )
+    assert bad_emo.status_code == 422
+
+    # Valid PATCH persists to rotation_prefs.json and shows on GET /api/v1/characters
+    ok_resp = client.patch(
+        "/api/v1/characters/miku_nakano/assets/rotation-settings",
+        headers=headers,
+        json={"auto_rotate_all": False, "paused_emotions": ["SHY", "happy", "shy"]},
+    )
+    assert ok_resp.status_code == 200
+    assert ok_resp.json() == {
+        "character_id": "miku_nakano",
+        "auto_rotate_all": False,
+        "paused_emotions": ["happy", "shy"],
+    }
+
+    chars_resp = client.get("/api/v1/characters", headers=headers)
+    assert chars_resp.status_code == 200
+    miku = next(c for c in chars_resp.json()["characters"] if c["character_id"] == "miku_nakano")
+    assert miku["auto_rotate_all"] is False
+    assert miku["paused_rotation_emotions"] == ["happy", "shy"]
+
+
+@pytest.mark.asyncio
+async def test_global_pause_blocks_background_discovery_but_allows_manual_and_chat_rotation(
+    isolated_client: tuple[TestClient, dict[str, str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.v1 import characters as characters_api
+    from app.domain.asset_resolver import CharacterAssetResolver
+    from app.orchestrator.visual_engine import EmotionVisualEngine
+    from app.pipeline.custom_import import CharacterAssetBootstrapManager, auto_discover_anime_asset
+
+    client, headers, _custom_dir = isolated_client
+    store = CustomAssetStore()
+    pack_dir = Path(__file__).resolve().parents[1] / "app" / "resources" / "characters" / "miku_nakano"
+    base_manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+
+    for slot in ("default", "v1", "v2"):
+        store.save_custom_asset(
+            "miku_nakano",
+            "happy",
+            _make_distinct_portrait_png(90 + (0 if slot == "default" else int(slot[1]))),
+            state="speaking",
+            outfit=base_manifest.default_outfit,
+            slot=slot,
+        )
+
+    patch_resp = client.patch(
+        "/api/v1/characters/miku_nakano/assets/rotation-settings",
+        headers=headers,
+        json={"auto_rotate_all": False},
+    )
+    assert patch_resp.status_code == 200
+
+    # 1. Background rotate_stale_variant & start_bootstrap are blocked
+    manager = CharacterAssetBootstrapManager()
+    rot_res = await manager.rotate_stale_variant(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        remove_background=False,
+        custom_store=store,
+    )
+    assert rot_res.rotated is False
+    assert rot_res.reason == "rotation_paused_by_user"
+
+    boot_plan = await manager.start_bootstrap(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        remove_background=False,
+        custom_store=store,
+    )
+    assert boot_plan.started is False
+    assert boot_plan.status == "already_complete"
+
+    # 2. DELETE ?auto_refill=true does NOT schedule refill when paused
+    del_resp = client.delete(
+        "/api/v1/characters/miku_nakano/assets/custom/custom_happy_v2?auto_refill=true",
+        headers=headers,
+    )
+    assert del_resp.status_code == 200
+    assert del_resp.json()["auto_refill_scheduled"] is False
+
+    # Restore v2 via manual upload -> MUST succeed (200)
+    imp_resp = client.post(
+        "/api/v1/characters/miku_nakano/assets/import",
+        headers=headers,
+        data={"emotion": "happy", "remove_background": "false", "slot": "v2"},
+        files={"file": ("manual.png", _make_distinct_portrait_png(93), "image/png")},
+    )
+    assert imp_resp.status_code == 200
+
+    # Manual auto-discover -> MUST succeed (200)
+    manual_img = _make_distinct_portrait_png(94)
+
+    async def _wrapped_manual_discover(**kwargs: Any) -> CustomAssetImportResult:
+        kwargs["downloader"] = _FakeMultiSourceDownloader(
+            {
+                "https://danbooru.donmai.us/posts.json?tags=nakano_miku+rating%3Ag&limit=100&page=1": json.dumps(
+                    [
+                        {
+                            "id": 9401,
+                            "rating": "g",
+                            "tag_string": "nakano_miku solo smile upper_body",
+                            "image_width": 640,
+                            "image_height": 860,
+                            "fav_count": 50,
+                            "file_url": "https://danbooru.donmai.us/data/9401.png",
+                        }
+                    ]
+                ).encode("utf-8"),
+                "https://danbooru.donmai.us/posts.json?tags=nakano_miku+rating%3Ag&limit=100&page=2": b"[]",
+                "https://danbooru.donmai.us/data/9401.png": manual_img,
+            }
+        )
+        return await auto_discover_anime_asset(**kwargs)
+
+    monkeypatch.setattr(characters_api, "auto_discover_anime_asset", _wrapped_manual_discover)
+    disc_resp = client.post(
+        "/api/v1/characters/miku_nakano/assets/auto-discover",
+        headers=headers,
+        json={"emotion": "happy", "remove_background": False, "slot": "v1"},
+    )
+    assert disc_resp.status_code == 200
+
+    # 3. Chat rotation across existing 3 sprites (default -> v1 -> v2) STILL works!
+    merged_manifest = store.overlay_manifest(base_manifest)
+    engine = EmotionVisualEngine(CharacterAssetResolver(merged_manifest))
+    seen: list[str] = []
+    prev: str | None = None
+    for _ in range(3):
+        st = engine.resolve_visual_state(
+            character_id="miku_nakano",
+            emotion="happy",
+            previous_asset_id=prev,
+        )
+        seen.append(st.asset_id)
+        prev = st.asset_id
+    assert seen == ["custom_happy", "custom_happy_v1", "custom_happy_v2"]
+
+
+@pytest.mark.asyncio
+async def test_per_emotion_pause_skips_paused_emotion_and_cancels_inflight_rotate(
+    isolated_client: tuple[TestClient, dict[str, str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.v1 import characters as characters_api
+    from app.pipeline.custom_import import CharacterAssetBootstrapManager, import_custom_anime_asset
+
+    client, headers, _custom_dir = isolated_client
+    store = CustomAssetStore()
+    pack_dir = Path(__file__).resolve().parents[1] / "app" / "resources" / "characters" / "miku_nakano"
+    base_manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+
+    # Seed neutral & happy v1/v2, leave shy_v1 missing -> with shy paused, rotate must skip shy
+    for emo in ("neutral", "happy", "shy", "pout", "comforting"):
+        for slot in ("v1", "v2"):
+            if emo in ("shy", "happy") and slot == "v2":
+                continue
+            store.save_custom_asset(
+                "miku_nakano",
+                emo,
+                _make_distinct_portrait_png(95),
+                state="speaking",
+                outfit=base_manifest.default_outfit,
+                slot=slot,
+            )
+
+    patch_resp = client.patch(
+        "/api/v1/characters/miku_nakano/assets/rotation-settings",
+        headers=headers,
+        json={"auto_rotate_all": True, "paused_emotions": ["shy"]},
+    )
+    assert patch_resp.status_code == 200
+
+    async def _fast_refill_stub(**kwargs: Any) -> CustomAssetImportResult:
+        return await import_custom_anime_asset(
+            _make_distinct_portrait_png(96),
+            character_id="miku_nakano",
+            emotion=kwargs["emotion"],
+            base_manifest=base_manifest,
+            remove_background=False,
+            custom_store=store,
+            slot=kwargs["slot"],
+            should_abort=kwargs.get("should_abort"),
+        )
+
+    monkeypatch.setattr(characters_api, "auto_discover_anime_asset", _fast_refill_stub)
+
+    # DELETE shy_v1 with auto_refill=true -> NOT scheduled; DELETE happy_v1 -> scheduled
+    del_shy = client.delete(
+        "/api/v1/characters/miku_nakano/assets/custom/custom_shy_v1?auto_refill=true",
+        headers=headers,
+    )
+    assert del_shy.status_code == 200
+    assert del_shy.json()["auto_refill_scheduled"] is False
+
+    del_happy = client.delete(
+        "/api/v1/characters/miku_nakano/assets/custom/custom_happy_v1?auto_refill=true",
+        headers=headers,
+    )
+    assert del_happy.status_code == 200
+    assert del_happy.json()["auto_refill_scheduled"] is True
+
+    # Test rotate_stale_variant on a clean manager: skips shy_v2 and fills happy_v1
+    store.delete_custom_asset("miku_nakano", "custom_happy_v1")
+    manager = CharacterAssetBootstrapManager()
+
+    picked_targets: list[tuple[str, str]] = []
+
+    async def _pick_happy(**kwargs: Any) -> CustomAssetImportResult:
+        picked_targets.append((kwargs["emotion"], kwargs["slot"]))
+        return await import_custom_anime_asset(
+            _make_distinct_portrait_png(96),
+            character_id="miku_nakano",
+            emotion=kwargs["emotion"],
+            base_manifest=base_manifest,
+            remove_background=False,
+            custom_store=store,
+            slot=kwargs["slot"],
+            should_abort=kwargs.get("should_abort"),
+        )
+
+    rot_res = await manager.rotate_stale_variant(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        remove_background=False,
+        custom_store=store,
+        discover_fn=_pick_happy,
+    )
+    assert rot_res.rotated is True
+    assert picked_targets == [("happy", "v1")]
+
+    # Concurrency test: unlock shy, start rotate_stale_variant for shy_v2, then PATCH lock shy mid-flight
+    client.patch(
+        "/api/v1/characters/miku_nakano/assets/rotation-settings",
+        headers=headers,
+        json={"paused_emotions": []},
+    )
+    rot_started = asyncio.Event()
+    allow_finish = asyncio.Event()
+
+    async def _slow_shy_discover(**kwargs: Any) -> CustomAssetImportResult:
+        rot_started.set()
+        while not allow_finish.is_set():
+            await asyncio.sleep(0.01)
+        return await import_custom_anime_asset(
+            _make_distinct_portrait_png(97),
+            character_id="miku_nakano",
+            emotion=kwargs["emotion"],
+            base_manifest=base_manifest,
+            remove_background=False,
+            custom_store=store,
+            slot=kwargs["slot"],
+            should_abort=kwargs.get("should_abort"),
+        )
+
+    rot_task = asyncio.create_task(
+        manager.rotate_stale_variant(
+            character_id="miku_nakano",
+            base_manifest=base_manifest,
+            remove_background=False,
+            custom_store=store,
+            discover_fn=_slow_shy_discover,
+        )
+    )
+    await asyncio.wait_for(rot_started.wait(), timeout=2.0)
+
+    lock_resp = client.patch(
+        "/api/v1/characters/miku_nakano/assets/rotation-settings",
+        headers=headers,
+        json={"paused_emotions": ["shy"]},
+    )
+    assert lock_resp.status_code == 200
+    allow_finish.set()
+
+    aborted_res = await rot_task
+    assert aborted_res.rotated is False
+    assert aborted_res.reason == "aborted_by_user_action"
+    assert store.resolve_custom_asset_file("miku_nakano", "custom_shy_v2") is None

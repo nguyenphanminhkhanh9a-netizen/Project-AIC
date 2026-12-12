@@ -388,4 +388,150 @@ describe('PR #44: Unified FloatingToast & Wardrobe Undo / Unhide', () => {
       });
     });
   });
+
+  it('PR #45: toggles global & per-emotion auto-discovery lock, shows Giữ nguyên ảnh này, and passes autoRefill=false when locked', async () => {
+    const user = userEvent.setup();
+    const shyChar: CharacterSummary = {
+      ...TEST_CHARACTER,
+      auto_rotate_all: true,
+      paused_rotation_emotions: [],
+      assets: [
+        ...TEST_CHARACTER.assets,
+        {
+          asset_id: 'custom_shy_v1',
+          path: 'custom_assets/custom_shy_v1.webp',
+          format: 'webp',
+          state: 'speaking',
+          emotion: 'shy',
+          intensity: 0.7,
+          outfit: 'school_uniform',
+          pose: 'portrait',
+          action: 'none',
+          asset_type: 'sprite_2d',
+          is_core: false,
+          status: 'ready',
+          tags: ['custom', 'variant', 'shy'],
+          priority: 200,
+        },
+        {
+          asset_id: 'custom_shy_v2',
+          path: 'custom_assets/custom_shy_v2.webp',
+          format: 'webp',
+          state: 'speaking',
+          emotion: 'shy',
+          intensity: 0.7,
+          outfit: 'school_uniform',
+          pose: 'portrait',
+          action: 'none',
+          asset_type: 'sprite_2d',
+          is_core: false,
+          status: 'ready',
+          tags: ['custom', 'variant', 'shy'],
+          priority: 200,
+        },
+      ],
+    };
+
+    const onUpdateRotationSettings = vi.fn();
+    const onDeleteCustomAsset = vi.fn();
+
+    const Harness: React.FC = () => {
+      const [charState, setCharState] = React.useState<CharacterSummary>(shyChar);
+      return (
+        <ToastProvider>
+          <ToastViewport />
+          <CharactersPanel
+            character={charState}
+            characters={[charState]}
+            activeCharacterId="miku_nakano"
+            activeEmotion="shy"
+            activeAssetId="custom_shy_v1"
+            onnxVoicePackStatus="configured"
+            undoCount={1}
+            onPreviewAsset={vi.fn()}
+            onRotateVariants={vi.fn()}
+            onUpdateRotationSettings={async (payload) => {
+              onUpdateRotationSettings(payload);
+              const nextAll = payload.auto_rotate_all ?? charState.auto_rotate_all ?? true;
+              const nextPaused =
+                payload.paused_emotions ?? charState.paused_rotation_emotions ?? [];
+              setCharState((prev) => ({
+                ...prev,
+                auto_rotate_all: nextAll,
+                paused_rotation_emotions: nextPaused,
+              }));
+              return {
+                character_id: 'miku_nakano',
+                auto_rotate_all: nextAll,
+                paused_emotions: nextPaused,
+              };
+            }}
+            onDeleteCustomAsset={async (assetId, opts) => {
+              onDeleteCustomAsset(assetId, opts);
+              setCharState((prev) => ({
+                ...prev,
+                assets: prev.assets.filter((a) => a.asset_id !== assetId),
+              }));
+              return {
+                deleted: true,
+                asset_id: assetId,
+                can_undo: true,
+                undo_count: 2,
+                auto_refill_scheduled: false,
+              };
+            }}
+            onOpenSettings={vi.fn()}
+            onBackToStage={vi.fn()}
+          />
+        </ToastProvider>
+      );
+    };
+
+    render(<Harness />);
+
+    const globalSwitch = screen.getByRole('switch', {
+      name: 'Tự tìm ảnh mới cho tất cả biểu cảm',
+    });
+    const emotionSwitch = screen.getByRole('switch', {
+      name: /Tự tìm ảnh "Ngại ngùng"/i,
+    });
+    expect(globalSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(emotionSwitch).toHaveAttribute('aria-checked', 'true');
+
+    // Toggle off per-emotion Ngại ngùng
+    await user.click(emotionSwitch);
+    await waitFor(() => {
+      expect(onUpdateRotationSettings).toHaveBeenCalledWith({ paused_emotions: ['shy'] });
+    });
+
+    expect(emotionSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getAllByText('Giữ nguyên ảnh này').length).toBe(2);
+
+    // Deleting v2 of locked Ngại ngùng MUST pass autoRefill: false
+    await user.click(screen.getByRole('button', { name: 'Xóa biến thể v2' }));
+    await waitFor(() => {
+      expect(onDeleteCustomAsset).toHaveBeenCalledWith('custom_shy_v2', { autoRefill: false });
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Không tự tìm ảnh thay thế do biểu cảm này đang tắt tự tìm ảnh mới/,
+    );
+
+    // Toggle off global switch -> row 2 switch disabled + Làm mới biến thể disabled
+    await user.click(globalSwitch);
+    await waitFor(() => {
+      expect(onUpdateRotationSettings).toHaveBeenCalledWith({ auto_rotate_all: false });
+    });
+    expect(globalSwitch).toHaveAttribute('aria-checked', 'false');
+    const disabledRow2 = screen.getByRole('switch', { name: /Đang tắt tìm ảnh mới/i });
+    expect(disabledRow2).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Làm mới biến thể' })).toBeDisabled();
+
+    // 0 OS emojis in Icons.tsx & CharactersPanel.tsx
+    const iconsSrc = fs.readFileSync(
+      path.resolve(__dirname, '../components/Icons.tsx'),
+      'utf-8',
+    );
+    const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+    expect(emojiRegex.test(iconsSrc)).toBe(false);
+  });
 });

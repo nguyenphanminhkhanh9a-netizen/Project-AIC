@@ -28,12 +28,14 @@ import type {
   PublicConfigResponse,
   ResetDiscoveryHistoryResponse,
   RotateVariantsResponse,
+  RotationSettingsResponse,
   ScenePresetId,
   SidecarConnectionInfo,
   SidecarStatus,
   StoredMessage,
   TurnLatencyMetrics,
   UndoCustomAssetResponse,
+  UpdateRotationSettingsRequest,
   VisualStatePayload,
 } from '../lib/types';
 import { SidecarWsClient } from '../lib/wsClient';
@@ -315,6 +317,9 @@ export interface UseSidecarSessionResult {
   ) => Promise<DeleteCustomAssetResponse>;
   undoLastAsset: () => Promise<UndoCustomAssetResponse>;
   resetDiscoveryHistory: () => Promise<ResetDiscoveryHistoryResponse>;
+  updateRotationSettings: (
+    payload: UpdateRotationSettingsRequest,
+  ) => Promise<RotationSettingsResponse>;
   loadAssetThumbnail: (characterId: string, assetId: string) => Promise<string | null>;
   releaseSpriteUrl: (url: string) => void;
   sendMessage: (text: string) => void;
@@ -1541,6 +1546,30 @@ export function useSidecarSession(
     return api.resetDiscoveryHistory(targetCharId);
   }, [character]);
 
+  const updateRotationSettings = useCallback(
+    async (payload: UpdateRotationSettingsRequest): Promise<RotationSettingsResponse> => {
+      const api = apiRef.current;
+      if (!api) {
+        throw new Error('Backend sidecar chưa sẵn sàng.');
+      }
+      const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
+      const updated = await api.updateCharacterRotationSettings(targetCharId, payload);
+      const nextList = charactersRef.current.map((item) =>
+        item.character_id === updated.character_id
+          ? {
+              ...item,
+              auto_rotate_all: updated.auto_rotate_all,
+              paused_rotation_emotions: updated.paused_emotions,
+            }
+          : item,
+      );
+      charactersRef.current = nextList;
+      setCharacters(nextList);
+      return updated;
+    },
+    [character],
+  );
+
   const loadAssetThumbnail = useCallback(
     async (characterId: string, assetId: string): Promise<string | null> => {
       const api = apiRef.current;
@@ -1948,6 +1977,15 @@ export function useSidecarSession(
     setMissingKeyError(null);
   }, []);
 
+  const autoRotateAll = character?.auto_rotate_all ?? true;
+  const pausedEmotionsList = character?.paused_rotation_emotions ?? [];
+  const pausedEmotionsKey = pausedEmotionsList.join(',');
+  const allCoreEmotionsPaused =
+    !autoRotateAll ||
+    (['neutral', 'happy', 'shy', 'pout', 'comforting'] as const).every((emo) =>
+      pausedEmotionsList.includes(emo),
+    );
+
   useEffect(() => {
     const api = apiRef.current;
     if (
@@ -1956,6 +1994,7 @@ export function useSidecarSession(
       isThinking ||
       isSpeakingAudio ||
       !activeCharacterId ||
+      allCoreEmotionsPaused ||
       !api ||
       typeof api.rotateCharacterVariants !== 'function'
     ) {
@@ -1985,6 +2024,8 @@ export function useSidecarSession(
             if (res.rotated) {
               void refreshCharacters();
               scheduleNext(IDLE_VARIANT_CONTINUE_MS);
+            } else if (res.reason === 'rotation_paused_by_user') {
+              return;
             } else if (res.reason === 'variant_pool_fresh') {
               scheduleNext(IDLE_VARIANT_FRESH_RECHECK_MS);
             } else if (res.reason === 'bootstrap_running') {
@@ -2011,9 +2052,12 @@ export function useSidecarSession(
     };
   }, [
     activeCharacterId,
+    allCoreEmotionsPaused,
+    autoRotateAll,
     conversationId,
     isSpeakingAudio,
     isThinking,
+    pausedEmotionsKey,
     refreshCharacters,
     wsConnected,
   ]);
@@ -2204,6 +2248,7 @@ export function useSidecarSession(
     deleteCustomAsset,
     undoLastAsset,
     resetDiscoveryHistory,
+    updateRotationSettings,
     loadAssetThumbnail,
     releaseSpriteUrl,
     sendMessage,

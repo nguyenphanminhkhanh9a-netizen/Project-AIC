@@ -247,3 +247,10 @@ export const IconSearch: React.FC<IconProps> = ({ size = 14, className }) => (
     <line x1="21" y1="21" x2="16.65" y2="16.65" />
   </svg>
 );
+
+export const IconLock: React.FC<IconProps> = ({ size = 12, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+  </svg>
+);
