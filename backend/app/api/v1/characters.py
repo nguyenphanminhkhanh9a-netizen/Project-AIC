@@ -1071,6 +1071,7 @@ async def delete_custom_character_asset(
             detail={"code": "invalid_identifier", "message": str(exc)},
         ) from exc
 
+    _get_bootstrap_manager(request).cancel_slot_refill(character_id, asset_id)
     store = CustomAssetStore()
     await asyncio.to_thread(
         _record_existing_asset_history,

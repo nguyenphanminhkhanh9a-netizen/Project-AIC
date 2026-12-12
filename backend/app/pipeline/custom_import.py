@@ -1568,7 +1568,9 @@ class CharacterAssetBootstrapManager:
         store = custom_store if custom_store is not None else CustomAssetStore()
         async with self._lock_for(character_id):
             existing_task = self._tasks.get(character_id)
-            if existing_task is not None and not existing_task.done():
+            if (existing_task is not None and not existing_task.done()) or any(
+                c == character_id and not t.done() for (c, _), t in self._refill_tasks.items()
+            ):
                 return RotateVariantsResult(
                     character_id=character_id,
                     rotated=False,
@@ -1626,10 +1628,21 @@ class CharacterAssetBootstrapManager:
                     reason=action_reason,
                 )
 
+            target_asset_id = resolve_custom_asset_id(target_emotion, target_slot)
+            key = (character_id, target_asset_id)
+            start_gen = self._refill_generations.get(key, 0)
+
             call_kwargs = dict(discover_kwargs or {})
             sig = inspect.signature(discover_fn)
-            if "slot" in sig.parameters:
+            has_var_keyword = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            if "slot" in sig.parameters or has_var_keyword:
                 call_kwargs["slot"] = target_slot
+            if "should_abort" in sig.parameters or has_var_keyword:
+                call_kwargs["should_abort"] = lambda: (
+                    self._refill_generations.get(key, 0) != start_gen
+                )
 
             try:
                 result = await discover_fn(
@@ -1640,6 +1653,16 @@ class CharacterAssetBootstrapManager:
                     custom_store=store,
                     **call_kwargs,
                 )
+            except asyncio.CancelledError:
+                if self._refill_generations.get(key, 0) != start_gen:
+                    return RotateVariantsResult(
+                        character_id=character_id,
+                        rotated=False,
+                        emotion=target_emotion,
+                        slot=target_slot,
+                        reason="aborted_by_user_action",
+                    )
+                raise
             except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
                 logger.warning(
                     "Idle variant rotation skipped '%s/%s (%s)': %s",
@@ -1654,6 +1677,15 @@ class CharacterAssetBootstrapManager:
                     emotion=target_emotion,
                     slot=target_slot,
                     reason="discovery_failed",
+                )
+
+            if self._refill_generations.get(key, 0) != start_gen:
+                return RotateVariantsResult(
+                    character_id=character_id,
+                    rotated=False,
+                    emotion=target_emotion,
+                    slot=target_slot,
+                    reason="aborted_by_user_action",
                 )
 
             if on_asset_ready is not None:

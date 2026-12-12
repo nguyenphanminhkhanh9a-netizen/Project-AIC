@@ -749,3 +749,127 @@ async def test_delete_variant_auto_refill_and_undo_cancellation(
     assert store.resolve_custom_asset_file("miku_nakano", "custom_happy_v2") is not None
     assert store.get_undo_stack_count("miku_nakano") == undo_after_delete
     _ = fastapi_app
+
+
+@pytest.mark.asyncio
+async def test_rotate_stale_variant_respects_active_refill_and_user_cancellation(
+    tmp_path: Path,
+) -> None:
+    from app.pipeline.custom_import import (
+        CharacterAssetBootstrapManager,
+        import_custom_anime_asset,
+    )
+
+    store = CustomAssetStore(custom_root=tmp_path / "custom")
+    pack_dir = Path(__file__).resolve().parents[1] / "app" / "resources" / "characters" / "miku_nakano"
+    base_manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+
+    # Seed all v1/v2 except comforting_v2 so rotate_stale_variant targets comforting_v2
+    for emo in ("neutral", "happy", "shy", "pout", "comforting"):
+        for slot in ("v1", "v2"):
+            if emo == "comforting" and slot == "v2":
+                continue
+            store.save_custom_asset(
+                "miku_nakano",
+                emo,
+                _make_distinct_portrait_png(80),
+                state="speaking",
+                outfit=base_manifest.default_outfit,
+                slot=slot,
+            )
+
+    manager = CharacterAssetBootstrapManager()
+    refill_started = asyncio.Event()
+    allow_refill_finish = asyncio.Event()
+
+    async def _blocking_refill_discover(**kwargs: Any) -> CustomAssetImportResult:
+        refill_started.set()
+        await allow_refill_finish.wait()
+        return await import_custom_anime_asset(
+            _make_distinct_portrait_png(81),
+            character_id="miku_nakano",
+            emotion=kwargs["emotion"],
+            base_manifest=base_manifest,
+            remove_background=False,
+            custom_store=store,
+            slot=kwargs["slot"],
+        )
+
+    # (a) While schedule_slot_refill is active on comforting_v2, rotate_stale_variant returns bootstrap_running
+    assert manager.schedule_slot_refill(
+        character_id="miku_nakano",
+        emotion="comforting",
+        slot="v2",
+        base_manifest=base_manifest,
+        remove_background=False,
+        custom_store=store,
+        discover_fn=_blocking_refill_discover,
+    )
+    await asyncio.wait_for(refill_started.wait(), timeout=2.0)
+
+    busy_res = await manager.rotate_stale_variant(
+        character_id="miku_nakano",
+        base_manifest=base_manifest,
+        remove_background=False,
+        custom_store=store,
+        discover_fn=_blocking_refill_discover,
+    )
+    assert busy_res.rotated is False
+    assert busy_res.reason == "bootstrap_running"
+
+    allow_refill_finish.set()
+    await manager.wait_for_slot_refill("miku_nakano", "custom_comforting_v2")
+
+    # (b) While rotate_stale_variant is running on an empty slot, cancel_slot_refill aborts cleanly
+    store.delete_custom_asset("miku_nakano", "custom_comforting_v2")
+    rot_started = asyncio.Event()
+    allow_rot_finish = asyncio.Event()
+    user_restored_bytes = _make_distinct_portrait_png(99)
+
+    async def _slow_rotate_discover(**kwargs: Any) -> CustomAssetImportResult:
+        rot_started.set()
+        await allow_rot_finish.wait()
+        return await import_custom_anime_asset(
+            _make_distinct_portrait_png(82),
+            character_id="miku_nakano",
+            emotion=kwargs["emotion"],
+            base_manifest=base_manifest,
+            remove_background=False,
+            custom_store=store,
+            slot=kwargs["slot"],
+            should_abort=kwargs.get("should_abort"),
+        )
+
+    rot_task = asyncio.create_task(
+        manager.rotate_stale_variant(
+            character_id="miku_nakano",
+            base_manifest=base_manifest,
+            remove_background=False,
+            custom_store=store,
+            discover_fn=_slow_rotate_discover,
+        )
+    )
+    await asyncio.wait_for(rot_started.wait(), timeout=2.0)
+
+    # Simulate user Undo/Upload restoring custom_comforting_v2 and cancelling slot
+    store.save_custom_asset(
+        "miku_nakano",
+        "comforting",
+        user_restored_bytes,
+        state="speaking",
+        outfit=base_manifest.default_outfit,
+        slot="v2",
+        tags=["user_uploaded"],
+    )
+    manager.cancel_slot_refill("miku_nakano", "custom_comforting_v2")
+    allow_rot_finish.set()
+
+    rot_res = await rot_task
+    assert rot_res.rotated is False
+    assert rot_res.reason == "aborted_by_user_action"
+
+    # Restored user image must remain untouched
+    resolved = store.resolve_custom_asset_file("miku_nakano", "custom_comforting_v2")
+    assert resolved is not None
+    assert resolved[0].read_bytes() == user_restored_bytes
+    await manager.shutdown()

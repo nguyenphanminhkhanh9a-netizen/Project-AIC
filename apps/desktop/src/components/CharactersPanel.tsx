@@ -271,6 +271,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     Record<string, { badgeLabel: string; emotion: EmotionKey }>
   >({});
   const refillTimeoutsRef = useRef<Record<string, number>>({});
+  const isUndoingRef = useRef(false);
 
   useEffect(() => {
     setLocalUndoCount(undoCount);
@@ -334,6 +335,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
       });
       return next;
     });
+
+    if (isUndoingRef.current) {
+      return;
+    }
 
     const latest = completedEntries[completedEntries.length - 1];
     const emotionName = EMOTION_LABELS_VI[latest.emotion] ?? latest.emotion;
@@ -606,7 +611,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
         setWardrobeToast({
           variant: 'success',
           title: 'Đã làm mới một ảnh biến thể mới trong tủ ảnh.',
-          showUndo: true,
+          showUndo: false,
           durationMs: 8000,
         });
       }
@@ -622,6 +627,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     if (!onUndoLastAsset || isUndoing) {
       return;
     }
+    isUndoingRef.current = true;
     setIsUndoing(true);
     setErrorMessage(null);
     try {
@@ -642,6 +648,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
       setWardrobeToast(null);
       setErrorMessage(err instanceof Error ? err.message : 'Không thể hoàn tác ảnh trước đó.');
     } finally {
+      isUndoingRef.current = false;
       setIsUndoing(false);
     }
   };
