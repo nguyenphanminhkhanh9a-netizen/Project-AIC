@@ -130,6 +130,7 @@ class ConversationOrchestrator:
         prompt_composer: PromptComposer | None = None,
         audio_store: EphemeralAudioStore | None = None,
         memory_service: MemoryService | None = None,
+        visual_rotation_state: dict[tuple[str, str], str] | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -144,7 +145,9 @@ class ConversationOrchestrator:
             if memory_service is not None
             else MemoryService(db_manager=self._db_manager)
         )
-        self._last_visual_asset_by_conversation: dict[str, str] = {}
+        self._visual_rotation_state: dict[tuple[str, str], str] = (
+            visual_rotation_state if visual_rotation_state is not None else {}
+        )
 
     async def _process_turn_memory_nonfatal(
         self,
@@ -377,6 +380,8 @@ class ConversationOrchestrator:
         turn.turn_id = resolved_turn_id
 
         visual_engine = EmotionVisualEngine(CharacterAssetResolver(manifest))
+        normalized_emotion = (turn.emotion.label or "neutral").strip().lower()
+        rotation_key = (character_id, normalized_emotion)
         visual_state = visual_engine.resolve_visual_state(
             character_id=character_id,
             emotion=turn.emotion.label,
@@ -384,9 +389,9 @@ class ConversationOrchestrator:
             scene=turn.scene,
             animation=turn.animation or "speaking",
             requested_effects=turn.effects,
-            previous_asset_id=self._last_visual_asset_by_conversation.get(conversation_id),
+            previous_asset_id=self._visual_rotation_state.get(rotation_key),
         )
-        self._last_visual_asset_by_conversation[conversation_id] = visual_state.asset_id
+        self._visual_rotation_state[rotation_key] = visual_state.asset_id
 
         subtitle_vi = turn.subtitle_translations.get("vi-VN", turn.text)
         assistant_message_id = str(uuid4())

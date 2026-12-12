@@ -23,6 +23,7 @@ from app.pipeline.custom_import import (
     CustomAssetImportResult,
     auto_discover_anime_asset,
 )
+from app.pipeline.security.safe_downloader import SafeDownloaderError
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import CustomAssetStore
 
@@ -383,6 +384,11 @@ def _make_distinct_cqs_png(seed_r: int, seed_g: int, seed_b: int) -> bytes:
                 else (255 - seed_r, 255 - seed_g, seed_b, 255)
             )
             draw.rectangle([x, y, x + 31, y + 31], fill=color)
+    # Add seed-unique spatial geometry so dHash/pHash distinguish candidates
+    shift_x = 90 + (seed_r % 7) * 35
+    shift_y = 110 + (seed_g % 6) * 85
+    draw.ellipse([shift_x, shift_y, shift_x + 120, shift_y + 140], fill=(255, 250, 240, 255))
+    draw.rectangle([100, 700 - (seed_b % 5) * 90, 410, 730 - (seed_b % 5) * 90], fill=(20, 20, 40, 255))
     buf = BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
@@ -411,7 +417,9 @@ async def test_auto_bootstrap_and_rediscover_never_duplicate_candidates(
         async def download(self, url: str) -> bytes:
             if "safebooru.org/index.php" in url:
                 return json.dumps(posts_payload).encode("utf-8")
-            return candidate_imgs[url]
+            if url in candidate_imgs:
+                return candidate_imgs[url]
+            raise SafeDownloaderError(f"Unmocked URL: {url}")
 
     class _NoopBg:
         execution_provider = "CPUExecutionProvider"
@@ -469,7 +477,9 @@ async def test_auto_bootstrap_and_rediscover_never_duplicate_candidates(
         bg_provider=fake_bg,
         bg_engine_override="heuristic_fallback",
     )
-    assert "booru_post:105" in rediscover_res.asset.tags
+    rediscover_tags = {t for t in rediscover_res.asset.tags if t.startswith("booru_post:")}
+    assert len(rediscover_tags) == 1
+    assert rediscover_tags.isdisjoint(booru_tags)
 
 
 @pytest.mark.asyncio

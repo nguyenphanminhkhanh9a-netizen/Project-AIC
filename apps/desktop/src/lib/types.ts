@@ -67,6 +67,7 @@ export interface CharacterSummary {
   outfits: string[];
   assets: CharacterAssetSummary[];
   fallbacks: FallbackConfig;
+  undo_count?: number;
 }
 
 export interface CharactersListResponse {
@@ -359,6 +360,8 @@ export interface CustomAssetImportResponse {
   bg_removal_engine: BgRemovalEngine;
   width: number;
   height: number;
+  can_undo?: boolean;
+  undo_count?: number;
 }
 
 export type CustomAssetSlot = 'default' | 'v1' | 'v2';
@@ -373,6 +376,19 @@ export interface AutoDiscoverAssetRequest {
 export interface DeleteCustomAssetResponse {
   deleted: boolean;
   asset_id: string;
+  can_undo?: boolean;
+  undo_count?: number;
+  auto_refill_scheduled?: boolean;
+}
+
+export interface UndoCustomAssetResponse {
+  restored: boolean;
+  asset: CharacterAssetSummary;
+  remaining_undo_count: number;
+}
+
+export interface ResetDiscoveryHistoryResponse {
+  cleared_count: number;
 }
 
 export type AutoBootstrapStatus = 'started' | 'already_running' | 'already_complete';

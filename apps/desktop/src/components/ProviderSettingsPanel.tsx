@@ -17,8 +17,8 @@ import type {
   ProviderProfileStatus,
   PublicConfigResponse,
 } from '../lib/types';
+import { FloatingToastBanner } from './FloatingToast';
 import {
-  IconAlert,
   IconArrowLeft,
   IconBell,
   IconCheck,
@@ -30,7 +30,6 @@ import {
   IconShield,
   IconTrash,
   IconUndo,
-  IconX,
 } from './Icons';
 import { ProactivePanel } from './ProactivePanel';
 
@@ -532,32 +531,12 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
         <div className="settings-content" role="tabpanel" aria-label={SUB_TABS.find((t) => t.id === activeSubTab)?.label}>
           {activeFeedback && (
-            <div
-              className={`settings-ok-bar ${
-                activeFeedback.kind === 'error' ? 'settings-ok-bar--error' : ''
-              }`}
-              role={activeFeedback.kind === 'error' ? 'alert' : 'status'}
-              aria-live="polite"
-            >
-              <div className="settings-ok-bar-left">
-                <span className="settings-ok-badge" aria-hidden="true">
-                  {activeFeedback.kind === 'error' ? (
-                    <IconAlert size={12} />
-                  ) : (
-                    <IconCheck size={12} />
-                  )}
-                </span>
-                <span>{activeFeedback.message}</span>
-              </div>
-              <button
-                type="button"
-                className="settings-ok-dismiss"
-                aria-label="Đóng thông báo"
-                onClick={() => setDismissedFeedback(activeFeedback)}
-              >
-                <IconX size={14} />
-              </button>
-            </div>
+            <FloatingToastBanner
+              toastId={`settings-feedback-${activeSubTab}`}
+              variant={activeFeedback.kind === 'error' ? 'error' : 'success'}
+              title={activeFeedback.message}
+              onDismiss={() => setDismissedFeedback(activeFeedback)}
+            />
           )}
 
           {activeSubTab === 'brain' && (

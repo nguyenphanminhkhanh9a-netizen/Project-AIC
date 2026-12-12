@@ -77,7 +77,7 @@ def _make_png_bytes(width: int = 640, height: int = 860, color: tuple[int, int, 
     y0, y1 = height // 8, (7 * height) // 8
     for row, y in enumerate(range(y0, y1, 8)):
         for col, x in enumerate(range(x0, x1, 8)):
-            fill = (25, 18, 42, 255) if (row + col) % 2 == 0 else (255, 230, 242, 255)
+            fill = (35, 95, 210, 255) if (row + col) % 2 == 0 else (245, 130, 175, 255)
             draw.rectangle([x, y, min(x + 7, x1), min(y + 7, y1)], fill=fill)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -158,7 +158,10 @@ def test_import_custom_anime_asset_overlays_manifest_and_deletes_cleanly(
             headers=_auth_headers(),
         )
         assert del_resp.status_code == 200
-        assert del_resp.json() == {"deleted": True, "asset_id": "custom_shy"}
+        del_body = del_resp.json()
+        assert del_body["deleted"] is True
+        assert del_body["asset_id"] == "custom_shy"
+        assert del_body["can_undo"] is True
         assert not saved_webp.exists()
 
         chars_after = client.get("/api/v1/characters", headers=_auth_headers()).json()["characters"][0]

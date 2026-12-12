@@ -28,6 +28,8 @@ import type {
   ProactiveSettingsPublic,
   ProactiveTriggerKind,
   ProviderProfilePublic,
+  ResetDiscoveryHistoryResponse,
+  UndoCustomAssetResponse,
   ProviderProfilesResponse,
   ProviderTestResponse,
   PublicConfigResponse,
@@ -550,11 +552,28 @@ export class SidecarApiClient {
   async deleteCustomCharacterAsset(
     characterId: string,
     assetId: string,
+    options?: {
+      autoRefill?: boolean;
+      removeBackground?: boolean;
+      conversationId?: string | null;
+    },
   ): Promise<DeleteCustomAssetResponse> {
     const encodedChar = encodeURIComponent(characterId);
     const encodedAsset = encodeURIComponent(assetId);
+    const params = new URLSearchParams();
+    if (options?.autoRefill) {
+      params.set('auto_refill', 'true');
+    }
+    if (typeof options?.removeBackground === 'boolean') {
+      params.set('remove_background', options.removeBackground ? 'true' : 'false');
+    }
+    if (options?.conversationId) {
+      params.set('conversation_id', options.conversationId);
+    }
+    const query = params.toString();
+    const suffix = query ? `?${query}` : '';
     const res = await fetch(
-      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/custom/${encodedAsset}`,
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/custom/${encodedAsset}${suffix}`,
       {
         method: 'DELETE',
         headers: this.authHeaders(),
@@ -564,6 +583,42 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể xóa ảnh custom'));
     }
     return (await res.json()) as DeleteCustomAssetResponse;
+  }
+
+  async undoLastCustomAsset(
+    characterId: string,
+    conversationId?: string | null,
+  ): Promise<UndoCustomAssetResponse> {
+    const encodedChar = encodeURIComponent(characterId);
+    const query = conversationId
+      ? `?conversation_id=${encodeURIComponent(conversationId)}`
+      : '';
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/custom/undo-last${query}`,
+      {
+        method: 'POST',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể hoàn tác ảnh trước đó'));
+    }
+    return (await res.json()) as UndoCustomAssetResponse;
+  }
+
+  async resetDiscoveryHistory(characterId: string): Promise<ResetDiscoveryHistoryResponse> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/discovery-history`,
+      {
+        method: 'DELETE',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể mở lại ảnh đã ẩn'));
+    }
+    return (await res.json()) as ResetDiscoveryHistoryResponse;
   }
 
   async listMemories(

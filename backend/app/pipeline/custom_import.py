@@ -14,7 +14,11 @@ import hashlib
 import inspect
 import json
 import logging
+import random
+import threading
+import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -30,6 +34,7 @@ from app.pipeline.background.isnet_directml_provider import ISNetDirectMLProvide
 from app.pipeline.background.isnet_provider import ISNetONNXProvider
 from app.pipeline.background.mock_provider import MockBackgroundRemovalProvider
 from app.pipeline.config import PipelineConfig, pipeline_config
+from app.pipeline.deduplication.phash import compute_dhash, compute_phash, hamming_distance
 from app.pipeline.processing.normalizer import SpriteNormalizer
 from app.pipeline.quality.cqs_gate import CQSQualityGate
 from app.pipeline.security.safe_downloader import SafeDownloader, SafeDownloaderError
@@ -43,6 +48,7 @@ from app.storage.custom_asset_store import (
     DEFAULT_CUSTOM_SLOT,
     VARIANT_SLOTS,
     CustomAssetStore,
+    resolve_custom_asset_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,8 +70,186 @@ _EMOTION_BOORU_TAGS: dict[str, str] = {
 
 _CHARACTER_BOORU_TAGS: dict[str, str] = {
     "miku_nakano": "nakano_miku",
-    "sora_kurosaki": "blue_hair school_uniform",
+    "sora_kurosaki": "blue_hair",
 }
+
+DHASH_MAX_DISTANCE = 6
+PHASH_MAX_DISTANCE = 6
+DISCOVERY_SOURCES: tuple[str, ...] = ("danbooru", "konachan", "safebooru")
+CANDIDATE_CACHE_TTL_SECONDS = 900.0
+CANDIDATE_CACHE_MAX_KEYS = 16
+
+_NEGATIVE_TAGS: frozenset[str] = frozenset(
+    {
+        "comic",
+        "4koma",
+        "manga",
+        "monochrome",
+        "greyscale",
+        "grayscale",
+        "black_and_white",
+        "screentones",
+        "spot_color",
+        "sketch",
+        "rough_sketch",
+        "lineart",
+        "ink",
+        "coloring_page",
+        "pencil",
+        "chibi",
+        "2girls",
+        "3girls",
+        "4girls",
+        "5girls",
+        "multiple_girls",
+        "group",
+        "cosplay",
+        "photo",
+        "speech_bubble",
+        "text",
+        "english_text",
+        "japanese_text",
+        "ai_generated",
+        "pixel_art",
+        "dakimakura",
+        "swimsuit",
+        "bikini",
+        "underwear",
+        "lingerie",
+        "nsfw",
+        "animated",
+        "gif",
+        "video",
+        "bad_anatomy",
+    }
+)
+
+_MULTI_GIRL_TAGS: frozenset[str] = frozenset(
+    {"2girls", "3girls", "4girls", "5girls", "multiple_girls", "group"}
+)
+
+_OTHER_NAKANO_SISTERS: frozenset[str] = frozenset(
+    {"nakano_ichika", "nakano_nino", "nakano_yotsuba", "nakano_itsuki"}
+)
+
+_EMOTION_POSITIVE_TAGS: dict[str, frozenset[str]] = {
+    "neutral": frozenset({"looking_at_viewer", "portrait", "smile", "calm", "standing"}),
+    "happy": frozenset({"smile", "open_mouth", "happy", "grin", "sparkle", "laugh"}),
+    "shy": frozenset({"blush", "embarrassed", "shy", "looking_away", "nervous"}),
+    "pout": frozenset({"pout", "annoyed", "tsundere", "frown", "glare"}),
+    "comforting": frozenset({"gentle_smile", "closed_eyes", "warm", "kind", "soft_smile"}),
+}
+
+_VALID_IMAGE_EXTS: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp")
+_CANDIDATE_CACHE_LOCK = threading.Lock()
+_CANDIDATE_CACHE: dict[str, tuple[float, list[DiscoveryCandidate]]] = {}
+
+
+@dataclass(slots=True)
+class DiscoveryCandidate:
+    """Normalized image discovery candidate before download."""
+
+    source: str
+    raw_id: str
+    post_id: str
+    file_url: str
+    width: int
+    height: int
+    score: int
+    tags: frozenset[str]
+    aesthetic_score: float = 0.0
+    emotion_matched: bool = False
+
+
+def clear_discovery_candidate_cache(character_id: str | None = None) -> None:
+    """Clear in-memory candidate cache globally or for a specific `character_id`."""
+    with _CANDIDATE_CACHE_LOCK:
+        if character_id is None:
+            _CANDIDATE_CACHE.clear()
+            return
+        prefix = f"{character_id}:"
+        for key in [k for k in _CANDIDATE_CACHE if k.startswith(prefix)]:
+            _CANDIDATE_CACHE.pop(key, None)
+
+
+def score_discovery_candidate(
+    candidate: DiscoveryCandidate,
+    target_emotion: str,
+    character_id: str,
+) -> tuple[bool, float, bool]:
+    """Evaluate hard quality filters and compute aesthetic rank score (< 2ms on JSON)."""
+    if candidate.tags & _NEGATIVE_TAGS:
+        return False, -999.0, False
+    if character_id == "miku_nakano" and (candidate.tags & _OTHER_NAKANO_SISTERS):
+        return False, -999.0, False
+
+    if candidate.width > 0 and candidate.height > 0:
+        if candidate.width < 512 or candidate.height < 768:
+            return False, -999.0, False
+        if candidate.height < candidate.width * 0.92:
+            return False, -999.0, False
+
+    score = min(float(max(0, candidate.score)), 40.0)
+    if candidate.tags & frozenset({"upper_body", "cowboy_shot", "portrait"}):
+        score += 18.0
+    if "looking_at_viewer" in candidate.tags:
+        score += 10.0
+    if candidate.width > 0 and candidate.height > 0:
+        if candidate.height >= candidate.width * 1.15:
+            score += 15.0
+        elif candidate.width > candidate.height * 1.15:
+            score -= 25.0
+        if candidate.width >= 700 and candidate.height >= 900:
+            score += 8.0
+    if candidate.tags & frozenset(
+        {"simple_background", "white_background", "transparent_background"}
+    ):
+        score += 14.0
+    if character_id == "sora_kurosaki" and "school_uniform" in candidate.tags:
+        score += 12.0
+
+    emotion_tags = _EMOTION_POSITIVE_TAGS.get(target_emotion, frozenset())
+    emotion_matched = bool(candidate.tags & emotion_tags)
+    if emotion_matched:
+        score += 28.0
+
+    return True, score, emotion_matched
+
+
+def is_monochrome_or_lineart(img: Image.Image) -> bool:
+    """Detect untagged black-and-white / grayscale manga or lineart (< 2ms on 128x128)."""
+    sample = img.convert("RGBA").resize((128, 128), Image.Resampling.BILINEAR)
+    raw_bytes = sample.tobytes()
+    opaque: list[tuple[int, int, int]] = []
+    non_white: list[tuple[int, int, int]] = []
+    for idx in range(0, len(raw_bytes), 4):
+        r = raw_bytes[idx]
+        g = raw_bytes[idx + 1]
+        b = raw_bytes[idx + 2]
+        a = raw_bytes[idx + 3]
+        if a <= 20:
+            continue
+        rgb = (r, g, b)
+        opaque.append(rgb)
+        if not (r > 240 and g > 240 and b > 240):
+            non_white.append(rgb)
+
+    if not opaque:
+        return True
+
+    measured = non_white if len(non_white) >= len(opaque) * 0.05 else opaque
+    total = len(measured)
+    colorful = 0
+    chroma_sum = 0
+    for r, g, b in measured:
+        chroma = max(r, g, b) - min(r, g, b)
+        chroma_sum += chroma
+        if chroma >= 24:
+            colorful += 1
+
+    colorful_ratio = colorful / total
+    avg_chroma = chroma_sum / total
+    return colorful_ratio < 0.08 or avg_chroma < 8.0
 
 BOOTSTRAP_EMOTION_ORDER: tuple[str, ...] = (
     "neutral",
@@ -172,6 +356,8 @@ async def import_custom_anime_asset(
     bg_engine_override: BgRemovalEngine | None = None,
     extra_tags: list[str] | None = None,
     slot: str = DEFAULT_CUSTOM_SLOT,
+    min_post_matting_height_ratio: float | None = None,
+    should_abort: Callable[[], bool] | None = None,
 ) -> CustomAssetImportResult:
     """Sanitize, optionally AI-mat, normalize to 1024x1536 WebP, and persist a custom sprite."""
     normalized_emotion = emotion.strip().lower()
@@ -237,6 +423,31 @@ async def import_custom_anime_asset(
         canvas_height=cfg.target_canvas_height,
     )
     normalized_img, alignment = await asyncio.to_thread(normalizer.normalize, working_img)
+    if min_post_matting_height_ratio is not None:
+        if alignment.bounding_box is None:
+            raise CustomAssetImportError(
+                "auto_discover_poor_framing",
+                "Bố cục nhân vật sau tách nền quá nhỏ hoặc bị cắt lệch.",
+                status_code=422,
+            )
+        x1, y1, x2, y2 = alignment.bounding_box
+        bbox_h = max(0, y2 - y1)
+        bbox_w = max(0, x2 - x1)
+        if (
+            normalized_img.height <= 0
+            or normalized_img.width <= 0
+            or (bbox_h / normalized_img.height) < min_post_matting_height_ratio
+            or (bbox_w / normalized_img.width) < 0.22
+        ):
+            raise CustomAssetImportError(
+                "auto_discover_poor_framing",
+                "Bố cục nhân vật sau tách nền quá nhỏ hoặc bị cắt lệch.",
+                status_code=422,
+            )
+
+    if should_abort is not None and should_abort():
+        raise asyncio.CancelledError("Slot refill aborted before save")
+
     webp_bytes = await asyncio.to_thread(_encode_webp_bytes, normalized_img)
 
     store = custom_store if custom_store is not None else CustomAssetStore()
@@ -289,23 +500,56 @@ def _extract_tag_values(tags: list[str], prefix: str) -> set[str]:
     return out
 
 
+def _parse_int_hash_tag(tags: list[str], prefix: str) -> int | None:
+    for val in _extract_tag_values(tags, prefix):
+        try:
+            return int(val, 16)
+        except ValueError:
+            continue
+    return None
+
+
+def _compute_image_perceptual_hashes(path: Path) -> tuple[int, int] | None:
+    try:
+        with Image.open(path) as img:
+            return compute_dhash(img), compute_phash(img)
+    except OSError:
+        return None
+
+
 def _collect_existing_dedupe_sets(
     character_id: str,
     store: CustomAssetStore,
     base_manifest: CharacterManifest,
-) -> tuple[set[str], set[str]]:
-    """Collect known Safebooru post IDs and file/source SHA-256 hashes to prevent duplicates."""
+) -> tuple[set[str], set[str], list[int], list[int]]:
+    """Collect active post IDs, SHA-256 hashes, and perceptual hashes (dHash/pHash)."""
     post_ids: set[str] = set()
     hashes: set[str] = set()
+    dhashes: list[int] = []
+    phashes: list[int] = []
 
     for asset in store.load_custom_assets(character_id):
-        post_ids.update(_extract_tag_values(asset.tags, "booru_post:"))
+        for raw_post in _extract_tag_values(asset.tags, "booru_post:"):
+            post_ids.add(raw_post)
+            if ":" in raw_post:
+                post_ids.add(raw_post.split(":", 1)[1])
         hashes.update(_extract_tag_values(asset.tags, "source_sha256:"))
+        dhash_val = _parse_int_hash_tag(asset.tags, "dhash:")
+        phash_val = _parse_int_hash_tag(asset.tags, "phash:")
         resolved = store.resolve_custom_asset_file(character_id, asset.asset_id)
         if resolved is not None:
             file_hash = _sha256_file(resolved[0])
             if file_hash:
                 hashes.add(file_hash)
+            if dhash_val is None or phash_val is None:
+                computed = _compute_image_perceptual_hashes(resolved[0])
+                if computed is not None:
+                    dhash_val = dhash_val if dhash_val is not None else computed[0]
+                    phash_val = phash_val if phash_val is not None else computed[1]
+        if dhash_val is not None:
+            dhashes.append(dhash_val)
+        if phash_val is not None:
+            phashes.append(phash_val)
 
     # Also exclude the character's default idle_neutral.webp so auto-discover never picks it again
     default_id = base_manifest.fallbacks.default_asset_id
@@ -316,8 +560,12 @@ def _collect_existing_dedupe_sets(
         default_hash = _sha256_file(candidate)
         if default_hash:
             hashes.add(default_hash)
+        default_perceptual = _compute_image_perceptual_hashes(candidate)
+        if default_perceptual is not None:
+            dhashes.append(default_perceptual[0])
+            phashes.append(default_perceptual[1])
 
-    return post_ids, hashes
+    return post_ids, hashes, dhashes, phashes
 
 
 def _is_variant_custom_asset(asset: AssetDefinition) -> bool:
@@ -372,6 +620,263 @@ def _find_duplicate_custom_emotions(
     return duplicates
 
 
+def _has_valid_image_ext(url: str) -> bool:
+    clean = url.split("?", 1)[0].lower()
+    return clean.endswith(_VALID_IMAGE_EXTS)
+
+
+def _is_near_perceptual_duplicate(
+    dhash_val: int,
+    phash_val: int,
+    existing_dhashes: list[int],
+    existing_phashes: list[int],
+) -> bool:
+    for prev_d in existing_dhashes:
+        if hamming_distance(dhash_val, prev_d) <= DHASH_MAX_DISTANCE:
+            return True
+    for prev_p in existing_phashes:
+        if hamming_distance(phash_val, prev_p) <= PHASH_MAX_DISTANCE:
+            return True
+    return False
+
+
+async def _fetch_danbooru_candidates(
+    character_id: str,
+    safe_dl: SafeDownloader,
+) -> tuple[list[DiscoveryCandidate], bool, Exception | None]:
+    char_tag = _CHARACTER_BOORU_TAGS.get(character_id, character_id)
+    max_pages = 5 if character_id == "miku_nakano" else 4
+    out: list[DiscoveryCandidate] = []
+    any_ok = False
+    last_err: Exception | None = None
+
+    for page in range(1, max_pages + 1):
+        tags_q = quote_plus(f"{char_tag} rating:g")
+        url = f"https://danbooru.donmai.us/posts.json?tags={tags_q}&limit=100&page={page}"
+        try:
+            raw = await safe_dl.download(url)
+            posts = json.loads(raw.decode("utf-8"))
+            any_ok = True
+        except (SafeDownloaderError, SSRFSecurityError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            last_err = exc
+            break
+
+        if not isinstance(posts, list) or not posts:
+            break
+        for post in posts:
+            if not isinstance(post, dict):
+                continue
+            if str(post.get("rating") or "").lower() != "g":
+                continue
+            tag_set = frozenset(str(post.get("tag_string") or "").split())
+            if "solo" not in tag_set:
+                continue
+            width = int(post.get("image_width") or 0)
+            height = int(post.get("image_height") or 0)
+            if width < 512 or height < 768:
+                continue
+
+            file_url = post.get("file_url")
+            large_url = post.get("large_file_url")
+            chosen_url: str | None = None
+            if isinstance(large_url, str) and large_url.startswith("https://") and _has_valid_image_ext(large_url):
+                scaled_h = (height * (850.0 / width)) if width > 850 else float(height)
+                if scaled_h >= 768.0:
+                    chosen_url = large_url
+            if chosen_url is None and isinstance(file_url, str) and file_url.startswith("https://") and _has_valid_image_ext(file_url):
+                chosen_url = file_url
+            if chosen_url is None:
+                continue
+
+            raw_id = str(post.get("id") or "").strip()
+            if not raw_id:
+                continue
+            fav_count = int(post.get("fav_count") or post.get("score") or 0)
+            out.append(
+                DiscoveryCandidate(
+                    source="danbooru",
+                    raw_id=raw_id,
+                    post_id=f"danbooru:{raw_id}",
+                    file_url=chosen_url,
+                    width=width,
+                    height=height,
+                    score=fav_count,
+                    tags=tag_set,
+                )
+            )
+    return out, any_ok, last_err
+
+
+async def _fetch_konachan_candidates(
+    character_id: str,
+    safe_dl: SafeDownloader,
+) -> tuple[list[DiscoveryCandidate], bool, Exception | None]:
+    char_tag = _CHARACTER_BOORU_TAGS.get(character_id, character_id)
+    out: list[DiscoveryCandidate] = []
+    any_ok = False
+    last_err: Exception | None = None
+
+    for page in range(1, 4):
+        tags_q = quote_plus(f"{char_tag} order:score")
+        url = f"https://konachan.net/post.json?tags={tags_q}&limit=100&page={page}"
+        try:
+            raw = await safe_dl.download(url)
+            posts = json.loads(raw.decode("utf-8"))
+            any_ok = True
+        except (SafeDownloaderError, SSRFSecurityError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            last_err = exc
+            break
+
+        if not isinstance(posts, list) or not posts:
+            break
+        for post in posts:
+            if not isinstance(post, dict):
+                continue
+            if str(post.get("rating") or "").lower() != "s":
+                continue
+            tag_set = frozenset(str(post.get("tags") or "").split())
+            if tag_set & _MULTI_GIRL_TAGS:
+                continue
+            if character_id == "miku_nakano" and (tag_set & _OTHER_NAKANO_SISTERS):
+                continue
+
+            width = int(post.get("width") or 0)
+            height = int(post.get("height") or 0)
+            if width < 512 or height < 768 or height < width * 0.92:
+                continue
+
+            sample_url = post.get("sample_url")
+            sample_w = int(post.get("sample_width") or 0)
+            sample_h = int(post.get("sample_height") or 0)
+            file_url = post.get("file_url")
+            chosen_url: str | None = None
+            if (
+                isinstance(sample_url, str)
+                and sample_url.startswith("https://")
+                and sample_w >= 512
+                and sample_h >= 768
+                and _has_valid_image_ext(sample_url)
+            ):
+                chosen_url = sample_url
+            elif isinstance(file_url, str) and file_url.startswith("https://") and _has_valid_image_ext(file_url):
+                chosen_url = file_url
+            if chosen_url is None:
+                continue
+
+            raw_id = str(post.get("id") or "").strip()
+            if not raw_id:
+                continue
+            out.append(
+                DiscoveryCandidate(
+                    source="konachan",
+                    raw_id=raw_id,
+                    post_id=f"konachan:{raw_id}",
+                    file_url=chosen_url,
+                    width=width,
+                    height=height,
+                    score=int(post.get("score") or 0),
+                    tags=tag_set,
+                )
+            )
+    return out, any_ok, last_err
+
+
+async def _fetch_safebooru_candidates(
+    character_id: str,
+    safe_dl: SafeDownloader,
+) -> tuple[list[DiscoveryCandidate], bool, Exception | None]:
+    char_tag = _CHARACTER_BOORU_TAGS.get(character_id, character_id)
+    out: list[DiscoveryCandidate] = []
+    any_ok = False
+    last_err: Exception | None = None
+
+    for pid in range(3):
+        tags_q = quote_plus(f"{char_tag} solo sort:score:desc rating:general")
+        url = f"https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=100&pid={pid}&tags={tags_q}"
+        try:
+            raw = await safe_dl.download(url)
+            posts = json.loads(raw.decode("utf-8"))
+            any_ok = True
+        except (SafeDownloaderError, SSRFSecurityError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            last_err = exc
+            break
+
+        if not isinstance(posts, list) or not posts:
+            break
+        for post in posts:
+            if not isinstance(post, dict):
+                continue
+            file_url = post.get("file_url") or post.get("sample_url")
+            if not isinstance(file_url, str) or not file_url.startswith("https://"):
+                continue
+            raw_id = str(post.get("id") or "").strip()
+            tag_set = frozenset(str(post.get("tags") or "").split())
+            width = int(post.get("width") or 0)
+            height = int(post.get("height") or 0)
+            out.append(
+                DiscoveryCandidate(
+                    source="safebooru",
+                    raw_id=raw_id,
+                    post_id=f"safebooru:{raw_id}" if raw_id else "",
+                    file_url=file_url,
+                    width=width,
+                    height=height,
+                    score=int(post.get("score") or 0),
+                    tags=tag_set,
+                )
+            )
+    return out, any_ok, last_err
+
+
+async def _fetch_source_candidates_cached(
+    *,
+    character_id: str,
+    source: str,
+    safe_dl: SafeDownloader,
+    use_cache: bool,
+) -> tuple[list[DiscoveryCandidate], bool, Exception | None]:
+    cache_key = f"{character_id}:{source}"
+    now_mono = time.monotonic()
+    if use_cache:
+        with _CANDIDATE_CACHE_LOCK:
+            cached = _CANDIDATE_CACHE.get(cache_key)
+            if cached is not None and (now_mono - cached[0]) < CANDIDATE_CACHE_TTL_SECONDS:
+                return list(cached[1]), True, None
+
+    if source == "danbooru":
+        items, ok, err = await _fetch_danbooru_candidates(character_id, safe_dl)
+    elif source == "konachan":
+        items, ok, err = await _fetch_konachan_candidates(character_id, safe_dl)
+    else:
+        items, ok, err = await _fetch_safebooru_candidates(character_id, safe_dl)
+
+    if use_cache and ok and items:
+        with _CANDIDATE_CACHE_LOCK:
+            if len(_CANDIDATE_CACHE) >= CANDIDATE_CACHE_MAX_KEYS:
+                oldest_key = min(_CANDIDATE_CACHE.items(), key=lambda kv: kv[1][0])[0]
+                _CANDIDATE_CACHE.pop(oldest_key, None)
+            _CANDIDATE_CACHE[cache_key] = (now_mono, list(items))
+
+    return items, ok, err
+
+
+def _pick_weighted_top_candidates(
+    candidates: list[DiscoveryCandidate],
+    *,
+    limit: int = 5,
+) -> list[DiscoveryCandidate]:
+    """Return candidates ordered by weighted-random selection inside top-5 slices."""
+    remaining = list(candidates)
+    ordered: list[DiscoveryCandidate] = []
+    while remaining:
+        window = remaining[:limit]
+        weights = [max(1.0, item.aesthetic_score + 30.0) for item in window]
+        chosen = random.choices(window, weights=weights, k=1)[0]
+        ordered.append(chosen)
+        remaining.remove(chosen)
+    return ordered
+
+
 async def auto_discover_anime_asset(
     *,
     character_id: str,
@@ -386,8 +891,9 @@ async def auto_discover_anime_asset(
     exclude_post_ids: set[str] | None = None,
     exclude_hashes: set[str] | None = None,
     slot: str = DEFAULT_CUSTOM_SLOT,
+    should_abort: Callable[[], bool] | None = None,
 ) -> CustomAssetImportResult:
-    """Discover a unique, safe anime sprite candidate via Safebooru, quality-gate it, and import it."""
+    """Discover a unique, high-aesthetic anime sprite across 3 sources with 3-layer dedup."""
     normalized_emotion = emotion.strip().lower()
     if normalized_emotion not in VALID_IMPORT_EMOTIONS:
         raise CustomAssetImportError(
@@ -398,88 +904,208 @@ async def auto_discover_anime_asset(
 
     cfg = config if config is not None else pipeline_config
     store = custom_store if custom_store is not None else CustomAssetStore()
-    safe_dl = downloader if downloader is not None else SafeDownloader(max_size_bytes=MAX_IMPORT_IMAGE_BYTES)
+    use_cache = downloader is None
+    safe_dl = (
+        downloader
+        if downloader is not None
+        else SafeDownloader(max_size_bytes=MAX_IMPORT_IMAGE_BYTES)
+    )
 
-    existing_post_ids, existing_hashes = await asyncio.to_thread(
+    active_post_ids, active_hashes, active_dhashes, active_phashes = await asyncio.to_thread(
         _collect_existing_dedupe_sets,
         character_id,
         store,
         base_manifest,
     )
-    blocked_post_ids = set(existing_post_ids)
     if exclude_post_ids:
-        blocked_post_ids.update(exclude_post_ids)
-    blocked_hashes = set(existing_hashes)
+        for pid in exclude_post_ids:
+            active_post_ids.add(pid)
+            if ":" in pid:
+                active_post_ids.add(pid.split(":", 1)[1])
     if exclude_hashes:
-        blocked_hashes.update(exclude_hashes)
+        active_hashes.update(exclude_hashes)
 
-    char_tag = _CHARACTER_BOORU_TAGS.get(character_id, character_id)
-    emotion_tag = _EMOTION_BOORU_TAGS.get(normalized_emotion, "looking_at_viewer")
-    search_queries: list[tuple[str, int]] = [
-        (f"{char_tag} solo {emotion_tag} rating:general", 0),
-        (f"{char_tag} solo {emotion_tag} rating:general", 1),
-        (f"{char_tag} solo rating:general", 0),
-    ]
+    history_entries = await asyncio.to_thread(store.load_discovery_history, character_id)
+    rejected_post_ids: set[str] = set()
+    rejected_hashes: set[str] = set()
+    rejected_dhashes: list[int] = []
+    rejected_phashes: list[int] = []
+
+    seen_post_recorded: dict[str, str] = {}
+    seen_hashes: set[str] = set()
+    seen_dhashes: list[int] = []
+    seen_phashes: list[int] = []
+
+    for entry in history_entries:
+        raw_part = entry.post_id.split(":", 1)[1] if ":" in entry.post_id else entry.post_id
+        if entry.status == "rejected":
+            if entry.post_id:
+                rejected_post_ids.add(entry.post_id)
+            if raw_part:
+                rejected_post_ids.add(raw_part)
+            if entry.sha256:
+                rejected_hashes.add(entry.sha256)
+            if entry.dhash is not None:
+                rejected_dhashes.append(entry.dhash)
+            if entry.phash is not None:
+                rejected_phashes.append(entry.phash)
+        else:
+            if entry.post_id:
+                seen_post_recorded[entry.post_id] = entry.recorded_at
+            if raw_part:
+                seen_post_recorded[raw_part] = entry.recorded_at
+            if entry.sha256:
+                seen_hashes.add(entry.sha256)
+            if entry.dhash is not None:
+                seen_dhashes.append(entry.dhash)
+            if entry.phash is not None:
+                seen_phashes.append(entry.phash)
 
     sanitizer = ImageSanitizer(max_pixels=cfg.max_image_pixels)
     quality_gate = CQSQualityGate(cfg)
 
     any_network_success = False
     last_network_error: Exception | None = None
-    saw_any_posts = False
-    last_reason = "Không có ứng viên nào đạt chuẩn chất lượng."
+    raw_pool: list[DiscoveryCandidate] = []
 
-    for raw_tags, pid in search_queries:
-        tags_query = quote_plus(raw_tags)
-        search_url = (
-            f"https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit=25&pid={pid}&tags={tags_query}"
-        )
-        try:
-            raw_index = await safe_dl.download(search_url)
-            posts = json.loads(raw_index.decode("utf-8"))
+    source_results = await asyncio.gather(
+        *[
+            _fetch_source_candidates_cached(
+                character_id=character_id,
+                source=source,
+                safe_dl=safe_dl,
+                use_cache=use_cache,
+            )
+            for source in DISCOVERY_SOURCES
+        ]
+    )
+    for items, ok, err in source_results:
+        if ok:
             any_network_success = True
-        except (SafeDownloaderError, SSRFSecurityError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-            last_network_error = exc
+        elif err is not None:
+            last_network_error = err
+        raw_pool.extend(items)
+
+    if not any_network_success and last_network_error is not None:
+        raise CustomAssetImportError(
+            "auto_discover_network_error",
+            f"Không thể tìm ảnh biểu cảm từ nguồn trực tuyến: {last_network_error}",
+            status_code=502,
+        ) from last_network_error
+
+    if not raw_pool:
+        raise CustomAssetImportError(
+            "no_candidates_found",
+            f"Không tìm thấy ảnh phù hợp cho '{character_id}' ({normalized_emotion}).",
+            status_code=404,
+        )
+
+    scored_pool: list[DiscoveryCandidate] = []
+    for cand in raw_pool:
+        passed, aes_score, emo_match = score_discovery_candidate(
+            cand,
+            normalized_emotion,
+            character_id,
+        )
+        if not passed:
             continue
+        cand.aesthetic_score = aes_score
+        cand.emotion_matched = emo_match
+        scored_pool.append(cand)
 
-        if not isinstance(posts, list) or not posts:
+    def _is_active_or_rejected_post(cand: DiscoveryCandidate) -> bool:
+        if cand.post_id and (cand.post_id in active_post_ids or cand.post_id in rejected_post_ids):
+            return True
+        return bool(cand.raw_id and (cand.raw_id in active_post_ids or cand.raw_id in rejected_post_ids))
+
+    def _is_seen_post(cand: DiscoveryCandidate) -> str | None:
+        if cand.post_id and cand.post_id in seen_post_recorded:
+            return seen_post_recorded[cand.post_id]
+        if cand.raw_id and cand.raw_id in seen_post_recorded:
+            return seen_post_recorded[cand.raw_id]
+        return None
+
+    tier1: list[DiscoveryCandidate] = []
+    tier2: list[DiscoveryCandidate] = []
+    tier3_with_ts: list[tuple[str, DiscoveryCandidate]] = []
+
+    for cand in scored_pool:
+        if _is_active_or_rejected_post(cand):
             continue
-        saw_any_posts = True
+        seen_ts = _is_seen_post(cand)
+        if seen_ts is None:
+            if cand.emotion_matched:
+                tier1.append(cand)
+            else:
+                tier2.append(cand)
+        else:
+            tier3_with_ts.append((seen_ts, cand))
 
-        for post in posts:
-            if not isinstance(post, dict):
-                continue
-            raw_id = post.get("id")
-            post_id = str(raw_id).strip() if raw_id is not None else ""
-            if post_id and post_id in blocked_post_ids:
-                last_reason = "Ứng viên trùng ảnh đã sử dụng ở biểu cảm khác."
-                continue
+    tier1.sort(key=lambda c: c.aesthetic_score, reverse=True)
+    tier2.sort(key=lambda c: c.aesthetic_score, reverse=True)
+    tier3_with_ts.sort(key=lambda pair: (pair[0], -pair[1].aesthetic_score))
 
-            file_url = post.get("file_url") or post.get("sample_url")
-            if not isinstance(file_url, str) or not file_url.startswith("https://"):
-                continue
+    ordered_tiers: list[tuple[int, list[DiscoveryCandidate]]] = [
+        (1, _pick_weighted_top_candidates(tier1)),
+        (2, _pick_weighted_top_candidates(tier2)),
+        (3, [pair[1] for pair in tier3_with_ts]),
+    ]
 
+    last_reason = "Không có ứng viên nào đạt chuẩn chất lượng hoặc không trùng."
+    for tier_num, candidates in ordered_tiers:
+        for cand in candidates:
+            if _is_active_or_rejected_post(cand):
+                continue
             try:
-                image_bytes = await safe_dl.download(file_url)
+                image_bytes = await safe_dl.download(cand.file_url)
                 raw_hash = _sha256_bytes(image_bytes)
-                if raw_hash in blocked_hashes:
-                    last_reason = "Ứng viên trùng hash ảnh đã lưu."
-                    if post_id:
-                        blocked_post_ids.add(post_id)
+                if raw_hash in active_hashes or raw_hash in rejected_hashes:
+                    last_reason = "Ứng viên trùng hash ảnh đã lưu hoặc đã ẩn."
+                    continue
+                if tier_num < 3 and raw_hash in seen_hashes:
+                    last_reason = "Ứng viên trùng hash ảnh vừa xem gần đây."
                     continue
 
                 clean_img = await asyncio.to_thread(sanitizer.sanitize_image, image_bytes)
+                if await asyncio.to_thread(is_monochrome_or_lineart, clean_img):
+                    last_reason = "Ứng viên là ảnh đen trắng / manga / lineart."
+                    continue
+
+                dhash_val = await asyncio.to_thread(compute_dhash, clean_img)
+                phash_val = await asyncio.to_thread(compute_phash, clean_img)
+
+                if _is_near_perceptual_duplicate(
+                    dhash_val,
+                    phash_val,
+                    active_dhashes + rejected_dhashes,
+                    active_phashes + rejected_phashes,
+                ):
+                    last_reason = "Ứng viên quá giống ảnh đang dùng hoặc ảnh đã ẩn (pHash/dHash)."
+                    continue
+
+                if tier_num < 3 and _is_near_perceptual_duplicate(
+                    dhash_val,
+                    phash_val,
+                    seen_dhashes,
+                    seen_phashes,
+                ):
+                    last_reason = "Ứng viên quá giống ảnh vừa xem gần đây (pHash/dHash)."
+                    continue
+
                 qa_result = await asyncio.to_thread(quality_gate.evaluate, clean_img)
                 if not qa_result.passed:
                     last_reason = qa_result.rejection_reason or last_reason
-                    if post_id:
-                        blocked_post_ids.add(post_id)
-                    blocked_hashes.add(raw_hash)
                     continue
 
-                extra_tags = ["auto_discovered", f"source_sha256:{raw_hash}"]
-                if post_id:
-                    extra_tags.append(f"booru_post:{post_id}")
+                extra_tags = [
+                    "auto_discovered",
+                    f"source:{cand.source}",
+                    f"source_sha256:{raw_hash}",
+                    f"dhash:{dhash_val:016x}",
+                    f"phash:{phash_val:016x}",
+                ]
+                if cand.post_id:
+                    extra_tags.append(f"booru_post:{cand.post_id}")
 
                 result = await import_custom_anime_asset(
                     image_bytes,
@@ -493,6 +1119,8 @@ async def auto_discover_anime_asset(
                     bg_engine_override=bg_engine_override,
                     extra_tags=extra_tags,
                     slot=slot,
+                    min_post_matting_height_ratio=0.48,
+                    should_abort=should_abort,
                 )
 
                 saved_resolved = await asyncio.to_thread(
@@ -500,38 +1128,49 @@ async def auto_discover_anime_asset(
                     character_id,
                     result.asset.asset_id,
                 )
-                saved_hash = await asyncio.to_thread(_sha256_file, saved_resolved[0]) if saved_resolved else None
+                saved_hash = (
+                    await asyncio.to_thread(_sha256_file, saved_resolved[0])
+                    if saved_resolved
+                    else None
+                )
 
-                if post_id:
-                    blocked_post_ids.add(post_id)
+                await asyncio.to_thread(
+                    store.record_discovery_history,
+                    character_id,
+                    source=cand.source,
+                    post_id=cand.post_id or f"{cand.source}:{raw_hash[:12]}",
+                    sha256=raw_hash,
+                    dhash=dhash_val,
+                    phash=phash_val,
+                    emotion=normalized_emotion,
+                    status="seen",
+                )
+
+                if cand.post_id:
+                    active_post_ids.add(cand.post_id)
                     if exclude_post_ids is not None:
-                        exclude_post_ids.add(post_id)
-                blocked_hashes.add(raw_hash)
+                        exclude_post_ids.add(cand.post_id)
+                if cand.raw_id:
+                    active_post_ids.add(cand.raw_id)
+                active_hashes.add(raw_hash)
+                active_dhashes.append(dhash_val)
+                active_phashes.append(phash_val)
                 if exclude_hashes is not None:
                     exclude_hashes.add(raw_hash)
                 if saved_hash:
-                    blocked_hashes.add(saved_hash)
+                    active_hashes.add(saved_hash)
                     if exclude_hashes is not None:
                         exclude_hashes.add(saved_hash)
 
                 return result
-            except (SafeDownloaderError, SSRFSecurityError, CustomAssetImportError) as exc:
+            except (
+                SafeDownloaderError,
+                SSRFSecurityError,
+                CustomAssetImportError,
+                ImageSanitizationError,
+            ) as exc:
                 last_reason = str(exc)
                 continue
-
-    if not any_network_success and last_network_error is not None:
-        raise CustomAssetImportError(
-            "auto_discover_network_error",
-            f"Không thể tìm ảnh biểu cảm từ nguồn trực tuyến: {last_network_error}",
-            status_code=502,
-        ) from last_network_error
-
-    if not saw_any_posts:
-        raise CustomAssetImportError(
-            "no_candidates_found",
-            f"Không tìm thấy ảnh phù hợp cho '{character_id}' ({normalized_emotion}).",
-            status_code=404,
-        )
 
     raise CustomAssetImportError(
         "auto_discover_quality_rejected",
@@ -586,6 +1225,102 @@ class CharacterAssetBootstrapManager:
     def __init__(self) -> None:
         self._locks: dict[str, asyncio.Lock] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._refill_tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self._refill_generations: dict[tuple[str, str], int] = {}
+
+    def cancel_slot_refill(self, character_id: str, asset_id: str) -> None:
+        """Invalidate and cancel any pending background refill for `(character_id, asset_id)`."""
+        key = (character_id, asset_id)
+        self._refill_generations[key] = self._refill_generations.get(key, 0) + 1
+        task = self._refill_tasks.get(key)
+        if task is not None and not task.done():
+            task.cancel()
+
+    def schedule_slot_refill(
+        self,
+        *,
+        character_id: str,
+        emotion: str,
+        slot: str,
+        base_manifest: CharacterManifest,
+        remove_background: bool = True,
+        custom_store: CustomAssetStore | None = None,
+        on_asset_ready: Callable[[str, CustomAssetImportResult], Awaitable[None]] | None = None,
+        discover_fn: Callable[..., Awaitable[CustomAssetImportResult]] = auto_discover_anime_asset,
+        discover_kwargs: dict[str, Any] | None = None,
+    ) -> bool:
+        """Schedule a cancellable background refill for a deleted variant slot (`v1`/`v2`)."""
+        if slot not in VARIANT_SLOTS:
+            return False
+
+        target_asset_id = resolve_custom_asset_id(emotion, slot)
+        key = (character_id, target_asset_id)
+        self.cancel_slot_refill(character_id, target_asset_id)
+        generation = self._refill_generations[key]
+        store = custom_store if custom_store is not None else CustomAssetStore()
+        extra_kwargs = dict(discover_kwargs) if discover_kwargs else {}
+
+        async def _run_refill() -> None:
+            def _should_abort() -> bool:
+                if self._refill_generations.get(key) != generation:
+                    return True
+                return store.resolve_custom_asset_file(character_id, target_asset_id) is not None
+
+            try:
+                if _should_abort():
+                    return
+
+                call_kwargs: dict[str, Any] = {
+                    **extra_kwargs,
+                    "slot": slot,
+                }
+                try:
+                    sig = inspect.signature(discover_fn)
+                    if "should_abort" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in sig.parameters.values()
+                    ):
+                        call_kwargs["should_abort"] = _should_abort
+                except (TypeError, ValueError):
+                    pass
+
+                result = await discover_fn(
+                    character_id=character_id,
+                    emotion=emotion,
+                    base_manifest=base_manifest,
+                    remove_background=remove_background,
+                    custom_store=store,
+                    **call_kwargs,
+                )
+                if self._refill_generations.get(key) != generation:
+                    return
+                if on_asset_ready is not None:
+                    await on_asset_ready(character_id, result)
+            except asyncio.CancelledError:
+                logger.debug("Cancelled slot refill for '%s/%s'", character_id, target_asset_id)
+            except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                logger.warning(
+                    "Slot refill skipped '%s/%s': %s",
+                    character_id,
+                    target_asset_id,
+                    exc,
+                )
+            finally:
+                current = self._refill_tasks.get(key)
+                if current is asyncio.current_task():
+                    self._refill_tasks.pop(key, None)
+
+        self._refill_tasks[key] = asyncio.create_task(
+            _run_refill(),
+            name=f"aic-slot-refill-{character_id}-{target_asset_id}",
+        )
+        return True
+
+    async def wait_for_slot_refill(self, character_id: str, asset_id: str) -> None:
+        """Await any active slot refill task for `(character_id, asset_id)` (primarily for tests)."""
+        task = self._refill_tasks.get((character_id, asset_id))
+        if task is not None:
+            await task
 
     def _lock_for(self, character_id: str) -> asyncio.Lock:
         lock = self._locks.get(character_id)
@@ -833,7 +1568,9 @@ class CharacterAssetBootstrapManager:
         store = custom_store if custom_store is not None else CustomAssetStore()
         async with self._lock_for(character_id):
             existing_task = self._tasks.get(character_id)
-            if existing_task is not None and not existing_task.done():
+            if (existing_task is not None and not existing_task.done()) or any(
+                c == character_id and not t.done() for (c, _), t in self._refill_tasks.items()
+            ):
                 return RotateVariantsResult(
                     character_id=character_id,
                     rotated=False,
@@ -891,10 +1628,21 @@ class CharacterAssetBootstrapManager:
                     reason=action_reason,
                 )
 
+            target_asset_id = resolve_custom_asset_id(target_emotion, target_slot)
+            key = (character_id, target_asset_id)
+            start_gen = self._refill_generations.get(key, 0)
+
             call_kwargs = dict(discover_kwargs or {})
             sig = inspect.signature(discover_fn)
-            if "slot" in sig.parameters:
+            has_var_keyword = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            if "slot" in sig.parameters or has_var_keyword:
                 call_kwargs["slot"] = target_slot
+            if "should_abort" in sig.parameters or has_var_keyword:
+                call_kwargs["should_abort"] = lambda: (
+                    self._refill_generations.get(key, 0) != start_gen
+                )
 
             try:
                 result = await discover_fn(
@@ -905,6 +1653,16 @@ class CharacterAssetBootstrapManager:
                     custom_store=store,
                     **call_kwargs,
                 )
+            except asyncio.CancelledError:
+                if self._refill_generations.get(key, 0) != start_gen:
+                    return RotateVariantsResult(
+                        character_id=character_id,
+                        rotated=False,
+                        emotion=target_emotion,
+                        slot=target_slot,
+                        reason="aborted_by_user_action",
+                    )
+                raise
             except (CustomAssetImportError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
                 logger.warning(
                     "Idle variant rotation skipped '%s/%s (%s)': %s",
@@ -919,6 +1677,15 @@ class CharacterAssetBootstrapManager:
                     emotion=target_emotion,
                     slot=target_slot,
                     reason="discovery_failed",
+                )
+
+            if self._refill_generations.get(key, 0) != start_gen:
+                return RotateVariantsResult(
+                    character_id=character_id,
+                    rotated=False,
+                    emotion=target_emotion,
+                    slot=target_slot,
+                    reason="aborted_by_user_action",
                 )
 
             if on_asset_ready is not None:
@@ -948,10 +1715,14 @@ class CharacterAssetBootstrapManager:
             await task
 
     async def shutdown(self) -> None:
-        """Cancel and drain all active background bootstrap tasks cleanly."""
-        active_tasks = [task for task in self._tasks.values() if not task.done()]
+        """Cancel and drain all active background bootstrap and slot refill tasks cleanly."""
+        active_tasks = [
+            *[task for task in self._tasks.values() if not task.done()],
+            *[task for task in self._refill_tasks.values() if not task.done()],
+        ]
         for task in active_tasks:
             task.cancel()
         if active_tasks:
             await asyncio.gather(*active_tasks, return_exceptions=True)
         self._tasks.clear()
+        self._refill_tasks.clear()

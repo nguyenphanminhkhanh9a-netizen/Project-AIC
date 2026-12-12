@@ -249,12 +249,8 @@ class SafeDownloader:
         )
 
         headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
-            "Accept": "image/webp,image/png,image/jpeg,image/*;q=0.8",
+            "User-Agent": "ProjectAIC/0.5 (desktop companion)",
+            "Accept": "application/json, image/webp, image/png, image/jpeg, image/*;q=0.8",
         }
 
         transport = SSRFSafeTransport(guard=self.guard)
