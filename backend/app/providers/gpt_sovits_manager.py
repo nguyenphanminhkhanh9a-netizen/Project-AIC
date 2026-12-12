@@ -366,13 +366,17 @@ def _validate_port(port: int) -> int:
     return port
 
 
-def _extract_loopback_port(base_url: str | None, default_port: int = 9880) -> tuple[str, int]:
+def extract_loopback_port(base_url: str | None, default_port: int = 9880) -> tuple[str, int]:
+    """Validate loopback URL and extract `(normalized_base_url, port)`."""
     if not base_url or not base_url.strip():
         return f"http://127.0.0.1:{default_port}", default_port
     clean_url = validate_local_loopback_url(base_url)
     parsed = urlparse(clean_url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     return clean_url, port
+
+
+_extract_loopback_port = extract_loopback_port
 
 
 class GPTSoVitsServerManager:
@@ -399,6 +403,16 @@ class GPTSoVitsServerManager:
         self._variant: str | None = None
         self._precision: Literal["fp32", "fp16"] | None = None
         self._last_error: str | None = None
+
+    def is_starting(self) -> bool:
+        """Return True while the managed GPT-SoVITS server is booting."""
+        return self._state == "starting"
+
+    def record_boot_error(self, message: str) -> None:
+        """Record a non-fatal auto-start failure without masking running state."""
+        if self._state != "running":
+            self._state = "error"
+            self._last_error = message
 
     def _is_managed_process_alive(self) -> bool:
         return self._process is not None and self._process.returncode is None

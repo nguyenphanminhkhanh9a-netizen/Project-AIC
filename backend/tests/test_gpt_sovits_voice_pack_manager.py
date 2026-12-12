@@ -629,3 +629,213 @@ class TestGptSovitsRestEndpoints:
             assert preview_resp.status_code == 200
             assert preview_resp.headers["content-type"].startswith("audio/wav")
             assert preview_resp.content == FAKE_WAV_BYTES
+
+
+class TestBootAutoStartWarmupAndFriendlyStarting:
+    """Tests for lifespan auto_start_server, warm-up, failure isolation & friendly starting msg."""
+
+    async def test_lifespan_autostart_runs_start_and_warmup_and_cancels_on_shutdown(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pack_dir = _create_mock_voice_pack(tmp_path / "miku_pack")
+        ref_wav = pack_dir / "references" / "reference3.wav"
+        db = DatabaseManager(db_path=str(tmp_path / "autostart.db"))
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="tts_local_default",
+                    capability=AICapability.TTS.value,
+                    provider="gpt_sovits",
+                    model_id="gpt-sovits-v2",
+                    access_mode=AIAccessMode.LOCAL.value,
+                    credential_ref="",
+                    base_url="http://127.0.0.1:9885",
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={
+                        "tts_enabled": True,
+                        "auto_start_server": True,
+                        "pack_dir": str(pack_dir),
+                        "variant": "A",
+                        "precision": "fp32",
+                        "ref_audio_path": str(ref_wav),
+                        "prompt_text": "風太郎、今日も頑張ろうね。",
+                    },
+                )
+            )
+
+        warmup_texts: list[str] = []
+
+        def tts_handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            warmup_texts.append(body["text"])
+            return httpx.Response(200, content=FAKE_WAV_BYTES)
+
+        app = create_app()
+        app.state.db_manager = db
+        app.state.tts_transport = httpx.MockTransport(tts_handler)
+
+        start_calls: list[dict[str, Any]] = []
+        shutdown_called = False
+
+        async def fake_start_server(**kwargs: Any) -> Any:
+            start_calls.append(kwargs)
+            return type("Status", (), {"state": "running"})()
+
+        async def fake_shutdown() -> None:
+            nonlocal shutdown_called
+            shutdown_called = True
+
+        monkeypatch.setattr(app.state.gpt_sovits_manager, "start_server", fake_start_server)
+        monkeypatch.setattr(app.state.gpt_sovits_manager, "shutdown", fake_shutdown)
+
+        with TestClient(app):
+            task = app.state.gpt_sovits_autostart_task
+            assert task is not None
+            await asyncio.wait_for(asyncio.wrap_future(asyncio.run_coroutine_threadsafe(asyncio.sleep(0), asyncio.get_running_loop())) if False else asyncio.sleep(0.05), timeout=1.0)
+
+        assert len(start_calls) == 1
+        assert start_calls[0]["pack_dir"] == str(pack_dir)
+        assert start_calls[0]["port"] == 9885
+        assert warmup_texts == ["はい。"]
+        assert shutdown_called is True
+
+    @pytest.mark.parametrize(
+        ("extra_override"),
+        [
+            {"auto_start_server": False, "tts_enabled": True},
+            {"auto_start_server": True, "tts_enabled": False},
+            {"auto_start_server": True, "tts_enabled": True, "pack_dir": ""},
+        ],
+    )
+    async def test_lifespan_skips_autostart_when_disabled_or_missing_pack(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        extra_override: dict[str, Any],
+    ) -> None:
+        pack_dir = _create_mock_voice_pack(tmp_path / "miku_pack")
+        db = DatabaseManager(db_path=str(tmp_path / "skip_autostart.db"))
+        extra = {
+            "tts_enabled": True,
+            "auto_start_server": True,
+            "pack_dir": str(pack_dir),
+            **extra_override,
+        }
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="tts_local_default",
+                    capability=AICapability.TTS.value,
+                    provider="gpt_sovits",
+                    model_id="gpt-sovits-v2",
+                    access_mode=AIAccessMode.LOCAL.value,
+                    credential_ref="",
+                    base_url=DEFAULT_GPT_SOVITS_BASE_URL,
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json=extra,
+                )
+            )
+
+        app = create_app()
+        app.state.db_manager = db
+        called = False
+
+        async def fake_start_server(**_kwargs: Any) -> Any:
+            nonlocal called
+            called = True
+            return type("Status", (), {"state": "running"})()
+
+        monkeypatch.setattr(app.state.gpt_sovits_manager, "start_server", fake_start_server)
+        with TestClient(app):
+            assert app.state.gpt_sovits_autostart_task is None
+        assert called is False
+
+    def test_lifespan_boot_survives_autostart_failure_and_records_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pack_dir = _create_mock_voice_pack(tmp_path / "miku_pack")
+        db = DatabaseManager(db_path=str(tmp_path / "fail_autostart.db"))
+
+        async def _seed() -> None:
+            async with db.get_connection() as conn:
+                await run_migrations(conn)
+                await ProviderProfileRepository(conn).upsert(
+                    ProviderProfileRecord(
+                        profile_id="tts_local_default",
+                        capability=AICapability.TTS.value,
+                        provider="gpt_sovits",
+                        model_id="gpt-sovits-v2",
+                        access_mode=AIAccessMode.LOCAL.value,
+                        credential_ref="",
+                        base_url=DEFAULT_GPT_SOVITS_BASE_URL,
+                        status="configured",
+                        disclosure_accepted=True,
+                        extra_config_json={
+                            "tts_enabled": True,
+                            "auto_start_server": True,
+                            "pack_dir": str(pack_dir),
+                        },
+                    )
+                )
+
+        asyncio.run(_seed())
+        app = create_app()
+        app.state.db_manager = db
+
+        async def failing_start(**_kwargs: Any) -> Any:
+            raise VoicePackError("server_crashed_on_startup", "Mock boot crash", status_code=500)
+
+        monkeypatch.setattr(app.state.gpt_sovits_manager, "start_server", failing_start)
+
+        with TestClient(app) as client:
+            health = client.get("/api/v1/health")
+            assert health.status_code == 200
+
+        assert app.state.gpt_sovits_manager._last_error == "Mock boot crash"
+
+    async def test_local_strategy_returns_friendly_message_while_server_starting(
+        self, tmp_path: Path
+    ) -> None:
+        db = DatabaseManager(db_path=str(tmp_path / "friendly_starting.db"))
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="tts_local_default",
+                    capability=AICapability.TTS.value,
+                    provider="gpt_sovits",
+                    model_id="gpt-sovits-v2",
+                    access_mode=AIAccessMode.LOCAL.value,
+                    credential_ref="",
+                    base_url=DEFAULT_GPT_SOVITS_BASE_URL,
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={"tts_enabled": True},
+                )
+            )
+
+        def fail_connect(_request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("still starting")
+
+        manager = GPTSoVitsServerManager()
+        manager._state = "starting"
+
+        strategy = LocalAccessStrategy(
+            db_manager=db,
+            transport=httpx.MockTransport(fail_connect),
+            gpt_sovits_manager=manager,
+        )
+        res = await strategy.execute(
+            AIExecutionRequest(
+                capability=AICapability.TTS,
+                action="synthesize",
+                payload={"text": "こんにちは。"},
+            )
+        )
+        assert res.success is False
+        assert res.data.get("error_code") == "tts_server_starting"
+        assert "Máy chủ giọng nói đang khởi động" in (res.error_message or "")
