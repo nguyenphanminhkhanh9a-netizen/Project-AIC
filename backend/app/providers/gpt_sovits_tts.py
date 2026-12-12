@@ -67,6 +67,40 @@ def validate_local_loopback_url(base_url: str) -> str:
     return normalized
 
 
+_EMOTION_PROSODY_DELTAS: dict[str, tuple[float, float, float]] = {
+    "happy": (0.06, 0.08, 0.04),
+    "shy": (-0.07, -0.05, -0.03),
+    "comforting": (-0.09, -0.07, -0.04),
+    "pout": (0.04, 0.06, 0.02),
+}
+
+
+def resolve_emotion_prosody(
+    emotion: str,
+    intensity: float = 0.7,
+    base_speed_factor: float = 1.0,
+    base_temperature: float = 0.75,
+    base_top_p: float = 0.85,
+    enabled: bool = True,
+) -> tuple[float, float, float]:
+    """Modulate `(speed_factor, temperature, top_p)` subtly by emotion within clean FP32 bounds."""
+    if not enabled:
+        return (base_speed_factor, base_temperature, base_top_p)
+
+    emo = (emotion or "").strip().lower()
+    deltas = _EMOTION_PROSODY_DELTAS.get(emo)
+    if deltas is None:
+        return (base_speed_factor, base_temperature, base_top_p)
+
+    clamped_intensity = max(0.0, min(1.0, float(intensity)))
+    d_speed, d_temp, d_top_p = deltas
+
+    speed = max(0.80, min(1.25, round(base_speed_factor + d_speed * clamped_intensity, 3)))
+    temp = max(0.55, min(1.05, round(base_temperature + d_temp * clamped_intensity, 3)))
+    top_p = max(0.70, min(0.95, round(base_top_p + d_top_p * clamped_intensity, 3)))
+    return (speed, temp, top_p)
+
+
 class LocalGPTSoVitsTTSProvider:
     """Local GPU GPT-SoVITS HTTP adapter conforming to `TTSProvider` Protocol."""
 

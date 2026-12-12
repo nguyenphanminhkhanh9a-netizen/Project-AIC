@@ -161,6 +161,17 @@ const STATUS_LABELS: Record<ProviderProfileStatus, { label: string; tone: string
   needs_reauth: { label: 'Cần xác thực lại', tone: 'status-pill-warn' },
 };
 
+const PREVIEW_EMOTION_SAMPLES: Record<
+  'neutral' | 'happy' | 'shy' | 'pout' | 'comforting',
+  string
+> = {
+  neutral: 'こんにちは、中野三玖です。今日もよろしくね。',
+  happy: 'ふふっ、今日はすごく楽しいね！一緒にいられて嬉しいよ。',
+  shy: 'えっと…あの、そんなに近くで見られると、ちょっと恥ずかしいかも…',
+  comforting: '大丈夫だよ。無理しすぎないで、少しだけ一緒に休もうね。',
+  pout: 'もうっ…いつまで待たせるつもりなの？ちゃんとこっち見てよ。',
+};
+
 const SUB_TABS: Array<{
   id: SettingsSubTabId;
   label: string;
@@ -375,6 +386,12 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const [ttsAutoStartServer, setTtsAutoStartServer] = useState<boolean>(
     ttsExtra.auto_start_server !== false,
   );
+  const [ttsEmotionProsodyEnabled, setTtsEmotionProsodyEnabled] = useState<boolean>(
+    ttsExtra.emotion_prosody_enabled !== false,
+  );
+  const [previewEmotion, setPreviewEmotion] = useState<
+    'neutral' | 'happy' | 'shy' | 'pout' | 'comforting'
+  >('neutral');
   const [ttsTopK, setTtsTopK] = useState<number>(
     typeof ttsExtra.top_k === 'number' ? ttsExtra.top_k : 20,
   );
@@ -502,16 +519,29 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     if (!onPreviewGptSovitsVoice) {
       return;
     }
+    const emoOverride = previewEmotion !== 'neutral' ? ttsEmotionRefs[previewEmotion] : undefined;
+    const useEmoRef = Boolean(emoOverride?.ref_audio_path?.trim());
+    const effectiveRefPath = useEmoRef
+      ? (emoOverride?.ref_audio_path.trim() ?? '')
+      : ttsRefAudioPath.trim();
+    const effectivePromptText = useEmoRef
+      ? emoOverride?.prompt_text.trim() || ttsPromptText.trim()
+      : ttsPromptText.trim();
+
     const blob = await onPreviewGptSovitsVoice({
       base_url: ttsLocalUrl.trim() || 'http://127.0.0.1:9880',
-      ref_audio_path: ttsRefAudioPath.trim(),
-      prompt_text: ttsPromptText.trim(),
+      text: PREVIEW_EMOTION_SAMPLES[previewEmotion],
+      ref_audio_path: effectiveRefPath,
+      prompt_text: effectivePromptText,
       top_k: ttsTopK,
       top_p: ttsTopP,
       temperature: ttsTemperature,
       repetition_penalty: 1.35,
       speed_factor: ttsSpeedFactor,
       text_split_method: 'cut0',
+      emotion: previewEmotion,
+      intensity: 0.85,
+      emotion_prosody_enabled: ttsEmotionProsodyEnabled,
     });
     if (!blob) {
       return;
@@ -605,6 +635,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       setTtsPrecision(localExtra.precision === 'fp16' ? 'fp16' : 'fp32');
       setTtsSyncFirstAudio(localExtra.sync_first_audio_with_text !== false);
       setTtsAutoStartServer(localExtra.auto_start_server !== false);
+      setTtsEmotionProsodyEnabled(localExtra.emotion_prosody_enabled !== false);
       if (typeof localExtra.top_k === 'number') {
         setTtsTopK(localExtra.top_k);
       }
@@ -1392,6 +1423,17 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                 cùng lúc Miku cất tiếng.
                               </span>
                             </label>
+
+                            <label className="disclosure-checkbox-row">
+                              <input
+                                type="checkbox"
+                                checked={ttsEmotionProsodyEnabled}
+                                onChange={(e) => setTtsEmotionProsodyEnabled(e.target.checked)}
+                              />
+                              <span>
+                                Tự động điều chỉnh ngữ điệu &amp; tốc độ theo cảm xúc
+                              </span>
+                            </label>
                           </div>
 
                           {/* Khối 3: Nút hành động chính */}
@@ -1427,12 +1469,35 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   textSplitMethod: 'cut0',
                                   syncFirstAudioWithText: ttsSyncFirstAudio,
                                   autoStartServer: ttsAutoStartServer,
+                                  emotionProsodyEnabled: ttsEmotionProsodyEnabled,
                                   emotionRefs: cleanedEmotionRefs,
                                 });
                               }}
                             >
                               Lưu &amp; Kiểm tra kết nối
                             </button>
+
+                            <select
+                              className="settings-select gpt-sovits-preview-select"
+                              aria-label="Cảm xúc nghe thử"
+                              value={previewEmotion}
+                              onChange={(e) =>
+                                setPreviewEmotion(
+                                  e.target.value as
+                                    | 'neutral'
+                                    | 'happy'
+                                    | 'shy'
+                                    | 'pout'
+                                    | 'comforting',
+                                )
+                              }
+                            >
+                              <option value="neutral">Bình tĩnh</option>
+                              <option value="happy">Vui vẻ</option>
+                              <option value="shy">Ngại ngùng</option>
+                              <option value="comforting">An ủi</option>
+                              <option value="pout">Giận dỗi</option>
+                            </select>
 
                             <button
                               type="button"
@@ -1577,40 +1642,86 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   prompt_text: '',
                                 };
                                 return (
-                                  <div key={key} className="gpt-sovits-emotion-row">
-                                    <span className="gpt-sovits-emotion-label">{label}</span>
-                                    <input
-                                      type="text"
-                                      className="settings-input"
-                                      aria-label={`Mẫu giọng ${label}`}
-                                      value={entry.ref_audio_path}
-                                      placeholder="Đường dẫn .wav (tùy chọn)"
-                                      onChange={(e) =>
-                                        setTtsEmotionRefs((prev) => ({
-                                          ...prev,
-                                          [key]: {
-                                            ref_audio_path: e.target.value,
-                                            prompt_text: entry.prompt_text,
-                                          },
-                                        }))
-                                      }
-                                    />
-                                    <input
-                                      type="text"
-                                      className="settings-input"
-                                      aria-label={`Câu thoại mẫu ${label}`}
-                                      value={entry.prompt_text}
-                                      placeholder="Câu thoại mẫu (tùy chọn)"
-                                      onChange={(e) =>
-                                        setTtsEmotionRefs((prev) => ({
-                                          ...prev,
-                                          [key]: {
-                                            ref_audio_path: entry.ref_audio_path,
-                                            prompt_text: e.target.value,
-                                          },
-                                        }))
-                                      }
-                                    />
+                                  <div key={key} className="gpt-sovits-emotion-block">
+                                    <div className="gpt-sovits-emotion-row">
+                                      <span className="gpt-sovits-emotion-label">{label}</span>
+                                      <input
+                                        type="text"
+                                        className="settings-input"
+                                        aria-label={`Mẫu giọng ${label}`}
+                                        value={entry.ref_audio_path}
+                                        placeholder="Đường dẫn .wav (tùy chọn)"
+                                        onChange={(e) =>
+                                          setTtsEmotionRefs((prev) => ({
+                                            ...prev,
+                                            [key]: {
+                                              ref_audio_path: e.target.value,
+                                              prompt_text: entry.prompt_text,
+                                            },
+                                          }))
+                                        }
+                                      />
+                                      <input
+                                        type="text"
+                                        className="settings-input"
+                                        aria-label={`Câu thoại mẫu ${label}`}
+                                        value={entry.prompt_text}
+                                        placeholder="Câu thoại mẫu (tùy chọn)"
+                                        onChange={(e) =>
+                                          setTtsEmotionRefs((prev) => ({
+                                            ...prev,
+                                            [key]: {
+                                              ref_audio_path: entry.ref_audio_path,
+                                              prompt_text: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                      />
+                                    </div>
+                                    {gptSovitsPack && gptSovitsPack.references.length > 0 && (
+                                      <select
+                                        className="settings-select gpt-sovits-emotion-quick-select"
+                                        aria-label={`Chọn nhanh mẫu ${label}`}
+                                        value={
+                                          gptSovitsPack.references.find(
+                                            (r) => r.audio_path === entry.ref_audio_path,
+                                          )?.name ?? ''
+                                        }
+                                        onChange={(e) => {
+                                          const pickedName = e.target.value;
+                                          if (!pickedName) {
+                                            setTtsEmotionRefs((prev) => ({
+                                              ...prev,
+                                              [key]: { ref_audio_path: '', prompt_text: '' },
+                                            }));
+                                            return;
+                                          }
+                                          const refItem = gptSovitsPack.references.find(
+                                            (r) => r.name === pickedName,
+                                          );
+                                          if (refItem) {
+                                            setTtsEmotionRefs((prev) => ({
+                                              ...prev,
+                                              [key]: {
+                                                ref_audio_path: refItem.audio_path,
+                                                prompt_text: refItem.prompt_text,
+                                              },
+                                            }));
+                                          }
+                                        }}
+                                      >
+                                        <option value="">-- Dùng mẫu mặc định --</option>
+                                        {gptSovitsPack.references.map((r) => (
+                                          <option key={r.name} value={r.name}>
+                                            {`Chọn nhanh từ gói giọng: ${r.name}${
+                                              r.prompt_text
+                                                ? ` — ${r.prompt_text.slice(0, 32)}`
+                                                : ''
+                                            }`}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
                                   </div>
                                 );
                               })}
