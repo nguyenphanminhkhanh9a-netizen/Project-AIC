@@ -417,9 +417,19 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (activeSubTab === 'voice' && ttsMode === 'local' && localTtsEngine === 'gpt_sovits') {
-      void onRefreshGptSovitsServerStatus?.(ttsLocalUrl);
+    if (activeSubTab !== 'voice' || ttsMode !== 'local' || localTtsEngine !== 'gpt_sovits') {
+      return;
     }
+    const trimmedUrl = ttsLocalUrl.trim();
+    if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/.*)?$/i.test(trimmedUrl)) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void onRefreshGptSovitsServerStatus?.(trimmedUrl);
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [activeSubTab, ttsMode, localTtsEngine, ttsLocalUrl, onRefreshGptSovitsServerStatus]);
 
   const handleInspectPack = async () => {
@@ -580,6 +590,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         !Array.isArray(localExtra.emotion_refs)
       ) {
         setTtsEmotionRefs(localExtra.emotion_refs as Record<string, GptSovitsEmotionRefEntry>);
+      } else {
+        setTtsEmotionRefs({});
       }
     }
     if (ttsCloudProfile) {
@@ -1216,18 +1228,38 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   Bật máy chủ giọng
                                 </button>
                               ) : (
-                                <button
-                                  type="button"
-                                  className="settings-danger-btn"
-                                  disabled={
-                                    isSubmitting || isGptSovitsBusy || !onStopGptSovitsServer
-                                  }
-                                  onClick={() => {
-                                    void onStopGptSovitsServer?.(parsedPortFromUrl);
-                                  }}
-                                >
-                                  Tắt máy chủ
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    className="settings-danger-btn"
+                                    disabled={
+                                      isSubmitting || isGptSovitsBusy || !onStopGptSovitsServer
+                                    }
+                                    onClick={() => {
+                                      void onStopGptSovitsServer?.(parsedPortFromUrl);
+                                    }}
+                                  >
+                                    Tắt máy chủ
+                                  </button>
+                                  {ttsPackDir.trim() && onStartGptSovitsServer && (
+                                    <button
+                                      type="button"
+                                      className="overlay-btn-secondary"
+                                      disabled={isSubmitting || isGptSovitsBusy}
+                                      onClick={() => {
+                                        void onStartGptSovitsServer({
+                                          pack_dir: ttsPackDir.trim(),
+                                          variant: ttsVariant,
+                                          precision: ttsPrecision,
+                                          device: 'cuda',
+                                          port: parsedPortFromUrl,
+                                        });
+                                      }}
+                                    >
+                                      Áp dụng phiên bản / Khởi động lại
+                                    </button>
+                                  )}
+                                </>
                               )}
                             </div>
                           </div>

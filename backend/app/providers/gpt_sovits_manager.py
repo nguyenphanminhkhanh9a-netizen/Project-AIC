@@ -464,19 +464,35 @@ class GPTSoVitsServerManager:
         cfg_path = _safe_resolve_within(pack_root, "active_inference_managed.yaml")
         is_half = precision == "fp16"
 
-        bert_dir = pack_root / "models" / "chinese-roberta-wwm-ext-large"
-        cnhubert_dir = pack_root / "models" / "chinese-hubert-base"
-        payload: dict[str, Any] = {
+        def _find_pretrained_dir(name: str) -> Path | None:
+            for base in (
+                pack_root / "shared",
+                pack_root / "models",
+                pack_root / "runtime_source" / "GPT_SoVITS" / "pretrained_models",
+            ):
+                candidate = base / name
+                if candidate.is_dir():
+                    return candidate.resolve()
+            return None
+
+        bert_dir = _find_pretrained_dir("chinese-roberta-wwm-ext-large")
+        cnhubert_dir = _find_pretrained_dir("chinese-hubert-base")
+        custom_cfg: dict[str, Any] = {
+            "version": "v2",
             "device": device,
             "is_half": is_half,
-            "version": "v2",
             "t2s_weights_path": variant.gpt_path,
             "vits_weights_path": variant.sovits_path,
         }
-        if bert_dir.is_dir():
-            payload["bert_base_path"] = str(bert_dir.resolve())
-        if cnhubert_dir.is_dir():
-            payload["cnhuhbert_base_path"] = str(cnhubert_dir.resolve())
+        if bert_dir is not None:
+            custom_cfg["bert_base_path"] = str(bert_dir)
+        if cnhubert_dir is not None:
+            custom_cfg["cnhuhbert_base_path"] = str(cnhubert_dir)
+
+        payload: dict[str, Any] = {
+            "version": "v2",
+            "custom": custom_cfg,
+        }
 
         cfg_path.write_text(
             yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
@@ -501,7 +517,7 @@ class GPTSoVitsServerManager:
         env["TMP"] = str(tmp_dir)
         env["HF_HOME"] = str(hf_dir)
         env["TORCH_HOME"] = str(torch_dir)
-        if not env.get("NLTK_DATA", "").strip():
+        if any(nltk_dir.iterdir()) or not env.get("NLTK_DATA", "").strip():
             env["NLTK_DATA"] = str(nltk_dir)
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
@@ -560,21 +576,28 @@ class GPTSoVitsServerManager:
         )
 
     async def get_status(self, *, base_url: str | None = None) -> GptSovitsServerStatus:
-        """Return current server status, probing loopback if not managed by us."""
+        """Return current server status without blocking on long-running start_server locks."""
         target_url, _ = _extract_loopback_port(base_url, self._port)
-        async with self._lock:
-            if self._is_managed_process_alive() and self._state in ("running", "starting"):
-                return self._current_status_unlocked(base_url=target_url)
-            if self._process is not None and self._process.returncode is not None:
-                self._process = None
-                if self._state == "running":
-                    self._state = "stopped"
-        external_alive = await self._probe_loopback(target_url, timeout=1.2)
-        async with self._lock:
-            return self._current_status_unlocked(
+        if self._is_managed_process_alive() and self._state in ("running", "starting"):
+            return self._current_status_unlocked(base_url=target_url)
+        if self._state == "starting":
+            return GptSovitsServerStatus(
+                state="starting",
+                managed=True,
                 base_url=target_url,
-                external_alive=external_alive,
+                pack_dir=self._pack_dir,
+                variant=self._variant,
+                precision=self._precision,
+                pid=self._process.pid if self._process else None,
+                last_error=None,
             )
+        external_alive = await self._probe_loopback(target_url, timeout=1.2)
+        if self._is_managed_process_alive() and self._state in ("running", "starting"):
+            return self._current_status_unlocked(base_url=target_url)
+        return self._current_status_unlocked(
+            base_url=target_url,
+            external_alive=external_alive,
+        )
 
     async def start_server(
         self,

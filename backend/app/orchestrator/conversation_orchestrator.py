@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import logging
 import re
 import time
@@ -435,6 +436,7 @@ class ConversationOrchestrator:
         remaining_start_index = 0
         first_chunk_outcome: tuple[str, str, int] | None = None
         first_chunk_error: str | None = None
+        first_task: asyncio.Task[tuple[str | None, str, str | None]] | None = None
 
         async def _synthesize_sentence(sentence_ja: str) -> tuple[str | None, str, str | None]:
             if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
@@ -486,73 +488,108 @@ class ConversationOrchestrator:
                 )
                 tts_start = time.monotonic()
                 remaining_start_index = 1
+                pending_first = asyncio.create_task(_synthesize_sentence(sentences[0]))
                 try:
-                    c_audio_id, c_mime, c_err = await asyncio.wait_for(
-                        _synthesize_sentence(sentences[0]),
-                        timeout=sync_timeout_s,
-                    )
-                    chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
-                    if c_audio_id is not None:
-                        first_chunk_outcome = (c_audio_id, c_mime, chunk_elapsed_ms)
+                    done, _ = await asyncio.wait({pending_first}, timeout=sync_timeout_s)
+                    if pending_first in done:
+                        c_audio_id, c_mime, c_err = await pending_first
+                        chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+                        if c_audio_id is not None:
+                            first_chunk_outcome = (c_audio_id, c_mime, chunk_elapsed_ms)
+                        else:
+                            first_chunk_error = c_err or "Không thể tạo giọng nói TTS ở lượt này."
                     else:
-                        first_chunk_error = c_err or "Không thể tạo giọng nói TTS ở lượt này."
+                        first_task = pending_first
                 except asyncio.CancelledError:
+                    if not pending_first.done():
+                        pending_first.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await pending_first
                     raise
-                except TimeoutError:
-                    first_chunk_error = (
-                        "Giọng nói câu đầu phản hồi chậm; đã hiển thị lời thoại trước."
-                    )
                 except (RuntimeError, ValueError, OSError) as exc:
                     first_chunk_error = str(exc) or "TTS gặp sự cố tạm thời."
 
-        await self._session_hub.broadcast(
-            conversation_id,
-            EventEnvelope.create(
-                event_type=EventType.ASSISTANT_RESPONSE,
-                conversation_id=conversation_id,
-                turn_id=resolved_turn_id,
-                payload={
-                    "turn_id": resolved_turn_id,
-                    "character_id": character_id,
-                    "text": turn.text,
-                    "output_language": turn.output_language,
-                    "subtitle_translations": turn.subtitle_translations,
-                    "emotion": turn.emotion.model_dump(mode="json"),
-                    "asset_id": visual_state.asset_id,
-                    "llm_latency_ms": llm_latency_ms,
-                },
-            ),
-        )
+        try:
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.ASSISTANT_RESPONSE,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={
+                        "turn_id": resolved_turn_id,
+                        "character_id": character_id,
+                        "text": turn.text,
+                        "output_language": turn.output_language,
+                        "subtitle_translations": turn.subtitle_translations,
+                        "emotion": turn.emotion.model_dump(mode="json"),
+                        "asset_id": visual_state.asset_id,
+                        "llm_latency_ms": llm_latency_ms,
+                    },
+                ),
+            )
 
-        await self._session_hub.broadcast(
-            conversation_id,
-            EventEnvelope.create(
-                event_type=EventType.SUBTITLE_SEGMENT,
-                conversation_id=conversation_id,
-                turn_id=resolved_turn_id,
-                payload={
-                    "turn_id": resolved_turn_id,
-                    "locale": "vi-VN",
-                    "text": subtitle_vi,
-                    "is_final": True,
-                },
-            ),
-        )
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.SUBTITLE_SEGMENT,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={
+                        "turn_id": resolved_turn_id,
+                        "locale": "vi-VN",
+                        "text": subtitle_vi,
+                        "is_final": True,
+                    },
+                ),
+            )
 
-        await self._session_hub.broadcast(
-            conversation_id,
-            EventEnvelope.create(
-                event_type=EventType.VISUAL_STATE,
-                conversation_id=conversation_id,
-                turn_id=resolved_turn_id,
-                payload=visual_state.model_dump(mode="json"),
-            ),
-        )
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.VISUAL_STATE,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload=visual_state.model_dump(mode="json"),
+                ),
+            )
+
+            if active_tts_profile is not None and self._audio_store is not None:
+                if tts_start is None:
+                    tts_start = time.monotonic()
+
+                if first_task is not None:
+                    if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
+                        first_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await first_task
+                        first_task = None
+                        raise asyncio.CancelledError
+                    try:
+                        c_audio_id, c_mime, c_err = await first_task
+                        chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+                        if c_audio_id is not None:
+                            first_chunk_outcome = (c_audio_id, c_mime, chunk_elapsed_ms)
+                        else:
+                            first_chunk_error = (
+                                c_err or "Không thể tạo giọng nói TTS ở lượt này."
+                            )
+                    except asyncio.CancelledError:
+                        raise
+                    except (RuntimeError, ValueError, OSError) as exc:
+                        first_chunk_error = str(exc) or "TTS gặp sự cố tạm thời."
+                    finally:
+                        first_task = None
+        except BaseException:
+            if first_task is not None and not first_task.done():
+                first_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await first_task
+            raise
 
         if active_tts_profile is not None and self._audio_store is not None:
             if tts_start is None:
                 tts_start = time.monotonic()
-
             if first_chunk_outcome is not None:
                 c_audio_id, c_mime, chunk_elapsed_ms = first_chunk_outcome
                 audio_id = c_audio_id

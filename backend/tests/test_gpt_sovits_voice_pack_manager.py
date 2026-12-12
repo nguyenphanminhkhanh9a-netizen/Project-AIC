@@ -263,6 +263,12 @@ class TestVoicePackManagerAndLifecycle:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         pack_dir = _create_mock_voice_pack(tmp_path / "miku_pack")
+        (pack_dir / "shared" / "chinese-roberta-wwm-ext-large").mkdir(parents=True, exist_ok=True)
+        (pack_dir / "shared" / "chinese-hubert-base").mkdir(parents=True, exist_ok=True)
+        (pack_dir / "nltk_data").mkdir(parents=True, exist_ok=True)
+        (pack_dir / "nltk_data" / "punkt.zip").write_bytes(b"nltk")
+        monkeypatch.setenv("NLTK_DATA", r"C:\host_nltk_should_be_overridden")
+
         spawn_calls: list[dict[str, Any]] = []
         server_alive = False
         exit_called = False
@@ -302,19 +308,64 @@ class TestVoicePackManagerAndLifecycle:
         assert res1.pid == 9988
 
         cfg = yaml.safe_load((pack_dir / "active_inference_managed.yaml").read_text(encoding="utf-8"))
-        assert cfg["is_half"] is False
-        assert cfg["device"] == "cuda"
+        assert cfg["version"] == "v2"
+        assert cfg["custom"]["is_half"] is False
+        assert cfg["custom"]["device"] == "cuda"
+        assert Path(cfg["custom"]["bert_base_path"]).resolve() == (
+            pack_dir / "shared" / "chinese-roberta-wwm-ext-large"
+        ).resolve()
+        assert Path(cfg["custom"]["cnhuhbert_base_path"]).resolve() == (
+            pack_dir / "shared" / "chinese-hubert-base"
+        ).resolve()
 
         env = spawn_calls[0]["kwargs"]["env"]
         assert Path(env["TEMP"]).resolve().is_relative_to(pack_dir.resolve())
         assert Path(env["HF_HOME"]).resolve().is_relative_to(pack_dir.resolve())
         assert Path(env["TORCH_HOME"]).resolve().is_relative_to(pack_dir.resolve())
+        assert Path(env["NLTK_DATA"]).resolve() == (pack_dir / "nltk_data").resolve()
 
         stopped = await manager.stop_server(port=9880)
         assert exit_called is True
         assert stopped.state == "stopped"
         assert stopped.managed is False
 
+        await manager.shutdown()
+
+    async def test_get_status_returns_starting_without_blocking_while_start_server_waits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pack_dir = _create_mock_voice_pack(tmp_path / "miku_pack")
+        probe_count = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal probe_count
+            if request.url.path == "/control":
+                return httpx.Response(200, text="exiting")
+            probe_count += 1
+            if probe_count >= 5:
+                return httpx.Response(200, text="ok")
+            raise httpx.ConnectError("still booting")
+
+        async def fake_spawn(*_args: Any, **_kwargs: Any) -> _FakeSubprocess:
+            return _FakeSubprocess(pid=7766)
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_spawn)
+        manager = GPTSoVitsServerManager(
+            startup_timeout_seconds=5.0,
+            poll_interval_seconds=0.05,
+            transport=httpx.MockTransport(handler),
+        )
+
+        start_task = asyncio.create_task(
+            manager.start_server(pack_dir=str(pack_dir), variant="A", precision="fp32", port=9880)
+        )
+        await asyncio.sleep(0.06)
+        mid_status = await asyncio.wait_for(manager.get_status(), timeout=0.25)
+        assert mid_status.state == "starting"
+        assert mid_status.managed is True
+
+        final_status = await start_task
+        assert final_status.state == "running"
         await manager.shutdown()
 
 
@@ -440,12 +491,14 @@ class TestOrchestratorAudioSyncedFirstChunk:
             )
 
         events: list[str] = []
+        tts_texts: list[str] = []
 
         class _SlowTtsStrategy:
             mode = AIAccessMode.LOCAL
 
-            async def execute(self, _request: AIExecutionRequest) -> AIExecutionResult:
-                await asyncio.sleep(0.4)
+            async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
+                tts_texts.append(str(request.payload.get("text", "")))
+                await asyncio.sleep(0.25)
                 return AIExecutionResult(
                     capability=AICapability.TTS,
                     success=True,
@@ -463,9 +516,9 @@ class TestOrchestratorAudioSyncedFirstChunk:
                     data={
                         "assistant_turn": {
                             "turn_id": "t2",
-                            "text": "おはようございます。",
+                            "text": "おはようございます。今日もよろしくね！",
                             "output_language": "ja-JP",
-                            "subtitle_translations": {"vi-VN": "Chào buổi sáng."},
+                            "subtitle_translations": {"vi-VN": "Chào buổi sáng. Hôm nay cùng cố gắng nhé!"},
                             "emotion": {"label": "happy", "intensity": 0.7},
                             "tts": {"voice_profile_id": "miku", "speed": 1.0, "pitch_shift": 0.0},
                             "scene": "sakura_night",
@@ -498,9 +551,14 @@ class TestOrchestratorAudioSyncedFirstChunk:
             audio_store=EphemeralAudioStore(),
         )
         outcome = await orchestrator.handle_user_text("conv-sync-timeout", "Chào buổi sáng")
-        assert outcome.assistant_turn.text == "おはようございます。"
+        assert outcome.assistant_turn.text == "おはようございます。今日もよろしくね！"
         assert EventType.ASSISTANT_RESPONSE.value in events
-        assert EventType.ERROR.value in events
+        assert events.index(EventType.ASSISTANT_RESPONSE.value) < events.index(
+            EventType.TTS_AUDIO_CHUNK.value
+        )
+        assert events.count(EventType.TTS_AUDIO_CHUNK.value) == 2
+        assert len(tts_texts) == 2
+        assert tts_texts[0].startswith("おはようございます")
         assert EventType.TURN_COMPLETED.value in events
 
 

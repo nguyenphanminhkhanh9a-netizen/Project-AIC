@@ -206,6 +206,16 @@ describe('GPT-SoVITS Voice Pack Manager UI', () => {
     });
 
     cleanup();
+    const onRestartServer = vi.fn().mockResolvedValue({
+      state: 'running',
+      managed: true,
+      base_url: 'http://127.0.0.1:9880',
+      pack_dir: MOCK_PACK.pack_dir,
+      variant: 'A',
+      precision: 'fp32',
+      pid: 4444,
+      last_error: null,
+    });
     const { onStopGptSovitsServer } = renderVoicePanel({
       gptSovitsServerStatus: {
         state: 'running',
@@ -217,9 +227,24 @@ describe('GPT-SoVITS Voice Pack Manager UI', () => {
         pid: 4444,
         last_error: null,
       },
+      onStartGptSovitsServer: onRestartServer,
     });
 
     expect(screen.getByTestId('gpt-sovits-server-badge').textContent).toContain('Đang chạy');
+    fireEvent.change(screen.getByLabelText('Thư mục gói giọng'), {
+      target: { value: MOCK_PACK.pack_dir },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Áp dụng phiên bản / Khởi động lại' }));
+    await waitFor(() => {
+      expect(onRestartServer).toHaveBeenCalledWith({
+        pack_dir: MOCK_PACK.pack_dir,
+        variant: 'A',
+        precision: 'fp32',
+        device: 'cuda',
+        port: 9880,
+      });
+    });
+
     fireEvent.click(screen.getByRole('button', { name: 'Tắt máy chủ' }));
     await waitFor(() => {
       expect(onStopGptSovitsServer).toHaveBeenCalledWith(9880);
