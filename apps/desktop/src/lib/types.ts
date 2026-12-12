@@ -736,4 +736,7 @@ export interface PreviewGptSovitsVoiceRequest {
   repetition_penalty?: number;
   speed_factor?: number;
   text_split_method?: string;
+  emotion?: 'neutral' | 'happy' | 'shy' | 'pout' | 'comforting';
+  intensity?: number;
+  emotion_prosody_enabled?: boolean;
 }

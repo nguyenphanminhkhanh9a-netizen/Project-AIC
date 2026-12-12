@@ -36,6 +36,7 @@ from app.providers.gpt_sovits_tts import (
     DEFAULT_GPT_SOVITS_BASE_URL,
     LocalGPTSoVitsTTSProvider,
     TTSProviderError,
+    resolve_emotion_prosody,
 )
 from app.providers.local_strategy import LocalAccessStrategy
 from app.storage.database import DatabaseManager
@@ -839,3 +840,163 @@ class TestBootAutoStartWarmupAndFriendlyStarting:
         assert res.success is False
         assert res.data.get("error_code") == "tts_server_starting"
         assert "Máy chủ giọng nói đang khởi động" in (res.error_message or "")
+
+
+class TestEmotionProsodyAndExtraReferences:
+    """Tests for resolve_emotion_prosody, strategy integration, extra .wav discovery & preview."""
+
+    def test_resolve_emotion_prosody_scales_clamps_and_respects_disabled(self) -> None:
+        # neutral returns unchanged
+        assert resolve_emotion_prosody("neutral", 0.9) == (1.0, 0.75, 0.85)
+        assert resolve_emotion_prosody("", 0.9) == (1.0, 0.75, 0.85)
+
+        # enabled=False returns unchanged
+        assert resolve_emotion_prosody("happy", 1.0, 1.0, 0.75, 0.85, enabled=False) == (
+            1.0,
+            0.75,
+            0.85,
+        )
+
+        # happy increases speed/temp/top_p
+        h_speed, h_temp, h_top_p = resolve_emotion_prosody("happy", 1.0)
+        assert (h_speed, h_temp, h_top_p) == (1.06, 0.83, 0.89)
+
+        # shy decreases
+        s_speed, s_temp, s_top_p = resolve_emotion_prosody("shy", 0.5)
+        assert (s_speed, s_temp, s_top_p) == (0.965, 0.725, 0.835)
+
+        # comforting decreases more
+        c_speed, c_temp, c_top_p = resolve_emotion_prosody("comforting", 1.0)
+        assert (c_speed, c_temp, c_top_p) == (0.91, 0.68, 0.81)
+
+        # pout increases slightly
+        p_speed, p_temp, p_top_p = resolve_emotion_prosody("pout", 1.0)
+        assert (p_speed, p_temp, p_top_p) == (1.04, 0.81, 0.87)
+
+        # clamping at safety bounds
+        assert resolve_emotion_prosody("happy", 2.0, 1.24, 1.03, 0.94) == (1.25, 1.05, 0.95)
+        assert resolve_emotion_prosody("comforting", 2.0, 0.82, 0.56, 0.71) == (0.80, 0.55, 0.70)
+
+    async def test_local_strategy_applies_emotion_prosody_and_can_disable(
+        self, tmp_path: Path
+    ) -> None:
+        db = DatabaseManager(db_path=str(tmp_path / "prosody_strategy.db"))
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            repo = ProviderProfileRepository(conn)
+            await repo.upsert(
+                ProviderProfileRecord(
+                    profile_id="tts_local_default",
+                    capability=AICapability.TTS.value,
+                    provider="gpt_sovits",
+                    model_id="gpt-sovits-v2",
+                    access_mode=AIAccessMode.LOCAL.value,
+                    credential_ref="",
+                    base_url=DEFAULT_GPT_SOVITS_BASE_URL,
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={
+                        "tts_enabled": True,
+                        "emotion_prosody_enabled": True,
+                    },
+                )
+            )
+
+        captured: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, content=FAKE_WAV_BYTES)
+
+        strategy = LocalAccessStrategy(
+            db_manager=db,
+            transport=httpx.MockTransport(handler),
+        )
+        res = await strategy.execute(
+            AIExecutionRequest(
+                capability=AICapability.TTS,
+                action="synthesize",
+                payload={"text": "大丈夫だよ。", "emotion": "comforting", "intensity": 0.9},
+            )
+        )
+        assert res.success is True
+        assert captured[0]["speed_factor"] < 1.0
+        assert captured[0]["temperature"] < 0.75
+
+        # Disable emotion_prosody_enabled
+        async with db.get_connection() as conn:
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="tts_local_default",
+                    capability=AICapability.TTS.value,
+                    provider="gpt_sovits",
+                    model_id="gpt-sovits-v2",
+                    access_mode=AIAccessMode.LOCAL.value,
+                    credential_ref="",
+                    base_url=DEFAULT_GPT_SOVITS_BASE_URL,
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={
+                        "tts_enabled": True,
+                        "emotion_prosody_enabled": False,
+                    },
+                )
+            )
+
+        res2 = await strategy.execute(
+            AIExecutionRequest(
+                capability=AICapability.TTS,
+                action="synthesize",
+                payload={"text": "大丈夫だよ。", "emotion": "comforting", "intensity": 0.9},
+            )
+        )
+        assert res2.success is True
+        assert captured[1]["speed_factor"] == 1.0
+        assert captured[1]["temperature"] == 0.75
+
+    def test_inspect_voice_pack_discovers_extra_wav_and_txt_without_duplicates(
+        self, tmp_path: Path
+    ) -> None:
+        pack_dir = _create_mock_voice_pack(tmp_path / "miku_pack")
+        extra_wav = pack_dir / "references" / "g1_mi_00004.wav"
+        extra_wav.write_bytes(FAKE_WAV_BYTES)
+        (pack_dir / "references" / "g1_mi_00004.txt").write_text(
+            "えっと…その、ありがとう。",
+            encoding="utf-8",
+        )
+
+        result = inspect_voice_pack(str(pack_dir))
+        names = [r.name for r in result.references]
+        assert names == ["reference1", "reference3", "g1_mi_00004"]
+        assert result.references[2].prompt_text == "えっと…その、ありがとう。"
+        assert result.references[2].exists is True
+
+    def test_preview_endpoint_modulates_prosody_by_emotion(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        app = create_app()
+        app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "preview_prosody.db"))
+        app.state.credential_store = InMemoryCredentialStore()
+        captured: list[dict[str, Any]] = []
+
+        def preview_handler(request: httpx.Request) -> httpx.Response:
+            captured.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, content=FAKE_WAV_BYTES)
+
+        app.state.tts_transport = httpx.MockTransport(preview_handler)
+        monkeypatch.setattr(settings, "session_token", "test-secret-token")
+
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/v1/providers/tts/gpt-sovits/preview",
+                headers={"X-AIC-Session-Token": "test-secret-token"},
+                json={
+                    "base_url": DEFAULT_GPT_SOVITS_BASE_URL,
+                    "emotion": "happy",
+                    "intensity": 0.85,
+                    "emotion_prosody_enabled": True,
+                },
+            )
+            assert resp.status_code == 200
+            assert captured[0]["speed_factor"] > 1.0
+            assert captured[0]["temperature"] > 0.75

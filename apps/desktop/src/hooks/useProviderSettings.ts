@@ -47,6 +47,7 @@ export interface SaveTtsLocalParams {
   textSplitMethod?: string;
   syncFirstAudioWithText?: boolean;
   autoStartServer?: boolean;
+  emotionProsodyEnabled?: boolean;
   emotionRefs?: Record<string, GptSovitsEmotionRefEntry>;
 }
 
@@ -442,6 +443,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       textSplitMethod,
       syncFirstAudioWithText,
       autoStartServer,
+      emotionProsodyEnabled,
       emotionRefs,
     }: SaveTtsLocalParams): Promise<boolean> => {
       if (!client) {
@@ -463,6 +465,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
           text_split_method: textSplitMethod?.trim() || 'cut0',
           sync_first_audio_with_text: syncFirstAudioWithText ?? true,
           auto_start_server: autoStartServer ?? true,
+          emotion_prosody_enabled: emotionProsodyEnabled ?? true,
         };
         if (packDir !== undefined && packDir.trim()) {
           extraConfig.pack_dir = packDir.trim();

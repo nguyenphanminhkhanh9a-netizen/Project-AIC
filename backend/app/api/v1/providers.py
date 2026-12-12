@@ -52,6 +52,7 @@ from app.providers.gpt_sovits_tts import (
     LocalGPTSoVitsTTSProvider,
     TTSProviderError,
     probe_gpt_sovits_connection,
+    resolve_emotion_prosody,
     validate_local_loopback_url,
 )
 from app.providers.groq_stt import SUPPORTED_GROQ_STT_MODELS
@@ -944,6 +945,9 @@ class PreviewGptSovitsVoiceRequest(BaseModel):
     repetition_penalty: float = Field(default=1.35, ge=1.0, le=2.0)
     speed_factor: float = Field(default=1.0, ge=0.5, le=2.0)
     text_split_method: str = Field(default="cut0", pattern=r"^cut[0-5]$")
+    emotion: Literal["neutral", "happy", "shy", "pout", "comforting"] = "neutral"
+    intensity: float = Field(default=0.8, ge=0.0, le=1.0)
+    emotion_prosody_enabled: bool = True
 
 
 def _get_gpt_sovits_manager(request: Request) -> GPTSoVitsServerManager:
@@ -1063,16 +1067,24 @@ async def preview_gpt_sovits_voice(
 
     http_client = getattr(request.app.state, "provider_http_client", None)
     tts_transport = _get_tts_transport(request)
+    effective_speed, effective_temp, effective_top_p = resolve_emotion_prosody(
+        emotion=payload.emotion,
+        intensity=payload.intensity,
+        base_speed_factor=payload.speed_factor,
+        base_temperature=payload.temperature,
+        base_top_p=payload.top_p,
+        enabled=payload.emotion_prosody_enabled,
+    )
     try:
         provider = LocalGPTSoVitsTTSProvider(
             base_url=safe_base_url,
             ref_audio_path=payload.ref_audio_path,
             prompt_text=payload.prompt_text,
             top_k=payload.top_k,
-            top_p=payload.top_p,
-            temperature=payload.temperature,
+            top_p=effective_top_p,
+            temperature=effective_temp,
             repetition_penalty=payload.repetition_penalty,
-            speed_factor=payload.speed_factor,
+            speed_factor=effective_speed,
             text_split_method=payload.text_split_method,
             client=http_client if tts_transport is None and isinstance(http_client, httpx.AsyncClient) else None,
             transport=tts_transport,

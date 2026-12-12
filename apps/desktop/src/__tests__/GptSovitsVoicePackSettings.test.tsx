@@ -419,4 +419,73 @@ describe('GPT-SoVITS Voice Pack Manager UI', () => {
     expect(onRefresh).toHaveBeenCalledTimes(3);
     vi.useRealTimers();
   });
+
+  it('toggles emotionProsodyEnabled, quick-selects emotion ref from pack, and previews with emotion sample', async () => {
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockReturnValue('blob:mock-emo'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+    vi.stubGlobal(
+      'Audio',
+      vi.fn().mockImplementation(() => ({
+        play: vi.fn().mockResolvedValue(undefined),
+        pause: vi.fn(),
+        currentTime: 0,
+        onended: null,
+        onerror: null,
+      })),
+    );
+
+    const { onSaveAndTestTtsLocal, onPreviewGptSovitsVoice } = renderVoicePanel({
+      gptSovitsPack: MOCK_PACK,
+    });
+
+    // Quick-select a scanned reference for Vui vẻ (happy) in Khối 4
+    const happyQuickSelect = screen.getByLabelText('Chọn nhanh mẫu Vui vẻ') as HTMLSelectElement;
+    fireEvent.change(happyQuickSelect, { target: { value: 'reference1' } });
+    expect((screen.getByLabelText('Mẫu giọng Vui vẻ') as HTMLInputElement).value).toBe(
+      MOCK_PACK.references[0].audio_path,
+    );
+    expect((screen.getByLabelText('Câu thoại mẫu Vui vẻ') as HTMLInputElement).value).toBe(
+      MOCK_PACK.references[0].prompt_text,
+    );
+
+    // Select Vui vẻ for preview and click Nghe thử giọng
+    fireEvent.change(screen.getByLabelText('Cảm xúc nghe thử'), { target: { value: 'happy' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Nghe thử giọng' }));
+    await waitFor(() => {
+      expect(onPreviewGptSovitsVoice).toHaveBeenCalledWith(
+        expect.objectContaining({
+          emotion: 'happy',
+          emotion_prosody_enabled: true,
+          ref_audio_path: MOCK_PACK.references[0].audio_path,
+          prompt_text: MOCK_PACK.references[0].prompt_text,
+          text: 'ふふっ、今日はすごく楽しいね！一緒にいられて嬉しいよ。',
+        }),
+      );
+    });
+
+    // Toggle emotion prosody off and verify Save passes emotionProsodyEnabled: false
+    const prosodyToggle = screen.getByLabelText(
+      'Tự động điều chỉnh ngữ điệu & tốc độ theo cảm xúc',
+    ) as HTMLInputElement;
+    expect(prosodyToggle.checked).toBe(true);
+    fireEvent.click(prosodyToggle);
+    expect(prosodyToggle.checked).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu & Kiểm tra kết nối' }));
+    await waitFor(() => {
+      expect(onSaveAndTestTtsLocal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          emotionProsodyEnabled: false,
+        }),
+      );
+    });
+  });
 });

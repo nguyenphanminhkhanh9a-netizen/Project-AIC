@@ -27,6 +27,7 @@ from app.providers.gpt_sovits_tts import (
     DEFAULT_GPT_SOVITS_BASE_URL,
     LocalGPTSoVitsTTSProvider,
     TTSProviderError,
+    resolve_emotion_prosody,
     validate_local_loopback_url,
 )
 from app.providers.local_whisper_stt import DEFAULT_WHISPER_MODEL, LocalWhisperSTTProvider
@@ -363,6 +364,21 @@ class LocalAccessStrategy:
             else 1.0
         )
         text_split_method = str(extra.get("text_split_method", "cut0")).strip() or "cut0"
+        emotion_prosody_enabled = bool(extra.get("emotion_prosody_enabled", True))
+        raw_intensity = request.payload.get("intensity", 0.7)
+        intensity = (
+            float(raw_intensity)
+            if isinstance(raw_intensity, (int, float)) and not isinstance(raw_intensity, bool)
+            else 0.7
+        )
+        effective_speed, effective_temp, effective_top_p = resolve_emotion_prosody(
+            emotion=emotion,
+            intensity=intensity,
+            base_speed_factor=speed_factor,
+            base_temperature=temperature,
+            base_top_p=top_p,
+            enabled=emotion_prosody_enabled,
+        )
 
         try:
             adapter = LocalGPTSoVitsTTSProvider(
@@ -370,10 +386,10 @@ class LocalAccessStrategy:
                 ref_audio_path=ref_audio_path,
                 prompt_text=prompt_text,
                 top_k=top_k,
-                top_p=top_p,
-                temperature=temperature,
+                top_p=effective_top_p,
+                temperature=effective_temp,
                 repetition_penalty=repetition_penalty,
-                speed_factor=speed_factor,
+                speed_factor=effective_speed,
                 text_split_method=text_split_method,
                 client=self._http_client if self._transport is None else None,
                 transport=self._transport,

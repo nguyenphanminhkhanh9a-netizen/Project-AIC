@@ -5322,11 +5322,32 @@ body.overlay-mode #root {
   font-weight: 500;
 }
 
+.gpt-sovits-preview-select {
+  width: auto;
+  min-width: 128px;
+}
+
+.gpt-sovits-emotion-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gpt-sovits-emotion-quick-select {
+  margin-left: 104px;
+  width: calc(100% - 104px);
+  font-size: 12px;
+}
+
 @media (max-width: 720px) {
   .gpt-sovits-params-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .gpt-sovits-emotion-row {
     grid-template-columns: 1fr;
+  }
+  .gpt-sovits-emotion-quick-select {
+    margin-left: 0;
+    width: 100%;
   }
 }

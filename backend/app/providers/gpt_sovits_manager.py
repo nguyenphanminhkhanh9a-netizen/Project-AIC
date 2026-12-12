@@ -240,9 +240,14 @@ def _parse_references(
             )
         )
 
-    if not references and refs_dir.is_dir():
-        for wav_file in sorted(refs_dir.glob("*.wav")):
+    if refs_dir.is_dir():
+        seen_paths = {os.path.normcase(str(Path(ref.audio_path).resolve())) for ref in references}
+        for wav_file in sorted(refs_dir.glob("*.wav"), key=lambda p: p.name.lower()):
             resolved_wav = _safe_resolve_within(pack_root, str(wav_file.relative_to(pack_root)))
+            norm_key = os.path.normcase(str(resolved_wav))
+            if norm_key in seen_paths:
+                continue
+            seen_paths.add(norm_key)
             references.append(
                 VoicePackReference(
                     name=wav_file.stem,
