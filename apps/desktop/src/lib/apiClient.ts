@@ -632,7 +632,10 @@ export class SidecarApiClient {
       `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/rotation-settings`,
       {
         method: 'PATCH',
-        headers: this.authHeaders({ 'Content-Type': 'application/json' }),
+        headers: {
+          ...this.authHeaders(),
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify(payload),
       },
     );
