@@ -18,6 +18,7 @@ from app.providers.gemini import ProbeResult
 
 DEFAULT_GPT_SOVITS_BASE_URL = "http://127.0.0.1:9880"
 _ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_ALLOWED_TEXT_SPLIT_METHODS = frozenset({"cut0", "cut1", "cut2", "cut3", "cut4", "cut5"})
 
 TTSErrorCode = Literal[
     "invalid_api_key",
@@ -81,7 +82,14 @@ class LocalGPTSoVitsTTSProvider:
         prompt_lang: str = "ja",
         text_lang: str = "ja",
         media_type: str = "wav",
+        top_k: int = 20,
+        top_p: float = 0.85,
+        temperature: float = 0.75,
+        repetition_penalty: float = 1.35,
+        speed_factor: float = 1.0,
+        text_split_method: str = "cut0",
         timeout_seconds: float = 30.0,
+        client: httpx.AsyncClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = validate_local_loopback_url(base_url)
@@ -90,11 +98,39 @@ class LocalGPTSoVitsTTSProvider:
         self._prompt_lang = prompt_lang.strip() or "ja"
         self._text_lang = text_lang.strip() or "ja"
         self._media_type = media_type.strip() or "wav"
+
+        if not isinstance(top_k, int) or isinstance(top_k, bool) or not (1 <= top_k <= 100):
+            raise TTSProviderError("invalid_config", "top_k phải nằm trong khoảng 1..100.")
+        if not (0.1 <= float(top_p) <= 1.0):
+            raise TTSProviderError("invalid_config", "top_p phải nằm trong khoảng 0.1..1.0.")
+        if not (0.1 <= float(temperature) <= 1.5):
+            raise TTSProviderError("invalid_config", "temperature phải nằm trong khoảng 0.1..1.5.")
+        if not (1.0 <= float(repetition_penalty) <= 2.0):
+            raise TTSProviderError(
+                "invalid_config", "repetition_penalty phải nằm trong khoảng 1.0..2.0."
+            )
+        if not (0.5 <= float(speed_factor) <= 2.0):
+            raise TTSProviderError("invalid_config", "speed_factor phải nằm trong khoảng 0.5..2.0.")
+        clean_split = text_split_method.strip() if isinstance(text_split_method, str) else ""
+        if clean_split not in _ALLOWED_TEXT_SPLIT_METHODS:
+            raise TTSProviderError(
+                "invalid_config",
+                "text_split_method chỉ hỗ trợ cut0..cut5.",
+            )
+
+        self._top_k = top_k
+        self._top_p = float(top_p)
+        self._temperature = float(temperature)
+        self._repetition_penalty = float(repetition_penalty)
+        self._speed_factor = float(speed_factor)
+        self._text_split_method = clean_split
         self._timeout_seconds = timeout_seconds
+        self._client = client
         self._transport = transport
 
     async def synthesize(self, text: str, voice_profile_id: str) -> bytes:
         """Synthesize Japanese text via local GPT-SoVITS `POST /tts`."""
+        _ = voice_profile_id  # Unused by api_v2.py TTS_Request schema
         clean_text = text.strip() if isinstance(text, str) else ""
         if not clean_text:
             raise TTSProviderError("invalid_config", "Nội dung cần đọc TTS không được rỗng.")
@@ -104,26 +140,39 @@ class LocalGPTSoVitsTTSProvider:
             "text_lang": self._text_lang,
             "prompt_lang": self._prompt_lang,
             "media_type": self._media_type,
+            "top_k": self._top_k,
+            "top_p": self._top_p,
+            "temperature": self._temperature,
+            "repetition_penalty": self._repetition_penalty,
+            "speed_factor": self._speed_factor,
+            "text_split_method": self._text_split_method,
         }
         if self._ref_audio_path:
             payload["ref_audio_path"] = self._ref_audio_path
         if self._prompt_text:
             payload["prompt_text"] = self._prompt_text
-        if voice_profile_id and voice_profile_id.strip():
-            payload["voice_profile_id"] = voice_profile_id.strip()
 
         target_url = f"{self._base_url}/tts"
+        request_timeout = httpx.Timeout(self._timeout_seconds)
         try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(self._timeout_seconds),
-                follow_redirects=False,
-                transport=self._transport,
-            ) as client:
-                response = await client.post(
+            if self._transport is None and self._client is not None and not self._client.is_closed:
+                response = await self._client.post(
                     target_url,
                     headers={"Content-Type": "application/json"},
                     json=payload,
+                    timeout=request_timeout,
                 )
+            else:
+                async with httpx.AsyncClient(
+                    timeout=request_timeout,
+                    follow_redirects=False,
+                    transport=self._transport,
+                ) as client:
+                    response = await client.post(
+                        target_url,
+                        headers={"Content-Type": "application/json"},
+                        json=payload,
+                    )
         except httpx.TimeoutException as exc:
             raise TTSProviderError(
                 "network_error",
@@ -146,6 +195,11 @@ class LocalGPTSoVitsTTSProvider:
             raise TTSProviderError(
                 "invalid_audio_output",
                 "Local GPT-SoVITS trả về dữ liệu âm thanh rỗng.",
+            )
+        if self._media_type.lower() == "wav" and not audio_bytes.startswith(b"RIFF"):
+            raise TTSProviderError(
+                "invalid_audio_output",
+                "Local GPT-SoVITS trả về dữ liệu WAV không hợp lệ (thiếu header RIFF).",
             )
         return audio_bytes
 

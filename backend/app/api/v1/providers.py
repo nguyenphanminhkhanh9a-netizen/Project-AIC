@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app.api.v1.characters import resolve_characters_dir
@@ -40,8 +40,17 @@ from app.providers.gemini import (
     probe_gemini_connection,
     validate_provider_base_url,
 )
+from app.providers.gpt_sovits_manager import (
+    GPTSoVitsServerManager,
+    GptSovitsServerStatus,
+    VoicePackError,
+    VoicePackInspectionResult,
+    inspect_voice_pack,
+)
 from app.providers.gpt_sovits_tts import (
     DEFAULT_GPT_SOVITS_BASE_URL,
+    LocalGPTSoVitsTTSProvider,
+    TTSProviderError,
     probe_gpt_sovits_connection,
     validate_local_loopback_url,
 )
@@ -894,3 +903,194 @@ async def delete_provider_credential(
 
     assert updated is not None
     return _to_public_profile(updated, has_credential=False)
+
+
+class InspectGptSovitsPackRequest(BaseModel):
+    """Request payload for inspecting a local BYOV GPT-SoVITS voice pack."""
+
+    pack_dir: str = Field(min_length=1, max_length=1024)
+
+
+class StartGptSovitsServerRequest(BaseModel):
+    """Request payload for starting/reconfiguring the managed GPT-SoVITS server."""
+
+    pack_dir: str = Field(min_length=1, max_length=1024)
+    variant: str | None = Field(default=None, max_length=64)
+    precision: Literal["fp32", "fp16"] = "fp32"
+    device: Literal["cuda", "cpu"] = "cuda"
+    port: int = Field(default=9880, ge=1024, le=65535)
+
+
+class StopGptSovitsServerRequest(BaseModel):
+    """Request payload for stopping the managed GPT-SoVITS server."""
+
+    port: int | None = Field(default=None, ge=1024, le=65535)
+
+
+class PreviewGptSovitsVoiceRequest(BaseModel):
+    """Request payload for synthesizing a short Japanese voice preview."""
+
+    base_url: str = Field(default=DEFAULT_GPT_SOVITS_BASE_URL, min_length=1, max_length=512)
+    text: str = Field(
+        default="こんにちは、中野三玖です。今日もよろしくね。",
+        min_length=1,
+        max_length=300,
+    )
+    ref_audio_path: str = Field(default="", max_length=1024)
+    prompt_text: str = Field(default="", max_length=512)
+    top_k: int = Field(default=20, ge=1, le=100)
+    top_p: float = Field(default=0.85, ge=0.1, le=1.0)
+    temperature: float = Field(default=0.75, ge=0.1, le=1.5)
+    repetition_penalty: float = Field(default=1.35, ge=1.0, le=2.0)
+    speed_factor: float = Field(default=1.0, ge=0.5, le=2.0)
+    text_split_method: str = Field(default="cut0", pattern=r"^cut[0-5]$")
+
+
+def _get_gpt_sovits_manager(request: Request) -> GPTSoVitsServerManager:
+    manager = getattr(request.app.state, "gpt_sovits_manager", None)
+    if isinstance(manager, GPTSoVitsServerManager):
+        return manager
+    manager = GPTSoVitsServerManager()
+    request.app.state.gpt_sovits_manager = manager
+    return manager
+
+
+@router.post(
+    "/tts/gpt-sovits/inspect-pack",
+    response_model=VoicePackInspectionResult,
+    summary="Inspect a local BYOV GPT-SoVITS voice pack directory",
+)
+async def inspect_gpt_sovits_voice_pack(
+    payload: InspectGptSovitsPackRequest,
+    _token: str = Depends(verify_session_token),
+) -> VoicePackInspectionResult:
+    """Validate and parse `manifest.json` inside a user-provided GPT-SoVITS voice pack."""
+    try:
+        return inspect_voice_pack(payload.pack_dir)
+    except VoicePackError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.error_code, "message": exc.message},
+        ) from exc
+
+
+@router.get(
+    "/tts/gpt-sovits/server/status",
+    response_model=GptSovitsServerStatus,
+    summary="Get managed local GPT-SoVITS server status",
+)
+async def get_gpt_sovits_server_status(
+    request: Request,
+    base_url: str | None = None,
+    _token: str = Depends(verify_session_token),
+) -> GptSovitsServerStatus:
+    """Return runtime status of the managed or external GPT-SoVITS loopback server."""
+    manager = _get_gpt_sovits_manager(request)
+    try:
+        return await manager.get_status(base_url=base_url)
+    except SSRFSecurityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "invalid_base_url", "message": str(exc)},
+        ) from exc
+
+
+@router.post(
+    "/tts/gpt-sovits/server/start",
+    response_model=GptSovitsServerStatus,
+    summary="Start or reconfigure local GPT-SoVITS loopback server",
+)
+async def start_gpt_sovits_server(
+    payload: StartGptSovitsServerRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> GptSovitsServerStatus:
+    """Launch or switch weights on the managed local GPT-SoVITS loopback server."""
+    manager = _get_gpt_sovits_manager(request)
+    try:
+        return await manager.start_server(
+            pack_dir=payload.pack_dir,
+            variant=payload.variant,
+            precision=payload.precision,
+            device=payload.device,
+            port=payload.port,
+        )
+    except VoicePackError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.error_code, "message": exc.message},
+        ) from exc
+
+
+@router.post(
+    "/tts/gpt-sovits/server/stop",
+    response_model=GptSovitsServerStatus,
+    summary="Stop managed local GPT-SoVITS loopback server",
+)
+async def stop_gpt_sovits_server(
+    request: Request,
+    payload: StopGptSovitsServerRequest | None = None,
+    _token: str = Depends(verify_session_token),
+) -> GptSovitsServerStatus:
+    """Gracefully stop the managed local GPT-SoVITS loopback server and free VRAM."""
+    manager = _get_gpt_sovits_manager(request)
+    try:
+        return await manager.stop_server(port=payload.port if payload else None)
+    except VoicePackError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.error_code, "message": exc.message},
+        ) from exc
+
+
+@router.post(
+    "/tts/gpt-sovits/preview",
+    summary="Synthesize a quick WAV preview using local GPT-SoVITS settings",
+)
+async def preview_gpt_sovits_voice(
+    payload: PreviewGptSovitsVoiceRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> Response:
+    """Synthesize a short Japanese sample via local GPT-SoVITS and return WAV audio."""
+    try:
+        safe_base_url = validate_local_loopback_url(payload.base_url)
+    except SSRFSecurityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": "invalid_base_url", "message": str(exc)},
+        ) from exc
+
+    http_client = getattr(request.app.state, "provider_http_client", None)
+    tts_transport = _get_tts_transport(request)
+    try:
+        provider = LocalGPTSoVitsTTSProvider(
+            base_url=safe_base_url,
+            ref_audio_path=payload.ref_audio_path,
+            prompt_text=payload.prompt_text,
+            top_k=payload.top_k,
+            top_p=payload.top_p,
+            temperature=payload.temperature,
+            repetition_penalty=payload.repetition_penalty,
+            speed_factor=payload.speed_factor,
+            text_split_method=payload.text_split_method,
+            client=http_client if tts_transport is None and isinstance(http_client, httpx.AsyncClient) else None,
+            transport=tts_transport,
+        )
+        audio_bytes = await provider.synthesize(payload.text, "preview")
+    except TTSProviderError as exc:
+        status_code = (
+            status.HTTP_400_BAD_REQUEST
+            if exc.error_code == "invalid_config"
+            else status.HTTP_502_BAD_GATEWAY
+        )
+        raise HTTPException(
+            status_code=status_code,
+            detail={"error": exc.error_code, "message": exc.message},
+        ) from exc
+
+    return Response(
+        content=audio_bytes,
+        media_type="audio/wav",
+        headers={"Cache-Control": "no-store"},
+    )

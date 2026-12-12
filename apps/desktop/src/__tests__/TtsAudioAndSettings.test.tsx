@@ -362,7 +362,7 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
     });
 
     await user.click(screen.getByLabelText('Bật giọng nói tiếng Nhật (TTS)'));
-    await user.click(screen.getByRole('button', { name: /Lưu & Kiểm tra kết nối Local TTS/i }));
+    await user.click(screen.getByRole('button', { name: /Lưu & Kiểm tra kết nối/i }));
 
     await waitFor(() => {
       expect(postBodies[0]?.profile_id).toBe('tts_local_default');

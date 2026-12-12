@@ -424,6 +424,87 @@ class ConversationOrchestrator:
             None,
         )
 
+        audio_id: str | None = None
+        tts_latency_ms: int | None = None
+        tts_first_audio_ms: int | None = None
+        tts_start: float | None = None
+        sentences: list[str] = []
+        total_chunks = 0
+        emitted_chunks = 0
+        tts_voice = turn.tts.voice_profile_id
+        remaining_start_index = 0
+        first_chunk_outcome: tuple[str, str, int] | None = None
+        first_chunk_error: str | None = None
+
+        async def _synthesize_sentence(sentence_ja: str) -> tuple[str | None, str, str | None]:
+            if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
+                raise asyncio.CancelledError
+            tts_request = AIExecutionRequest(
+                capability=AICapability.TTS,
+                action="synthesize",
+                locale=turn.output_language,
+                payload={
+                    "text": sentence_ja,
+                    "voice_profile_id": tts_voice,
+                    "emotion": turn.emotion.label,
+                    "intensity": turn.emotion.intensity,
+                    "character_id": character_id,
+                },
+            )
+            tts_result = await self._ai_router.execute(tts_request)
+            if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
+                raise asyncio.CancelledError
+            if tts_result.success:
+                raw_b64 = tts_result.data.get("audio_bytes_b64")
+                mime_type = str(tts_result.data.get("mime_type", "audio/wav"))
+                if isinstance(raw_b64, str) and raw_b64:
+                    audio_bytes = base64.b64decode(raw_b64)
+                    assert self._audio_store is not None
+                    return self._audio_store.put(audio_bytes, mime_type=mime_type), mime_type, None
+                return None, mime_type, "Dữ liệu âm thanh TTS trống."
+            return None, "audio/wav", (
+                tts_result.error_message or "Không thể tạo giọng nói TTS ở lượt này."
+            )
+
+        if active_tts_profile is not None and self._audio_store is not None:
+            extra_tts = active_tts_profile.extra_config_json or {}
+            tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
+            # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
+            sentences = split_japanese_sentences(turn.text)
+            total_chunks = len(sentences)
+            default_sync = active_tts_profile.provider == "gpt_sovits"
+            sync_first = bool(extra_tts.get("sync_first_audio_with_text", default_sync))
+
+            if sync_first and sentences:
+                raw_sync_timeout = extra_tts.get("first_chunk_sync_timeout_s", 4.5)
+                sync_timeout_s = (
+                    float(raw_sync_timeout)
+                    if isinstance(raw_sync_timeout, (int, float))
+                    and not isinstance(raw_sync_timeout, bool)
+                    and 0.1 <= float(raw_sync_timeout) <= 15.0
+                    else 4.5
+                )
+                tts_start = time.monotonic()
+                remaining_start_index = 1
+                try:
+                    c_audio_id, c_mime, c_err = await asyncio.wait_for(
+                        _synthesize_sentence(sentences[0]),
+                        timeout=sync_timeout_s,
+                    )
+                    chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+                    if c_audio_id is not None:
+                        first_chunk_outcome = (c_audio_id, c_mime, chunk_elapsed_ms)
+                    else:
+                        first_chunk_error = c_err or "Không thể tạo giọng nói TTS ở lượt này."
+                except asyncio.CancelledError:
+                    raise
+                except TimeoutError:
+                    first_chunk_error = (
+                        "Giọng nói câu đầu phản hồi chậm; đã hiển thị lời thoại trước."
+                    )
+                except (RuntimeError, ValueError, OSError) as exc:
+                    first_chunk_error = str(exc) or "TTS gặp sự cố tạm thời."
+
         await self._session_hub.broadcast(
             conversation_id,
             EventEnvelope.create(
@@ -468,39 +549,53 @@ class ConversationOrchestrator:
             ),
         )
 
-        audio_id: str | None = None
-        tts_latency_ms: int | None = None
-        tts_first_audio_ms: int | None = None
         if active_tts_profile is not None and self._audio_store is not None:
-            tts_start = time.monotonic()
-            tts_voice = str(
-                (active_tts_profile.extra_config_json or {}).get(
-                    "voice_profile_id", turn.tts.voice_profile_id
-                )
-            )
-            # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
-            sentences = split_japanese_sentences(turn.text)
-            total_chunks = len(sentences)
-            emitted_chunks = 0
+            if tts_start is None:
+                tts_start = time.monotonic()
 
-            for chunk_index, sentence_ja in enumerate(sentences):
-                if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
-                    raise asyncio.CancelledError
-
-                tts_request = AIExecutionRequest(
-                    capability=AICapability.TTS,
-                    action="synthesize",
-                    locale=turn.output_language,
-                    payload={
-                        "text": sentence_ja,
-                        "voice_profile_id": tts_voice,
-                        "emotion": turn.emotion.label,
-                        "intensity": turn.emotion.intensity,
-                        "character_id": character_id,
-                    },
+            if first_chunk_outcome is not None:
+                c_audio_id, c_mime, chunk_elapsed_ms = first_chunk_outcome
+                audio_id = c_audio_id
+                tts_first_audio_ms = chunk_elapsed_ms
+                emit_index = emitted_chunks
+                emitted_chunks += 1
+                await self._session_hub.broadcast(
+                    conversation_id,
+                    EventEnvelope.create(
+                        event_type=EventType.TTS_AUDIO_CHUNK,
+                        conversation_id=conversation_id,
+                        turn_id=resolved_turn_id,
+                        payload={
+                            "turn_id": resolved_turn_id,
+                            "audio_id": c_audio_id,
+                            "mime_type": c_mime,
+                            "tts_latency_ms": chunk_elapsed_ms,
+                            "tts_first_audio_ms": tts_first_audio_ms,
+                            "chunk_index": emit_index,
+                            "total_chunks": total_chunks,
+                            "is_final": total_chunks == 1,
+                        },
+                    ),
                 )
+            elif first_chunk_error is not None:
+                await self._session_hub.broadcast(
+                    conversation_id,
+                    EventEnvelope.create(
+                        event_type=EventType.ERROR,
+                        conversation_id=conversation_id,
+                        turn_id=resolved_turn_id,
+                        payload={
+                            "code": "tts_unavailable",
+                            "non_fatal": True,
+                            "message": first_chunk_error,
+                        },
+                    ),
+                )
+
+            for chunk_index in range(remaining_start_index, total_chunks):
+                sentence_ja = sentences[chunk_index]
                 try:
-                    tts_result = await self._ai_router.execute(tts_request)
+                    c_audio_id, c_mime, c_err = await _synthesize_sentence(sentence_ja)
                 except asyncio.CancelledError:
                     raise
                 except (RuntimeError, ValueError, OSError) as exc:
@@ -520,44 +615,33 @@ class ConversationOrchestrator:
                     )
                     continue
 
-                if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
-                    raise asyncio.CancelledError
-
                 chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
-                if tts_result.success:
-                    raw_b64 = tts_result.data.get("audio_bytes_b64")
-                    mime_type = str(tts_result.data.get("mime_type", "audio/wav"))
-                    if isinstance(raw_b64, str) and raw_b64:
-                        audio_bytes = base64.b64decode(raw_b64)
-                        chunk_audio_id = self._audio_store.put(audio_bytes, mime_type=mime_type)
-                        if audio_id is None:
-                            audio_id = chunk_audio_id
-                        if tts_first_audio_ms is None:
-                            tts_first_audio_ms = chunk_elapsed_ms
-                        emit_index = emitted_chunks
-                        emitted_chunks += 1
-                        await self._session_hub.broadcast(
-                            conversation_id,
-                            EventEnvelope.create(
-                                event_type=EventType.TTS_AUDIO_CHUNK,
-                                conversation_id=conversation_id,
-                                turn_id=resolved_turn_id,
-                                payload={
-                                    "turn_id": resolved_turn_id,
-                                    "audio_id": chunk_audio_id,
-                                    "mime_type": mime_type,
-                                    "tts_latency_ms": chunk_elapsed_ms,
-                                    "tts_first_audio_ms": tts_first_audio_ms,
-                                    "chunk_index": emit_index,
-                                    "total_chunks": total_chunks,
-                                    "is_final": chunk_index == total_chunks - 1,
-                                },
-                            ),
-                        )
-                else:
-                    tts_err_msg = (
-                        tts_result.error_message or "Không thể tạo giọng nói TTS ở lượt này."
+                if c_audio_id is not None:
+                    if audio_id is None:
+                        audio_id = c_audio_id
+                    if tts_first_audio_ms is None:
+                        tts_first_audio_ms = chunk_elapsed_ms
+                    emit_index = emitted_chunks
+                    emitted_chunks += 1
+                    await self._session_hub.broadcast(
+                        conversation_id,
+                        EventEnvelope.create(
+                            event_type=EventType.TTS_AUDIO_CHUNK,
+                            conversation_id=conversation_id,
+                            turn_id=resolved_turn_id,
+                            payload={
+                                "turn_id": resolved_turn_id,
+                                "audio_id": c_audio_id,
+                                "mime_type": c_mime,
+                                "tts_latency_ms": chunk_elapsed_ms,
+                                "tts_first_audio_ms": tts_first_audio_ms,
+                                "chunk_index": emit_index,
+                                "total_chunks": total_chunks,
+                                "is_final": chunk_index == total_chunks - 1,
+                            },
+                        ),
                     )
+                else:
                     await self._session_hub.broadcast(
                         conversation_id,
                         EventEnvelope.create(
@@ -567,7 +651,7 @@ class ConversationOrchestrator:
                             payload={
                                 "code": "tts_unavailable",
                                 "non_fatal": True,
-                                "message": tts_err_msg,
+                                "message": c_err or "Không thể tạo giọng nói TTS ở lượt này.",
                             },
                         ),
                     )
