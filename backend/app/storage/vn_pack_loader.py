@@ -5,6 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
+import tempfile
+import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import aiosqlite
@@ -20,6 +24,13 @@ logger = logging.getLogger(__name__)
 
 VN_PACK_SETTING_PREFIX = "vn_pack_path:"
 VN_OUTFIT_PREF_PREFIX = "vn_outfit_pref:"
+
+MAX_AICPACK_UPLOAD_BYTES = 150 * 1024 * 1024
+MAX_AICPACK_UNCOMPRESSED_BYTES = 350 * 1024 * 1024
+MAX_AICPACK_FILES = 1500
+ALLOWED_AICPACK_EXTENSIONS: frozenset[str] = frozenset(
+    {".json", ".png", ".webp", ".yaml", ".yml", ".txt", ".md"}
+)
 
 
 def vn_outfit_pref_key(character_id: str) -> str:
@@ -205,20 +216,21 @@ async def set_configured_vn_pack_path(
 async def get_vn_outfit_pref(
     conn: aiosqlite.Connection,
     character_id: str,
-) -> tuple[str | None, bool]:
-    """Return `(outfit_id, schedule_enabled)` persisted for `character_id`."""
+) -> tuple[str | None, bool | None]:
+    """Return `(outfit_id, schedule_enabled)` persisted for `character_id` (`None` if unset)."""
     raw = await AppSettingRepository(conn).get(vn_outfit_pref_key(character_id))
     if raw is None or not raw.strip():
-        return None, False
+        return None, None
     try:
         parsed = json.loads(raw)
     except (ValueError, TypeError):
-        return None, False
+        return None, None
     if not isinstance(parsed, dict):
-        return None, False
+        return None, None
     raw_outfit = parsed.get("outfit_id")
     outfit_id = raw_outfit.strip() if isinstance(raw_outfit, str) and raw_outfit.strip() else None
-    schedule_enabled = bool(parsed.get("schedule_enabled", False))
+    raw_schedule = parsed.get("schedule_enabled")
+    schedule_enabled = bool(raw_schedule) if isinstance(raw_schedule, bool) else None
     return outfit_id, schedule_enabled
 
 
@@ -227,7 +239,7 @@ async def set_vn_outfit_pref(
     character_id: str,
     outfit_id: str | None,
     schedule_enabled: bool | None,
-) -> tuple[str | None, bool]:
+) -> tuple[str | None, bool | None]:
     """Persist VN outfit override & schedule toggle into `app_settings`."""
     _cur_outfit, cur_schedule = await get_vn_outfit_pref(conn, character_id)
     next_outfit = (
@@ -242,13 +254,138 @@ async def set_vn_outfit_pref(
     return next_outfit, next_schedule
 
 
+def _validate_zip_entry_name(raw_name: str) -> str:
+    if "\x00" in raw_name:
+        raise ValueError("Tên file trong gói .aicpack chứa ký tự null không hợp lệ.")
+    normalized = raw_name.replace("\\", "/")
+    if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
+        raise ValueError(f"Đường dẫn tuyệt đối bị chặn trong gói .aicpack: '{raw_name}'")
+    parts = [p for p in normalized.split("/") if p]
+    if any(part == ".." for part in parts):
+        raise ValueError(f"Phát hiện đường dẫn thoát thư mục (Zip-Slip): '{raw_name}'")
+    return "/".join(parts)
+
+
+def extract_and_validate_aicpack(
+    zip_bytes: bytes,
+    dest_root: Path,
+    *,
+    max_uncompressed_bytes: int | None = None,
+    max_files: int | None = None,
+) -> tuple[Path, VnRigManifest]:
+    """Safely extract, validate, and atomically install a `.aicpack`/`.zip` VN archive."""
+    effective_max_bytes = (
+        MAX_AICPACK_UNCOMPRESSED_BYTES
+        if max_uncompressed_bytes is None
+        else max_uncompressed_bytes
+    )
+    effective_max_files = MAX_AICPACK_FILES if max_files is None else max_files
+    if not zip_bytes:
+        raise ValueError("File .aicpack rỗng.")
+    if len(zip_bytes) > MAX_AICPACK_UPLOAD_BYTES:
+        raise ValueError("File .aicpack vượt quá dung lượng nén tối đa 150 MB.")
+
+    try:
+        zf_ctx = zipfile.ZipFile(BytesIO(zip_bytes), mode="r")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("File tải lên không phải định dạng ZIP/.aicpack hợp lệ.") from exc
+
+    dest_parent = dest_root.parent
+    dest_parent.mkdir(parents=True, exist_ok=True)
+    staging_dir = Path(tempfile.mkdtemp(prefix=f".{dest_root.name}_staging_", dir=dest_parent))
+    backup_dir: Path | None = None
+
+    try:
+        with zf_ctx as zf:
+            infos = zf.infolist()
+            if not infos:
+                raise ValueError("Gói .aicpack không chứa tệp nào.")
+            if len(infos) > effective_max_files:
+                raise ValueError(
+                    f"Gói .aicpack chứa quá nhiều tệp ({len(infos)} > {effective_max_files})."
+                )
+
+            total_bytes = 0
+            for info in infos:
+                # Reject POSIX symlinks (mode 0o120000)
+                if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                    raise ValueError(
+                        f"Symlink bị chặn vì lý do bảo mật trong gói .aicpack: '{info.filename}'"
+                    )
+
+                rel_name = _validate_zip_entry_name(info.filename)
+                if not rel_name or info.is_dir():
+                    continue
+                if rel_name.startswith("__MACOSX/"):
+                    continue
+
+                ext = Path(rel_name).suffix.lower()
+                if ext not in ALLOWED_AICPACK_EXTENSIONS:
+                    raise ValueError(
+                        f"Định dạng tệp '{ext or rel_name}' không được phép trong gói .aicpack."
+                    )
+
+                target_file = CharacterPackLoader.safe_resolve_path(staging_dir, rel_name)
+                target_file.parent.mkdir(parents=True, exist_ok=True)
+
+                with zf.open(info, mode="r") as src, open(target_file, "wb") as dst:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > effective_max_bytes:
+                            raise ValueError(
+                                "Gói .aicpack vượt quá dung lượng giải nén tối đa (chống Zip Bomb)."
+                            )
+                        dst.write(chunk)
+
+        if (staging_dir / "vn_rig.json").is_file():
+            candidate_root = staging_dir
+        else:
+            top_dirs = [
+                child
+                for child in staging_dir.iterdir()
+                if child.is_dir() and not child.name.startswith((".", "__MACOSX"))
+            ]
+            if len(top_dirs) == 1 and (top_dirs[0] / "vn_rig.json").is_file():
+                candidate_root = top_dirs[0]
+            else:
+                raise ValueError("Không tìm thấy vn_rig.json ở thư mục gốc của gói .aicpack.")
+
+        manifest = load_vn_rig(candidate_root, verify_files=True)
+
+        clear_vn_rig_cache(dest_root)
+        if dest_root.exists():
+            backup_dir = Path(
+                tempfile.mkdtemp(prefix=f".{dest_root.name}_backup_", dir=dest_parent)
+            )
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            shutil.move(str(dest_root), str(backup_dir))
+
+        try:
+            shutil.move(str(candidate_root), str(dest_root))
+        except Exception:
+            if backup_dir is not None and backup_dir.exists() and not dest_root.exists():
+                shutil.move(str(backup_dir), str(dest_root))
+            raise
+
+        if backup_dir is not None and backup_dir.exists():
+            shutil.rmtree(backup_dir, ignore_errors=True)
+
+        return dest_root.resolve(), manifest
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+
+
 async def try_load_character_vn_rig(
     db_manager: DatabaseManager,
     character_id: str,
     *,
     verify_files: bool = True,
+    builtin_pack_dir: Path | None = None,
 ) -> tuple[Path, VnRigManifest] | None:
-    """Load and validate configured VN rig for `character_id`, failing safe to `None` (static)."""
+    """Load and validate configured (or built-in) VN rig for `character_id`, failing safe to `None`."""
     try:
         async with db_manager.get_connection() as conn:
             await run_migrations(conn)
@@ -262,6 +399,23 @@ async def try_load_character_vn_rig(
         return None
 
     if pack_root is None:
+        if builtin_pack_dir is not None and (builtin_pack_dir / "vn_rig.json").is_file():
+            try:
+                resolved_builtin = builtin_pack_dir.expanduser().resolve()
+                manifest = await asyncio.to_thread(
+                    _load_vn_rig_cached,
+                    resolved_builtin,
+                    verify_files=verify_files,
+                )
+                return resolved_builtin, manifest
+            except (OSError, FileNotFoundError, ValueError, ValidationError) as exc:
+                logger.warning(
+                    "Built-in VN pack for character '%s' at '%s' is invalid; falling back to static: %s",
+                    character_id,
+                    builtin_pack_dir,
+                    exc,
+                )
+                return None
         return None
 
     try:

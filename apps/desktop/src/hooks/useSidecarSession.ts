@@ -487,6 +487,7 @@ export interface UseSidecarSessionResult {
   loadAssetThumbnail: (characterId: string, assetId: string) => Promise<string | null>;
   loadVnAssetBlob: (characterId: string, relPath: string) => Promise<Blob>;
   configureVnPackPath: (path: string | null) => Promise<CharacterSummary>;
+  importVnPackArchive: (file: File) => Promise<CharacterSummary>;
   selectVnOutfit: (
     outfitId: string | null,
     scheduleEnabled?: boolean,
@@ -690,6 +691,8 @@ export function useSidecarSession(
   const pendingCharacterSwitchRef = useRef<string | null>(null);
   const bootstrappedCharactersRef = useRef<Set<string>>(new Set());
   const bootstrapTimeoutRef = useRef<number | null>(null);
+  const muteLipSyncIntervalRef = useRef<number | null>(null);
+  const muteLipSyncEndTimeoutRef = useRef<number | null>(null);
   const refreshCharactersRef = useRef<(() => Promise<void>) | null>(null);
   const isMountedRef = useRef(true);
   const connectSessionWsRef = useRef<
@@ -707,6 +710,47 @@ export function useSidecarSession(
   enableAudioPlaybackRef.current = enableAudioPlayback;
   isMutedRef.current = isMuted;
 
+  const stopMuteTextLipSync = useCallback(() => {
+    if (muteLipSyncIntervalRef.current !== null) {
+      window.clearInterval(muteLipSyncIntervalRef.current);
+      muteLipSyncIntervalRef.current = null;
+    }
+    if (muteLipSyncEndTimeoutRef.current !== null) {
+      window.clearTimeout(muteLipSyncEndTimeoutRef.current);
+      muteLipSyncEndTimeoutRef.current = null;
+    }
+    setMouthLevel(0);
+  }, []);
+
+  const startMuteTextLipSync = useCallback(
+    (replyText: string) => {
+      if (
+        !enableAudioPlaybackRef.current ||
+        !isMutedRef.current ||
+        activeVnStateRef.current === null
+      ) {
+        return;
+      }
+      const trimmed = replyText.trim();
+      if (!trimmed) {
+        return;
+      }
+      stopMuteTextLipSync();
+      const pattern: MouthLevel[] = [1, 2, 1, 0, 2, 1];
+      let tick = 0;
+      setMouthLevel(pattern[0]);
+      muteLipSyncIntervalRef.current = window.setInterval(() => {
+        tick += 1;
+        setMouthLevel(pattern[tick % pattern.length]);
+      }, 115);
+      const durationMs = Math.min(4500, Math.max(900, trimmed.length * 45));
+      muteLipSyncEndTimeoutRef.current = window.setTimeout(() => {
+        stopMuteTextLipSync();
+      }, durationMs);
+    },
+    [stopMuteTextLipSync],
+  );
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -715,10 +759,11 @@ export function useSidecarSession(
         window.clearTimeout(bootstrapTimeoutRef.current);
         bootstrapTimeoutRef.current = null;
       }
+      stopMuteTextLipSync();
       audioQueueRef.current?.dispose();
       audioQueueRef.current = null;
     };
-  }, []);
+  }, [stopMuteTextLipSync]);
 
   const dismissProactiveNotice = useCallback(() => {
     setActiveProactiveNotice(null);
@@ -751,10 +796,11 @@ export function useSidecarSession(
   }, []);
 
   const stopAudio = useCallback(() => {
+    stopMuteTextLipSync();
     audioQueueRef.current?.clear();
     setIsSpeakingAudio(false);
     setMouthLevel(0);
-  }, []);
+  }, [stopMuteTextLipSync]);
 
   const toggleMute = useCallback(() => {
     setIsMuted((prev) => {
@@ -762,10 +808,12 @@ export function useSidecarSession(
       isMutedRef.current = next;
       if (next) {
         stopAudio();
+      } else {
+        stopMuteTextLipSync();
       }
       return next;
     });
-  }, [stopAudio]);
+  }, [stopAudio, stopMuteTextLipSync]);
 
   const enqueueEphemeralAudioChunk = useCallback(
     (turnId: string, chunkIndex: number, audioId: string, isFinal?: boolean) => {
@@ -880,6 +928,7 @@ export function useSidecarSession(
           setDialogueJa(payload.text);
           setDialogueVi(subVi);
           setSubtitleRevision((r) => r + 1);
+          startMuteTextLipSync(payload.text);
           appendLiveHistoryEntry({
             id: envelope.turn_id ?? envelope.event_id,
             timestamp: new Date().toLocaleTimeString('vi-VN', {
@@ -1145,7 +1194,13 @@ export function useSidecarSession(
       wsRef.current = wsClient;
       wsClient.connect();
     },
-    [appendLiveHistoryEntry, enqueueEphemeralAudioChunk, notifyPlaceholder, refreshCharacters],
+    [
+      appendLiveHistoryEntry,
+      enqueueEphemeralAudioChunk,
+      notifyPlaceholder,
+      refreshCharacters,
+      startMuteTextLipSync,
+    ],
   );
 
   connectSessionWsRef.current = connectSessionWs;
@@ -2045,11 +2100,12 @@ export function useSidecarSession(
 
   const cancelActiveTurn = useCallback(() => {
     const turnToCancel = activeTurnIdRef.current;
+    stopMuteTextLipSync();
     audioQueueRef.current?.cancelTurn(turnToCancel);
     setIsSpeakingAudio(false);
     setIsThinking(false);
     wsRef.current?.sendUserTurnCancel(turnToCancel);
-  }, []);
+  }, [stopMuteTextLipSync]);
 
   const submitVoiceTurn = useCallback(
     async (audioBlob: Blob, durationMs: number) => {
@@ -2415,6 +2471,48 @@ export function useSidecarSession(
     [activeEffects, activeScene, applyUpdatedCharacterSummary],
   );
 
+  const importVnPackArchive = useCallback(
+    async (file: File): Promise<CharacterSummary> => {
+      const api = apiRef.current;
+      if (!api || typeof api.importCharacterVnPackArchive !== 'function') {
+        throw new Error('Sidecar chưa sẵn sàng để nhập gói .aicpack.');
+      }
+      const targetCharId = characterRef.current?.character_id ?? activeCharacterIdRef.current;
+      const updated = await api.importCharacterVnPackArchive(targetCharId, file);
+      applyUpdatedCharacterSummary(updated);
+
+      if (updated.render_mode === 'vn_layered' && typeof api.getCharacterVnRig === 'function') {
+        const rig = await api.getCharacterVnRig(targetCharId);
+        activeVnRigRef.current = rig;
+        const emotionKey = activeEmotionRef.current;
+        const preset = MOOD_PRESETS[emotionKey];
+        const nextVn = buildInitialVnStateFromRig(
+          rig,
+          emotionKey,
+          preset.intensity,
+          updated.active_vn_outfit,
+          updated.vn_schedule_enabled,
+        );
+        setActiveVnState(nextVn);
+        if (nextVn) {
+          wsRef.current?.sendVisualState({
+            character_id: targetCharId,
+            state: preset.state,
+            emotion: emotionKey,
+            intensity: preset.intensity,
+            scene: activeScene,
+            asset_id: updated.default_asset_id,
+            effects: activeEffects,
+            transition_ms: 280,
+            vn_state: nextVn,
+          });
+        }
+      }
+      return updated;
+    },
+    [activeEffects, activeScene, applyUpdatedCharacterSummary],
+  );
+
   const selectVnOutfit = useCallback(
     async (outfitId: string | null, scheduleEnabled?: boolean): Promise<CharacterSummary> => {
       const api = apiRef.current;
@@ -2672,6 +2770,7 @@ export function useSidecarSession(
     loadAssetThumbnail,
     loadVnAssetBlob,
     configureVnPackPath,
+    importVnPackArchive,
     selectVnOutfit,
     activeVnState,
     mouthLevel,

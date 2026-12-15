@@ -180,6 +180,18 @@ LLM nhận transcript gốc cùng metadata ngôn ngữ, sau đó sinh câu trả
 
 **Trade-offs:** abstraction tăng một lớp thiết kế nhỏ ở M0; đổi lại tránh coupling toàn bộ sản phẩm vào BYOK. Đây là gateway-ready architecture, không phải cam kết rằng Gateway có thể bật chỉ bằng một config flag: Gateway tương lai vẫn cần server, tài khoản, vận hành và các review nêu trên. BYOK có thể tiếp tục tồn tại song song làm lựa chọn user-controlled.
 
+### ADR-015 — Kiến trúc phân phối giọng nói thương mại 3 tầng (ONNX OC / Cloud / Shared GPT-SoVITS)
+
+**Trạng thái:** Accepted — 12/2026.
+
+**Quyết định:** Phân tách phân phối giọng nói thương mại thành 3 tầng rõ ràng: (1) giọng nhẹ tích hợp sẵn cho Official Original Characters (ONNX/SBV2 nội bộ), (2) Cloud TTS BYOK do người dùng tự nối khóa, và (3) Shared GPT-SoVITS BYOV (Bring Your Own Voice Pack) chạy cục bộ qua loopback cho cộng đồng tự nạp gói giọng ngoài máy. Chi tiết đặc tả tại [VOICE_DISTRIBUTION_SPEC_v1.0.md](specs/VOICE_DISTRIBUTION_SPEC_v1.0.md).
+
+### ADR-016 — Visual Novel 3-Layer Avatar & External Mod Pack (`.aicpack`)
+
+**Trạng thái:** Accepted — 12/2026.
+
+**Quyết định:** Bổ sung chế độ render Visual Novel 3 lớp (`body` / `eye` / `mouth`) định vị tỷ lệ `%`, Auto-Blink, Audio RMS Lip-Sync, đồng bộ 2 cửa sổ (Main + Sticker), tự động fallback về sprite tĩnh, và hỗ trợ nạp gói mod ngoài qua thư mục hoặc file `.aicpack` (ZIP có kiểm tra Zip-Slip, Zip Bomb, magic bytes). Chi tiết đặc tả tại [VN_AVATAR_ARCHITECTURE_v1.0.md](specs/VN_AVATAR_ARCHITECTURE_v1.0.md).
+
 ## 3. Sơ đồ module logic
 
 ```text

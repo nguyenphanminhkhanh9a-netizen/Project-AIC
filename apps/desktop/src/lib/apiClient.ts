@@ -242,6 +242,29 @@ export class SidecarApiClient {
     return (await res.json()) as CharacterSummary;
   }
 
+  async importCharacterVnPackArchive(
+    characterId: string,
+    file: File,
+  ): Promise<CharacterSummary> {
+    const encodedChar = encodeURIComponent(characterId);
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/vn-pack-import`,
+      {
+        method: 'POST',
+        headers: {
+          'X-AIC-Session-Token': this.sessionToken,
+        },
+        body: form,
+      },
+    );
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể nhập gói .aicpack');
+    }
+    return (await res.json()) as CharacterSummary;
+  }
+
   private async buildApiError(res: Response, fallback: string): Promise<SidecarApiError> {
     try {
       const data = (await res.json()) as {

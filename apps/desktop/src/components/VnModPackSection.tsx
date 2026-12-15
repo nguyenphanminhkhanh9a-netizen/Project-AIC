@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { CharacterSummary } from '../lib/types';
 
 export interface VnModPackNotice {
@@ -10,6 +10,7 @@ export interface VnModPackNotice {
 export interface VnModPackSectionProps {
   character: CharacterSummary;
   onConfigureVnPackPath?: (path: string | null) => Promise<CharacterSummary>;
+  onImportVnPackArchive?: (file: File) => Promise<CharacterSummary>;
   onSelectVnOutfit?: (
     outfitId: string | null,
     scheduleEnabled?: boolean,
@@ -30,6 +31,7 @@ function readSummaryString(summary: Record<string, unknown> | null | undefined, 
 export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
   character,
   onConfigureVnPackPath,
+  onImportVnPackArchive,
   onSelectVnOutfit,
   onNotify,
 }) => {
@@ -37,6 +39,7 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
   const [packPathInput, setPackPathInput] = useState('');
   const [isSavingPack, setIsSavingPack] = useState(false);
   const [isUpdatingOutfit, setIsUpdatingOutfit] = useState(false);
+  const archiveInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setPackPathInput('');
@@ -98,6 +101,35 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
         subtitle: msg,
       });
     } finally {
+      setIsSavingPack(false);
+    }
+  };
+
+  const handleImportArchiveChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || !onImportVnPackArchive || isSavingPack) {
+      event.target.value = '';
+      return;
+    }
+    setIsSavingPack(true);
+    try {
+      const updated = await onImportVnPackArchive(file);
+      onNotify({
+        variant: 'success',
+        title: `Đã nhập gói .aicpack cho ${updated.display_name}.`,
+        subtitle: updated.vn_pack_folder_name
+          ? `Gói đang dùng: ${updated.vn_pack_folder_name}`
+          : undefined,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không thể nhập gói .aicpack.';
+      onNotify({
+        variant: 'error',
+        title: 'Không thể nhập gói .aicpack',
+        subtitle: msg,
+      });
+    } finally {
+      event.target.value = '';
       setIsSavingPack(false);
     }
   };
@@ -188,6 +220,22 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
           onClick={() => void handleApplyPack()}
         >
           {isSavingPack ? 'Đang nạp...' : 'Áp dụng gói VN'}
+        </button>
+        <input
+          ref={archiveInputRef}
+          type="file"
+          accept=".aicpack,.zip"
+          hidden
+          aria-label="Chọn file gói .aicpack hoặc .zip"
+          onChange={(e) => void handleImportArchiveChange(e)}
+        />
+        <button
+          type="button"
+          className="overlay-btn-secondary vn-mod-pack-import-btn"
+          disabled={isSavingPack || !onImportVnPackArchive}
+          onClick={() => archiveInputRef.current?.click()}
+        >
+          Nhập file .aicpack / .zip
         </button>
         {isVnMode && (
           <button
