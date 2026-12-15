@@ -95,6 +95,7 @@ export function App() {
     configureVnPackPath,
     importVnPackArchive,
     selectVnOutfit,
+    cycleVnVariant,
     activeVnState,
     mouthLevel,
     releaseSpriteUrl,
@@ -516,6 +517,12 @@ export function App() {
             onConfigureVnPackPath={configureVnPackPath}
             onImportVnPackArchive={importVnPackArchive}
             onSelectVnOutfit={selectVnOutfit}
+            activeVnState={activeVnState}
+            spriteUrl={spriteUrl}
+            isSpeaking={isSpeakingAudio}
+            mouthLevel={mouthLevel}
+            loadVnAssetBlob={loadVnAssetBlob}
+            onCycleVnVariant={cycleVnVariant}
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}
           />

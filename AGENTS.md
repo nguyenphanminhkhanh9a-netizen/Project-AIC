@@ -66,3 +66,7 @@ Trước khi bàn giao bất kỳ task nào cho Project Owner, Orchestrator và 
 - [ ] Báo cáo kết thúc bằng 1 trong 3 trạng thái chuẩn quy định.
 - [ ] Bắt buộc có mục "TÓM TẮT DỄ HIỂU DÀNH CHO SẾP" theo đúng quy định tại Section 2.
 - [ ] Tuyệt đối không tự merge, không push vào `main`, dừng toàn bộ agent để chờ quyết định của Project Owner.
+
+### 7. Quy tắc nhánh chuẩn (Single-Base `main` Policy)
+- Mọi PR mới **BẮT BUỘC** tạo nhánh từ `origin/main` mới nhất và mở PR có nhánh đích `base: main`.
+- **NGHIÊM CẤM** tự ý mở Stacked PR nhắm vào nhánh phụ; nếu `origin/main` chưa có code của PR phụ thuộc trước đó, Agent phải **DỪNG LẠI ngay** và báo Project Owner thay vì tự xếp chồng nhánh.

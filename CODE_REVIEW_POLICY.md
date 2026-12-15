@@ -16,6 +16,7 @@ Tài liệu này thiết lập **Chính sách Code Review Vĩnh viễn (Permanen
 2. **Reviewer phải hoàn toàn độc lập với Worker:** Agent viết code (Worker/Implementer) tuyệt đối không được tự review hoặc tự đóng dấu chấp thuận (self-approval) cho code của chính mình.
 3. **Review trên diff thực tế, không review trên báo cáo:** Reviewer phải đọc từng dòng lệnh thay đổi (`git diff`), kiểm tra logic, chạy thử hoặc xác minh lệnh kiểm thử; không được dựa vào tóm tắt của Worker hay báo cáo benchmark để suy diễn chất lượng mã nguồn.
 4. **Cấm tuyệt đối gian lận và tạo bằng chứng giả:** Mọi nhận xét review, log kiểm thử, hash SHA-256 phải là dữ liệu thật. Không được làm giả kết quả kiểm thử, không hardcode giá trị để qua mặt bài test.
+5. **Quy tắc nhánh chuẩn (Single-Base `main` Policy):** Mọi PR mới BẮT BUỘC tạo nhánh từ `origin/main` mới nhất và mở PR có nhánh đích `base: main`. NGHIÊM CẤM tự ý mở Stacked PR nhắm vào nhánh phụ; nếu `origin/main` chưa có code của PR phụ thuộc trước đó, Agent phải DỪNG LẠI ngay và báo Project Owner thay vì tự xếp chồng nhánh.
 
 ---
 
@@ -54,7 +55,7 @@ Mỗi tính năng hoặc bản sửa lỗi từ khi bắt đầu triển khai đ
 ### Chi tiết các bước:
 
 ### Bước 1: Worker Triển khai (Worker Implementation)
-- Worker thực hiện viết code tính năng hoặc sửa lỗi trên branch riêng biệt (ví dụ: `feature/*`, `fix/*`).
+- Worker thực hiện viết code tính năng hoặc sửa lỗi trên branch riêng biệt tách từ `origin/main` mới nhất (ví dụ: `feature/*`, `feat/*`, `fix/*`) và luôn mở PR với `base: main`. Tuyệt đối không mở Stacked PR nhắm vào nhánh phụ.
 - Chỉ sửa trong phạm vi thư mục/file được phân công; tuân thủ kiến trúc mô tả trong `docs/AIC_ARCHITECTURE_v0.5.md` và SRS `docs/AIC_SRS_v0.5.md`.
 - Viết kèm unit test cơ sở để bảo đảm chức năng hoạt động.
 

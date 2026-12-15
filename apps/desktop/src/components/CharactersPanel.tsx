@@ -8,6 +8,7 @@ import type {
   DeleteCustomAssetResponse,
   EmotionKey,
   MoodPreset,
+  MouthLevel,
   RelationshipProfilePublic,
   ResetDiscoveryHistoryResponse,
   RotateVariantsResponse,
@@ -15,6 +16,7 @@ import type {
   ScenePresetId,
   UndoCustomAssetResponse,
   UpdateRotationSettingsRequest,
+  VnRenderState,
 } from '../lib/types';
 import { FloatingToastBanner } from './FloatingToast';
 import {
@@ -27,6 +29,7 @@ import {
   IconUpload,
   IconWand,
 } from './Icons';
+import { VnLivePreviewCard } from './VnLivePreviewCard';
 import { VnModPackSection } from './VnModPackSection';
 
 export type OnnxVoicePackStatus = 'configured' | 'failed' | 'unconfigured';
@@ -74,6 +77,12 @@ export interface CharactersPanelProps {
     outfitId: string | null,
     scheduleEnabled?: boolean,
   ) => Promise<CharacterSummary>;
+  activeVnState?: VnRenderState | null;
+  spriteUrl?: string | null;
+  isSpeaking?: boolean;
+  mouthLevel?: MouthLevel;
+  loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
+  onCycleVnVariant?: () => void;
   onOpenSettings: () => void;
   onBackToStage: () => void;
 }
@@ -277,6 +286,12 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   onConfigureVnPackPath,
   onImportVnPackArchive,
   onSelectVnOutfit,
+  activeVnState = null,
+  spriteUrl = null,
+  isSpeaking = false,
+  mouthLevel = 0,
+  loadVnAssetBlob,
+  onCycleVnVariant,
   onOpenSettings,
   onBackToStage,
 }) => {
@@ -886,173 +901,173 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
         />
       )}
 
-      <div className="characters-top-grid">
-        <div className="wardrobe-top-card" aria-label="Bộ chọn nhân vật">
-          <div className="wardrobe-section-label">NGƯỜI ĐỒNG HÀNH</div>
-          <div className="companion-cards-grid">
-            {availableCharacters.map((pack) => {
-              const isSelected = pack.character_id === currentCharacterId;
-              const isSwitching = switchingCharacterId === pack.character_id;
-              const avatarAsset = resolveAvatarAssetForPack(pack);
-              const avatarUrl = avatarAsset
-                ? thumbnails[`${pack.character_id}:${avatarAsset.asset_id}`]
-                : undefined;
-              const initials = resolveCharacterShortKanji(pack.character_id, pack.display_name);
-              const packBondLevel = isSelected ? activeBondLevel : 1;
-              const packBondXp = isSelected ? activeBondXp : 0;
+      <div className="characters-studio-layout">
+        <div className="characters-studio-left">
+          <div className="wardrobe-top-card" aria-label="Bộ chọn nhân vật">
+            <div className="wardrobe-section-label">NGƯỜI ĐỒNG HÀNH</div>
+            <div className="companion-cards-grid">
+              {availableCharacters.map((pack) => {
+                const isSelected = pack.character_id === currentCharacterId;
+                const isSwitching = switchingCharacterId === pack.character_id;
+                const avatarAsset = resolveAvatarAssetForPack(pack);
+                const avatarUrl = avatarAsset
+                  ? thumbnails[`${pack.character_id}:${avatarAsset.asset_id}`]
+                  : undefined;
+                const initials = resolveCharacterShortKanji(pack.character_id, pack.display_name);
+                const packBondLevel = isSelected ? activeBondLevel : 1;
+                const packBondXp = isSelected ? activeBondXp : 0;
 
-              return (
-                <article
-                  key={pack.character_id}
-                  className={`companion-card ${isSelected ? 'companion-card--active' : ''}`}
-                  aria-label={`Thẻ nhân vật ${pack.display_name}`}
-                >
-                  <div className="companion-card-top">
-                    <div className="companion-avatar-box">
-                      {avatarUrl ? (
-                        <img
-                          src={avatarUrl}
-                          alt={pack.display_name}
-                          className="companion-avatar-img"
-                        />
-                      ) : (
-                        <span className="companion-avatar-fallback">{initials}</span>
-                      )}
-                    </div>
-                    <div className="companion-identity">
-                      <div className="companion-name-row">
-                        <strong className="companion-name">{pack.display_name}</strong>
-                        {isSelected ? (
-                          <span className="character-active-badge">Đang chọn</span>
+                return (
+                  <article
+                    key={pack.character_id}
+                    className={`companion-card ${isSelected ? 'companion-card--active' : ''}`}
+                    aria-label={`Thẻ nhân vật ${pack.display_name}`}
+                  >
+                    <div className="companion-card-top">
+                      <div className="companion-avatar-box">
+                        {avatarUrl ? (
+                          <img
+                            src={avatarUrl}
+                            alt={pack.display_name}
+                            className="companion-avatar-img"
+                          />
                         ) : (
-                          onSwitchCharacter && (
-                            <button
-                              type="button"
-                              className="companion-switch-btn"
-                              disabled={switchingCharacterId !== null}
-                              onClick={() => {
-                                void handleSwitchCharacter(pack.character_id);
-                              }}
-                            >
-                              {isSwitching ? 'Đang chuyển…' : 'Chuyển sang'}
-                            </button>
-                          )
+                          <span className="companion-avatar-fallback">{initials}</span>
                         )}
                       </div>
-                      <p className="companion-desc">{pack.description}</p>
+                      <div className="companion-identity">
+                        <div className="companion-name-row">
+                          <strong className="companion-name">{pack.display_name}</strong>
+                          {isSelected ? (
+                            <span className="character-active-badge">Đang chọn</span>
+                          ) : (
+                            onSwitchCharacter && (
+                              <button
+                                type="button"
+                                className="companion-switch-btn"
+                                disabled={switchingCharacterId !== null}
+                                onClick={() => {
+                                  void handleSwitchCharacter(pack.character_id);
+                                }}
+                              >
+                                {isSwitching ? 'Đang chuyển…' : 'Chuyển sang'}
+                              </button>
+                            )
+                          )}
+                        </div>
+                        <p className="companion-desc">{pack.description}</p>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="companion-bond-row">
-                    <span className="companion-bond-label">Thân thiết Lv.{packBondLevel}</span>
-                    <div
-                      className="bond-track companion-bond-track"
-                      role="progressbar"
-                      aria-label={`Độ thân thiết ${pack.display_name}`}
-                      aria-valuenow={packBondXp}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                    >
-                      <div className="bond-fill" style={{ width: `${packBondXp}%` }} />
+                    <div className="companion-bond-row">
+                      <span className="companion-bond-label">Thân thiết Lv.{packBondLevel}</span>
+                      <div
+                        className="bond-track companion-bond-track"
+                        role="progressbar"
+                        aria-label={`Độ thân thiết ${pack.display_name}`}
+                        aria-valuenow={packBondXp}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div className="bond-fill" style={{ width: `${packBondXp}%` }} />
+                      </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="wardrobe-top-card wardrobe-controls-card">
-          <div className="wardrobe-control-col">
-            <div className="wardrobe-section-label">THỬ NHANH TÂM TRẠNG</div>
-            <div className="wardrobe-chip-grid">
-              {(character?.render_mode === 'vn_layered'
-                ? VN_MOOD_EMOTION_SLOTS
-                : dynamicEmotionList
-              ).map((emotionKey) => {
-                const isSelected = activeEmotion === emotionKey;
-                return (
-                  <button
-                    key={emotionKey}
-                    type="button"
-                    className={`wardrobe-chip ${isSelected ? 'wardrobe-chip--active' : ''}`}
-                    aria-pressed={isSelected}
-                    onClick={() => {
-                      setSelectedEmotion(emotionKey);
-                      onSelectEmotion?.(emotionKey);
-                    }}
-                  >
-                    {EMOTION_LABELS_VI[emotionKey] ?? emotionKey}
-                  </button>
+                  </article>
                 );
               })}
             </div>
           </div>
 
-          {onSelectScene && (
+          {character && (
+            <VnModPackSection
+              character={character}
+              onConfigureVnPackPath={onConfigureVnPackPath}
+              onImportVnPackArchive={onImportVnPackArchive}
+              onSelectVnOutfit={onSelectVnOutfit}
+              onNotify={(notice) => {
+                if (notice.variant === 'error') {
+                  setErrorMessage(notice.subtitle ?? notice.title);
+                } else {
+                  setErrorMessage(null);
+                  setWardrobeToast({
+                    variant: 'success',
+                    title: notice.title,
+                    subtitle: notice.subtitle,
+                    showUndo: false,
+                  });
+                }
+              }}
+            />
+          )}
+
+          <div className="wardrobe-top-card wardrobe-controls-card">
             <div className="wardrobe-control-col">
-              <div className="wardrobe-section-label">CẢNH NỀN SÂN KHẤU</div>
+              <div className="wardrobe-section-label">THỬ BIỂU CẢM &amp; CẢNH NỀN</div>
               <div className="wardrobe-chip-grid">
-                {SCENE_OPTIONS.map((sceneOpt) => {
-                  const isActiveScene = activeScene === sceneOpt.id;
+                {(character?.render_mode === 'vn_layered'
+                  ? VN_MOOD_EMOTION_SLOTS
+                  : dynamicEmotionList
+                ).map((emotionKey) => {
+                  const isSelected = activeEmotion === emotionKey;
                   return (
                     <button
-                      key={sceneOpt.id}
+                      key={emotionKey}
                       type="button"
-                      className={`wardrobe-chip ${isActiveScene ? 'wardrobe-chip--active' : ''}`}
-                      aria-pressed={isActiveScene}
-                      onClick={() => onSelectScene(sceneOpt.id)}
+                      className={`wardrobe-chip ${isSelected ? 'wardrobe-chip--active' : ''}`}
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        setSelectedEmotion(emotionKey);
+                        onSelectEmotion?.(emotionKey);
+                      }}
                     >
-                      {sceneOpt.label}
+                      {EMOTION_LABELS_VI[emotionKey] ?? emotionKey}
                     </button>
                   );
                 })}
               </div>
             </div>
-          )}
-        </div>
-      </div>
 
-      {character && (
-        <VnModPackSection
-          character={character}
-          onConfigureVnPackPath={onConfigureVnPackPath}
-          onImportVnPackArchive={onImportVnPackArchive}
-          onSelectVnOutfit={onSelectVnOutfit}
-          onNotify={(notice) => {
-            if (notice.variant === 'error') {
-              setErrorMessage(notice.subtitle ?? notice.title);
-            } else {
-              setErrorMessage(null);
-              setWardrobeToast({
-                variant: 'success',
-                title: notice.title,
-                subtitle: notice.subtitle,
-                showUndo: false,
-              });
-            }
-          }}
-        />
-      )}
+            {onSelectScene && (
+              <div className="wardrobe-control-col">
+                <div className="wardrobe-section-label">CẢNH NỀN SÂN KHẤU</div>
+                <div className="wardrobe-chip-grid">
+                  {SCENE_OPTIONS.map((sceneOpt) => {
+                    const isActiveScene = activeScene === sceneOpt.id;
+                    return (
+                      <button
+                        key={sceneOpt.id}
+                        type="button"
+                        className={`wardrobe-chip ${isActiveScene ? 'wardrobe-chip--active' : ''}`}
+                        aria-pressed={isActiveScene}
+                        onClick={() => onSelectScene(sceneOpt.id)}
+                      >
+                        {sceneOpt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
 
-      {character &&
-      character.render_mode === 'vn_layered' &&
-      !showStaticFallbackWardrobe ? (
-        <div className="wardrobe-vn-collapsed-bar" aria-label="Tủ ảnh biểu cảm">
-          <span className="wardrobe-vn-collapsed-text">
-            Nhân vật đang dùng Visual Novel 3 lớp — tính năng tự tìm ảnh mạng &amp; xoay vòng cũ
-            đã tự động tắt.
-          </span>
-          <button
-            type="button"
-            className="overlay-btn-secondary"
-            onClick={() => setShowStaticFallbackWardrobe(true)}
-          >
-            Hiện tủ ảnh tĩnh dự phòng
-          </button>
-        </div>
-      ) : character ? (
-        <div className="wardrobe-main-card" aria-label="Tủ ảnh biểu cảm">
+          {character &&
+          character.render_mode === 'vn_layered' &&
+          !showStaticFallbackWardrobe ? (
+            <div className="wardrobe-vn-collapsed-bar" aria-label="Tủ ảnh biểu cảm">
+              <span className="wardrobe-vn-collapsed-text">
+                Nhân vật đang dùng Visual Novel 3 lớp — tính năng tự tìm ảnh mạng &amp; xoay vòng cũ
+                đã tự động tắt.
+              </span>
+              <button
+                type="button"
+                className="overlay-btn-secondary"
+                onClick={() => setShowStaticFallbackWardrobe(true)}
+              >
+                Hiện tủ ảnh tĩnh dự phòng
+              </button>
+            </div>
+          ) : character ? (
+            <div className="wardrobe-main-card" aria-label="Tủ ảnh biểu cảm">
           <div className="wardrobe-main-head">
             <div className="wardrobe-main-title-group">
               <h3 className="settings-section-title">Tủ ảnh biểu cảm</h3>
@@ -1398,12 +1413,30 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
               );
             })}
           </div>
+            </div>
+          ) : (
+            <div className="journal-empty">
+              Đang tải dữ liệu gói nhân vật từ Backend sidecar…
+            </div>
+          )}
         </div>
-      ) : (
-        <div className="journal-empty">
-          Đang tải dữ liệu gói nhân vật từ Backend sidecar…
+
+        <div className="characters-studio-right">
+          <VnLivePreviewCard
+            character={character}
+            activeEmotion={activeEmotion}
+            emotionLabel={EMOTION_LABELS_VI[activeEmotion] ?? activeEmotion}
+            activeScene={activeScene}
+            activeVnState={activeVnState}
+            spriteUrl={spriteUrl}
+            isSpeaking={isSpeaking}
+            mouthLevel={mouthLevel}
+            loadVnAssetBlob={loadVnAssetBlob}
+            onCycleVnVariant={onCycleVnVariant}
+            onBackToStage={onBackToStage}
+          />
         </div>
-      )}
+      </div>
     </section>
   );
 };

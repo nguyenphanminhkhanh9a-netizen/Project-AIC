@@ -1,11 +1,17 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CharactersPanel } from '../components/CharactersPanel';
 import { useSidecarSession } from '../hooks/useSidecarSession';
 import { SidecarApiError } from '../lib/apiClient';
-import type { CharacterSummary, MouthLevel, VnRenderState } from '../lib/types';
+import type {
+  CharacterSummary,
+  MouthLevel,
+  VnRenderState,
+  VnRigManifestPublic,
+} from '../lib/types';
 
 let capturedWsHandlers: Record<string, (...args: unknown[]) => void> = {};
+const sendVisualStateSpy = vi.fn(() => true);
 
 vi.mock('../lib/tauriBridge', () => ({
   getSidecarConnection: vi.fn(async () => ({
@@ -54,7 +60,8 @@ vi.mock('../lib/wsClient', () => {
       return true;
     }
 
-    sendVisualState(): boolean {
+    sendVisualState(payload: unknown): boolean {
+      sendVisualStateSpy(payload);
       return true;
     }
   }
@@ -125,8 +132,10 @@ function makeVnCharacter(overrides: Partial<CharacterSummary> = {}): CharacterSu
 
 describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    sendVisualStateSpy.mockClear();
   });
 
   it('renders static mode badge, configures VN mod pack path with success toast, and keeps FIFO wardrobe', async () => {
@@ -394,5 +403,442 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       vi.advanceTimersByTime(2500);
     });
     expect(screen.getByTestId('mouth-lvl').textContent).toBe('0');
+  });
+
+  it('renders VnLivePreviewCard in vn_layered mode with pill, variant cycle, and stage button', () => {
+    const vnStateSample: VnRenderState = {
+      render_mode: 'vn_layered',
+      outfit_id: 'school',
+      pose_id: 'front',
+      variant_id: 'v1',
+      emotion: 'neutral',
+      intensity: 0.5,
+      motion: 'none',
+      blink: true,
+      idle_decay_seconds: 25,
+      canvas: { width: 1000, height: 1500 },
+      eye_rect: { x: 100, y: 100, w: 100, h: 50 },
+      mouth_rect: { x: 100, y: 200, w: 80, h: 40 },
+      body_path: 'body.png',
+      eye_paths: ['e0.png'],
+      mouth_paths: ['m0.png', 'm1.png', 'm2.png'],
+      pose_preload_paths: ['body.png', 'e0.png', 'm0.png', 'm1.png', 'm2.png'],
+    };
+    const loadVnAssetBlob = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+    const onCycleVnVariant = vi.fn();
+    const onBackToStage = vi.fn();
+
+    render(
+      <CharactersPanel
+        character={makeVnCharacter()}
+        characters={[makeVnCharacter()]}
+        activeCharacterId="miku_nakano"
+        activeEmotion="neutral"
+        activeAssetId="miku_core_idle_neutral"
+        activeVnState={vnStateSample}
+        loadVnAssetBlob={loadVnAssetBlob}
+        onCycleVnVariant={onCycleVnVariant}
+        onnxVoicePackStatus="unconfigured"
+        onPreviewAsset={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onBackToStage={onBackToStage}
+      />,
+    );
+
+    expect(screen.getByText('XEM TRƯỚC TRỰC TIẾP')).toBeInTheDocument();
+    expect(screen.getByText('Đồng bộ Sân khấu')).toBeInTheDocument();
+    expect(screen.getByText('Đồng phục · Bình tĩnh')).toBeInTheDocument();
+    expect(screen.getByText('TRANG PHỤC (2 BỘ)')).toBeInTheDocument();
+
+    const cycleBtn = screen.getByRole('button', { name: 'Đổi dáng / ánh mắt' });
+    const lipSyncBtn = screen.getByRole('button', { name: 'Thử nhép môi' });
+    const stageBtn = screen.getByRole('button', { name: 'Mở toàn màn hình Sân khấu' });
+
+    expect(cycleBtn).toBeInTheDocument();
+    expect(lipSyncBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(stageBtn).toBeInTheDocument();
+
+    fireEvent.click(cycleBtn);
+    expect(onCycleVnVariant).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(stageBtn);
+    expect(onBackToStage).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders static sprite preview in static mode and hides VN-only preview buttons', () => {
+    const soraChar = makeStaticCharacter({
+      character_id: 'sora_kurosaki',
+      display_name: 'Sora Kurosaki',
+      render_mode: 'static',
+      vn_pack_configured: false,
+    });
+
+    render(
+      <CharactersPanel
+        character={soraChar}
+        characters={[soraChar]}
+        activeCharacterId="sora_kurosaki"
+        activeEmotion="neutral"
+        activeAssetId="miku_core_idle_neutral"
+        spriteUrl="blob:sora-static"
+        onnxVoicePackStatus="unconfigured"
+        onPreviewAsset={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('XEM TRƯỚC TRỰC TIẾP')).toBeInTheDocument();
+    expect(screen.getByText('Sora Kurosaki · Bình tĩnh')).toBeInTheDocument();
+    const previewImg = screen.getByAltText('Sora Kurosaki (Bình tĩnh)') as HTMLImageElement;
+    expect(previewImg).toHaveAttribute('src', 'blob:sora-static');
+    expect(screen.queryByRole('button', { name: 'Đổi dáng / ánh mắt' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Thử nhép môi' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mở toàn màn hình Sân khấu' })).toBeInTheDocument();
+  });
+
+  it('toggles schedule switch ON/OFF with dynamic subtitle and clears schedule when selecting outfit', async () => {
+    const onSelectVnOutfit = vi.fn(async (outfitId: string | null, scheduleEnabled?: boolean) =>
+      makeVnCharacter({
+        active_vn_outfit: outfitId ?? 'school',
+        vn_schedule_enabled: Boolean(scheduleEnabled),
+      }),
+    );
+
+    const { rerender } = render(
+      <CharactersPanel
+        character={makeVnCharacter({ vn_schedule_enabled: false })}
+        characters={[makeVnCharacter({ vn_schedule_enabled: false })]}
+        activeCharacterId="miku_nakano"
+        activeEmotion="neutral"
+        activeAssetId="miku_core_idle_neutral"
+        onnxVoicePackStatus="unconfigured"
+        onPreviewAsset={vi.fn()}
+        onSelectVnOutfit={onSelectVnOutfit}
+        onOpenSettings={vi.fn()}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    const toggleOff = screen.getByRole('checkbox', {
+      name: /Tự đổi trang phục theo khung giờ/i,
+    }) as HTMLInputElement;
+    expect(toggleOff.checked).toBe(false);
+    expect(screen.getByText('Đang giữ cố định trang phục bạn chọn')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(toggleOff);
+    });
+    expect(onSelectVnOutfit).toHaveBeenCalledWith(null, true);
+
+    rerender(
+      <CharactersPanel
+        character={makeVnCharacter({ vn_schedule_enabled: true })}
+        characters={[makeVnCharacter({ vn_schedule_enabled: true })]}
+        activeCharacterId="miku_nakano"
+        activeEmotion="neutral"
+        activeAssetId="miku_core_idle_neutral"
+        onnxVoicePackStatus="unconfigured"
+        onPreviewAsset={vi.fn()}
+        onSelectVnOutfit={onSelectVnOutfit}
+        onOpenSettings={vi.fn()}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    const toggleOn = screen.getByRole('checkbox', {
+      name: /Tự đổi trang phục theo khung giờ/i,
+    }) as HTMLInputElement;
+    expect(toggleOn.checked).toBe(true);
+    expect(
+      screen.getByText('Sáng 6–12h · Chiều 12–17h · Hoàng hôn 17–20h · Đêm 20–6h'),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(toggleOn);
+    });
+    expect(onSelectVnOutfit).toHaveBeenCalledWith(null, false);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Váy xanh ban ngày' }));
+    });
+    expect(onSelectVnOutfit).toHaveBeenCalledWith('bluedress_day', false);
+  });
+
+  it('oscillates mouth frames on Thử nhép môi toggle, cleans up timer, and cycles variants via cycleVnVariant()', async () => {
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: vi.fn(() => 'blob:mock-layer'),
+      revokeObjectURL: vi.fn(),
+    });
+
+    const vnStateSample: VnRenderState = {
+      render_mode: 'vn_layered',
+      outfit_id: 'school',
+      pose_id: 'front',
+      variant_id: 'v1',
+      emotion: 'happy',
+      intensity: 0.7,
+      motion: 'none',
+      blink: true,
+      idle_decay_seconds: 25,
+      canvas: { width: 1000, height: 1500 },
+      eye_rect: { x: 100, y: 100, w: 100, h: 50 },
+      mouth_rect: { x: 100, y: 200, w: 80, h: 40 },
+      body_path: 'body.png',
+      eye_paths: ['e0.png'],
+      mouth_paths: ['m0.png', 'm1.png', 'm2.png'],
+      pose_preload_paths: ['body.png', 'e0.png', 'm0.png', 'm1.png', 'm2.png'],
+    };
+    const loadVnAssetBlob = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+
+    const { unmount } = render(
+      <CharactersPanel
+        character={makeVnCharacter()}
+        characters={[makeVnCharacter()]}
+        activeCharacterId="miku_nakano"
+        activeEmotion="happy"
+        activeAssetId="miku_core_idle_neutral"
+        activeVnState={vnStateSample}
+        loadVnAssetBlob={loadVnAssetBlob}
+        onCycleVnVariant={vi.fn()}
+        onnxVoicePackStatus="unconfigured"
+        onPreviewAsset={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    vi.useFakeTimers();
+    const lipSyncBtn = screen.getByRole('button', { name: 'Thử nhép môi' });
+    fireEvent.click(lipSyncBtn);
+    expect(lipSyncBtn).toHaveAttribute('aria-pressed', 'true');
+
+    const getMouthFrame = () =>
+      document.querySelector('[data-vn-layer="mouth"]')?.getAttribute('data-mouth-frame');
+
+    expect(getMouthFrame()).toBe('1');
+    await act(async () => {
+      vi.advanceTimersByTime(115);
+    });
+    expect(getMouthFrame()).toBe('2');
+    await act(async () => {
+      vi.advanceTimersByTime(115);
+    });
+    expect(getMouthFrame()).toBe('1');
+    await act(async () => {
+      vi.advanceTimersByTime(115);
+    });
+    expect(getMouthFrame()).toBe('0');
+
+    // Toggle off resets mouth frame cleanly
+    fireEvent.click(lipSyncBtn);
+    expect(lipSyncBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(getMouthFrame()).toBe('0');
+
+    // Re-enable and unmount while active — no errors on subsequent timer ticks
+    fireEvent.click(lipSyncBtn);
+    unmount();
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+
+    // Now test useSidecarSession().cycleVnVariant() across multiple poses & variants
+    vi.useRealTimers();
+    const multiPoseRig: VnRigManifestPublic = {
+      schema_version: '1.0',
+      character_id: 'miku_nakano',
+      render_mode: 'vn_layered',
+      default_outfit: 'school',
+      idle_decay_seconds: 25,
+      outfits: {
+        school: {
+          label: 'Đồng phục',
+          default_pose: 'pose_a',
+          emotion_to_poses: { happy: ['pose_a', 'pose_b'] },
+          poses: {
+            pose_a: {
+              body: 'a/body.png',
+              canvas: { width: 1000, height: 1500 },
+              layers: {
+                eye_rect: { x: 100, y: 100, w: 100, h: 50 },
+                mouth_rect: { x: 100, y: 200, w: 80, h: 40 },
+              },
+              expressions: {
+                neutral: [
+                  {
+                    id: 'n1',
+                    min_intensity: 0,
+                    max_intensity: 1,
+                    eyes: ['a/e0.png'],
+                    mouth: ['a/m0.png'],
+                    motion: 'none',
+                    blink: true,
+                  },
+                ],
+                happy: [
+                  {
+                    id: 'v1',
+                    min_intensity: 0,
+                    max_intensity: 0.6,
+                    eyes: ['a/e1.png'],
+                    mouth: ['a/m0.png'],
+                    motion: 'none',
+                    blink: true,
+                  },
+                  {
+                    id: 'v2',
+                    min_intensity: 0.6,
+                    max_intensity: 1,
+                    eyes: ['a/e2.png'],
+                    mouth: ['a/m0.png'],
+                    motion: 'bounce',
+                    blink: true,
+                  },
+                ],
+              },
+            },
+            pose_b: {
+              body: 'b/body.png',
+              canvas: { width: 1000, height: 1500 },
+              layers: {
+                eye_rect: { x: 100, y: 100, w: 100, h: 50 },
+                mouth_rect: { x: 100, y: 200, w: 80, h: 40 },
+              },
+              expressions: {
+                happy: [
+                  {
+                    id: 'v3',
+                    min_intensity: 0,
+                    max_intensity: 1,
+                    eyes: ['b/e1.png'],
+                    mouth: ['b/m0.png'],
+                    motion: 'sway',
+                    blink: true,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const vnPackChar = makeVnCharacter();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/health')) {
+        return new Response(
+          JSON.stringify({
+            status: 'healthy',
+            version: '0.5.0',
+            environment: 'dev',
+            uptime_seconds: 1,
+            active_sessions: 1,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/api/v1/config')) {
+        return new Response(
+          JSON.stringify({
+            version: '0.5.0',
+            environment: 'dev',
+            default_output_language: 'ja-JP',
+            default_subtitle_languages: ['vi-VN'],
+            ai_access_mode: 'byok_direct',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/api/v1/characters')) {
+        return new Response(JSON.stringify({ characters: [vnPackChar], total: 1 }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith('/api/v1/characters/active')) {
+        return new Response(
+          JSON.stringify({
+            character_id: 'miku_nakano',
+            display_name: 'Nakano Miku',
+            default_asset_id: 'miku_core_idle_neutral',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/api/v1/characters/miku_nakano/vn-rig')) {
+        return new Response(JSON.stringify(multiPoseRig), { status: 200 });
+      }
+      return new Response(JSON.stringify({ conversations: [], messages: [], total: 0 }), {
+        status: 200,
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let sessionRef: ReturnType<typeof useSidecarSession> | null = null;
+    const CycleHarness = () => {
+      const session = useSidecarSession({ enableAudioPlayback: true });
+      sessionRef = session;
+      return (
+        <div data-testid="cycle-state">
+          {session.activeVnState
+            ? `${session.activeVnState.pose_id}:${session.activeVnState.variant_id}`
+            : 'none'}
+        </div>
+      );
+    };
+
+    render(<CycleHarness />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    // Switch emotion to happy -> simulate Sidecar WS echo from sendVisualState
+    await act(async () => {
+      sessionRef?.selectEmotion('happy');
+    });
+    const lastSentPayload = sendVisualStateSpy.mock.calls.at(-1)?.[0] as
+      | { vn_state?: VnRenderState }
+      | undefined;
+    expect(lastSentPayload?.vn_state?.pose_id).toBe('pose_a');
+    expect(lastSentPayload?.vn_state?.variant_id).toBe('v2');
+
+    await act(async () => {
+      capturedWsHandlers.onVisualState?.(
+        lastSentPayload,
+        {
+          turn_id: 't-happy',
+          event_id: 'ev-happy',
+          timestamp: new Date().toISOString(),
+          conversation_id: 'c1',
+          schema_version: '1.0',
+          type: 'visual.state',
+          payload: {},
+        },
+      );
+    });
+    expect(screen.getByTestId('cycle-state').textContent).toBe('pose_a:v2');
+
+    // Cycle: pose_a:v2 -> pose_b:v3 -> pose_a:v1 -> pose_a:v2
+    await act(async () => {
+      sessionRef?.cycleVnVariant();
+    });
+    expect(screen.getByTestId('cycle-state').textContent).toBe('pose_b:v3');
+
+    await act(async () => {
+      sessionRef?.cycleVnVariant();
+    });
+    expect(screen.getByTestId('cycle-state').textContent).toBe('pose_a:v1');
+
+    await act(async () => {
+      sessionRef?.cycleVnVariant();
+    });
+    expect(screen.getByTestId('cycle-state').textContent).toBe('pose_a:v2');
+    expect(sendVisualStateSpy).toHaveBeenCalled();
   });
 });

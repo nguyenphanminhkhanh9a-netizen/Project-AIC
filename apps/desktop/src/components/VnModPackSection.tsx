@@ -253,7 +253,9 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
         <div className="vn-mod-pack-controls">
           {character.vn_outfits && character.vn_outfits.length > 0 && (
             <div className="vn-mod-pack-outfits-wrap">
-              <div className="wardrobe-section-label">TRANG PHỤC VISUAL NOVEL</div>
+              <div className="wardrobe-section-label">
+                TRANG PHỤC ({character.vn_outfits.length} BỘ)
+              </div>
               <div className="vn-mod-pack-outfits">
                 {character.vn_outfits.map((outfit) => {
                   const isActive = !scheduleEnabled && activeOutfit === outfit.outfit_id;
@@ -274,14 +276,28 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
             </div>
           )}
 
-          <label className="vn-mod-pack-schedule-toggle">
+          <label className="vn-toggle-switch">
             <input
               type="checkbox"
+              className="vn-toggle-switch-input"
               checked={scheduleEnabled}
               disabled={isUpdatingOutfit || !onSelectVnOutfit}
               onChange={(e) => void handleToggleSchedule(e.target.checked)}
             />
-            <span>Tự đổi trang phục theo khung giờ (Sáng / Chiều / Tối)</span>
+            <span
+              className={`vn-toggle-switch-track ${scheduleEnabled ? 'is-on' : ''}`}
+              aria-hidden="true"
+            >
+              <span className="vn-toggle-switch-thumb" />
+            </span>
+            <span className="vn-toggle-switch-copy">
+              <span className="vn-toggle-switch-title">Tự đổi trang phục theo khung giờ</span>
+              <span className="vn-toggle-switch-sub">
+                {scheduleEnabled
+                  ? 'Sáng 6–12h · Chiều 12–17h · Hoàng hôn 17–20h · Đêm 20–6h'
+                  : 'Đang giữ cố định trang phục bạn chọn'}
+              </span>
+            </span>
           </label>
         </div>
       )}
