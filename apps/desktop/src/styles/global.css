@@ -5375,13 +5375,26 @@ body.overlay-mode #root {
   max-width: 100%;
   max-height: 100%;
   transform-origin: center bottom;
-  transition: opacity 200ms ease;
   will-change: transform, opacity;
+}
+
+.vn-layered-shell--current {
+  position: relative;
+  z-index: 2;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .vn-layered-shell--outgoing {
   position: absolute;
-  inset: 0;
+  bottom: 0;
+  left: 50%;
+  height: 100%;
+  width: auto;
+  max-width: none;
+  transform: translateX(-50%);
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 120ms ease-in 100ms;
 }
 
 .vn-layered-shell--visible {
@@ -5417,23 +5430,32 @@ body.overlay-mode #root {
 @keyframes vnBreathe {
   0%,
   100% {
-    transform: scaleY(1) translateY(0);
+    transform: scaleY(1);
   }
   50% {
-    transform: scaleY(1.008) translateY(-1px);
+    transform: scaleY(1.0025);
   }
 }
 
 .vn-breathe {
-  animation: vnBreathe 3.6s ease-in-out infinite;
+  animation: vnBreathe 4.8s ease-in-out infinite;
 }
 
 @keyframes vnMotionHopSoft {
   0% {
     transform: translateY(0);
   }
-  40% {
-    transform: translateY(-10px);
+  15% {
+    transform: translateY(3px);
+  }
+  48% {
+    transform: translateY(-8px);
+  }
+  78% {
+    transform: translateY(0);
+  }
+  90% {
+    transform: translateY(-2px);
   }
   100% {
     transform: translateY(0);
@@ -5445,27 +5467,27 @@ body.overlay-mode #root {
   100% {
     transform: translateY(0);
   }
-  25% {
-    transform: translateY(-11px);
+  12% {
+    transform: translateY(2px);
   }
-  50% {
+  36% {
+    transform: translateY(-8px);
+  }
+  56% {
     transform: translateY(0);
   }
-  75% {
-    transform: translateY(-8px);
+  76% {
+    transform: translateY(-5px);
   }
 }
 
 @keyframes vnMotionSway {
   0%,
   100% {
-    transform: rotate(0deg);
+    transform: translateY(0);
   }
-  35% {
-    transform: rotate(-1.5deg);
-  }
-  70% {
-    transform: rotate(1.5deg);
+  50% {
+    transform: translateY(4px);
   }
 }
 
@@ -5474,14 +5496,17 @@ body.overlay-mode #root {
   100% {
     transform: translateX(0);
   }
-  25% {
-    transform: translateX(-5px);
+  20% {
+    transform: translateX(-4px);
   }
-  50% {
-    transform: translateX(5px);
+  40% {
+    transform: translateX(4px);
   }
-  75% {
+  60% {
     transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(2px);
   }
 }
 
@@ -5490,7 +5515,7 @@ body.overlay-mode #root {
     transform: translateY(0);
   }
   45% {
-    transform: translateY(8px);
+    transform: translateY(7px);
   }
   100% {
     transform: translateY(0);
@@ -5499,39 +5524,52 @@ body.overlay-mode #root {
 
 @keyframes vnMotionSurprisedJump {
   0% {
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
   30% {
-    transform: translateY(-14px) scale(1.02);
+    transform: translateY(-10px);
   }
   100% {
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 .vn-motion--hop_soft {
-  animation: vnMotionHopSoft 420ms ease-out 1, vnBreathe 3.6s ease-in-out 440ms infinite;
+  animation: vnMotionHopSoft 360ms cubic-bezier(0.22, 1, 0.36, 1) 1,
+    vnBreathe 4.8s ease-in-out 380ms infinite;
 }
 
 .vn-motion--hop_double {
-  animation: vnMotionHopDouble 560ms ease-out 1, vnBreathe 3.6s ease-in-out 580ms infinite;
+  animation: vnMotionHopDouble 440ms ease-out 1, vnBreathe 4.8s ease-in-out 460ms infinite;
 }
 
 .vn-motion--sway {
-  animation: vnMotionSway 700ms ease-in-out 1, vnBreathe 3.6s ease-in-out 720ms infinite;
+  animation: vnMotionSway 260ms ease-in-out 1, vnBreathe 4.8s ease-in-out 280ms infinite;
 }
 
 .vn-motion--pout_shake {
-  animation: vnMotionPoutShake 380ms ease-in-out 1, vnBreathe 3.6s ease-in-out 400ms infinite;
+  animation: vnMotionPoutShake 225ms linear 1, vnBreathe 4.8s ease-in-out 245ms infinite;
 }
 
 .vn-motion--sad_drop {
-  animation: vnMotionSadDrop 520ms ease-out 1, vnBreathe 3.6s ease-in-out 540ms infinite;
+  animation: vnMotionSadDrop 360ms ease-in-out 1, vnBreathe 4.8s ease-in-out 380ms infinite;
 }
 
 .vn-motion--surprised_jump {
-  animation: vnMotionSurprisedJump 360ms cubic-bezier(0.22, 1, 0.36, 1) 1,
-    vnBreathe 3.6s ease-in-out 380ms infinite;
+  animation: vnMotionSurprisedJump 250ms cubic-bezier(0.22, 1, 0.36, 1) 1,
+    vnBreathe 4.8s ease-in-out 270ms infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vn-breathe,
+  .vn-motion--hop_soft,
+  .vn-motion--hop_double,
+  .vn-motion--sway,
+  .vn-motion--pout_shake,
+  .vn-motion--sad_drop,
+  .vn-motion--surprised_jump {
+    animation: none !important;
+  }
 }
 
 
@@ -5761,6 +5799,10 @@ body.overlay-mode #root {
   max-height: 100%;
   height: 100%;
   width: auto;
+}
+
+.vn-live-preview-layered .vn-layered-shell--outgoing {
+  max-width: none;
 }
 
 .vn-live-preview-static-img {
