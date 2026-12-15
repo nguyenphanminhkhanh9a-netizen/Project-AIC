@@ -20,6 +20,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from app.core.audio_store import EphemeralAudioStore
@@ -55,6 +56,7 @@ from app.storage.repositories import (
     ProviderProfileRecord,
     ProviderProfileRepository,
 )
+from app.storage.vn_pack_loader import try_load_character_vn_rig
 
 logger = logging.getLogger("project_aic.orchestrator")
 _SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -132,6 +134,7 @@ class ConversationOrchestrator:
         audio_store: EphemeralAudioStore | None = None,
         memory_service: MemoryService | None = None,
         visual_rotation_state: dict[tuple[str, str], str] | None = None,
+        vn_visual_state: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -148,6 +151,9 @@ class ConversationOrchestrator:
         )
         self._visual_rotation_state: dict[tuple[str, str], str] = (
             visual_rotation_state if visual_rotation_state is not None else {}
+        )
+        self._vn_visual_state: dict[str, dict[str, Any]] = (
+            vn_visual_state if vn_visual_state is not None else {}
         )
 
     async def _process_turn_memory_nonfatal(
@@ -383,6 +389,13 @@ class ConversationOrchestrator:
         visual_engine = EmotionVisualEngine(CharacterAssetResolver(manifest))
         normalized_emotion = (turn.emotion.label or "neutral").strip().lower()
         rotation_key = (character_id, normalized_emotion)
+        loaded_vn_rig = await try_load_character_vn_rig(
+            self._db_manager,
+            character_id,
+            verify_files=True,
+        )
+        vn_rig = loaded_vn_rig[1] if loaded_vn_rig is not None else None
+        vn_session_state = self._vn_visual_state.setdefault(character_id, {})
         visual_state = visual_engine.resolve_visual_state(
             character_id=character_id,
             emotion=turn.emotion.label,
@@ -391,6 +404,8 @@ class ConversationOrchestrator:
             animation=turn.animation or "speaking",
             requested_effects=turn.effects,
             previous_asset_id=self._visual_rotation_state.get(rotation_key),
+            vn_rig=vn_rig,
+            vn_session_state=vn_session_state,
         )
         self._visual_rotation_state[rotation_key] = visual_state.asset_id
 

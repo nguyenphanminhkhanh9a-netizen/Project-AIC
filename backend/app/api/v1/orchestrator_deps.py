@@ -196,6 +196,11 @@ async def build_orchestrator_from_state(
         visual_rotation_state = {}
         state.visual_rotation_state = visual_rotation_state
 
+    vn_visual_state = getattr(state, "vn_visual_state", None)
+    if not isinstance(vn_visual_state, dict):
+        vn_visual_state = {}
+        state.vn_visual_state = vn_visual_state
+
     return ConversationOrchestrator(
         db_manager=resolved_db,
         ai_router=ai_router,
@@ -204,4 +209,5 @@ async def build_orchestrator_from_state(
         audio_store=audio_store,
         memory_service=memory_service,
         visual_rotation_state=visual_rotation_state,
+        vn_visual_state=vn_visual_state,
     )

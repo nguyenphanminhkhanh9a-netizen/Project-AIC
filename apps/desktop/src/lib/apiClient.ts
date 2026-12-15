@@ -4,6 +4,7 @@ import type {
   AutoDiscoverAssetRequest,
   CharacterJournalResponse,
   CharactersListResponse,
+  CharacterSummary,
   ConversationMessagesResponse,
   ConversationsListResponse,
   ConversationSummary,
@@ -49,6 +50,7 @@ import type {
   UpdateProactiveSettingsRequest,
   UpdateReminderRequest,
   UpsertProviderProfileRequest,
+  VnRigManifestPublic,
   VoiceTurnResponse,
 } from './types';
 
@@ -168,6 +170,56 @@ export class SidecarApiClient {
       throw new Error(`Asset fetch failed with status ${res.status}`);
     }
     return res.blob();
+  }
+
+  buildVnAssetUrl(characterId: string, relPath: string): string {
+    const encodedChar = encodeURIComponent(characterId);
+    const encodedPath = encodeURIComponent(relPath);
+    return `${this.baseUrl}/api/v1/characters/${encodedChar}/vn-asset?path=${encodedPath}`;
+  }
+
+  async fetchCharacterVnAssetBlob(characterId: string, relPath: string): Promise<Blob> {
+    const res = await fetch(this.buildVnAssetUrl(characterId, relPath), {
+      method: 'GET',
+      headers: {
+        'X-AIC-Session-Token': this.sessionToken,
+      },
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải ảnh Visual Novel');
+    }
+    return res.blob();
+  }
+
+  async getCharacterVnRig(characterId: string): Promise<VnRigManifestPublic> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/vn-rig`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải cấu hình Visual Novel');
+    }
+    return (await res.json()) as VnRigManifestPublic;
+  }
+
+  async setCharacterVnPackPath(
+    characterId: string,
+    path: string | null,
+  ): Promise<CharacterSummary> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/vn-pack-path`, {
+      method: 'PUT',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ path }),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể cập nhật gói Visual Novel');
+    }
+    return (await res.json()) as CharacterSummary;
   }
 
   private async buildApiError(res: Response, fallback: string): Promise<SidecarApiError> {
