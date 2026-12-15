@@ -7,6 +7,7 @@ import re
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,7 +28,13 @@ from app.domain.vn_rig import VnRigManifest
 from app.main import create_app
 from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
 from app.orchestrator.prompt_composer import CharacterPersona, PromptComposer
-from app.orchestrator.visual_engine import KNOWN_EMOTIONS, EmotionVisualEngine, normalize_emotion
+from app.orchestrator.visual_engine import (
+    KNOWN_EMOTIONS,
+    EmotionVisualEngine,
+    detect_explicit_pose_change_request,
+    normalize_emotion,
+    resolve_vn_render_state,
+)
 from app.providers.gpt_sovits_tts import resolve_emotion_prosody
 from app.storage.database import DatabaseManager
 from app.storage.vn_pack_loader import load_vn_rig
@@ -803,3 +810,46 @@ def test_aicpack_import_security_and_tristate_schedule(
         assert str(rel_custom.resolve()) not in resp_rig_escape.text
         assert ".vn_pack_staging_" not in resp_rig_escape.text
         assert not re.search(r"[A-Za-z]:\\", resp_rig_escape.text)
+
+
+def test_detect_explicit_pose_change_request_and_force_pose_bypass(tmp_path: Path) -> None:
+    assert detect_explicit_pose_change_request("đổi dáng đứng nào") is True
+    assert detect_explicit_pose_change_request("hãy đổi tư thế khác đi") is True
+    assert detect_explicit_pose_change_request("change pose please") is True
+    assert detect_explicit_pose_change_request("hôm nay mình đi quay video") is False
+    assert detect_explicit_pose_change_request("dáng váy này đẹp quá") is False
+    assert detect_explicit_pose_change_request("chào buổi tối") is False
+
+    rig = _create_vn_pack_with_multi_poses(tmp_path / "miku_vn_force_pose")
+    session_state: dict[str, Any] = {}
+
+    first = resolve_vn_render_state(
+        rig,
+        emotion="happy",
+        intensity=0.8,
+        session_state=session_state,
+    )
+    assert first is not None
+    assert first["pose_id"] == "pose_a"
+
+    # Normal turn respects POSE_COOLDOWN_TURNS (stays on pose_a)
+    second = resolve_vn_render_state(
+        rig,
+        emotion="happy",
+        intensity=0.8,
+        session_state=session_state,
+        force_pose_change=False,
+    )
+    assert second is not None
+    assert second["pose_id"] == "pose_a"
+
+    # Explicit pose change request bypasses POSE_COOLDOWN_TURNS immediately
+    third = resolve_vn_render_state(
+        rig,
+        emotion="happy",
+        intensity=0.8,
+        session_state=session_state,
+        force_pose_change=True,
+    )
+    assert third is not None
+    assert third["pose_id"] == "pose_b"

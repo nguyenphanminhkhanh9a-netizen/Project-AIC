@@ -857,25 +857,27 @@ class TestEmotionProsodyAndExtraReferences:
             0.85,
         )
 
-        # happy increases speed/temp/top_p
+        # happy keeps speed=1.0 (clean split_bucket) while modulating temp/top_p
         h_speed, h_temp, h_top_p = resolve_emotion_prosody("happy", 1.0)
-        assert (h_speed, h_temp, h_top_p) == (1.06, 0.83, 0.89)
+        assert (h_speed, h_temp, h_top_p) == (1.0, 0.83, 0.89)
 
-        # shy decreases
+        # shy decreases temp/top_p while keeping speed=1.0
         s_speed, s_temp, s_top_p = resolve_emotion_prosody("shy", 0.5)
-        assert (s_speed, s_temp, s_top_p) == (0.965, 0.725, 0.835)
+        assert (s_speed, s_temp, s_top_p) == (1.0, 0.725, 0.835)
 
-        # comforting decreases more
+        # comforting decreases temp/top_p more while keeping speed=1.0
         c_speed, c_temp, c_top_p = resolve_emotion_prosody("comforting", 1.0)
-        assert (c_speed, c_temp, c_top_p) == (0.91, 0.68, 0.81)
+        assert (c_speed, c_temp, c_top_p) == (1.0, 0.68, 0.81)
 
-        # pout increases slightly
+        # pout increases temp/top_p slightly while keeping speed=1.0
         p_speed, p_temp, p_top_p = resolve_emotion_prosody("pout", 1.0)
-        assert (p_speed, p_temp, p_top_p) == (1.04, 0.81, 0.87)
+        assert (p_speed, p_temp, p_top_p) == (1.0, 0.81, 0.87)
 
-        # clamping at safety bounds
-        assert resolve_emotion_prosody("happy", 2.0, 1.24, 1.03, 0.94) == (1.25, 1.05, 0.95)
-        assert resolve_emotion_prosody("comforting", 2.0, 0.82, 0.56, 0.71) == (0.80, 0.55, 0.70)
+        # manual base_speed_factor is respected and clamped in [0.80, 1.25]
+        assert resolve_emotion_prosody("happy", 2.0, 1.24, 1.03, 0.94) == (1.24, 1.05, 0.95)
+        assert resolve_emotion_prosody("comforting", 2.0, 0.82, 0.56, 0.71) == (0.82, 0.55, 0.70)
+        assert resolve_emotion_prosody("happy", 1.0, 1.50, 0.75, 0.85) == (1.25, 0.83, 0.89)
+        assert resolve_emotion_prosody("comforting", 1.0, 0.50, 0.75, 0.85) == (0.80, 0.68, 0.81)
 
     async def test_local_strategy_applies_emotion_prosody_and_can_disable(
         self, tmp_path: Path
@@ -920,7 +922,7 @@ class TestEmotionProsodyAndExtraReferences:
             )
         )
         assert res.success is True
-        assert captured[0]["speed_factor"] < 1.0
+        assert captured[0]["speed_factor"] == 1.0
         assert captured[0]["temperature"] < 0.75
 
         # Disable emotion_prosody_enabled
@@ -998,5 +1000,47 @@ class TestEmotionProsodyAndExtraReferences:
                 },
             )
             assert resp.status_code == 200
-            assert captured[0]["speed_factor"] > 1.0
+            assert captured[0]["speed_factor"] == 1.0
             assert captured[0]["temperature"] > 0.75
+
+    async def test_manager_startup_timeout_and_windows_tree_kill_on_stop(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        manager = GPTSoVitsServerManager()
+        assert manager._startup_timeout_seconds == 90.0
+
+        tree_killed_pids: list[int] = []
+
+        async def fake_tree_kill(pid: int) -> None:
+            tree_killed_pids.append(pid)
+
+        class _HangingProc:
+            pid = 43210
+            returncode: int | None = None
+            terminated = False
+            killed = False
+
+            async def wait(self) -> int:
+                if self.killed or self.terminated:
+                    self.returncode = 0
+                    return 0
+                await asyncio.sleep(10)
+                return 0
+
+            def terminate(self) -> None:
+                self.terminated = True
+
+            def kill(self) -> None:
+                self.killed = True
+
+        fake_proc = _HangingProc()
+        manager._process = fake_proc  # type: ignore[assignment]
+        manager._state = "running"
+
+        monkeypatch.setattr("app.providers.gpt_sovits_manager.os.name", "nt")
+        monkeypatch.setattr(manager, "_terminate_process_tree_windows", fake_tree_kill)
+
+        await manager._stop_server_unlocked(9880)
+        assert tree_killed_pids == [43210]
+        assert fake_proc.terminated is True
+        assert manager._state == "stopped"
