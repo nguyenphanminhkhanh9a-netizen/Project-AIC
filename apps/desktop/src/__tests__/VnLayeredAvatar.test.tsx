@@ -643,4 +643,208 @@ describe('VnLayeredSprite, AvatarStage, LipSync & StageSync', () => {
     expect(outgoingMatch![0]).toContain('bottom: 0');
     expect(outgoingMatch![0]).not.toContain('inset: 0');
   });
+
+  it('keeps previous pose visible until next pose essential assets resolve (True Preload-Before-Swap)', async () => {
+    vi.useFakeTimers();
+    const pendingResolvers: Array<() => void> = [];
+    const loader = vi.fn((_charId: string, relPath: string) => {
+      if (relPath.includes('/pose_b/')) {
+        return new Promise<Blob>((resolve) => {
+          pendingResolvers.push(() => resolve(new Blob(['png'], { type: 'image/png' })));
+        });
+      }
+      return Promise.resolve(new Blob(['png'], { type: 'image/png' }));
+    });
+
+    const poseA = makeVnState({
+      pose_id: 'pose_a',
+      body_path: 'outfits/school/poses/pose_a/body.png',
+      eye_paths: ['outfits/school/poses/pose_a/eyes/open.png'],
+      mouth_paths: ['outfits/school/poses/pose_a/mouths/closed.png'],
+      pose_preload_paths: [
+        'outfits/school/poses/pose_a/body.png',
+        'outfits/school/poses/pose_a/eyes/open.png',
+        'outfits/school/poses/pose_a/mouths/closed.png',
+      ],
+    });
+    const poseB = makeVnState({
+      pose_id: 'pose_b',
+      body_path: 'outfits/school/poses/pose_b/body.png',
+      eye_paths: ['outfits/school/poses/pose_b/eyes/open.png'],
+      mouth_paths: ['outfits/school/poses/pose_b/mouths/closed.png'],
+      pose_preload_paths: [
+        'outfits/school/poses/pose_b/body.png',
+        'outfits/school/poses/pose_b/eyes/open.png',
+        'outfits/school/poses/pose_b/mouths/closed.png',
+      ],
+    });
+
+    const { container, rerender } = render(
+      <VnLayeredSprite
+        vnState={poseA}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Switch to pose_b while its assets are still pending
+    rerender(
+      <VnLayeredSprite
+        vnState={poseB}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    // Wait past 150ms fallback window — pose_a MUST remain rendered with valid body img and NO outgoing shell
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    const currentBeforeResolve = container.querySelector('.vn-layered-shell--current');
+    expect(currentBeforeResolve?.getAttribute('data-vn-pose')).toBe('pose_a');
+    expect(
+      currentBeforeResolve?.querySelector('[data-vn-layer="body"]')?.getAttribute('src'),
+    ).toBeTruthy();
+    expect(container.querySelector('.vn-layered-shell--outgoing')).toBeNull();
+
+    // Now resolve all pose_b assets -> crossfade commits with both shells visible
+    await act(async () => {
+      for (const resolveFn of pendingResolvers) {
+        resolveFn();
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(
+      container.querySelector('.vn-layered-shell--outgoing')?.getAttribute('data-vn-pose'),
+    ).toBe('pose_a');
+    const currentAfterResolve = container.querySelector('.vn-layered-shell--current');
+    expect(currentAfterResolve?.getAttribute('data-vn-pose')).toBe('pose_b');
+    expect(
+      currentAfterResolve?.querySelector('[data-vn-layer="body"]')?.getAttribute('src'),
+    ).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(220);
+    });
+    expect(container.querySelectorAll('.vn-layered-shell')).toHaveLength(1);
+    expect(container.querySelector('.vn-layered-shell')?.getAttribute('data-vn-pose')).toBe(
+      'pose_b',
+    );
+  });
+
+  it('keeps recent poses in LRU cache (zero refetch on toggle back) and revokes all URLs on unmount', async () => {
+    vi.useFakeTimers();
+    const loader = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+
+    const poseA = makeVnState({
+      pose_id: 'pose_a',
+      body_path: 'outfits/school/poses/pose_a/body.png',
+      eye_paths: ['outfits/school/poses/pose_a/eyes/open.png'],
+      mouth_paths: ['outfits/school/poses/pose_a/mouths/closed.png'],
+      pose_preload_paths: [
+        'outfits/school/poses/pose_a/body.png',
+        'outfits/school/poses/pose_a/eyes/open.png',
+        'outfits/school/poses/pose_a/mouths/closed.png',
+      ],
+    });
+    const poseB = makeVnState({
+      pose_id: 'pose_b',
+      body_path: 'outfits/school/poses/pose_b/body.png',
+      eye_paths: ['outfits/school/poses/pose_b/eyes/open.png'],
+      mouth_paths: ['outfits/school/poses/pose_b/mouths/closed.png'],
+      pose_preload_paths: [
+        'outfits/school/poses/pose_b/body.png',
+        'outfits/school/poses/pose_b/eyes/open.png',
+        'outfits/school/poses/pose_b/mouths/closed.png',
+      ],
+    });
+
+    const { rerender, unmount } = render(
+      <VnLayeredSprite
+        vnState={poseA}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const poseACallsAfterInit = loader.mock.calls.filter((c) =>
+      String(c[1]).includes('/pose_a/'),
+    ).length;
+    expect(poseACallsAfterInit).toBeGreaterThan(0);
+
+    // Switch pose_a -> pose_b
+    rerender(
+      <VnLayeredSprite
+        vnState={poseB}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(220);
+    });
+
+    // Switch back pose_b -> pose_a: must NOT refetch pose_a assets
+    rerender(
+      <VnLayeredSprite
+        vnState={poseA}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      vi.advanceTimersByTime(220);
+    });
+
+    const poseACallsAfterToggleBack = loader.mock.calls.filter((c) =>
+      String(c[1]).includes('/pose_a/'),
+    ).length;
+    expect(poseACallsAfterToggleBack).toBe(poseACallsAfterInit);
+
+    const createdUrls = (URL.createObjectURL as ReturnType<typeof vi.fn>).mock.results.map(
+      (r) => r.value as string,
+    );
+    unmount();
+    const revokedUrls = (URL.revokeObjectURL as ReturnType<typeof vi.fn>).mock.calls.map(
+      (c) => c[0] as string,
+    );
+    for (const url of createdUrls) {
+      expect(revokedUrls).toContain(url);
+    }
+  });
 });
