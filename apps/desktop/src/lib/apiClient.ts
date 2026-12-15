@@ -24,7 +24,11 @@ import type {
   MemoryChangelogResponse,
   MemoryExportResponse,
   MemoryPublic,
+  OnnxCatalogResponse,
+  OnnxInstallStatus,
+  OnnxVoicePackInspection,
   PreviewGptSovitsVoiceRequest,
+  PreviewOnnxVoiceRequest,
   ProactiveDecisionKind,
   ProactiveEvaluateResponse,
   ProactiveEventsListResponse,
@@ -1161,5 +1165,121 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể tạo đoạn nghe thử giọng nói'));
     }
     return res.blob();
+  }
+
+  async inspectOnnxVoicePack(
+    characterId: string,
+    voicePackDir?: string | null,
+  ): Promise<OnnxVoicePackInspection> {
+    const params = new URLSearchParams({ character_id: characterId });
+    if (voicePackDir && voicePackDir.trim()) {
+      params.set('voice_pack_dir', voicePackDir.trim());
+    }
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/providers/tts/onnx/inspect?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể kiểm tra Voice Pack ONNX'));
+    }
+    return (await res.json()) as OnnxVoicePackInspection;
+  }
+
+  async importOnnxVoicePack(
+    characterId: string,
+    file: File,
+  ): Promise<OnnxVoicePackInspection> {
+    const form = new FormData();
+    form.append('character_id', characterId);
+    form.append('file', file);
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/onnx/import`, {
+      method: 'POST',
+      headers: this.authHeaders(),
+      body: form,
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể nhập gói giọng ONNX'));
+    }
+    return (await res.json()) as OnnxVoicePackInspection;
+  }
+
+  async previewOnnxVoice(payload: PreviewOnnxVoiceRequest): Promise<Blob> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/onnx/preview`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể nghe thử giọng ONNX'));
+    }
+    return res.blob();
+  }
+
+  async getOnnxVoiceCatalog(): Promise<OnnxCatalogResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/onnx/catalog`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể tải danh mục giọng ONNX'));
+    }
+    return (await res.json()) as OnnxCatalogResponse;
+  }
+
+  async installOnnxVoicePack(
+    characterId: string,
+    targetDir?: string | null,
+  ): Promise<OnnxInstallStatus> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/onnx/install`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        character_id: characterId,
+        target_dir: targetDir ?? null,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể cài đặt gói giọng ONNX'));
+    }
+    return (await res.json()) as OnnxInstallStatus;
+  }
+
+  async getOnnxInstallStatus(characterId: string): Promise<OnnxInstallStatus> {
+    const params = new URLSearchParams({ character_id: characterId });
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/providers/tts/onnx/install/status?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể lấy trạng thái tải ONNX'));
+    }
+    return (await res.json()) as OnnxInstallStatus;
+  }
+
+  async cancelOnnxInstall(characterId: string): Promise<OnnxInstallStatus> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/onnx/install/cancel`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ character_id: characterId }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, 'Không thể hủy tải gói giọng ONNX'));
+    }
+    return (await res.json()) as OnnxInstallStatus;
   }
 }

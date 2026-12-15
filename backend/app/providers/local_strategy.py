@@ -40,6 +40,7 @@ from app.providers.openai_compatible_llm import (
     OpenAICompatibleLLMProvider,
 )
 from app.providers.stt_noise_filter import resolve_stt_language
+from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
@@ -282,11 +283,31 @@ class LocalAccessStrategy:
             emotion = str(request.payload.get("emotion", "neutral"))
             raw_intensity = request.payload.get("intensity", 0.5)
             intensity = float(raw_intensity) if isinstance(raw_intensity, (int, float)) else 0.5
+            raw_pack_dir = extra.get("voice_pack_dir")
+            voice_pack_dir = str(raw_pack_dir).strip() if isinstance(raw_pack_dir, str) else ""
+            effective_ext_dir = voice_pack_dir or None
+            imported_voice_dir = CustomAssetStore().root_dir / character_id / "onnx_voice"
+
+            def _read_float(key: str, default: float) -> float:
+                val = extra.get(key, default)
+                return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else default
+
+            emotion_prosody_enabled = bool(extra.get("emotion_prosody_enabled", True))
+            length_scale = _read_float("length_scale", 1.0)
+            sdp_ratio = _read_float("sdp_ratio", 0.2)
+            noise_scale = _read_float("noise_scale", 0.6)
+            noise_scale_w = _read_float("noise_scale_w", 0.8)
+
             provider = self._onnx_tts_cache.get(character_id)
+            if provider is not None and provider.voice_pack_dir != effective_ext_dir:
+                provider.unload()
+                provider = None
             if provider is None:
                 provider = OnnxStyleBertVits2TTSProvider(
                     characters_dir=self._characters_dir,
                     character_id=character_id,
+                    voice_pack_dir=effective_ext_dir,
+                    imported_voice_dir=imported_voice_dir,
                     session_factory=self._onnx_session_factory,
                     phonemizer=self._onnx_phonemizer,
                 )
@@ -297,6 +318,11 @@ class LocalAccessStrategy:
                     voice_profile_id,
                     emotion=emotion,
                     intensity=intensity,
+                    length_scale=length_scale,
+                    sdp_ratio=sdp_ratio,
+                    noise_scale=noise_scale,
+                    noise_scale_w=noise_scale_w,
+                    emotion_prosody_enabled=emotion_prosody_enabled,
                 )
             except TTSProviderError as exc:
                 return self._error_result(request.capability, exc.error_code, exc.message)

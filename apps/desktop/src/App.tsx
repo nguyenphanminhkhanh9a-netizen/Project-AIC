@@ -470,6 +470,15 @@ export function App() {
             onStartGptSovitsServer={providerSettings.startGptSovitsServer}
             onStopGptSovitsServer={providerSettings.stopGptSovitsServer}
             onPreviewGptSovitsVoice={providerSettings.previewGptSovitsVoice}
+            onnxPackInspection={providerSettings.onnxPackInspection}
+            onnxCatalog={providerSettings.onnxCatalog}
+            onnxInstallStatus={providerSettings.onnxInstallStatus}
+            isOnnxBusy={providerSettings.isOnnxBusy}
+            onInspectOnnxVoicePack={providerSettings.inspectOnnxVoicePack}
+            onImportOnnxVoicePack={providerSettings.importOnnxVoicePack}
+            onPreviewOnnxVoice={providerSettings.previewOnnxVoice}
+            onInstallOnnxVoicePack={providerSettings.installOnnxVoicePack}
+            onCancelOnnxInstall={providerSettings.cancelOnnxInstall}
             characterId={currentCharacterId}
             onSaveSttByok={providerSettings.saveSttByok}
             onSaveSttGroq={providerSettings.saveSttGroq}

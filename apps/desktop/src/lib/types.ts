@@ -852,3 +852,57 @@ export interface PreviewGptSovitsVoiceRequest {
   intensity?: number;
   emotion_prosody_enabled?: boolean;
 }
+
+export interface OnnxVoicePackInspection {
+  character_id: string;
+  ready: boolean;
+  source_kind: 'external' | 'imported' | 'builtin' | 'missing';
+  pack_folder_name?: string | null;
+  sampling_rate: number;
+  available_styles: string[];
+  mapped_emotions: Record<string, string>;
+  has_manifest_sha256: boolean;
+  sha256_verified: boolean;
+  onnx_size_mb: number;
+  onnxruntime_ready: boolean;
+  g2p_ready: boolean;
+  active_providers: string[];
+  missing_files: string[];
+  message: string;
+}
+
+export interface PreviewOnnxVoiceRequest {
+  character_id?: string;
+  voice_pack_dir?: string | null;
+  text?: string;
+  emotion?: EmotionKey;
+  intensity?: number;
+  length_scale?: number;
+  sdp_ratio?: number;
+  noise_scale?: number;
+  noise_scale_w?: number;
+  emotion_prosody_enabled?: boolean;
+}
+
+export interface OnnxInstallStatus {
+  character_id: string;
+  state: 'idle' | 'downloading' | 'verifying' | 'extracting' | 'completed' | 'cancelled' | 'error';
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
+  error?: string | null;
+}
+
+export interface OnnxCatalogEntryPublic {
+  character_id: string;
+  label: string;
+  version: string;
+  size_mb: number;
+  license: string;
+  installed: boolean;
+  install_status: OnnxInstallStatus;
+}
+
+export interface OnnxCatalogResponse {
+  items: OnnxCatalogEntryPublic[];
+}

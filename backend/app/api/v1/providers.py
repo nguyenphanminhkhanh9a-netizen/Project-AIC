@@ -10,12 +10,25 @@ Enforces:
 
 from __future__ import annotations
 
+import contextlib
 import re
+import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field
 
 from app.api.v1.characters import resolve_characters_dir
@@ -60,7 +73,21 @@ from app.providers.local_whisper_stt import (
     ALLOWED_WHISPER_MODELS,
     probe_local_whisper_readiness,
 )
-from app.providers.onnx_sbv2_tts import probe_onnx_voice_pack
+from app.providers.onnx_sbv2_tts import (
+    OnnxStyleBertVits2TTSProvider,
+    OnnxVoicePackInspection,
+    inspect_onnx_voice_pack,
+    probe_onnx_voice_pack,
+)
+from app.providers.onnx_voice_installer import (
+    MAX_ONNX_ARCHIVE_UPLOAD_BYTES,
+    OnnxCatalogEntryPublic,
+    OnnxInstallStatus,
+    OnnxVoiceCatalogDownloader,
+    OnnxVoiceInstallerError,
+    extract_and_validate_onnx_voice_pack,
+    sanitize_installer_error,
+)
 from app.providers.openai_compatible_llm import (
     OLLAMA_DEFAULT_BASE_URL,
     OPENAI_COMPATIBLE_DEFAULT_BASE_URLS,
@@ -69,6 +96,7 @@ from app.providers.openai_compatible_llm import (
     SUPPORTED_OPENROUTER_MODELS,
     probe_openai_compatible_connection,
 )
+from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
@@ -621,6 +649,14 @@ async def upsert_provider_profile(
                     sibling_extra["tts_enabled"] = False
                     sibling.extra_config_json = sibling_extra
                     await repo.upsert(sibling)
+
+    if payload.capability == AICapability.TTS and payload.provider == "onnx_sbv2":
+        onnx_cache = getattr(request.app.state, "onnx_tts_cache", None)
+        if isinstance(onnx_cache, dict):
+            char_id = str(sanitized_extra.get("character_id", "miku_nakano"))
+            cached = onnx_cache.pop(char_id, None)
+            if cached is not None and hasattr(cached, "unload"):
+                cached.unload()
         # Ensure at most one STT profile is active (stt_active=True) at a time
         if payload.capability == AICapability.STT and sanitized_extra.get("stt_active", True):
             sibling_stt = await repo.list_by_capability(AICapability.STT.value)
@@ -735,10 +771,15 @@ async def test_provider_profile(
                 "onnx_phonemizer_installed_override",
                 None,
             )
+            raw_ext_dir = extra.get("voice_pack_dir")
+            ext_dir = str(raw_ext_dir).strip() if isinstance(raw_ext_dir, str) else ""
+            imported_dir = CustomAssetStore().root_dir / character_id / "onnx_voice"
             probe = probe_onnx_voice_pack(
                 chars_dir,
                 character_id,
                 phonemizer_installed_override=phonemizer_override,
+                voice_pack_dir=ext_dir or None,
+                imported_voice_dir=imported_dir,
             )
             async with db.get_connection() as conn:
                 repo = ProviderProfileRepository(conn)
@@ -1106,3 +1147,323 @@ async def preview_gpt_sovits_voice(
         media_type="audio/wav",
         headers={"Cache-Control": "no-store"},
     )
+
+
+_ONNX_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+def _resolve_onnx_chars_dir(request: Request) -> Path:
+    override = getattr(request.app.state, "characters_dir", None)
+    return Path(override) if override is not None else resolve_characters_dir()
+
+
+def _validate_onnx_character_id(character_id: str) -> str:
+    clean_id = character_id.strip() if isinstance(character_id, str) else ""
+    if not _ONNX_CHAR_ID_RE.match(clean_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "invalid_character_id",
+                "message": "Character ID không hợp lệ cho Voice Pack ONNX.",
+            },
+        )
+    return clean_id
+
+
+def _get_onnx_downloader(request: Request) -> OnnxVoiceCatalogDownloader:
+    existing = getattr(request.app.state, "onnx_voice_downloader", None)
+    if isinstance(existing, OnnxVoiceCatalogDownloader):
+        return existing
+    downloader = OnnxVoiceCatalogDownloader(install_root=CustomAssetStore().root_dir)
+    request.app.state.onnx_voice_downloader = downloader
+    return downloader
+
+
+class PreviewOnnxVoiceRequest(BaseModel):
+    character_id: str = Field(default="miku_nakano", min_length=1, max_length=64)
+    voice_pack_dir: str | None = Field(default=None, max_length=512)
+    text: str = Field(default="こんにちは！今日も一緒に頑張ろうね！", min_length=1, max_length=300)
+    emotion: Literal[
+        "neutral",
+        "happy",
+        "shy",
+        "pout",
+        "comforting",
+        "sad",
+        "surprised",
+        "thinking",
+        "angry",
+    ] = "neutral"
+    intensity: float = Field(default=0.8, ge=0.0, le=1.0)
+    length_scale: float = Field(default=1.0, ge=0.75, le=1.35)
+    sdp_ratio: float = Field(default=0.2, ge=0.0, le=0.8)
+    noise_scale: float = Field(default=0.6, ge=0.3, le=0.9)
+    noise_scale_w: float = Field(default=0.8, ge=0.4, le=1.1)
+    emotion_prosody_enabled: bool = True
+
+
+class OnnxCatalogResponse(BaseModel):
+    items: list[OnnxCatalogEntryPublic] = Field(default_factory=list)
+
+
+class InstallOnnxVoiceRequest(BaseModel):
+    character_id: str = Field(..., min_length=1, max_length=64)
+    target_dir: str | None = Field(default=None, max_length=512)
+
+
+class CancelOnnxInstallRequest(BaseModel):
+    character_id: str = Field(..., min_length=1, max_length=64)
+
+
+@router.get(
+    "/tts/onnx/inspect",
+    response_model=OnnxVoicePackInspection,
+    summary="Inspect external, imported, or built-in ONNX Voice Pack readiness",
+)
+async def inspect_onnx_voice_pack_endpoint(
+    request: Request,
+    character_id: str = Query(default="miku_nakano", max_length=64),
+    voice_pack_dir: str | None = Query(default=None, max_length=512),
+    _token: str = Depends(verify_session_token),
+) -> OnnxVoicePackInspection:
+    clean_id = _validate_onnx_character_id(character_id)
+    chars_dir = _resolve_onnx_chars_dir(request)
+    imported_dir = CustomAssetStore().root_dir / clean_id / "onnx_voice"
+    phonemizer_override = getattr(
+        request.app.state,
+        "onnx_phonemizer_installed_override",
+        None,
+    )
+    return inspect_onnx_voice_pack(
+        chars_dir,
+        clean_id,
+        voice_pack_dir=voice_pack_dir,
+        imported_voice_dir=imported_dir,
+        phonemizer_installed_override=phonemizer_override,
+    )
+
+
+@router.post(
+    "/tts/onnx/import",
+    response_model=OnnxVoicePackInspection,
+    summary="Import a .zip or .aicvoice ONNX Voice Pack safely into local runtime storage",
+)
+async def import_onnx_voice_pack_endpoint(
+    request: Request,
+    file: Annotated[UploadFile, File(...)],
+    character_id: Annotated[str, Form()] = "miku_nakano",
+    _token: str = Depends(verify_session_token),
+) -> OnnxVoicePackInspection:
+    clean_id = _validate_onnx_character_id(character_id)
+    filename = (file.filename or "").strip().lower()
+    if not filename.endswith((".zip", ".aicvoice")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "invalid_onnx_archive",
+                "message": "Chỉ hỗ trợ tệp gói giọng định dạng .zip hoặc .aicvoice.",
+            },
+        )
+
+    asset_root = CustomAssetStore().root_dir
+    dest_dir = asset_root / clean_id / "onnx_voice"
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as tmp_fh:
+            tmp_path = Path(tmp_fh.name)
+            total_bytes = 0
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > MAX_ONNX_ARCHIVE_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail={
+                            "error": "archive_too_large",
+                            "message": "Tệp gói giọng ONNX vượt quá giới hạn tối đa 350 MB.",
+                        },
+                    )
+                tmp_fh.write(chunk)
+
+        extract_and_validate_onnx_voice_pack(tmp_path, dest_dir)
+    except OnnxVoiceInstallerError as exc:
+        safe_msg = sanitize_installer_error(exc.message, asset_root, dest_dir)
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.error_code, "message": safe_msg},
+        ) from exc
+    except TTSProviderError as exc:
+        safe_msg = sanitize_installer_error(exc.message, asset_root, dest_dir)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": exc.error_code, "message": safe_msg},
+        ) from exc
+    finally:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+
+    onnx_cache = getattr(request.app.state, "onnx_tts_cache", None)
+    if isinstance(onnx_cache, dict):
+        cached = onnx_cache.pop(clean_id, None)
+        if cached is not None and hasattr(cached, "unload"):
+            cached.unload()
+
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        existing = await repo.get("tts_onnx_default")
+        next_extra: dict[str, Any] = dict(existing.extra_config_json or {}) if existing else {}
+        next_extra["character_id"] = clean_id
+        next_extra["voice_pack_dir"] = str(dest_dir)
+        if "tts_enabled" not in next_extra:
+            next_extra["tts_enabled"] = False
+        await repo.upsert(
+            ProviderProfileRecord(
+                profile_id="tts_onnx_default",
+                capability=AICapability.TTS.value,
+                provider="onnx_sbv2",
+                model_id="style-bert-vits2-onnx",
+                access_mode=AIAccessMode.LOCAL.value,
+                credential_ref="byok:onnx_sbv2:tts_onnx_default",
+                base_url="local://onnx-sbv2",
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json=next_extra,
+            )
+        )
+
+    chars_dir = _resolve_onnx_chars_dir(request)
+    phonemizer_override = getattr(
+        request.app.state,
+        "onnx_phonemizer_installed_override",
+        None,
+    )
+    return inspect_onnx_voice_pack(
+        chars_dir,
+        clean_id,
+        voice_pack_dir=None,
+        imported_voice_dir=dest_dir,
+        phonemizer_installed_override=phonemizer_override,
+    )
+
+
+@router.post(
+    "/tts/onnx/preview",
+    summary="Synthesize a quick WAV preview using ONNX Style-Bert-VITS2 and emotion prosody",
+)
+async def preview_onnx_voice_endpoint(
+    payload: PreviewOnnxVoiceRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> Response:
+    clean_id = _validate_onnx_character_id(payload.character_id)
+    chars_dir = _resolve_onnx_chars_dir(request)
+    imported_dir = CustomAssetStore().root_dir / clean_id / "onnx_voice"
+    session_factory = getattr(request.app.state, "onnx_session_factory", None)
+    phonemizer = getattr(request.app.state, "onnx_phonemizer", None)
+
+    provider = OnnxStyleBertVits2TTSProvider(
+        characters_dir=chars_dir,
+        character_id=clean_id,
+        voice_pack_dir=payload.voice_pack_dir,
+        imported_voice_dir=imported_dir,
+        session_factory=session_factory,
+        phonemizer=phonemizer,
+    )
+    try:
+        audio_bytes = await provider.synthesize(
+            payload.text,
+            "preview",
+            emotion=payload.emotion,
+            intensity=payload.intensity,
+            length_scale=payload.length_scale,
+            sdp_ratio=payload.sdp_ratio,
+            noise_scale=payload.noise_scale,
+            noise_scale_w=payload.noise_scale_w,
+            emotion_prosody_enabled=payload.emotion_prosody_enabled,
+        )
+    except TTSProviderError as exc:
+        safe_msg = sanitize_installer_error(exc.message, chars_dir, imported_dir)
+        status_code = (
+            status.HTTP_400_BAD_REQUEST
+            if exc.error_code in ("invalid_config", "voice_pack_missing", "voice_pack_integrity_error")
+            else status.HTTP_502_BAD_GATEWAY
+        )
+        raise HTTPException(
+            status_code=status_code,
+            detail={"error": exc.error_code, "message": safe_msg},
+        ) from exc
+
+    return Response(
+        content=audio_bytes,
+        media_type="audio/wav",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get(
+    "/tts/onnx/catalog",
+    response_model=OnnxCatalogResponse,
+    summary="List official open-licensed ONNX Voice Packs available for download",
+)
+async def list_onnx_voice_catalog_endpoint(
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> OnnxCatalogResponse:
+    downloader = _get_onnx_downloader(request)
+    return OnnxCatalogResponse(items=downloader.list_catalog())
+
+
+@router.post(
+    "/tts/onnx/install",
+    response_model=OnnxInstallStatus,
+    summary="Start resumable download and installation of an official ONNX Voice Pack",
+)
+async def install_onnx_voice_pack_endpoint(
+    payload: InstallOnnxVoiceRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> OnnxInstallStatus:
+    clean_id = _validate_onnx_character_id(payload.character_id)
+    downloader = _get_onnx_downloader(request)
+    try:
+        return await downloader.start_install(clean_id, target_dir=payload.target_dir)
+    except OnnxVoiceInstallerError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.error_code, "message": exc.message},
+        ) from exc
+
+
+@router.get(
+    "/tts/onnx/install/status",
+    response_model=OnnxInstallStatus,
+    summary="Get download & installation progress for an official ONNX Voice Pack",
+)
+async def get_onnx_install_status_endpoint(
+    request: Request,
+    character_id: str = Query(default="miku_nakano", max_length=64),
+    _token: str = Depends(verify_session_token),
+) -> OnnxInstallStatus:
+    clean_id = _validate_onnx_character_id(character_id)
+    downloader = _get_onnx_downloader(request)
+    return downloader.get_status(clean_id)
+
+
+@router.post(
+    "/tts/onnx/install/cancel",
+    response_model=OnnxInstallStatus,
+    summary="Cancel active ONNX Voice Pack download and clean up partial files",
+)
+async def cancel_onnx_install_endpoint(
+    payload: CancelOnnxInstallRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> OnnxInstallStatus:
+    clean_id = _validate_onnx_character_id(payload.character_id)
+    downloader = _get_onnx_downloader(request)
+    return await downloader.cancel_install(clean_id)

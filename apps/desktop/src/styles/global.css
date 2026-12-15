@@ -5975,3 +5975,53 @@ body.overlay-mode #root {
     height: 340px;
   }
 }
+
+/* === ONNX Tier-1 Voice Studio UI (PR #57) === */
+
+.onnx-studio-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.onnx-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.onnx-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.onnx-status-pill--ok {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.1);
+}
+
+.onnx-status-pill--warn {
+  color: var(--accent-pink);
+  border-color: var(--border-pink-medium);
+  background: rgba(244, 114, 182, 0.12);
+}
+
+.onnx-slider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .onnx-slider-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
