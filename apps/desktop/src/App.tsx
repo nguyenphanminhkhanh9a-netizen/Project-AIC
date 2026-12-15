@@ -91,6 +91,9 @@ export function App() {
     resetDiscoveryHistory,
     updateRotationSettings,
     loadAssetThumbnail,
+    loadVnAssetBlob,
+    activeVnState,
+    mouthLevel,
     releaseSpriteUrl,
     sendMessage,
     submitVoiceTurn,
@@ -327,12 +330,17 @@ export function App() {
         style={{ '--messenger-width': `${chatWidthPx}px` } as React.CSSProperties}
       >
         <CompanionStage
+          characterId={currentCharacterId}
           characterName={characterName}
           spriteUrl={spriteUrl}
+          vnState={activeVnState}
+          isSpeaking={isSpeakingAudio}
+          mouthLevel={mouthLevel}
           emotionLabel={activePreset.labelVi}
           scene={activeScene}
           effects={activeEffects}
           transitionMs={transitionMs}
+          loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={releaseSpriteUrl}
         />
 

@@ -22,10 +22,15 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
   // ADR-008 Single-Owner Audio Playback: Overlay NEVER downloads or plays audio.
   const {
     character,
+    activeCharacterId,
     activePreset,
     dialogueVi,
     subtitleRevision,
     spriteUrl,
+    activeVnState,
+    isSpeakingAudio,
+    mouthLevel,
+    loadVnAssetBlob,
     transitionMs,
     releaseSpriteUrl,
     requestStageSync,
@@ -94,14 +99,19 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
 
   return (
     <CharacterOverlay
+      characterId={character?.character_id ?? activeCharacterId}
       characterName={characterName}
       spriteUrl={spriteUrl}
+      vnState={activeVnState}
+      isSpeaking={isSpeakingAudio}
+      mouthLevel={mouthLevel}
       emotionLabel={activePreset.labelVi}
       subtitleVi={dialogueVi}
       subtitleVisible={subtitleVisible}
       subtitleColor={subtitleColor}
       transitionMs={transitionMs}
       alwaysOnTop={alwaysOnTop}
+      loadVnAssetBlob={loadVnAssetBlob}
       onPreviousUrlReleased={releaseSpriteUrl}
       onFocusMainWindow={() => {
         void focusMainWindow();

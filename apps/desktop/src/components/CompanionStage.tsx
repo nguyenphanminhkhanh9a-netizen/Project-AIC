@@ -2,8 +2,8 @@ import React from 'react';
 import cozyStudyScene from '../assets/scenes/cozy-study.svg';
 import sakuraNightScene from '../assets/scenes/sakura-night.svg';
 import sunsetWarmScene from '../assets/scenes/sunset-warm.svg';
-import type { ScenePresetId } from '../lib/types';
-import { AnimatedCharacterSprite } from './AnimatedCharacterSprite';
+import type { MouthLevel, ScenePresetId, VnRenderState } from '../lib/types';
+import { AvatarStage } from './AvatarStage';
 import { EmotionEffectsLayer } from './EmotionEffectsLayer';
 
 const SCENE_BACKGROUNDS: Record<ScenePresetId, { url: string; label: string }> = {
@@ -13,12 +13,17 @@ const SCENE_BACKGROUNDS: Record<ScenePresetId, { url: string; label: string }> =
 };
 
 interface CompanionStageProps {
+  characterId?: string;
   characterName: string;
   spriteUrl: string | null;
+  vnState?: VnRenderState | null;
+  isSpeaking?: boolean;
+  mouthLevel?: MouthLevel;
   emotionLabel: string;
   scene?: ScenePresetId;
   effects?: string[];
   transitionMs?: number;
+  loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onPreviousUrlReleased?: (url: string) => void;
 }
 
@@ -33,12 +38,17 @@ function resolveStageKanji(characterName: string): string {
 }
 
 export const CompanionStage: React.FC<CompanionStageProps> = ({
+  characterId = 'miku_nakano',
   characterName,
   spriteUrl,
+  vnState = null,
+  isSpeaking = false,
+  mouthLevel = 0,
   emotionLabel,
   scene = 'default',
   effects = [],
   transitionMs = 260,
+  loadVnAssetBlob,
   onPreviousUrlReleased,
 }) => {
   const stageKanji = resolveStageKanji(characterName);
@@ -74,22 +84,27 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
       </p>
 
       <div className="character-stage-slot">
-        {spriteUrl ? (
-          <AnimatedCharacterSprite
-            spriteUrl={spriteUrl}
-            alt={`${characterName} (${emotionLabel})`}
-            className="character-sprite-img"
-            transitionMs={transitionMs}
-            onPreviousUrlReleased={onPreviousUrlReleased}
-          />
-        ) : (
-          <div className="character-fallback-card">
-            <p className="character-fallback-kanji">{stageKanji}</p>
-            <p className="character-fallback-sub">
-              {characterName} · Đang chờ nạp sprite từ Character Pack
-            </p>
-          </div>
-        )}
+        <AvatarStage
+          characterId={characterId}
+          characterName={characterName}
+          emotionLabel={emotionLabel}
+          spriteUrl={spriteUrl}
+          vnState={vnState}
+          isSpeaking={isSpeaking}
+          mouthLevel={mouthLevel}
+          className="character-sprite-img"
+          transitionMs={transitionMs}
+          loadVnAssetBlob={loadVnAssetBlob}
+          onPreviousUrlReleased={onPreviousUrlReleased}
+          fallbackNode={
+            <div className="character-fallback-card">
+              <p className="character-fallback-kanji">{stageKanji}</p>
+              <p className="character-fallback-sub">
+                {characterName} · Đang chờ nạp sprite từ Character Pack
+              </p>
+            </div>
+          }
+        />
       </div>
     </div>
   );

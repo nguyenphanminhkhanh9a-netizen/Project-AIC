@@ -1,0 +1,91 @@
+import React, { useEffect, useState } from 'react';
+import type { MouthLevel, VnRenderState } from '../lib/types';
+import { AnimatedCharacterSprite } from './AnimatedCharacterSprite';
+import { VnLayeredSprite } from './VnLayeredSprite';
+
+export interface AvatarStageProps {
+  characterId: string;
+  characterName: string;
+  emotionLabel: string;
+  spriteUrl: string | null;
+  vnState?: VnRenderState | null;
+  isSpeaking?: boolean;
+  mouthLevel?: MouthLevel;
+  transitionMs?: number;
+  className?: string;
+  draggable?: boolean;
+  fallbackNode?: React.ReactNode;
+  loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
+  onPreviousUrlReleased?: (url: string) => void;
+  onIdleDecay?: () => void;
+}
+
+/**
+ * Unified dual-window avatar renderer:
+ * automatically chooses `VnLayeredSprite` when a valid `vnState` + loader are active,
+ * and falls back cleanly to `AnimatedCharacterSprite` otherwise or on load failure.
+ */
+export const AvatarStage: React.FC<AvatarStageProps> = ({
+  characterId,
+  characterName,
+  emotionLabel,
+  spriteUrl,
+  vnState = null,
+  isSpeaking = false,
+  mouthLevel = 0,
+  transitionMs = 260,
+  className = 'character-sprite-img',
+  draggable = false,
+  fallbackNode = null,
+  loadVnAssetBlob,
+  onPreviousUrlReleased,
+  onIdleDecay,
+}) => {
+  const [vnFailedKey, setVnFailedKey] = useState<string | null>(null);
+  const vnStateKey = vnState
+    ? `${characterId}:${vnState.outfit_id}:${vnState.pose_id}:${vnState.body_path}`
+    : null;
+
+  useEffect(() => {
+    setVnFailedKey(null);
+  }, [vnStateKey]);
+
+  const canRenderVn = Boolean(
+    vnState &&
+      vnState.render_mode === 'vn_layered' &&
+      loadVnAssetBlob &&
+      vnFailedKey !== vnStateKey,
+  );
+
+  if (canRenderVn && vnState && loadVnAssetBlob) {
+    return (
+      <VnLayeredSprite
+        vnState={vnState}
+        characterId={characterId}
+        characterName={characterName}
+        emotionLabel={emotionLabel}
+        isSpeaking={isSpeaking}
+        mouthLevel={mouthLevel}
+        loadVnAssetBlob={loadVnAssetBlob}
+        draggable={draggable}
+        onLoadError={() => setVnFailedKey(vnStateKey)}
+        onIdleDecay={onIdleDecay}
+      />
+    );
+  }
+
+  if (spriteUrl) {
+    return (
+      <AnimatedCharacterSprite
+        spriteUrl={spriteUrl}
+        alt={`${characterName} (${emotionLabel})`}
+        className={className}
+        transitionMs={transitionMs}
+        draggable={draggable}
+        onPreviousUrlReleased={onPreviousUrlReleased}
+      />
+    );
+  }
+
+  return <>{fallbackNode}</>;
+};

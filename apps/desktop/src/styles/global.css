@@ -5351,3 +5351,171 @@ body.overlay-mode #root {
     width: 100%;
   }
 }
+
+
+/* === Visual Novel 3-Layer Avatar Core (ADR-016) === */
+
+.vn-layered-stage {
+  position: relative;
+  width: auto;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  user-select: none;
+  pointer-events: none;
+}
+
+.vn-layered-shell {
+  position: absolute;
+  inset: 0;
+  transform-origin: center bottom;
+  transition: opacity 200ms ease;
+  will-change: transform, opacity;
+}
+
+.vn-layered-shell--visible {
+  opacity: 1;
+}
+
+.vn-layered-shell--entering {
+  opacity: 0;
+}
+
+.vn-layered-shell--fading-out {
+  opacity: 0;
+}
+
+.vn-layered-layer {
+  position: absolute;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.vn-layered-layer--body {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes vnBreathe {
+  0%,
+  100% {
+    transform: scaleY(1) translateY(0);
+  }
+  50% {
+    transform: scaleY(1.008) translateY(-1px);
+  }
+}
+
+.vn-breathe {
+  animation: vnBreathe 3.6s ease-in-out infinite;
+}
+
+@keyframes vnMotionHopSoft {
+  0% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-10px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes vnMotionHopDouble {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  25% {
+    transform: translateY(-11px);
+  }
+  50% {
+    transform: translateY(0);
+  }
+  75% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes vnMotionSway {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  35% {
+    transform: rotate(-1.5deg);
+  }
+  70% {
+    transform: rotate(1.5deg);
+  }
+}
+
+@keyframes vnMotionPoutShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-5px);
+  }
+  50% {
+    transform: translateX(5px);
+  }
+  75% {
+    transform: translateX(-3px);
+  }
+}
+
+@keyframes vnMotionSadDrop {
+  0% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(8px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes vnMotionSurprisedJump {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    transform: translateY(-14px) scale(1.02);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+.vn-motion--hop_soft {
+  animation: vnMotionHopSoft 420ms ease-out 1, vnBreathe 3.6s ease-in-out 440ms infinite;
+}
+
+.vn-motion--hop_double {
+  animation: vnMotionHopDouble 560ms ease-out 1, vnBreathe 3.6s ease-in-out 580ms infinite;
+}
+
+.vn-motion--sway {
+  animation: vnMotionSway 700ms ease-in-out 1, vnBreathe 3.6s ease-in-out 720ms infinite;
+}
+
+.vn-motion--pout_shake {
+  animation: vnMotionPoutShake 380ms ease-in-out 1, vnBreathe 3.6s ease-in-out 400ms infinite;
+}
+
+.vn-motion--sad_drop {
+  animation: vnMotionSadDrop 520ms ease-out 1, vnBreathe 3.6s ease-in-out 540ms infinite;
+}
+
+.vn-motion--surprised_jump {
+  animation: vnMotionSurprisedJump 360ms cubic-bezier(0.22, 1, 0.36, 1) 1,
+    vnBreathe 3.6s ease-in-out 380ms infinite;
+}

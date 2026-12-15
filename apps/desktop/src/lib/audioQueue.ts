@@ -1,3 +1,6 @@
+import { LipSyncAnalyser } from './lipSyncAnalyser';
+import type { MouthLevel } from './types';
+
 export interface QueuedAudioChunkInput {
   turnId: string;
   chunkIndex: number;
@@ -8,6 +11,7 @@ export interface QueuedAudioChunkInput {
 export interface AudioQueuePlayerOptions {
   fetchAudioBlob: (audioId: string) => Promise<Blob>;
   onSpeakingChange: (speaking: boolean) => void;
+  onMouthLevelChange?: (level: MouthLevel) => void;
 }
 
 interface PendingSlot {
@@ -26,6 +30,8 @@ interface PendingSlot {
 export class AudioQueuePlayer {
   private readonly fetchAudioBlob: (audioId: string) => Promise<Blob>;
   private readonly onSpeakingChange: (speaking: boolean) => void;
+  private readonly onMouthLevelChange?: (level: MouthLevel) => void;
+  private readonly lipSyncAnalyser = new LipSyncAnalyser();
 
   private generation = 0;
   private activeTurnId: string | null = null;
@@ -40,6 +46,7 @@ export class AudioQueuePlayer {
   constructor(options: AudioQueuePlayerOptions) {
     this.fetchAudioBlob = options.fetchAudioBlob;
     this.onSpeakingChange = options.onSpeakingChange;
+    this.onMouthLevelChange = options.onMouthLevelChange;
   }
 
   enqueue(chunk: QueuedAudioChunkInput): void {
@@ -120,6 +127,8 @@ export class AudioQueuePlayer {
       this.currentAudio.pause();
       this.currentAudio = null;
     }
+    this.lipSyncAnalyser.stop();
+    this.onMouthLevelChange?.(0);
     this.currentAudioUrl = null;
 
     for (const url of this.createdBlobUrls) {
@@ -171,6 +180,8 @@ export class AudioQueuePlayer {
         if (expectedGeneration !== this.generation) {
           return;
         }
+        this.lipSyncAnalyser.stop();
+        this.onMouthLevelChange?.(0);
         if (this.currentAudio) {
           this.currentAudio.onended = null;
           this.currentAudio.onerror = null;
@@ -186,6 +197,9 @@ export class AudioQueuePlayer {
 
       audio.onended = advance;
       audio.onerror = advance;
+      if (this.onMouthLevelChange) {
+        this.lipSyncAnalyser.attach(audio, this.onMouthLevelChange);
+      }
       void audio.play().catch(() => {
         advance();
       });

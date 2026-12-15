@@ -10,16 +10,27 @@ from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.core import config as app_config
 from app.core.security import verify_session_token
 from app.domain.asset_resolver import CharacterAssetResolver
 from app.domain.character import AssetDefinition, AssetStatus, CharacterManifest, FallbackConfig
 from app.domain.events import EventEnvelope, EventType
+from app.domain.vn_rig import VnRigManifest
 from app.orchestrator.visual_engine import EmotionVisualEngine
 from app.pipeline.custom_import import (
     MAX_IMPORT_IMAGE_BYTES,
@@ -46,6 +57,10 @@ from app.storage.custom_asset_store import (
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import AppSettingRepository
+from app.storage.vn_pack_loader import (
+    set_configured_vn_pack_path,
+    try_load_character_vn_rig,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +112,28 @@ class CharacterSummary(BaseModel):
         default_factory=list,
         description="Specific emotions paused from background auto-discovery/rotation",
     )
+    render_mode: Literal["static", "vn_layered"] = Field(
+        default="static",
+        description="Active rendering mode for this character",
+    )
+    vn_pack_configured: bool = Field(
+        default=False,
+        description="Whether a valid external VN layered mod pack is configured",
+    )
+    vn_outfits: list[dict[str, str]] = Field(
+        default_factory=list,
+        description="Available VN outfits ([{'outfit_id': ..., 'label': ...}])",
+    )
+    vn_rig_summary: dict[str, Any] | None = Field(
+        default=None,
+        description="Non-sensitive summary metadata for active VN rig",
+    )
+
+
+class SetVnPackPathRequest(BaseModel):
+    """Request body for PUT /api/v1/characters/{character_id}/vn-pack-path."""
+
+    path: str | None = Field(default=None, max_length=1024)
 
 
 class CharactersListResponse(BaseModel):
@@ -428,6 +465,76 @@ def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSumma
     return summaries
 
 
+def _build_vn_summary_fields(vn_rig: VnRigManifest | None) -> dict[str, Any]:
+    if vn_rig is None:
+        return {
+            "render_mode": "static",
+            "vn_pack_configured": False,
+            "vn_outfits": [],
+            "vn_rig_summary": None,
+        }
+    return {
+        "render_mode": "vn_layered",
+        "vn_pack_configured": True,
+        "vn_outfits": [
+            {"outfit_id": outfit_id, "label": outfit_cfg.label}
+            for outfit_id, outfit_cfg in vn_rig.outfits.items()
+        ],
+        "vn_rig_summary": {
+            "schema_version": vn_rig.schema_version,
+            "default_outfit": vn_rig.default_outfit,
+            "idle_decay_seconds": vn_rig.idle_decay_seconds,
+            "outfit_count": len(vn_rig.outfits),
+            "pose_count": sum(len(outfit.poses) for outfit in vn_rig.outfits.values()),
+        },
+    }
+
+
+def _build_character_summary(
+    manifest: CharacterManifest,
+    *,
+    vn_rig: VnRigManifest | None = None,
+) -> CharacterSummary:
+    custom_store = CustomAssetStore()
+    rotation_prefs = custom_store.load_rotation_prefs(manifest.character_id)
+    vn_fields = _build_vn_summary_fields(vn_rig)
+    return CharacterSummary(
+        character_id=manifest.character_id,
+        display_name=manifest.display_name,
+        schema_version=manifest.schema_version,
+        default_locale=manifest.default_locale,
+        default_outfit=manifest.default_outfit,
+        description=manifest.description,
+        default_asset_id=manifest.fallbacks.default_asset_id,
+        asset_count=len(manifest.assets),
+        outfits=sorted(manifest.compatibility_groups.keys()),
+        assets=[
+            CharacterAssetSummary(
+                asset_id=asset.asset_id,
+                path=asset.path,
+                format=asset.format,
+                state=asset.state,
+                emotion=asset.emotion,
+                intensity=asset.intensity,
+                outfit=asset.outfit,
+                pose=asset.pose,
+                action=asset.action,
+                asset_type=asset.asset_type,
+                is_core=asset.is_core,
+                status=asset.status,
+                tags=list(asset.tags),
+                priority=asset.priority,
+            )
+            for asset in manifest.assets
+        ],
+        fallbacks=manifest.fallbacks,
+        undo_count=custom_store.get_undo_stack_count(manifest.character_id),
+        auto_rotate_all=rotation_prefs.auto_rotate_all,
+        paused_rotation_emotions=list(rotation_prefs.paused_emotions),
+        **vn_fields,
+    )
+
+
 @router.get(
     "",
     response_model=CharactersListResponse,
@@ -438,12 +545,22 @@ def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSumma
     ),
 )
 async def list_characters(
+    request: Request,
     _token: str = Depends(verify_session_token),
 ) -> CharactersListResponse:
     """Return metadata for all valid character packs."""
     characters_dir = resolve_characters_dir()
     summaries = await asyncio.to_thread(_load_valid_character_summaries, characters_dir)
-    return CharactersListResponse(characters=summaries, total=len(summaries))
+    db = _get_db_manager(request)
+    enriched: list[CharacterSummary] = []
+    for item in summaries:
+        loaded = await try_load_character_vn_rig(db, item.character_id, verify_files=True)
+        vn_rig = loaded[1] if loaded is not None else None
+        if vn_rig is not None:
+            enriched.append(item.model_copy(update=_build_vn_summary_fields(vn_rig)))
+        else:
+            enriched.append(item)
+    return CharactersListResponse(characters=enriched, total=len(enriched))
 
 
 @router.get(
@@ -915,6 +1032,21 @@ async def auto_bootstrap_character_assets(
         )
 
     opts = body if body is not None else AutoBootstrapAssetsRequest()
+    loaded_vn = await try_load_character_vn_rig(
+        _get_db_manager(request),
+        character_id,
+        verify_files=True,
+    )
+    if loaded_vn is not None:
+        return AutoBootstrapAssetsResponse(
+            character_id=character_id,
+            status="already_complete",
+            started=False,
+            missing_emotions=[],
+            missing_variant_slots=[],
+            existing_custom_emotions=[],
+        )
+
     manager = _get_bootstrap_manager(request)
 
     async def _on_asset_ready(char_id: str, result: CustomAssetImportResult) -> None:
@@ -974,6 +1106,18 @@ async def rotate_character_variants(
         )
 
     payload = body if body is not None else RotateVariantsRequest()
+    loaded_vn = await try_load_character_vn_rig(
+        _get_db_manager(request),
+        character_id,
+        verify_files=True,
+    )
+    if loaded_vn is not None:
+        return RotateVariantsResult(
+            character_id=character_id,
+            rotated=False,
+            reason="vn_layered_mode",
+        )
+
     manager = _get_bootstrap_manager(request)
 
     async def _on_variant_rotated(
@@ -1288,4 +1432,154 @@ async def get_character_asset(
         path=asset_path,
         media_type=media_type,
         headers={"Cache-Control": cache_control},
+    )
+
+
+@router.get(
+    "/{character_id}/vn-rig",
+    response_model=VnRigManifest,
+    summary="Get normalized VN 3-layer rig metadata",
+)
+async def get_character_vn_rig(
+    request: Request,
+    character_id: str,
+    _token: str = Depends(verify_session_token),
+) -> VnRigManifest:
+    """Return normalized `VnRigManifest` for `character_id` when configured and valid."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    loaded = await try_load_character_vn_rig(
+        _get_db_manager(request),
+        character_id,
+        verify_files=True,
+    )
+    if loaded is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "vn_rig_not_configured",
+                "message": "Nhân vật này chưa cấu hình gói Visual Novel hợp lệ.",
+            },
+        )
+    return loaded[1]
+
+
+@router.put(
+    "/{character_id}/vn-pack-path",
+    response_model=CharacterSummary,
+    summary="Configure or clear external VN layered pack directory",
+)
+async def set_character_vn_pack_path(
+    request: Request,
+    character_id: str,
+    body: SetVnPackPathRequest,
+    _token: str = Depends(verify_session_token),
+) -> CharacterSummary:
+    """Validate an external VN pack folder, persist its path, and return updated CharacterSummary."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+    manifest = CustomAssetStore().overlay_manifest(base_manifest)
+
+    db = _get_db_manager(request)
+    try:
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            configured = await set_configured_vn_pack_path(conn, character_id, body.path)
+    except (OSError, FileNotFoundError, ValueError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_vn_pack",
+                "message": f"Gói Visual Novel không hợp lệ hoặc thiếu file ảnh: {exc}",
+            },
+        ) from exc
+
+    vn_rig = configured[1] if configured is not None else None
+    return _build_character_summary(manifest, vn_rig=vn_rig)
+
+
+@router.get(
+    "/{character_id}/vn-asset",
+    summary="Fetch validated VN layered sprite image",
+)
+async def get_character_vn_asset(
+    request: Request,
+    character_id: str,
+    path: str = Query(default=""),
+    _token: str = Depends(verify_session_token),
+) -> FileResponse:
+    """Serve a validated PNG/WebP file from the character's configured external VN pack."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    rel_path = path.strip()
+    if not rel_path or Path(rel_path).is_absolute():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_asset_path", "message": "Đường dẫn ảnh VN không hợp lệ."},
+        )
+
+    loaded = await try_load_character_vn_rig(
+        _get_db_manager(request),
+        character_id,
+        verify_files=False,
+    )
+    if loaded is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "vn_rig_not_configured",
+                "message": "Nhân vật này chưa cấu hình gói Visual Novel hợp lệ.",
+            },
+        )
+
+    pack_root = loaded[0]
+    try:
+        resolved = CharacterPackLoader.safe_resolve_path(pack_root, rel_path)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "path_traversal_blocked", "message": str(exc)},
+        ) from exc
+
+    if not resolved.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "vn_asset_not_found", "message": "Không tìm thấy file ảnh VN."},
+        )
+    if not CharacterPackLoader.validate_image_file(resolved):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_image_file", "message": "File ảnh VN không phải PNG/WebP hợp lệ."},
+        )
+
+    media_type = "image/webp" if resolved.suffix.lower() == ".webp" else "image/png"
+    return FileResponse(
+        path=resolved,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )

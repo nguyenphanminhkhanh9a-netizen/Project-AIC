@@ -55,6 +55,93 @@ export interface FallbackConfig {
   state_fallbacks: Record<string, string>;
 }
 
+export interface VnOutfitOption {
+  outfit_id: string;
+  label: string;
+}
+
+export interface VnCanvasSize {
+  width: number;
+  height: number;
+}
+
+export interface VnLayerRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type VnMotion =
+  | 'none'
+  | 'hop_soft'
+  | 'hop_double'
+  | 'sway'
+  | 'pout_shake'
+  | 'sad_drop'
+  | 'surprised_jump';
+
+export type MouthLevel = 0 | 1 | 2;
+
+export interface VnRenderState {
+  render_mode: 'vn_layered';
+  outfit_id: string;
+  pose_id: string;
+  variant_id: string;
+  emotion: EmotionKey | string;
+  intensity: number;
+  motion: VnMotion;
+  blink: boolean;
+  idle_decay_seconds: number;
+  canvas: VnCanvasSize;
+  eye_rect: VnLayerRect;
+  mouth_rect: VnLayerRect;
+  body_path: string;
+  eye_paths: string[];
+  mouth_paths: string[];
+  pose_preload_paths: string[];
+}
+
+export interface VnExpressionVariantPublic {
+  id: string;
+  min_intensity: number;
+  max_intensity: number;
+  blink: boolean;
+  eyes: string[];
+  mouth: string[];
+  motion: VnMotion;
+}
+
+export interface VnPoseConfigPublic {
+  canvas: VnCanvasSize;
+  body: string;
+  layers: {
+    eye_rect: VnLayerRect;
+    mouth_rect: VnLayerRect;
+  };
+  expressions: Record<string, VnExpressionVariantPublic[]>;
+}
+
+export interface VnOutfitConfigPublic {
+  label: string;
+  default_pose: string;
+  emotion_to_poses: Record<string, string[]>;
+  poses: Record<string, VnPoseConfigPublic>;
+}
+
+export interface VnRigManifestPublic {
+  schema_version: '1.0';
+  character_id: string;
+  render_mode: 'vn_layered';
+  default_outfit: string;
+  idle_decay_seconds: number;
+  outfit_schedule?: {
+    enabled: boolean;
+    slots: Array<{ start_hour: number; end_hour: number; outfit_id: string }>;
+  };
+  outfits: Record<string, VnOutfitConfigPublic>;
+}
+
 export interface CharacterSummary {
   character_id: string;
   display_name: string;
@@ -70,6 +157,10 @@ export interface CharacterSummary {
   undo_count?: number;
   auto_rotate_all?: boolean;
   paused_rotation_emotions?: string[];
+  render_mode?: 'static' | 'vn_layered';
+  vn_pack_configured?: boolean;
+  vn_outfits?: VnOutfitOption[];
+  vn_rig_summary?: Record<string, unknown> | null;
 }
 
 export interface CharactersListResponse {
@@ -92,6 +183,7 @@ export interface VisualStatePayload {
   asset_id: string;
   effects: string[];
   transition_ms: number;
+  vn_state?: VnRenderState | null;
 }
 
 export interface EventEnvelope<TPayload = Record<string, unknown>> {
@@ -106,7 +198,16 @@ export interface EventEnvelope<TPayload = Record<string, unknown>> {
 
 export type DockTabId = 'stage' | 'memory' | 'character' | 'settings';
 
-export type EmotionKey = 'neutral' | 'shy' | 'happy' | 'pout' | 'comforting';
+export type EmotionKey =
+  | 'neutral'
+  | 'shy'
+  | 'happy'
+  | 'pout'
+  | 'comforting'
+  | 'sad'
+  | 'surprised'
+  | 'thinking'
+  | 'angry';
 
 export interface MoodPreset {
   emotion: EmotionKey;

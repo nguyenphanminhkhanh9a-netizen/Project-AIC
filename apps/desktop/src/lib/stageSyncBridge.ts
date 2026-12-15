@@ -1,5 +1,5 @@
 import { emit, listen } from '@tauri-apps/api/event';
-import type { EmotionKey } from './types';
+import type { EmotionKey, MouthLevel, VnRenderState } from './types';
 
 function hasTauriRuntime(): boolean {
   return typeof window !== 'undefined' && typeof window.__TAURI_INTERNALS__ !== 'undefined';
@@ -14,6 +14,9 @@ export interface StageSyncSnapshot {
   subtitleRevision: number;
   transitionMs: number;
   updatedAt: number;
+  vnState?: VnRenderState | null;
+  isSpeaking?: boolean;
+  mouthLevel?: MouthLevel;
 }
 
 const STAGE_STATE_SYNC_EVENT = 'stage-state-sync';

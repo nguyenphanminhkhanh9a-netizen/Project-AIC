@@ -89,6 +89,10 @@ const EMOTION_LABELS_VI: Record<string, string> = {
   happy: 'Vui vẻ',
   pout: 'Giận dỗi',
   comforting: 'An ủi',
+  sad: 'Buồn bã',
+  surprised: 'Ngạc nhiên',
+  thinking: 'Suy nghĩ',
+  angry: 'Tức giận',
 };
 
 const SCENE_OPTIONS: Array<{ id: ScenePresetId; label: string }> = [

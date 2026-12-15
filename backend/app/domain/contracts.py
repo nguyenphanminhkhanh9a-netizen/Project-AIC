@@ -182,6 +182,10 @@ class VisualState(BaseModel):
         ge=0,
         description="Transition duration in milliseconds",
     )
+    vn_state: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional 3-layer Visual Novel render state (ADR-016)",
+    )
 
 
 MemoryType = Literal[

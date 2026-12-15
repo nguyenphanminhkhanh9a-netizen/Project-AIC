@@ -1,22 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { OverlayGeometry } from '../lib/types';
+import type { MouthLevel, OverlayGeometry, VnRenderState } from '../lib/types';
 import {
   beginOverlayDrag,
   finishOverlayDrag,
   setOverlaySize,
   updateOverlayDrag,
 } from '../lib/tauriBridge';
-import { AnimatedCharacterSprite } from './AnimatedCharacterSprite';
+import { AvatarStage } from './AvatarStage';
 
 export interface CharacterOverlayProps {
+  characterId?: string;
   characterName: string;
   spriteUrl: string | null;
+  vnState?: VnRenderState | null;
+  isSpeaking?: boolean;
+  mouthLevel?: MouthLevel;
   emotionLabel: string;
   subtitleVi: string;
   subtitleVisible?: boolean;
   subtitleColor?: string;
   transitionMs?: number;
   alwaysOnTop: boolean;
+  loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onPreviousUrlReleased?: (url: string) => void;
   onFocusMainWindow: () => void;
   onToggleAlwaysOnTop: () => void;
@@ -71,14 +76,19 @@ function resolveOverlayFallbackKanji(characterName: string): string {
 }
 
 export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
+  characterId = 'miku_nakano',
   characterName,
   spriteUrl,
+  vnState = null,
+  isSpeaking = false,
+  mouthLevel = 0,
   emotionLabel,
   subtitleVi,
   subtitleVisible = true,
   subtitleColor,
   transitionMs = 260,
   alwaysOnTop,
+  loadVnAssetBlob,
   onPreviousUrlReleased,
   onFocusMainWindow,
   onToggleAlwaysOnTop,
@@ -339,20 +349,25 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
       onContextMenu={handleContextMenu}
     >
       <div className="overlay-sprite-stage" aria-label={characterName}>
-        {spriteUrl ? (
-          <AnimatedCharacterSprite
-            spriteUrl={spriteUrl}
-            alt={`${characterName} (${emotionLabel})`}
-            className="overlay-sprite-img"
-            transitionMs={transitionMs}
-            draggable={false}
-            onPreviousUrlReleased={onPreviousUrlReleased}
-          />
-        ) : (
-          <span className="overlay-sprite-minimal-fallback">
-            {resolveOverlayFallbackKanji(characterName)}
-          </span>
-        )}
+        <AvatarStage
+          characterId={characterId}
+          characterName={characterName}
+          emotionLabel={emotionLabel}
+          spriteUrl={spriteUrl}
+          vnState={vnState}
+          isSpeaking={isSpeaking}
+          mouthLevel={mouthLevel}
+          className="overlay-sprite-img"
+          transitionMs={transitionMs}
+          draggable={false}
+          loadVnAssetBlob={loadVnAssetBlob}
+          onPreviousUrlReleased={onPreviousUrlReleased}
+          fallbackNode={
+            <span className="overlay-sprite-minimal-fallback">
+              {resolveOverlayFallbackKanji(characterName)}
+            </span>
+          }
+        />
       </div>
 
       {trimmedSubtitle.length > 0 && subtitleVisible && (
