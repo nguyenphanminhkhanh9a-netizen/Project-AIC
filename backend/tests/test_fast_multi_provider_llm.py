@@ -32,6 +32,7 @@ from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.openai_compatible_llm import (
     OpenAICompatibleLLMProvider,
     is_safe_fast_lane_prompt,
+    needs_deep_reasoning,
     parse_openai_compatible_json,
     probe_openai_compatible_connection,
 )
@@ -971,3 +972,62 @@ async def test_partial_json_plain_text_recovery_and_length_low_effort_retry() ->
     assert captured_bodies[1]["max_tokens"] == 1536
     assert turn_retry.text == "整理できたよ。"
     assert turn_retry.subtitle_translations["vi-VN"] == "Mình sắp xếp xong rồi."
+
+
+@pytest.mark.asyncio
+async def test_needs_deep_reasoning_and_lightweight_casual_chat_lane() -> None:
+    # Casual companion chat -> False (low reasoning effort + 896 tokens)
+    assert needs_deep_reasoning("đổi dáng đứng nào") is False
+    assert needs_deep_reasoning("hôm nay trời đẹp nhỉ") is False
+    assert needs_deep_reasoning("kể chuyện vui đi") is False
+    assert needs_deep_reasoning("mặc váy xanh hợp lắm") is False
+    assert needs_deep_reasoning("em thích ăn gì?") is False
+
+    # Coding / math / analysis / emotional support / long -> True (medium + 1536 tokens)
+    assert needs_deep_reasoning("viết hàm python sắp xếp nhanh") is True
+    assert needs_deep_reasoning("tại sao bầu trời có màu xanh?") is True
+    assert needs_deep_reasoning("hôm nay mình buồn quá") is True
+    assert needs_deep_reasoning("2 + 2 = 4 đúng không?") is True
+    assert needs_deep_reasoning("tiếp") is True
+    assert needs_deep_reasoning("a" * 121) is True
+
+    captured_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "reply_ja": "うん、いいよ！",
+                                    "subtitle_vi": "Ừm, được chứ!",
+                                    "emotion": "happy",
+                                    "intensity": 0.7,
+                                }
+                            )
+                        },
+                    }
+                ]
+            },
+        )
+
+    provider = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        model_id="openai/gpt-oss-120b",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_light_lane_key",
+        transport=httpx.MockTransport(handler),
+    )
+
+    await provider.generate_turn("đổi dáng đứng nào")
+    assert captured_bodies[0]["reasoning_effort"] == "low"
+    assert captured_bodies[0]["max_tokens"] == 896
+
+    await provider.generate_turn("viết hàm python sắp xếp nhanh")
+    assert captured_bodies[1]["reasoning_effort"] == "medium"
+    assert captured_bodies[1]["max_tokens"] == 1536

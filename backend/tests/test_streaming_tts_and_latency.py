@@ -105,6 +105,15 @@ class TestJapaneseSentenceSplitter:
     def test_empty_input_returns_empty_list(self) -> None:
         assert split_japanese_sentences("   ") == []
 
+    def test_splits_first_clause_on_natural_pause_when_first_clause_max_chars_set(self) -> None:
+        text = "うーん、どんな姿勢がいいかな…例えば、左足を少し前に出して、手は胸の前で軽く組むと落ち着きますよ。"
+        chunks = split_japanese_sentences(text, first_clause_max_chars=18)
+        assert len(chunks) >= 2
+        assert len(chunks[0]) <= 18
+        assert "".join(chunks) == text
+        # Default behavior without first_clause_max_chars remains single sentence
+        assert split_japanese_sentences(text) == [text]
+
 
 class TestStreamingTtsAndLatency:
     """Integration tests for sentence-level streaming TTS, barge-in cancel, and NFR-03."""

@@ -390,7 +390,7 @@ class GPTSoVitsServerManager:
     def __init__(
         self,
         *,
-        startup_timeout_seconds: float = 45.0,
+        startup_timeout_seconds: float = 90.0,
         poll_interval_seconds: float = 0.4,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -764,6 +764,20 @@ class GPTSoVitsServerManager:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
 
+    async def _terminate_process_tree_windows(self, pid: int) -> None:
+        """Force-terminate a Windows process and all child processes (e.g., `uv` -> `python`)."""
+        with contextlib.suppress(OSError, TimeoutError):
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill",
+                "/F",
+                "/T",
+                "/PID",
+                str(pid),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(killer.wait(), timeout=3.0)
+
     async def _stop_server_unlocked(self, port: int) -> None:
         target_url = f"http://127.0.0.1:{port}/control"
         with contextlib.suppress(httpx.HTTPError):
@@ -780,15 +794,18 @@ class GPTSoVitsServerManager:
                 try:
                     await asyncio.wait_for(proc.wait(), timeout=3.0)
                 except TimeoutError:
-                    with contextlib.suppress(ProcessLookupError):
-                        proc.terminate()
-                    try:
-                        await asyncio.wait_for(proc.wait(), timeout=3.0)
-                    except TimeoutError:
+                    if os.name == "nt" and isinstance(proc.pid, int) and proc.pid > 0:
+                        await self._terminate_process_tree_windows(proc.pid)
+                    if proc.returncode is None:
                         with contextlib.suppress(ProcessLookupError):
-                            proc.kill()
-                        with contextlib.suppress(Exception):
-                            await proc.wait()
+                            proc.terminate()
+                        try:
+                            await asyncio.wait_for(proc.wait(), timeout=3.0)
+                        except TimeoutError:
+                            with contextlib.suppress(ProcessLookupError):
+                                proc.kill()
+                            with contextlib.suppress(Exception):
+                                await proc.wait()
             self._process = None
         await self._cancel_stderr_task()
         self._state = "stopped"

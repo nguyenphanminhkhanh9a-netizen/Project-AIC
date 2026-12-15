@@ -158,11 +158,38 @@ def _select_vn_outfit(
     return vn_rig.default_outfit, vn_rig.outfits[vn_rig.default_outfit]
 
 
+_POSE_CHANGE_PHRASES: tuple[str, ...] = (
+    "đổi dáng",
+    "đổi tư thế",
+    "tạo dáng khác",
+    "dáng khác",
+    "tư thế khác",
+    "đổi kiểu đứng",
+    "change pose",
+    "switch pose",
+    "different pose",
+    "new pose",
+    "another pose",
+)
+
+
+def detect_explicit_pose_change_request(user_text: str) -> bool:
+    """Return True only when user_text contains an explicit pose-change phrase."""
+    if not isinstance(user_text, str):
+        return False
+    normalized = " ".join(user_text.strip().lower().split())
+    if not normalized:
+        return False
+    return any(phrase in normalized for phrase in _POSE_CHANGE_PHRASES)
+
+
 def _select_vn_pose(
     outfit_id: str,
     outfit_cfg: VnOutfitConfig,
     emotion: str,
     session_state: dict[str, Any] | None,
+    *,
+    force_pose_change: bool = False,
 ) -> tuple[str, VnPoseConfig]:
     candidates = [
         p for p in outfit_cfg.emotion_to_poses.get(emotion, []) if p in outfit_cfg.poses
@@ -180,7 +207,15 @@ def _select_vn_pose(
     raw_streak = session_state.get("pose_streak", 0) if session_state is not None else 0
     streak = int(raw_streak) if isinstance(raw_streak, int) else 0
 
-    if cur_outfit == outfit_id and isinstance(cur_pose, str) and cur_pose in candidates:
+    if force_pose_change and cur_outfit == outfit_id and isinstance(cur_pose, str):
+        pool = candidates if len(candidates) > 1 else list(outfit_cfg.poses.keys())
+        if len(pool) > 1 and cur_pose in pool:
+            idx = pool.index(cur_pose)
+            chosen_pose = pool[(idx + 1) % len(pool)]
+        else:
+            chosen_pose = next((p for p in pool if p != cur_pose), candidates[0])
+        next_streak = 1
+    elif cur_outfit == outfit_id and isinstance(cur_pose, str) and cur_pose in candidates:
         if streak < POSE_COOLDOWN_TURNS or len(candidates) == 1:
             chosen_pose = cur_pose
             next_streak = streak + 1
@@ -270,12 +305,19 @@ def resolve_vn_render_state(
     outfit: str | None = None,
     session_state: dict[str, Any] | None = None,
     now_hour: int | None = None,
+    force_pose_change: bool = False,
 ) -> dict[str, Any] | None:
     """Resolve 3-layer `vn_state` payload from `VnRigManifest` and anti-jitter state."""
     normalized_emotion = normalize_emotion(emotion)
     clamped_intensity = max(0.0, min(1.0, float(intensity)))
     outfit_id, outfit_cfg = _select_vn_outfit(vn_rig, outfit, now_hour)
-    pose_id, pose_cfg = _select_vn_pose(outfit_id, outfit_cfg, normalized_emotion, session_state)
+    pose_id, pose_cfg = _select_vn_pose(
+        outfit_id,
+        outfit_cfg,
+        normalized_emotion,
+        session_state,
+        force_pose_change=force_pose_change,
+    )
     variant = _select_vn_variant(pose_cfg, normalized_emotion, clamped_intensity, session_state)
     if variant is None:
         return None
@@ -364,6 +406,7 @@ class EmotionVisualEngine:
         vn_rig: VnRigManifest | None = None,
         vn_session_state: dict[str, Any] | None = None,
         now_hour: int | None = None,
+        force_pose_change: bool = False,
     ) -> VisualState:
         """Resolve a safe `VisualState` from emotion, intensity, and character manifest."""
         normalized_emotion = normalize_emotion(emotion)
@@ -398,6 +441,7 @@ class EmotionVisualEngine:
                 outfit=outfit,
                 session_state=vn_session_state,
                 now_hour=now_hour,
+                force_pose_change=force_pose_change,
             )
 
         mapped_effects = _compute_emotion_effects(normalized_emotion, clamped_intensity)

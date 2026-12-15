@@ -123,6 +123,114 @@ def is_safe_fast_lane_prompt(prompt: str) -> bool:
     return norm in _SAFE_FAST_LANE_PHRASES
 
 
+_DEEP_REASONING_KEYWORDS: tuple[str, ...] = (
+    "code",
+    "python",
+    "typescript",
+    "javascript",
+    "rust",
+    "sql",
+    "html",
+    "css",
+    "api",
+    "bug",
+    "lỗi",
+    "debug",
+    "thuật toán",
+    "algorithm",
+    "hàm",
+    "class",
+    "công thức",
+    "toán",
+    "tính",
+    "chứng minh",
+    "tại sao",
+    "vì sao",
+    "giải thích",
+    "phân tích",
+    "so sánh",
+    "khác nhau",
+    "ưu nhược điểm",
+    "lập kế hoạch",
+    "tư vấn",
+    "nên chọn",
+    "phân vân",
+    "hướng dẫn",
+    "cách làm",
+    "why",
+    "explain",
+    "compare",
+    "analyze",
+    "plan",
+    "buồn",
+    "chán",
+    "mệt mỏi",
+    "áp lực",
+    "stress",
+    "lo lắng",
+    "khóc",
+    "cô đơn",
+    "trầm cảm",
+    "tâm sự",
+    "khó khăn",
+    "thất bại",
+    "bỏ cuộc",
+)
+_DEEP_REASONING_KEYWORD_RE = re.compile(
+    r"(?<!\w)(?:"
+    + "|".join(re.escape(kw) for kw in _DEEP_REASONING_KEYWORDS)
+    + r")(?!\w)",
+    re.IGNORECASE,
+)
+_CONTINUATION_CUE_RE = re.compile(
+    r"(?<!\w)(?:tiếp|tiếp tục|nữa đi|continue|more|go on)(?!\w)",
+    re.IGNORECASE,
+)
+_MATH_EXPR_RE = re.compile(r"\d\s*[+\-*/=]\s*\d")
+
+
+def _text_needs_deep_reasoning(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if len(stripped) > 120:
+        return True
+    if "```" in stripped or _MATH_EXPR_RE.search(stripped):
+        return True
+    if _DEEP_REASONING_KEYWORD_RE.search(stripped):
+        return True
+    return len(stripped) <= 32 and bool(_CONTINUATION_CUE_RE.search(stripped))
+
+
+def needs_deep_reasoning(
+    prompt: str,
+    context: list[dict[str, Any]] | None = None,
+) -> bool:
+    """Return True for coding, math, analysis, planning, emotional support, or long prompts."""
+    texts: list[str] = []
+    if isinstance(prompt, str) and prompt.strip():
+        texts.append(prompt.strip())
+    if context:
+        trailing_user: list[str] = []
+        for item in reversed(context):
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role", "")).strip().lower()
+            if role != "user":
+                break
+            content = str(item.get("content", "")).strip()
+            if content:
+                trailing_user.append(content)
+        texts.extend(reversed(trailing_user))
+
+    if not texts:
+        return False
+    combined = " ".join(texts)
+    if len(combined) > 120:
+        return True
+    return any(_text_needs_deep_reasoning(t) for t in texts)
+
+
 def _is_gpt_oss_model(model_id: str) -> bool:
     return "gpt-oss" in model_id.lower()
 
@@ -476,6 +584,7 @@ class OpenAICompatibleLLMProvider:
         *,
         include_optional_flags: bool,
         fast_lane: bool = False,
+        deep_reasoning: bool = True,
         retry_low_effort: bool = False,
     ) -> dict[str, Any]:
         is_gpt_oss = _is_gpt_oss_model(self._model_id)
@@ -484,6 +593,8 @@ class OpenAICompatibleLLMProvider:
 
         if fast_lane:
             effective_max_tokens = max(self._max_tokens, 640) if is_gpt_oss else self._max_tokens
+        elif is_gpt_oss and not deep_reasoning and not retry_low_effort:
+            effective_max_tokens = max(self._max_tokens, 896)
         elif is_reasoning:
             effective_max_tokens = max(self._max_tokens, 1536)
         else:
@@ -502,6 +613,8 @@ class OpenAICompatibleLLMProvider:
                     body["reasoning_effort"] = "none"
                 elif is_gpt_oss:
                     body["reasoning_effort"] = "low"
+            elif is_gpt_oss and not deep_reasoning and not retry_low_effort:
+                body["reasoning_effort"] = "low"
             elif is_reasoning:
                 body["reasoning_effort"] = "low" if retry_low_effort else "medium"
         if self.provider_id == "ollama":
@@ -516,6 +629,7 @@ class OpenAICompatibleLLMProvider:
         messages: list[dict[str, str]],
         *,
         fast_lane: bool,
+        deep_reasoning: bool = True,
         retry_low_effort: bool = False,
     ) -> httpx.Response:
         include_optional = True
@@ -528,6 +642,7 @@ class OpenAICompatibleLLMProvider:
                 messages,
                 include_optional_flags=include_optional,
                 fast_lane=fast_lane,
+                deep_reasoning=deep_reasoning,
                 retry_low_effort=retry_low_effort,
             )
             try:
@@ -580,6 +695,7 @@ class OpenAICompatibleLLMProvider:
         messages: list[dict[str, str]],
         *,
         fast_lane: bool,
+        deep_reasoning: bool = True,
         retry_low_effort: bool = False,
     ) -> Any:
         if self._client is not None:
@@ -589,6 +705,7 @@ class OpenAICompatibleLLMProvider:
                 headers,
                 messages,
                 fast_lane=fast_lane,
+                deep_reasoning=deep_reasoning,
                 retry_low_effort=retry_low_effort,
             )
         else:
@@ -603,6 +720,7 @@ class OpenAICompatibleLLMProvider:
                     headers,
                     messages,
                     fast_lane=fast_lane,
+                    deep_reasoning=deep_reasoning,
                     retry_low_effort=retry_low_effort,
                 )
 
@@ -654,6 +772,7 @@ class OpenAICompatibleLLMProvider:
 
         clean_prompt = prompt.strip()
         fast_lane = is_safe_fast_lane_prompt(clean_prompt)
+        deep_reasoning = needs_deep_reasoning(clean_prompt, context)
         target_url = f"{self._base_url}/chat/completions"
         headers = self._build_headers()
         messages = _build_openai_messages(clean_prompt, context, system_instruction)
@@ -663,6 +782,7 @@ class OpenAICompatibleLLMProvider:
             headers,
             messages,
             fast_lane=fast_lane,
+            deep_reasoning=deep_reasoning,
             retry_low_effort=False,
         )
 
@@ -678,6 +798,7 @@ class OpenAICompatibleLLMProvider:
                     headers,
                     messages,
                     fast_lane=False,
+                    deep_reasoning=deep_reasoning,
                     retry_low_effort=True,
                 )
                 return _parse_chat_completion_payload(retry_json)

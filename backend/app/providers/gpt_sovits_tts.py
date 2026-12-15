@@ -68,14 +68,14 @@ def validate_local_loopback_url(base_url: str) -> str:
 
 
 _EMOTION_PROSODY_DELTAS: dict[str, tuple[float, float, float]] = {
-    "happy": (0.06, 0.08, 0.04),
-    "shy": (-0.07, -0.05, -0.03),
-    "comforting": (-0.09, -0.07, -0.04),
-    "pout": (0.04, 0.06, 0.02),
-    "sad": (-0.10, -0.06, -0.04),
-    "surprised": (0.07, 0.09, 0.04),
-    "thinking": (-0.06, -0.04, -0.02),
-    "angry": (0.05, 0.08, 0.03),
+    "happy": (0.0, 0.08, 0.04),
+    "shy": (0.0, -0.05, -0.03),
+    "comforting": (0.0, -0.07, -0.04),
+    "pout": (0.0, 0.06, 0.02),
+    "sad": (0.0, -0.06, -0.04),
+    "surprised": (0.0, 0.09, 0.04),
+    "thinking": (0.0, -0.04, -0.02),
+    "angry": (0.0, 0.08, 0.03),
 }
 
 

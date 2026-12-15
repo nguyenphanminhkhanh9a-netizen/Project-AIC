@@ -40,7 +40,10 @@ from app.domain.events import EventEnvelope, EventType
 from app.memory.service import MemoryService
 from app.orchestrator.prompt_composer import PromptComposer
 from app.orchestrator.sentence_splitter import split_japanese_sentences
-from app.orchestrator.visual_engine import EmotionVisualEngine
+from app.orchestrator.visual_engine import (
+    EmotionVisualEngine,
+    detect_explicit_pose_change_request,
+)
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager
@@ -415,6 +418,7 @@ class ConversationOrchestrator:
             if not effective_schedule and preferred_outfit and preferred_outfit in vn_rig.outfits:
                 selected_vn_outfit = preferred_outfit
         vn_session_state = self._vn_visual_state.setdefault(character_id, {})
+        force_pose_change = detect_explicit_pose_change_request(clean_text)
         visual_state = visual_engine.resolve_visual_state(
             character_id=character_id,
             emotion=turn.emotion.label,
@@ -426,6 +430,7 @@ class ConversationOrchestrator:
             previous_asset_id=self._visual_rotation_state.get(rotation_key),
             vn_rig=vn_rig,
             vn_session_state=vn_session_state,
+            force_pose_change=force_pose_change,
         )
         self._visual_rotation_state[rotation_key] = visual_state.asset_id
 
@@ -506,20 +511,23 @@ class ConversationOrchestrator:
         if active_tts_profile is not None and self._audio_store is not None:
             extra_tts = active_tts_profile.extra_config_json or {}
             tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
-            # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
-            sentences = split_japanese_sentences(turn.text)
-            total_chunks = len(sentences)
             default_sync = active_tts_profile.provider == "gpt_sovits"
             sync_first = bool(extra_tts.get("sync_first_audio_with_text", default_sync))
+            # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
+            if active_tts_profile.provider == "gpt_sovits" and sync_first:
+                sentences = split_japanese_sentences(turn.text, first_clause_max_chars=18)
+            else:
+                sentences = split_japanese_sentences(turn.text)
+            total_chunks = len(sentences)
 
             if sync_first and sentences:
-                raw_sync_timeout = extra_tts.get("first_chunk_sync_timeout_s", 4.5)
+                raw_sync_timeout = extra_tts.get("first_chunk_sync_timeout_s", 2.2)
                 sync_timeout_s = (
                     float(raw_sync_timeout)
                     if isinstance(raw_sync_timeout, (int, float))
                     and not isinstance(raw_sync_timeout, bool)
                     and 0.1 <= float(raw_sync_timeout) <= 15.0
-                    else 4.5
+                    else 2.2
                 )
                 tts_start = time.monotonic()
                 remaining_start_index = 1

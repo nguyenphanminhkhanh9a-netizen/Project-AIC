@@ -13,7 +13,38 @@ import re
 _SENTENCE_SPLIT_RE = re.compile(r"([^\n。！？!?]+(?:[。！？!?]+[」』）\)]*|\n+|$))")
 
 
-def split_japanese_sentences(text: str, *, min_chunk_chars: int = 6) -> list[str]:
+def _split_first_clause(
+    sentence: str,
+    *,
+    min_chunk_chars: int,
+    first_clause_max_chars: int,
+) -> tuple[str, str] | None:
+    if len(sentence) <= first_clause_max_chars:
+        return None
+    breaks = [idx + 1 for idx, ch in enumerate(sentence) if ch in {"、", "…", "・"}]
+    best_under: tuple[int, str, str] | None = None
+    first_near: tuple[str, str] | None = None
+    for pos in breaks:
+        left = sentence[:pos].strip()
+        right = sentence[pos:].strip()
+        if len(left) < min_chunk_chars or len(right) < min_chunk_chars:
+            continue
+        if len(left) <= first_clause_max_chars:
+            if best_under is None or len(left) > best_under[0]:
+                best_under = (len(left), left, right)
+        elif first_near is None and len(left) <= first_clause_max_chars + 8:
+            first_near = (left, right)
+    if best_under is not None:
+        return (best_under[1], best_under[2])
+    return first_near
+
+
+def split_japanese_sentences(
+    text: str,
+    *,
+    min_chunk_chars: int = 6,
+    first_clause_max_chars: int | None = None,
+) -> list[str]:
     """Split Japanese text into natural TTS-ready sentence chunks."""
     cleaned = text.strip() if isinstance(text, str) else ""
     if not cleaned:
@@ -26,25 +57,34 @@ def split_japanese_sentences(text: str, *, min_chunk_chars: int = 6) -> list[str
             raw_parts.append(part)
 
     if not raw_parts:
-        return [cleaned]
-    if min_chunk_chars <= 1 or len(raw_parts) == 1:
-        return raw_parts
-
-    merged: list[str] = []
-    pending_short = ""
-
-    for part in raw_parts:
-        candidate = f"{pending_short}{part}" if pending_short else part
-        if len(candidate) < min_chunk_chars:
-            pending_short = candidate
-            continue
-        merged.append(candidate)
+        merged = [cleaned]
+    elif min_chunk_chars <= 1 or len(raw_parts) == 1:
+        merged = raw_parts
+    else:
+        merged = []
         pending_short = ""
 
-    if pending_short:
-        if merged:
-            merged[-1] = f"{merged[-1]}{pending_short}"
-        else:
-            merged.append(pending_short)
+        for part in raw_parts:
+            candidate = f"{pending_short}{part}" if pending_short else part
+            if len(candidate) < min_chunk_chars:
+                pending_short = candidate
+                continue
+            merged.append(candidate)
+            pending_short = ""
+
+        if pending_short:
+            if merged:
+                merged[-1] = f"{merged[-1]}{pending_short}"
+            else:
+                merged.append(pending_short)
+
+    if first_clause_max_chars is not None and merged and len(merged[0]) > first_clause_max_chars:
+        clause_pair = _split_first_clause(
+            merged[0],
+            min_chunk_chars=min_chunk_chars,
+            first_clause_max_chars=first_clause_max_chars,
+        )
+        if clause_pair is not None:
+            merged = [clause_pair[0], clause_pair[1], *merged[1:]]
 
     return merged
