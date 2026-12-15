@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AvatarStage } from '../components/AvatarStage';
@@ -450,5 +452,195 @@ describe('VnLayeredSprite, AvatarStage, LipSync & StageSync', () => {
       mouthLevel: 2,
       isSpeaking: true,
     });
+  });
+
+  it('keeps shell mounted with zero wobble on mount and same-emotion variant/pose switch', async () => {
+    vi.useFakeTimers();
+    const loader = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+
+    const { container, rerender } = render(
+      <VnLayeredSprite
+        vnState={makeVnState({
+          emotion: 'shy',
+          motion: 'sway',
+          pose_id: 'pose_wide',
+          variant_id: 'v1',
+          canvas: { width: 851, height: 1200 },
+        })}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Ngại ngùng"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const initialShell = container.querySelector('.vn-layered-shell--current') as HTMLElement;
+    expect(initialShell).not.toBeNull();
+    expect(initialShell.classList.contains('vn-motion--sway')).toBe(false);
+
+    // Same-pose variant switch: keeps exact DOM node reference, no motion triggered
+    rerender(
+      <VnLayeredSprite
+        vnState={makeVnState({
+          emotion: 'shy',
+          motion: 'sway',
+          pose_id: 'pose_wide',
+          variant_id: 'v2',
+          canvas: { width: 851, height: 1200 },
+        })}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Ngại ngùng"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    const samePoseShell = container.querySelector('.vn-layered-shell--current') as HTMLElement;
+    expect(samePoseShell).toBe(initialShell);
+    expect(samePoseShell.classList.contains('vn-motion--sway')).toBe(false);
+
+    // Same-emotion pose switch: outgoing has no breathe/motion and keeps old aspectRatio, current has no motion
+    rerender(
+      <VnLayeredSprite
+        vnState={makeVnState({
+          emotion: 'shy',
+          motion: 'sway',
+          pose_id: 'pose_narrow',
+          variant_id: 'v3',
+          body_path: 'outfits/school/poses/narrow/body.png',
+          canvas: { width: 377, height: 1200 },
+        })}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Ngại ngùng"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const outgoingShell = container.querySelector('.vn-layered-shell--outgoing') as HTMLElement;
+    const currentShell = container.querySelector('.vn-layered-shell--current') as HTMLElement;
+    expect(outgoingShell).not.toBeNull();
+    expect(outgoingShell.classList.contains('vn-breathe')).toBe(false);
+    expect(outgoingShell.className).not.toMatch(/vn-motion--/);
+    expect(outgoingShell.style.aspectRatio).toBe('851 / 1200');
+    expect(currentShell.style.aspectRatio).toBe('377 / 1200');
+    expect(currentShell.classList.contains('vn-motion--sway')).toBe(false);
+
+    await act(async () => {
+      vi.advanceTimersByTime(220);
+    });
+    expect(container.querySelector('.vn-layered-shell--outgoing')).toBeNull();
+  });
+
+  it('triggers one-shot ATL motion ONLY when emotion changes and auto-clears after 450ms', async () => {
+    vi.useFakeTimers();
+    const loader = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+
+    const { container, rerender } = render(
+      <VnLayeredSprite
+        vnState={makeVnState({ emotion: 'shy', motion: 'sway' })}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Ngại ngùng"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(
+      container.querySelector('.vn-layered-shell--current')?.classList.contains('vn-motion--sway'),
+    ).toBe(false);
+
+    // Emotion changes shy -> happy with hop_soft
+    rerender(
+      <VnLayeredSprite
+        vnState={makeVnState({ emotion: 'happy', motion: 'hop_soft' })}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    expect(
+      container
+        .querySelector('.vn-layered-shell--current')
+        ?.classList.contains('vn-motion--hop_soft'),
+    ).toBe(true);
+
+    // Auto-clears after 450ms
+    await act(async () => {
+      vi.advanceTimersByTime(460);
+    });
+    expect(
+      container
+        .querySelector('.vn-layered-shell--current')
+        ?.classList.contains('vn-motion--hop_soft'),
+    ).toBe(false);
+
+    // Trigger idle decay (25s), then change emotion to surprised -> ATL motion must still fire
+    await act(async () => {
+      vi.advanceTimersByTime(25_000);
+    });
+    expect(screen.getByTestId('vn-layered-stage').getAttribute('data-vn-emotion')).toBe('neutral');
+
+    rerender(
+      <VnLayeredSprite
+        vnState={makeVnState({ emotion: 'surprised', motion: 'surprised_jump' })}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Ngạc nhiên"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+    expect(
+      container
+        .querySelector('.vn-layered-shell--current')
+        ?.classList.contains('vn-motion--surprised_jump'),
+    ).toBe(true);
+  });
+
+  it('enforces zero rotate() in VN keyframes and bottom-center max-width:none on outgoing shell', () => {
+    const cssPath = path.resolve(__dirname, '../styles/global.css');
+    const css = fs.readFileSync(cssPath, 'utf-8');
+
+    const keyframeMatches = css.match(/@keyframes\s+vn(?:Breathe|Motion\w+)\s*\{[\s\S]*?\n\}/g);
+    expect(keyframeMatches).not.toBeNull();
+    expect(keyframeMatches!.length).toBeGreaterThanOrEqual(7);
+    for (const block of keyframeMatches!) {
+      expect(block).not.toContain('rotate(');
+    }
+
+    const outgoingMatch = /\.vn-layered-shell--outgoing\s*\{[\s\S]*?\}/.exec(css);
+    expect(outgoingMatch).not.toBeNull();
+    expect(outgoingMatch![0]).toContain('max-width: none');
+    expect(outgoingMatch![0]).toContain('bottom: 0');
+    expect(outgoingMatch![0]).not.toContain('inset: 0');
   });
 });

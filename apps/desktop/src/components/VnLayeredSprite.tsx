@@ -69,13 +69,18 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   const [fadingIn, setFadingIn] = useState(false);
   const [blinkFrameIndex, setBlinkFrameIndex] = useState(0);
   const [decayedToNeutral, setDecayedToNeutral] = useState(false);
+  const [activeMotion, setActiveMotion] = useState<string>('');
   const [assetVersion, setAssetVersion] = useState(0);
 
   const poseCacheRef = useRef<Map<string, Map<string, string>>>(new Map());
   const currentShellRef = useRef<ShellSnapshot>(currentShell);
   const outgoingShellRef = useRef<ShellSnapshot | null>(null);
   const poseTransitionTimerRef = useRef<number | null>(null);
+  const preloadFallbackTimerRef = useRef<number | null>(null);
+  const pendingPreloadPoseRef = useRef<{ poseKey: string; bodyPath: string } | null>(null);
   const poseRafRef = useRef<number | null>(null);
+  const prevEmotionRef = useRef<string>(vnState.emotion);
+  const motionTimerRef = useRef<number | null>(null);
   const loadErrorCbRef = useRef(onLoadError);
   loadErrorCbRef.current = onLoadError;
   const idleDecayCbRef = useRef(onIdleDecay);
@@ -101,6 +106,40 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     },
     [safeRevokeUrl],
   );
+
+  const startCrossfade = useCallback(() => {
+    if (preloadFallbackTimerRef.current !== null) {
+      window.clearTimeout(preloadFallbackTimerRef.current);
+      preloadFallbackTimerRef.current = null;
+    }
+    if (poseTransitionTimerRef.current !== null) {
+      window.clearTimeout(poseTransitionTimerRef.current);
+      poseTransitionTimerRef.current = null;
+    }
+    if (poseRafRef.current !== null) {
+      window.cancelAnimationFrame(poseRafRef.current);
+      poseRafRef.current = null;
+    }
+    pendingPreloadPoseRef.current = null;
+
+    poseRafRef.current = window.requestAnimationFrame(() => {
+      setFadingIn(true);
+    });
+
+    poseTransitionTimerRef.current = window.setTimeout(() => {
+      const finishedOutgoing = outgoingShellRef.current;
+      outgoingShellRef.current = null;
+      setOutgoingShell(null);
+      setFadingIn(false);
+      if (finishedOutgoing && finishedOutgoing.poseKey !== currentShellRef.current.poseKey) {
+        revokePoseUrls(finishedOutgoing.poseKey);
+      }
+      poseTransitionTimerRef.current = null;
+    }, 220);
+  }, [revokePoseUrls]);
+
+  const startCrossfadeRef = useRef(startCrossfade);
+  startCrossfadeRef.current = startCrossfade;
 
   // Preload all pose assets for zero-flicker eye/mouth switching (keyed on stable primitive preloadKey)
   useEffect(() => {
@@ -146,6 +185,12 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
           }
           activeMap.set(relPath, url);
           setAssetVersion((v) => v + 1);
+          if (
+            pendingPreloadPoseRef.current?.poseKey === poseKey &&
+            pendingPreloadPoseRef.current?.bodyPath === relPath
+          ) {
+            startCrossfadeRef.current();
+          }
         } catch {
           if (!cancelled && relPath === activeState.body_path) {
             loadErrorCbRef.current?.();
@@ -159,7 +204,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     };
   }, [characterId, loadVnAssetBlob, poseKey, preloadKey, safeRevokeUrl]);
 
-  // Handle same-pose 0ms update vs cross-pose full-shell crossfade (keyed on vnIdentityKey)
+  // Handle same-pose 0ms update vs cross-pose Preload-Before-Dissolve (keyed on vnIdentityKey)
   useEffect(() => {
     const activeState = vnStateRef.current;
     setDecayedToNeutral(false);
@@ -172,6 +217,10 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       return;
     }
 
+    if (preloadFallbackTimerRef.current !== null) {
+      window.clearTimeout(preloadFallbackTimerRef.current);
+      preloadFallbackTimerRef.current = null;
+    }
     if (poseTransitionTimerRef.current !== null) {
       window.clearTimeout(poseTransitionTimerRef.current);
       poseTransitionTimerRef.current = null;
@@ -192,21 +241,54 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     setCurrentShell(nextShell);
     setFadingIn(false);
 
-    poseRafRef.current = window.requestAnimationFrame(() => {
-      setFadingIn(true);
-    });
+    const bodyAlreadyCached = Boolean(
+      poseCacheRef.current.get(poseKey)?.has(activeState.body_path),
+    );
+    if (bodyAlreadyCached) {
+      startCrossfade();
+    } else {
+      pendingPreloadPoseRef.current = { poseKey, bodyPath: activeState.body_path };
+      preloadFallbackTimerRef.current = window.setTimeout(() => {
+        if (pendingPreloadPoseRef.current?.poseKey === poseKey) {
+          startCrossfade();
+        }
+      }, 150);
+    }
+  }, [poseKey, vnIdentityKey, revokePoseUrls, startCrossfade]);
 
-    poseTransitionTimerRef.current = window.setTimeout(() => {
-      const finishedOutgoing = outgoingShellRef.current;
-      outgoingShellRef.current = null;
-      setOutgoingShell(null);
-      setFadingIn(false);
-      if (finishedOutgoing && finishedOutgoing.poseKey !== currentShellRef.current.poseKey) {
-        revokePoseUrls(finishedOutgoing.poseKey);
+  // Trigger ATL micro-reaction ONLY when emotion actually changes (not on mount or pose/variant switch)
+  useEffect(() => {
+    if (decayedToNeutral) {
+      if (motionTimerRef.current !== null) {
+        window.clearTimeout(motionTimerRef.current);
+        motionTimerRef.current = null;
       }
-      poseTransitionTimerRef.current = null;
-    }, 200);
-  }, [poseKey, vnIdentityKey, revokePoseUrls]);
+      setActiveMotion('');
+      return;
+    }
+
+    const emotionChanged = vnState.emotion !== prevEmotionRef.current;
+    prevEmotionRef.current = vnState.emotion;
+
+    if (!emotionChanged) {
+      return;
+    }
+
+    if (motionTimerRef.current !== null) {
+      window.clearTimeout(motionTimerRef.current);
+      motionTimerRef.current = null;
+    }
+
+    if (vnState.motion && vnState.motion !== 'none') {
+      setActiveMotion(vnState.motion);
+      motionTimerRef.current = window.setTimeout(() => {
+        setActiveMotion('');
+        motionTimerRef.current = null;
+      }, 450);
+    } else {
+      setActiveMotion('');
+    }
+  }, [vnState.emotion, vnState.motion, decayedToNeutral]);
 
   const effectiveEyePaths = useMemo(() => {
     const state = currentShell.vnState;
@@ -315,8 +397,14 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     const poseCache = poseCacheRef.current;
     return () => {
       mountedRef.current = false;
+      if (preloadFallbackTimerRef.current !== null) {
+        window.clearTimeout(preloadFallbackTimerRef.current);
+      }
       if (poseTransitionTimerRef.current !== null) {
         window.clearTimeout(poseTransitionTimerRef.current);
+      }
+      if (motionTimerRef.current !== null) {
+        window.clearTimeout(motionTimerRef.current);
       }
       if (poseRafRef.current !== null) {
         window.cancelAnimationFrame(poseRafRef.current);
@@ -362,11 +450,12 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     const mouthSrc = resolveUrl(shell.poseKey, shellMouths[mouthIdx] ?? shellMouths[0]);
 
     const motionClass =
-      isCurrent && !decayedToNeutral && state.motion && state.motion !== 'none'
-        ? `vn-motion--${state.motion}`
-        : '';
+      isCurrent && !decayedToNeutral && activeMotion ? `vn-motion--${activeMotion}` : '';
 
     const shellRoleClass = isCurrent ? 'vn-layered-shell--current' : 'vn-layered-shell--outgoing';
+    const shellAnimationClasses = isCurrent
+      ? `vn-breathe ${motionClass}`.trim()
+      : '';
     const shellStateClass = isCurrent
       ? outgoingShell && !fadingIn
         ? 'vn-layered-shell--entering'
@@ -377,8 +466,13 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
 
     return (
       <div
-        key={`${shellRole}-${shell.poseKey}-${isCurrent ? state.variant_id : 'out'}`}
-        className={`vn-layered-shell ${shellRoleClass} vn-breathe ${motionClass} ${shellStateClass}`}
+        key={`${shellRole}-${shell.poseKey}`}
+        className={`vn-layered-shell ${shellRoleClass} ${shellAnimationClasses} ${shellStateClass}`
+          .replace(/\s+/g, ' ')
+          .trim()}
+        style={{
+          aspectRatio: `${state.canvas.width} / ${state.canvas.height}`,
+        }}
         data-vn-pose={state.pose_id}
         data-vn-outfit={state.outfit_id}
         data-vn-variant={state.variant_id}
