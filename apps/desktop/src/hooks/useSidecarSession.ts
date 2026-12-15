@@ -204,13 +204,21 @@ function resolveScheduledOutfitId(rig: VnRigManifestPublic): string | null {
   return null;
 }
 
-function buildInitialVnStateFromRig(
+type VnOutfitCfg = VnRigManifestPublic['outfits'][string];
+type VnPoseCfg = VnOutfitCfg['poses'][string];
+type VnVariantCfg = VnPoseCfg['expressions'][string][number];
+
+interface VnExpressionCandidate {
+  poseId: string;
+  poseCfg: VnPoseCfg;
+  variant: VnVariantCfg;
+}
+
+function resolveVnOutfitId(
   rig: VnRigManifestPublic,
-  emotion: EmotionKey,
-  intensity = 0.5,
   preferredOutfitId?: string | null,
   scheduleEnabled?: boolean,
-): VnRenderState | null {
+): string {
   let outfitId = rig.default_outfit;
   const effectiveSchedule = scheduleEnabled ?? rig.outfit_schedule?.enabled ?? false;
   if (effectiveSchedule) {
@@ -221,28 +229,78 @@ function buildInitialVnStateFromRig(
   } else if (preferredOutfitId && rig.outfits[preferredOutfitId]) {
     outfitId = preferredOutfitId;
   }
-  const outfitCfg = rig.outfits[outfitId];
-  if (!outfitCfg) {
-    return null;
+  return outfitId;
+}
+
+function collectVnCandidatesForEmotion(
+  outfitCfg: VnOutfitCfg,
+  emotion: EmotionKey,
+): VnExpressionCandidate[] {
+  const orderedPoseIds: string[] = [];
+  const seenPoseIds = new Set<string>();
+  const addPoseId = (poseId: string | undefined) => {
+    if (poseId && !seenPoseIds.has(poseId) && outfitCfg.poses[poseId]) {
+      seenPoseIds.add(poseId);
+      orderedPoseIds.push(poseId);
+    }
+  };
+
+  for (const poseId of outfitCfg.emotion_to_poses?.[emotion] ?? []) {
+    addPoseId(poseId);
   }
-  const candidatePoses = outfitCfg.emotion_to_poses?.[emotion] ?? [];
-  const poseId =
-    candidatePoses.find((id) => Boolean(outfitCfg.poses[id])) ?? outfitCfg.default_pose;
-  const poseCfg = outfitCfg.poses[poseId];
-  if (!poseCfg) {
-    return null;
+  for (const [poseId, poseCfg] of Object.entries(outfitCfg.poses)) {
+    if ((poseCfg.expressions[emotion]?.length ?? 0) > 0) {
+      addPoseId(poseId);
+    }
   }
-  const variants =
-    poseCfg.expressions[emotion] ??
-    poseCfg.expressions.neutral ??
-    Object.values(poseCfg.expressions).find((list) => list.length > 0);
-  if (!variants || variants.length === 0) {
-    return null;
+  addPoseId(outfitCfg.default_pose);
+
+  const candidates: VnExpressionCandidate[] = [];
+  const seenCandidateKeys = new Set<string>();
+  for (const poseId of orderedPoseIds) {
+    const poseCfg = outfitCfg.poses[poseId];
+    if (!poseCfg) {
+      continue;
+    }
+    const variants = poseCfg.expressions[emotion] ?? [];
+    for (const variant of variants) {
+      const key = `${poseId}::${variant.id}`;
+      if (!seenCandidateKeys.has(key)) {
+        seenCandidateKeys.add(key);
+        candidates.push({ poseId, poseCfg, variant });
+      }
+    }
   }
-  const matchedByIntensity = variants.filter(
-    (item) => intensity >= item.min_intensity && intensity <= item.max_intensity,
-  );
-  const variant = matchedByIntensity[0] ?? variants[0];
+
+  if (candidates.length > 0) {
+    return candidates;
+  }
+
+  const fallbackPoseId =
+    orderedPoseIds[0] ?? outfitCfg.default_pose ?? Object.keys(outfitCfg.poses)[0];
+  const fallbackPoseCfg = fallbackPoseId ? outfitCfg.poses[fallbackPoseId] : undefined;
+  if (!fallbackPoseId || !fallbackPoseCfg) {
+    return [];
+  }
+  const fallbackVariants =
+    fallbackPoseCfg.expressions.neutral ??
+    Object.values(fallbackPoseCfg.expressions).find((list) => list.length > 0) ??
+    [];
+  return fallbackVariants.map((variant) => ({
+    poseId: fallbackPoseId,
+    poseCfg: fallbackPoseCfg,
+    variant,
+  }));
+}
+
+function buildVnRenderStateFromCandidate(
+  rig: VnRigManifestPublic,
+  outfitId: string,
+  candidate: VnExpressionCandidate,
+  emotion: EmotionKey,
+  intensity: number,
+): VnRenderState {
+  const { poseId, poseCfg, variant } = candidate;
   const neutralVariant = poseCfg.expressions.neutral?.[0];
   const preloadSet = new Set<string>([poseCfg.body]);
   for (const list of Object.values(poseCfg.expressions)) {
@@ -272,6 +330,33 @@ function buildInitialVnStateFromRig(
     neutral_blink: neutralVariant ? neutralVariant.blink : true,
     pose_preload_paths: Array.from(preloadSet),
   };
+}
+
+function buildInitialVnStateFromRig(
+  rig: VnRigManifestPublic,
+  emotion: EmotionKey,
+  intensity = 0.5,
+  preferredOutfitId?: string | null,
+  scheduleEnabled?: boolean,
+): VnRenderState | null {
+  const outfitId = resolveVnOutfitId(rig, preferredOutfitId, scheduleEnabled);
+  const outfitCfg = rig.outfits[outfitId];
+  if (!outfitCfg) {
+    return null;
+  }
+  const candidates = collectVnCandidatesForEmotion(outfitCfg, emotion);
+  if (candidates.length === 0) {
+    return null;
+  }
+  const firstPoseId = candidates[0].poseId;
+  const matchedByIntensity = candidates.filter(
+    (item) =>
+      item.poseId === firstPoseId &&
+      intensity >= item.variant.min_intensity &&
+      intensity <= item.variant.max_intensity,
+  );
+  const selected = matchedByIntensity[0] ?? candidates[0];
+  return buildVnRenderStateFromCandidate(rig, outfitId, selected, emotion, intensity);
 }
 
 function computePreviewEffectsForEmotion(emotion: EmotionKey): string[] {
@@ -492,6 +577,7 @@ export interface UseSidecarSessionResult {
     outfitId: string | null,
     scheduleEnabled?: boolean,
   ) => Promise<CharacterSummary>;
+  cycleVnVariant: () => void;
   activeVnState: VnRenderState | null;
   mouthLevel: MouthLevel;
   releaseSpriteUrl: (url: string) => void;
@@ -1952,7 +2038,7 @@ export function useSidecarSession(
             activeVnRigRef.current,
             emotion,
             preset.intensity,
-            character?.active_vn_outfit,
+            character?.active_vn_outfit ?? activeVnStateRef.current?.outfit_id,
             character?.vn_schedule_enabled,
           )
         : activeVnStateRef.current;
@@ -2556,6 +2642,56 @@ export function useSidecarSession(
     [activeEffects, activeScene, applyUpdatedCharacterSummary],
   );
 
+  const cycleVnVariant = useCallback(() => {
+    const rig = activeVnRigRef.current;
+    if (!rig) {
+      return;
+    }
+    const currentVn = activeVnStateRef.current;
+    const activeChar = characterRef.current;
+    const outfitId =
+      currentVn?.outfit_id && rig.outfits[currentVn.outfit_id]
+        ? currentVn.outfit_id
+        : resolveVnOutfitId(rig, activeChar?.active_vn_outfit, activeChar?.vn_schedule_enabled);
+    const outfitCfg = rig.outfits[outfitId];
+    if (!outfitCfg) {
+      return;
+    }
+
+    const emotion = currentVn?.emotion ?? activeEmotionRef.current;
+    const preset = MOOD_PRESETS[emotion];
+    const intensity = currentVn?.intensity ?? preset.intensity;
+    const candidates = collectVnCandidatesForEmotion(outfitCfg, emotion);
+    if (candidates.length === 0) {
+      return;
+    }
+
+    const currentIdx = currentVn
+      ? candidates.findIndex(
+          (item) => item.poseId === currentVn.pose_id && item.variant.id === currentVn.variant_id,
+        )
+      : -1;
+    const nextCandidate = candidates[(currentIdx + 1) % candidates.length];
+    const nextVn = buildVnRenderStateFromCandidate(rig, outfitId, nextCandidate, emotion, intensity);
+
+    activeVnStateRef.current = nextVn;
+    setActiveVnState(nextVn);
+
+    const targetCharId = activeChar?.character_id ?? activeCharacterIdRef.current;
+    const resolvedAsset = resolveCharacterAssetForEmotion(activeChar, emotion);
+    wsRef.current?.sendVisualState({
+      character_id: targetCharId,
+      state: preset.state,
+      emotion,
+      intensity,
+      scene: activeScene,
+      asset_id: resolvedAsset?.asset_id ?? activeChar?.default_asset_id ?? 'miku_core_idle_neutral',
+      effects: activeEffects,
+      transition_ms: 220,
+      vn_state: nextVn,
+    });
+  }, [activeEffects, activeScene]);
+
   const broadcastStageSync = useCallback(() => {
     if (!enableAudioPlaybackRef.current) {
       return;
@@ -2772,6 +2908,7 @@ export function useSidecarSession(
     configureVnPackPath,
     importVnPackArchive,
     selectVnOutfit,
+    cycleVnVariant,
     activeVnState,
     mouthLevel,
     releaseSpriteUrl,
