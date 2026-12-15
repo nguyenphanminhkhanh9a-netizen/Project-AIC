@@ -355,14 +355,14 @@ def test_vn_character_api_endpoints_and_fifo_guard(
         assert rig_resp.status_code == 200
         assert rig_resp.json()["default_outfit"] == "school"
 
-        # GET /vn-asset valid + immutable cache header
+        # GET /vn-asset valid + private no-cache revalidation header
         asset_resp = client.get(
             "/api/v1/characters/miku_nakano/vn-asset",
             params={"path": "outfits/school/poses/pose_a/body.png"},
             headers=headers,
         )
         assert asset_resp.status_code == 200
-        assert asset_resp.headers.get("cache-control") == "public, max-age=31536000, immutable"
+        assert asset_resp.headers.get("cache-control") == "private, no-cache"
 
         # GET /vn-asset path traversal blocked
         trav_resp = client.get(

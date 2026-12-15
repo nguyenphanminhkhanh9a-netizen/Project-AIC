@@ -1860,5 +1860,5 @@ async def get_character_vn_asset(
     return FileResponse(
         path=resolved,
         media_type=media_type,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers={"Cache-Control": "private, no-cache"},
     )

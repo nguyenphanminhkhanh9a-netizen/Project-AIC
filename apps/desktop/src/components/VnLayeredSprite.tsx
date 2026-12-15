@@ -75,10 +75,10 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   const poseCacheRef = useRef<Map<string, Map<string, string>>>(new Map());
   const currentShellRef = useRef<ShellSnapshot>(currentShell);
   const outgoingShellRef = useRef<ShellSnapshot | null>(null);
+  const pendingNextShellRef = useRef<ShellSnapshot | null>(null);
   const poseTransitionTimerRef = useRef<number | null>(null);
-  const preloadFallbackTimerRef = useRef<number | null>(null);
-  const pendingPreloadPoseRef = useRef<{ poseKey: string; bodyPath: string } | null>(null);
   const poseRafRef = useRef<number | null>(null);
+  const poseRaf2Ref = useRef<number | null>(null);
   const prevEmotionRef = useRef<string>(vnState.emotion);
   const motionTimerRef = useRef<number | null>(null);
   const loadErrorCbRef = useRef(onLoadError);
@@ -107,39 +107,102 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     [safeRevokeUrl],
   );
 
-  const startCrossfade = useCallback(() => {
-    if (preloadFallbackTimerRef.current !== null) {
-      window.clearTimeout(preloadFallbackTimerRef.current);
-      preloadFallbackTimerRef.current = null;
+  const touchPoseLru = useCallback((targetPoseKey: string) => {
+    const map = poseCacheRef.current.get(targetPoseKey);
+    if (!map) {
+      return;
     }
-    if (poseTransitionTimerRef.current !== null) {
-      window.clearTimeout(poseTransitionTimerRef.current);
-      poseTransitionTimerRef.current = null;
-    }
-    if (poseRafRef.current !== null) {
-      window.cancelAnimationFrame(poseRafRef.current);
-      poseRafRef.current = null;
-    }
-    pendingPreloadPoseRef.current = null;
+    poseCacheRef.current.delete(targetPoseKey);
+    poseCacheRef.current.set(targetPoseKey, map);
+  }, []);
 
-    poseRafRef.current = window.requestAnimationFrame(() => {
-      setFadingIn(true);
-    });
-
-    poseTransitionTimerRef.current = window.setTimeout(() => {
-      const finishedOutgoing = outgoingShellRef.current;
-      outgoingShellRef.current = null;
-      setOutgoingShell(null);
-      setFadingIn(false);
-      if (finishedOutgoing && finishedOutgoing.poseKey !== currentShellRef.current.poseKey) {
-        revokePoseUrls(finishedOutgoing.poseKey);
+  const evictExcessPoses = useCallback(() => {
+    const MAX_CACHED_POSES = 6;
+    const cache = poseCacheRef.current;
+    if (cache.size <= MAX_CACHED_POSES) {
+      return;
+    }
+    const protectedKeys = new Set<string>([currentShellRef.current.poseKey]);
+    if (outgoingShellRef.current) {
+      protectedKeys.add(outgoingShellRef.current.poseKey);
+    }
+    if (pendingNextShellRef.current) {
+      protectedKeys.add(pendingNextShellRef.current.poseKey);
+    }
+    for (const key of Array.from(cache.keys())) {
+      if (cache.size <= MAX_CACHED_POSES) {
+        break;
       }
-      poseTransitionTimerRef.current = null;
-    }, 220);
+      if (!protectedKeys.has(key)) {
+        revokePoseUrls(key);
+      }
+    }
   }, [revokePoseUrls]);
 
-  const startCrossfadeRef = useRef(startCrossfade);
-  startCrossfadeRef.current = startCrossfade;
+  const isPoseReady = useCallback((targetPoseKey: string, state: VnRenderState): boolean => {
+    const poseMap = poseCacheRef.current.get(targetPoseKey);
+    if (!poseMap || !poseMap.has(state.body_path)) {
+      return false;
+    }
+    if (state.eye_paths[0] && !poseMap.has(state.eye_paths[0])) {
+      return false;
+    }
+    if (state.mouth_paths[0] && !poseMap.has(state.mouth_paths[0])) {
+      return false;
+    }
+    return true;
+  }, []);
+
+  const commitPoseSwap = useCallback(
+    (nextShell: ShellSnapshot) => {
+      if (poseTransitionTimerRef.current !== null) {
+        window.clearTimeout(poseTransitionTimerRef.current);
+        poseTransitionTimerRef.current = null;
+      }
+      if (poseRafRef.current !== null) {
+        window.cancelAnimationFrame(poseRafRef.current);
+        poseRafRef.current = null;
+      }
+      if (poseRaf2Ref.current !== null) {
+        window.cancelAnimationFrame(poseRaf2Ref.current);
+        poseRaf2Ref.current = null;
+      }
+
+      const prev = currentShellRef.current;
+      if (prev.poseKey === nextShell.poseKey) {
+        currentShellRef.current = nextShell;
+        setCurrentShell(nextShell);
+        return;
+      }
+
+      outgoingShellRef.current = prev;
+      currentShellRef.current = nextShell;
+      touchPoseLru(nextShell.poseKey);
+      setOutgoingShell(prev);
+      setCurrentShell(nextShell);
+      setFadingIn(false);
+
+      poseRafRef.current = window.requestAnimationFrame(() => {
+        poseRafRef.current = null;
+        poseRaf2Ref.current = window.requestAnimationFrame(() => {
+          poseRaf2Ref.current = null;
+          setFadingIn(true);
+        });
+      });
+
+      poseTransitionTimerRef.current = window.setTimeout(() => {
+        outgoingShellRef.current = null;
+        setOutgoingShell(null);
+        setFadingIn(false);
+        evictExcessPoses();
+        poseTransitionTimerRef.current = null;
+      }, 220);
+    },
+    [evictExcessPoses, touchPoseLru],
+  );
+
+  const commitPoseSwapRef = useRef(commitPoseSwap);
+  commitPoseSwapRef.current = commitPoseSwap;
 
   // Preload all pose assets for zero-flicker eye/mouth switching (keyed on stable primitive preloadKey)
   useEffect(() => {
@@ -158,10 +221,17 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     if (!poseMap) {
       poseMap = new Map<string, string>();
       poseCacheRef.current.set(poseKey, poseMap);
+    } else {
+      touchPoseLru(poseKey);
     }
 
     const missing = Array.from(paths).filter((rel) => rel && !poseMap?.has(rel));
     if (missing.length === 0) {
+      const pending = pendingNextShellRef.current;
+      if (pending && pending.poseKey === poseKey && isPoseReady(poseKey, pending.vnState)) {
+        pendingNextShellRef.current = null;
+        commitPoseSwapRef.current(pending);
+      }
       return;
     }
 
@@ -185,14 +255,17 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
           }
           activeMap.set(relPath, url);
           setAssetVersion((v) => v + 1);
-          if (
-            pendingPreloadPoseRef.current?.poseKey === poseKey &&
-            pendingPreloadPoseRef.current?.bodyPath === relPath
-          ) {
-            startCrossfadeRef.current();
+
+          const pending = pendingNextShellRef.current;
+          if (pending && pending.poseKey === poseKey && isPoseReady(poseKey, pending.vnState)) {
+            pendingNextShellRef.current = null;
+            commitPoseSwapRef.current(pending);
           }
         } catch {
           if (!cancelled && relPath === activeState.body_path) {
+            if (pendingNextShellRef.current?.poseKey === poseKey) {
+              pendingNextShellRef.current = null;
+            }
             loadErrorCbRef.current?.();
           }
         }
@@ -202,59 +275,30 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [characterId, loadVnAssetBlob, poseKey, preloadKey, safeRevokeUrl]);
+  }, [characterId, isPoseReady, loadVnAssetBlob, poseKey, preloadKey, safeRevokeUrl, touchPoseLru]);
 
-  // Handle same-pose 0ms update vs cross-pose Preload-Before-Dissolve (keyed on vnIdentityKey)
+  // Handle same-pose 0ms update vs cross-pose True Preload-Before-Swap (keyed on vnIdentityKey)
   useEffect(() => {
     const activeState = vnStateRef.current;
     setDecayedToNeutral(false);
     const prev = currentShellRef.current;
 
     if (prev.poseKey === poseKey) {
+      pendingNextShellRef.current = null;
       const updated: ShellSnapshot = { poseKey, vnState: activeState };
       currentShellRef.current = updated;
       setCurrentShell(updated);
       return;
     }
 
-    if (preloadFallbackTimerRef.current !== null) {
-      window.clearTimeout(preloadFallbackTimerRef.current);
-      preloadFallbackTimerRef.current = null;
-    }
-    if (poseTransitionTimerRef.current !== null) {
-      window.clearTimeout(poseTransitionTimerRef.current);
-      poseTransitionTimerRef.current = null;
-    }
-    if (poseRafRef.current !== null) {
-      window.cancelAnimationFrame(poseRafRef.current);
-      poseRafRef.current = null;
-    }
-
-    if (outgoingShellRef.current && outgoingShellRef.current.poseKey !== poseKey) {
-      revokePoseUrls(outgoingShellRef.current.poseKey);
-    }
-
     const nextShell: ShellSnapshot = { poseKey, vnState: activeState };
-    outgoingShellRef.current = prev;
-    currentShellRef.current = nextShell;
-    setOutgoingShell(prev);
-    setCurrentShell(nextShell);
-    setFadingIn(false);
-
-    const bodyAlreadyCached = Boolean(
-      poseCacheRef.current.get(poseKey)?.has(activeState.body_path),
-    );
-    if (bodyAlreadyCached) {
-      startCrossfade();
+    if (isPoseReady(poseKey, activeState)) {
+      pendingNextShellRef.current = null;
+      commitPoseSwap(nextShell);
     } else {
-      pendingPreloadPoseRef.current = { poseKey, bodyPath: activeState.body_path };
-      preloadFallbackTimerRef.current = window.setTimeout(() => {
-        if (pendingPreloadPoseRef.current?.poseKey === poseKey) {
-          startCrossfade();
-        }
-      }, 150);
+      pendingNextShellRef.current = nextShell;
     }
-  }, [poseKey, vnIdentityKey, revokePoseUrls, startCrossfade]);
+  }, [poseKey, vnIdentityKey, isPoseReady, commitPoseSwap]);
 
   // Trigger ATL micro-reaction ONLY when emotion actually changes (not on mount or pose/variant switch)
   useEffect(() => {
@@ -397,9 +441,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     const poseCache = poseCacheRef.current;
     return () => {
       mountedRef.current = false;
-      if (preloadFallbackTimerRef.current !== null) {
-        window.clearTimeout(preloadFallbackTimerRef.current);
-      }
+      pendingNextShellRef.current = null;
       if (poseTransitionTimerRef.current !== null) {
         window.clearTimeout(poseTransitionTimerRef.current);
       }
@@ -408,6 +450,9 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       }
       if (poseRafRef.current !== null) {
         window.cancelAnimationFrame(poseRafRef.current);
+      }
+      if (poseRaf2Ref.current !== null) {
+        window.cancelAnimationFrame(poseRaf2Ref.current);
       }
       for (const map of poseCache.values()) {
         for (const url of map.values()) {
