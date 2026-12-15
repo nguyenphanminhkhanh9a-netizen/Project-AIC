@@ -1580,6 +1580,18 @@ async def set_character_vn_pack_path(
 
     pack_root = configured[0] if configured is not None else None
     vn_rig = configured[1] if configured is not None else None
+    if configured is None:
+        builtin_loaded = await try_load_character_vn_rig(
+            db,
+            character_id,
+            verify_files=True,
+            builtin_pack_dir=characters_dir / character_id,
+        )
+        if builtin_loaded is not None:
+            pack_root, vn_rig = builtin_loaded
+            async with db.get_connection() as conn:
+                await run_migrations(conn)
+                outfit_pref = await get_vn_outfit_pref(conn, character_id)
     return _build_character_summary(
         manifest,
         vn_rig=vn_rig,
@@ -1746,12 +1758,27 @@ async def import_character_vn_pack_archive(
             },
         ) from exc
     except (ValueError, ValidationError) as exc:
-        safe_msg = str(exc).replace(str(dest_root.parent), "<vn_pack>")
+        raw_err = str(exc)
+        if "escapes character pack root" in raw_err:
+            safe_detail = "Đường dẫn ảnh trong vn_rig.json vượt ra ngoài thư mục gói .aicpack."
+        else:
+            safe_msg = raw_err
+            for prefix in {
+                str(dest_root.parent.resolve()),
+                str(dest_root.parent),
+                str(dest_root.parent.resolve()).replace("\\", "/"),
+                str(dest_root.parent).replace("\\", "/"),
+            }:
+                if prefix:
+                    safe_msg = safe_msg.replace(prefix, "<vn_pack>")
+            safe_msg = re.sub(r"\.vn_pack_staging_[^\s'\"]+", "<vn_pack>", safe_msg)
+            safe_msg = re.sub(r"[A-Za-z]:\\[^\s'\"]+", "<vn_pack>", safe_msg)
+            safe_detail = f"Gói .aicpack không hợp lệ: {safe_msg}"
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "code": "invalid_aicpack",
-                "message": f"Gói .aicpack không hợp lệ: {safe_msg}",
+                "message": safe_detail,
             },
         ) from exc
 

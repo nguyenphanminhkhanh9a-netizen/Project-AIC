@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -758,3 +759,47 @@ def test_aicpack_import_security_and_tristate_schedule(
         assert resp_missing.status_code == 400
         assert resp_missing.json()["detail"]["code"] == "invalid_aicpack"
         assert str(custom_dir) not in resp_missing.text
+
+        # 7. Path traversal inside vn_rig.json ("body": "../../../Windows/win.ini") -> 400 without host path leakage
+        monkeypatch.chdir(tmp_path)
+        rel_custom = Path("rel_custom_chars")
+        monkeypatch.setattr(app_config.settings, "custom_characters_dir", str(rel_custom))
+        rig_escape_buf = BytesIO()
+        with zipfile.ZipFile(rig_escape_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "vn_rig.json",
+                json.dumps(
+                    {
+                        "schema_version": "1.0",
+                        "character_id": "miku_nakano",
+                        "default_outfit": "school",
+                        "outfits": {
+                            "school": {
+                                "label": "School",
+                                "default_pose": "front",
+                                "poses": {
+                                    "front": {
+                                        "canvas": {"width": 100, "height": 100},
+                                        "body": "../../../Windows/win.ini",
+                                        "layers": {
+                                            "eye_rect": {"x": 10, "y": 10, "w": 20, "h": 10},
+                                            "mouth_rect": {"x": 10, "y": 30, "w": 20, "h": 10},
+                                        },
+                                        "expressions": {},
+                                    }
+                                },
+                            }
+                        },
+                    }
+                ),
+            )
+        resp_rig_escape = client.post(
+            "/api/v1/characters/miku_nakano/vn-pack-import",
+            headers=headers,
+            files={"file": ("rig_escape.aicpack", rig_escape_buf.getvalue(), "application/zip")},
+        )
+        assert resp_rig_escape.status_code == 400
+        assert resp_rig_escape.json()["detail"]["code"] == "invalid_aicpack"
+        assert str(rel_custom.resolve()) not in resp_rig_escape.text
+        assert ".vn_pack_staging_" not in resp_rig_escape.text
+        assert not re.search(r"[A-Za-z]:\\", resp_rig_escape.text)
