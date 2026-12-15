@@ -391,7 +391,10 @@ def test_rotate_variants_endpoint_requires_auth(
     monkeypatch.setattr(app_config.settings, "custom_characters_dir", str(tmp_path / "custom"))
     monkeypatch.setattr(app_config.settings, "session_token", "test-variant-token")
 
+    from app.storage.database import DatabaseManager
+
     app = create_app()
+    app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "aic.db"))
     with TestClient(app) as client:
         unauth = client.post("/api/v1/characters/miku_nakano/assets/rotate-variants")
         assert unauth.status_code == 401

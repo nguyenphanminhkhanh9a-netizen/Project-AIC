@@ -58,6 +58,8 @@ from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import AppSettingRepository
 from app.storage.vn_pack_loader import (
+    MAX_AICPACK_UPLOAD_BYTES,
+    extract_and_validate_aicpack,
     get_vn_outfit_pref,
     set_configured_vn_pack_path,
     set_vn_outfit_pref,
@@ -490,7 +492,7 @@ def _build_vn_summary_fields(
     vn_rig: VnRigManifest | None,
     *,
     pack_root: Path | None = None,
-    outfit_pref: tuple[str | None, bool] | None = None,
+    outfit_pref: tuple[str | None, bool | None] | None = None,
 ) -> dict[str, Any]:
     if vn_rig is None:
         return {
@@ -502,8 +504,9 @@ def _build_vn_summary_fields(
             "vn_schedule_enabled": False,
             "vn_pack_folder_name": None,
         }
-    raw_outfit, sched_enabled = (
-        outfit_pref if outfit_pref is not None else (None, vn_rig.outfit_schedule.enabled)
+    raw_outfit, pref_schedule = outfit_pref if outfit_pref is not None else (None, None)
+    sched_enabled = (
+        pref_schedule if pref_schedule is not None else vn_rig.outfit_schedule.enabled
     )
     valid_outfit = raw_outfit if (raw_outfit and raw_outfit in vn_rig.outfits) else None
     return {
@@ -531,7 +534,7 @@ def _build_character_summary(
     *,
     vn_rig: VnRigManifest | None = None,
     pack_root: Path | None = None,
-    outfit_pref: tuple[str | None, bool] | None = None,
+    outfit_pref: tuple[str | None, bool | None] | None = None,
 ) -> CharacterSummary:
     custom_store = CustomAssetStore()
     rotation_prefs = custom_store.load_rotation_prefs(manifest.character_id)
@@ -596,7 +599,12 @@ async def list_characters(
     db = _get_db_manager(request)
     enriched: list[CharacterSummary] = []
     for item in summaries:
-        loaded = await try_load_character_vn_rig(db, item.character_id, verify_files=True)
+        loaded = await try_load_character_vn_rig(
+            db,
+            item.character_id,
+            verify_files=True,
+            builtin_pack_dir=characters_dir / item.character_id,
+        )
         if loaded is not None:
             pack_root, vn_rig = loaded
             async with db.get_connection() as conn:
@@ -1089,6 +1097,7 @@ async def auto_bootstrap_character_assets(
         _get_db_manager(request),
         character_id,
         verify_files=True,
+        builtin_pack_dir=characters_dir / character_id,
     )
     if loaded_vn is not None:
         return AutoBootstrapAssetsResponse(
@@ -1163,6 +1172,7 @@ async def rotate_character_variants(
         _get_db_manager(request),
         character_id,
         verify_files=True,
+        builtin_pack_dir=characters_dir / character_id,
     )
     if loaded_vn is not None:
         return RotateVariantsResult(
@@ -1511,6 +1521,7 @@ async def get_character_vn_rig(
         _get_db_manager(request),
         character_id,
         verify_files=True,
+        builtin_pack_dir=resolve_characters_dir() / character_id,
     )
     if loaded is None:
         raise HTTPException(
@@ -1607,7 +1618,12 @@ async def set_character_vn_outfit(
     manifest = CustomAssetStore().overlay_manifest(base_manifest)
 
     db = _get_db_manager(request)
-    loaded = await try_load_character_vn_rig(db, character_id, verify_files=True)
+    loaded = await try_load_character_vn_rig(
+        db,
+        character_id,
+        verify_files=True,
+        builtin_pack_dir=characters_dir / character_id,
+    )
     if loaded is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1649,6 +1665,90 @@ async def set_character_vn_outfit(
     )
 
 
+@router.post(
+    "/{character_id}/vn-pack-import",
+    response_model=CharacterSummary,
+    summary="Import and validate a .aicpack / .zip VN layered pack",
+)
+async def import_character_vn_pack_archive(
+    request: Request,
+    character_id: str,
+    file: Annotated[UploadFile, File(...)],
+    _token: str = Depends(verify_session_token),
+) -> CharacterSummary:
+    """Safely extract, validate, and activate a `.aicpack`/`.zip` Visual Novel archive."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+    manifest = CustomAssetStore().overlay_manifest(base_manifest)
+
+    filename = (file.filename or "").strip()
+    suffix = Path(filename).suffix.lower() if filename else ".aicpack"
+    if suffix not in {".aicpack", ".zip"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_aicpack",
+                "message": "Chỉ hỗ trợ tệp định dạng .aicpack hoặc .zip.",
+            },
+        )
+
+    raw_bytes = await file.read(MAX_AICPACK_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > MAX_AICPACK_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_aicpack",
+                "message": "File .aicpack vượt quá dung lượng nén tối đa 150 MB.",
+            },
+        )
+
+    dest_root = CustomAssetStore().root_dir / character_id / "vn_pack"
+    try:
+        installed_root, _vn_rig = await asyncio.to_thread(
+            extract_and_validate_aicpack,
+            raw_bytes,
+            dest_root,
+        )
+        db = _get_db_manager(request)
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            configured = await set_configured_vn_pack_path(conn, character_id, str(installed_root))
+            outfit_pref = await get_vn_outfit_pref(conn, character_id)
+    except (OSError, FileNotFoundError, ValueError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_aicpack",
+                "message": f"Gói .aicpack không hợp lệ: {exc}",
+            },
+        ) from exc
+
+    vn_rig = configured[1] if configured is not None else None
+    summary = _build_character_summary(
+        manifest,
+        vn_rig=vn_rig,
+        pack_root=installed_root,
+        outfit_pref=outfit_pref,
+    )
+    archive_label = Path(filename).stem.strip() if filename else ""
+    if archive_label:
+        summary = summary.model_copy(update={"vn_pack_folder_name": archive_label})
+    return summary
+
+
 @router.get(
     "/{character_id}/vn-asset",
     summary="Fetch validated VN layered sprite image",
@@ -1679,6 +1779,7 @@ async def get_character_vn_asset(
         _get_db_manager(request),
         character_id,
         verify_files=False,
+        builtin_pack_dir=resolve_characters_dir() / character_id,
     )
     if loaded is None:
         raise HTTPException(

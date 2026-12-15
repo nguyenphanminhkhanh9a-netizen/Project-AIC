@@ -191,3 +191,5 @@ For offline Japanese (`ja-JP`) speech synthesis without running an external GPT-
   - Original Project AIC character pack authored specifically for Project AIC (`persona.yaml`, `voice.yaml`, `manifest.json` with SHA-256 verified core `.webp` sprites).
 - **User-Supplied Custom Assets & Voice Packs:**
   - Any custom sprites imported via the **Nhân vật** panel (`data/characters/{character_id}/custom_assets/`) and optional local `.onnx` voice packs (`backend/app/resources/characters/<character_id>/voice/`) remain strictly local on the user's machine, are excluded from Git via `.gitignore`, and remain under the licensing terms of the user's own source media/weights.
+  - **No Copyrighted Voice Models (`ADR-015`):** Release installers and repository builds strictly exclude third-party/copyrighted voice weights (`.ckpt`, `.pth`, `.onnx`, `.wav` reference audio); users supply external BYOV packs locally.
+  - **No Third-Party Commercial Sprites (`ADR-016`):** Release installers and repository builds strictly exclude third-party commercial Visual Novel sprite packs; external VN packs / `.aicpack` archives are imported strictly by the user on their local machine.

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -578,3 +580,141 @@ async def test_vn_outfit_endpoint_and_orchestrator_integration(
     )
     assert outcome.visual_state.vn_state is not None
     assert outcome.visual_state.vn_state["outfit_id"] == "bluedress_day"
+
+
+def _build_aicpack_bytes(
+    *,
+    wrapper_dir: str = "",
+    extra_entries: dict[str, bytes] | None = None,
+    schedule_enabled: bool = False,
+) -> bytes:
+    buf = BytesIO()
+    prefix = f"{wrapper_dir.rstrip('/')}/" if wrapper_dir else ""
+    png_buf = BytesIO()
+    Image.new("RGBA", (16, 16), (244, 114, 182, 255)).save(png_buf, format="PNG")
+    png_bytes = png_buf.getvalue()
+
+    rig = {
+        "schema_version": "1.0",
+        "character_id": "miku_nakano",
+        "render_mode": "vn_layered",
+        "default_outfit": "school",
+        "idle_decay_seconds": 25,
+        "outfit_schedule": {
+            "enabled": schedule_enabled,
+            "slots": [{"start_hour": 0, "end_hour": 23, "outfit_id": "school"}],
+        },
+        "outfits": {
+            "school": {
+                "label": "Đồng phục",
+                "default_pose": "front",
+                "emotion_to_poses": {"neutral": ["front"]},
+                "poses": {
+                    "front": {
+                        "canvas": {"width": 1000, "height": 1500},
+                        "body": "outfits/school/poses/front/body.png",
+                        "layers": {
+                            "eye_rect": {"x": 350, "y": 400, "w": 300, "h": 120},
+                            "mouth_rect": {"x": 450, "y": 560, "w": 100, "h": 70},
+                        },
+                        "expressions": {
+                            "neutral": [
+                                {
+                                    "id": "n_school",
+                                    "blink": True,
+                                    "eyes": ["eyes/open.png"],
+                                    "mouth": ["mouths/closed.png"],
+                                }
+                            ]
+                        },
+                    }
+                },
+            }
+        },
+    }
+
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"{prefix}vn_rig.json", json.dumps(rig))
+        zf.writestr(f"{prefix}outfits/school/poses/front/body.png", png_bytes)
+        zf.writestr(f"{prefix}outfits/school/poses/front/eyes/open.png", png_bytes)
+        zf.writestr(f"{prefix}outfits/school/poses/front/mouths/closed.png", png_bytes)
+        if extra_entries:
+            for name, payload in extra_entries.items():
+                zf.writestr(name, payload)
+    return buf.getvalue()
+
+
+def test_aicpack_import_security_and_tristate_schedule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.storage.vn_pack_loader as vn_loader
+
+    custom_dir = tmp_path / "custom"
+    db = DatabaseManager(db_path=str(tmp_path / "vn_import.db"))
+    monkeypatch.setattr(app_config.settings, "custom_characters_dir", str(custom_dir))
+    monkeypatch.setattr(app_config.settings, "session_token", "test-aicpack-token")
+
+    test_app = create_app()
+    test_app.state.db_manager = db
+    headers = {"X-AIC-Session-Token": "test-aicpack-token"}
+
+    with TestClient(test_app) as client:
+        # 1. Valid root-layout .aicpack with schedule_enabled=True in vn_rig.json
+        valid_root = _build_aicpack_bytes(schedule_enabled=True)
+        resp_root = client.post(
+            "/api/v1/characters/miku_nakano/vn-pack-import",
+            headers=headers,
+            files={"file": ("miku_pack.aicpack", valid_root, "application/zip")},
+        )
+        assert resp_root.status_code == 200
+        body_root = resp_root.json()
+        assert body_root["render_mode"] == "vn_layered"
+        assert body_root["vn_schedule_enabled"] is True
+        assert body_root["vn_pack_folder_name"] == "miku_pack"
+        assert str(custom_dir) not in json.dumps(body_root)
+
+        # Tri-state check via GET /characters (no user override yet -> respects rig True)
+        list_resp = client.get("/api/v1/characters", headers=headers)
+        assert list_resp.status_code == 200
+        miku = next(c for c in list_resp.json()["characters"] if c["character_id"] == "miku_nakano")
+        assert miku["vn_schedule_enabled"] is True
+
+        # 2. Valid wrapped-folder .aicpack
+        valid_wrapped = _build_aicpack_bytes(wrapper_dir="miku-vn-pack", schedule_enabled=False)
+        resp_wrapped = client.post(
+            "/api/v1/characters/miku_nakano/vn-pack-import",
+            headers=headers,
+            files={"file": ("wrapped.zip", valid_wrapped, "application/zip")},
+        )
+        assert resp_wrapped.status_code == 200
+        assert resp_wrapped.json()["render_mode"] == "vn_layered"
+
+        # 3. Zip-Slip attack -> 400
+        zip_slip = _build_aicpack_bytes(extra_entries={"../evil.png": b"evil"})
+        resp_slip = client.post(
+            "/api/v1/characters/miku_nakano/vn-pack-import",
+            headers=headers,
+            files={"file": ("slip.aicpack", zip_slip, "application/zip")},
+        )
+        assert resp_slip.status_code == 400
+        assert resp_slip.json()["detail"]["code"] == "invalid_aicpack"
+
+        # 4. Forbidden extension (.exe) -> 400
+        bad_ext = _build_aicpack_bytes(extra_entries={"malware.exe": b"MZ"})
+        resp_ext = client.post(
+            "/api/v1/characters/miku_nakano/vn-pack-import",
+            headers=headers,
+            files={"file": ("bad_ext.aicpack", bad_ext, "application/zip")},
+        )
+        assert resp_ext.status_code == 400
+
+        # 5. Zip Bomb guard (small threshold via monkeypatch) -> 400 & keeps dest_root clean
+        monkeypatch.setattr(vn_loader, "MAX_AICPACK_UNCOMPRESSED_BYTES", 100)
+        bomb_bytes = _build_aicpack_bytes()
+        resp_bomb = client.post(
+            "/api/v1/characters/miku_nakano/vn-pack-import",
+            headers=headers,
+            files={"file": ("bomb.aicpack", bomb_bytes, "application/zip")},
+        )
+        assert resp_bomb.status_code == 400
+        assert resp_bomb.json()["detail"]["code"] == "invalid_aicpack"

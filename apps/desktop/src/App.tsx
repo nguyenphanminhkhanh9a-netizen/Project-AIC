@@ -93,6 +93,7 @@ export function App() {
     loadAssetThumbnail,
     loadVnAssetBlob,
     configureVnPackPath,
+    importVnPackArchive,
     selectVnOutfit,
     activeVnState,
     mouthLevel,
@@ -513,6 +514,7 @@ export function App() {
             onUpdateRotationSettings={updateRotationSettings}
             onLoadThumbnail={loadAssetThumbnail}
             onConfigureVnPackPath={configureVnPackPath}
+            onImportVnPackArchive={importVnPackArchive}
             onSelectVnOutfit={selectVnOutfit}
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}

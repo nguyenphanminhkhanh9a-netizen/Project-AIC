@@ -69,6 +69,7 @@ export interface CharactersPanelProps {
   ) => Promise<RotationSettingsResponse>;
   onLoadThumbnail?: (characterId: string, assetId: string) => Promise<string | null>;
   onConfigureVnPackPath?: (path: string | null) => Promise<CharacterSummary>;
+  onImportVnPackArchive?: (file: File) => Promise<CharacterSummary>;
   onSelectVnOutfit?: (
     outfitId: string | null,
     scheduleEnabled?: boolean,
@@ -274,6 +275,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   onUpdateRotationSettings,
   onLoadThumbnail,
   onConfigureVnPackPath,
+  onImportVnPackArchive,
   onSelectVnOutfit,
   onOpenSettings,
   onBackToStage,
@@ -1015,6 +1017,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
         <VnModPackSection
           character={character}
           onConfigureVnPackPath={onConfigureVnPackPath}
+          onImportVnPackArchive={onImportVnPackArchive}
           onSelectVnOutfit={onSelectVnOutfit}
           onNotify={(notice) => {
             if (notice.variant === 'error') {
