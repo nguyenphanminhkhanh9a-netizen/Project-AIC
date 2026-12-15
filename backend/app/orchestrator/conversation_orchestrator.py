@@ -56,7 +56,7 @@ from app.storage.repositories import (
     ProviderProfileRecord,
     ProviderProfileRepository,
 )
-from app.storage.vn_pack_loader import try_load_character_vn_rig
+from app.storage.vn_pack_loader import get_vn_outfit_pref, try_load_character_vn_rig
 
 logger = logging.getLogger("project_aic.orchestrator")
 _SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -395,12 +395,28 @@ class ConversationOrchestrator:
             verify_files=True,
         )
         vn_rig = loaded_vn_rig[1] if loaded_vn_rig is not None else None
+        selected_vn_outfit: str | None = None
+        if vn_rig is not None:
+            async with self._db_manager.get_connection() as conn:
+                await run_migrations(conn)
+                preferred_outfit, schedule_enabled = await get_vn_outfit_pref(conn, character_id)
+            if schedule_enabled != vn_rig.outfit_schedule.enabled:
+                vn_rig = vn_rig.model_copy(
+                    update={
+                        "outfit_schedule": vn_rig.outfit_schedule.model_copy(
+                            update={"enabled": schedule_enabled}
+                        )
+                    }
+                )
+            if not schedule_enabled and preferred_outfit and preferred_outfit in vn_rig.outfits:
+                selected_vn_outfit = preferred_outfit
         vn_session_state = self._vn_visual_state.setdefault(character_id, {})
         visual_state = visual_engine.resolve_visual_state(
             character_id=character_id,
             emotion=turn.emotion.label,
             intensity=turn.emotion.intensity,
             scene=turn.scene,
+            outfit=selected_vn_outfit,
             animation=turn.animation or "speaking",
             requested_effects=turn.effects,
             previous_asset_id=self._visual_rotation_state.get(rotation_key),

@@ -5533,3 +5533,126 @@ body.overlay-mode #root {
   animation: vnMotionSurprisedJump 360ms cubic-bezier(0.22, 1, 0.36, 1) 1,
     vnBreathe 3.6s ease-in-out 380ms infinite;
 }
+
+
+/* === External VN Mod Pack Manager UI (PR #2 / ADR-016) === */
+
+.vn-mod-pack-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.vn-mod-pack-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vn-mod-pack-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vn-mod-pack-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border-medium);
+}
+
+.vn-mod-pack-badge--active {
+  background: rgba(244, 114, 182, 0.14);
+  border-color: var(--border-pink-medium);
+  color: var(--accent-pink);
+}
+
+.vn-mod-pack-badge--static {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.vn-mod-pack-meta-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vn-mod-pack-meta-chip {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.vn-mod-pack-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vn-mod-pack-input {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.vn-mod-pack-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.vn-mod-pack-outfits-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vn-mod-pack-outfits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vn-mod-pack-schedule-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.wardrobe-vn-collapsed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.wardrobe-vn-collapsed-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+}

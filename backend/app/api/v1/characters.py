@@ -58,7 +58,9 @@ from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import AppSettingRepository
 from app.storage.vn_pack_loader import (
+    get_vn_outfit_pref,
     set_configured_vn_pack_path,
+    set_vn_outfit_pref,
     try_load_character_vn_rig,
 )
 
@@ -128,12 +130,31 @@ class CharacterSummary(BaseModel):
         default=None,
         description="Non-sensitive summary metadata for active VN rig",
     )
+    active_vn_outfit: str | None = Field(
+        default=None,
+        description="Selected VN outfit ID override (None uses rig default or schedule)",
+    )
+    vn_schedule_enabled: bool = Field(
+        default=False,
+        description="Whether time-based VN outfit schedule is enabled",
+    )
+    vn_pack_folder_name: str | None = Field(
+        default=None,
+        description="External VN pack folder basename only (never full host path)",
+    )
 
 
 class SetVnPackPathRequest(BaseModel):
     """Request body for PUT /api/v1/characters/{character_id}/vn-pack-path."""
 
     path: str | None = Field(default=None, max_length=1024)
+
+
+class SetVnOutfitRequest(BaseModel):
+    """Request body for PUT /api/v1/characters/{character_id}/vn-outfit."""
+
+    outfit_id: str | None = Field(default=None, max_length=128)
+    schedule_enabled: bool | None = None
 
 
 class CharactersListResponse(BaseModel):
@@ -465,14 +486,26 @@ def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSumma
     return summaries
 
 
-def _build_vn_summary_fields(vn_rig: VnRigManifest | None) -> dict[str, Any]:
+def _build_vn_summary_fields(
+    vn_rig: VnRigManifest | None,
+    *,
+    pack_root: Path | None = None,
+    outfit_pref: tuple[str | None, bool] | None = None,
+) -> dict[str, Any]:
     if vn_rig is None:
         return {
             "render_mode": "static",
             "vn_pack_configured": False,
             "vn_outfits": [],
             "vn_rig_summary": None,
+            "active_vn_outfit": None,
+            "vn_schedule_enabled": False,
+            "vn_pack_folder_name": None,
         }
+    raw_outfit, sched_enabled = (
+        outfit_pref if outfit_pref is not None else (None, vn_rig.outfit_schedule.enabled)
+    )
+    valid_outfit = raw_outfit if (raw_outfit and raw_outfit in vn_rig.outfits) else None
     return {
         "render_mode": "vn_layered",
         "vn_pack_configured": True,
@@ -487,6 +520,9 @@ def _build_vn_summary_fields(vn_rig: VnRigManifest | None) -> dict[str, Any]:
             "outfit_count": len(vn_rig.outfits),
             "pose_count": sum(len(outfit.poses) for outfit in vn_rig.outfits.values()),
         },
+        "active_vn_outfit": valid_outfit,
+        "vn_schedule_enabled": sched_enabled,
+        "vn_pack_folder_name": pack_root.name if pack_root is not None else None,
     }
 
 
@@ -494,10 +530,16 @@ def _build_character_summary(
     manifest: CharacterManifest,
     *,
     vn_rig: VnRigManifest | None = None,
+    pack_root: Path | None = None,
+    outfit_pref: tuple[str | None, bool] | None = None,
 ) -> CharacterSummary:
     custom_store = CustomAssetStore()
     rotation_prefs = custom_store.load_rotation_prefs(manifest.character_id)
-    vn_fields = _build_vn_summary_fields(vn_rig)
+    vn_fields = _build_vn_summary_fields(
+        vn_rig,
+        pack_root=pack_root,
+        outfit_pref=outfit_pref,
+    )
     return CharacterSummary(
         character_id=manifest.character_id,
         display_name=manifest.display_name,
@@ -555,9 +597,20 @@ async def list_characters(
     enriched: list[CharacterSummary] = []
     for item in summaries:
         loaded = await try_load_character_vn_rig(db, item.character_id, verify_files=True)
-        vn_rig = loaded[1] if loaded is not None else None
-        if vn_rig is not None:
-            enriched.append(item.model_copy(update=_build_vn_summary_fields(vn_rig)))
+        if loaded is not None:
+            pack_root, vn_rig = loaded
+            async with db.get_connection() as conn:
+                await run_migrations(conn)
+                outfit_pref = await get_vn_outfit_pref(conn, item.character_id)
+            enriched.append(
+                item.model_copy(
+                    update=_build_vn_summary_fields(
+                        vn_rig,
+                        pack_root=pack_root,
+                        outfit_pref=outfit_pref,
+                    )
+                )
+            )
         else:
             enriched.append(item)
     return CharactersListResponse(characters=enriched, total=len(enriched))
@@ -1504,6 +1557,7 @@ async def set_character_vn_pack_path(
         async with db.get_connection() as conn:
             await run_migrations(conn)
             configured = await set_configured_vn_pack_path(conn, character_id, body.path)
+            outfit_pref = await get_vn_outfit_pref(conn, character_id) if configured else (None, False)
     except (OSError, FileNotFoundError, ValueError, ValidationError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1513,8 +1567,86 @@ async def set_character_vn_pack_path(
             },
         ) from exc
 
+    pack_root = configured[0] if configured is not None else None
     vn_rig = configured[1] if configured is not None else None
-    return _build_character_summary(manifest, vn_rig=vn_rig)
+    return _build_character_summary(
+        manifest,
+        vn_rig=vn_rig,
+        pack_root=pack_root,
+        outfit_pref=outfit_pref,
+    )
+
+
+@router.put(
+    "/{character_id}/vn-outfit",
+    response_model=CharacterSummary,
+    summary="Update active VN outfit and schedule preference",
+)
+async def set_character_vn_outfit(
+    request: Request,
+    character_id: str,
+    body: SetVnOutfitRequest,
+    _token: str = Depends(verify_session_token),
+) -> CharacterSummary:
+    """Persist selected VN outfit override / schedule toggle and return updated CharacterSummary."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+    manifest = CustomAssetStore().overlay_manifest(base_manifest)
+
+    db = _get_db_manager(request)
+    loaded = await try_load_character_vn_rig(db, character_id, verify_files=True)
+    if loaded is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "vn_rig_not_configured",
+                "message": "Nhân vật này chưa cấu hình gói Visual Novel hợp lệ.",
+            },
+        )
+
+    pack_root, vn_rig = loaded
+    req_outfit = (
+        body.outfit_id.strip()
+        if isinstance(body.outfit_id, str) and body.outfit_id.strip()
+        else None
+    )
+    if req_outfit is not None and req_outfit not in vn_rig.outfits:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_vn_outfit",
+                "message": f"Trang phục '{req_outfit}' không tồn tại trong gói Visual Novel.",
+            },
+        )
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        outfit_pref = await set_vn_outfit_pref(
+            conn,
+            character_id,
+            req_outfit,
+            body.schedule_enabled,
+        )
+
+    return _build_character_summary(
+        manifest,
+        vn_rig=vn_rig,
+        pack_root=pack_root,
+        outfit_pref=outfit_pref,
+    )
 
 
 @router.get(

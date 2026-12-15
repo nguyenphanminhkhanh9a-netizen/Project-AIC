@@ -45,6 +45,7 @@ import type {
   RemindersListResponse,
   ReminderStatus,
   RotateVariantsResponse,
+  SetVnOutfitRequest,
   SidecarConnectionInfo,
   UpdateMemoryRequest,
   UpdateProactiveSettingsRequest,
@@ -218,6 +219,25 @@ export class SidecarApiClient {
     });
     if (!res.ok) {
       throw await this.buildApiError(res, 'Không thể cập nhật gói Visual Novel');
+    }
+    return (await res.json()) as CharacterSummary;
+  }
+
+  async setCharacterVnOutfit(
+    characterId: string,
+    payload: SetVnOutfitRequest,
+  ): Promise<CharacterSummary> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/vn-outfit`, {
+      method: 'PUT',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể đổi trang phục Visual Novel');
     }
     return (await res.json()) as CharacterSummary;
   }

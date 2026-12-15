@@ -92,6 +92,8 @@ export function App() {
     updateRotationSettings,
     loadAssetThumbnail,
     loadVnAssetBlob,
+    configureVnPackPath,
+    selectVnOutfit,
     activeVnState,
     mouthLevel,
     releaseSpriteUrl,
@@ -510,6 +512,8 @@ export function App() {
             onResetDiscoveryHistory={resetDiscoveryHistory}
             onUpdateRotationSettings={updateRotationSettings}
             onLoadThumbnail={loadAssetThumbnail}
+            onConfigureVnPackPath={configureVnPackPath}
+            onSelectVnOutfit={selectVnOutfit}
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}
           />
