@@ -650,13 +650,6 @@ async def upsert_provider_profile(
                     sibling.extra_config_json = sibling_extra
                     await repo.upsert(sibling)
 
-    if payload.capability == AICapability.TTS and payload.provider == "onnx_sbv2":
-        onnx_cache = getattr(request.app.state, "onnx_tts_cache", None)
-        if isinstance(onnx_cache, dict):
-            char_id = str(sanitized_extra.get("character_id", "miku_nakano"))
-            cached = onnx_cache.pop(char_id, None)
-            if cached is not None and hasattr(cached, "unload"):
-                cached.unload()
         # Ensure at most one STT profile is active (stt_active=True) at a time
         if payload.capability == AICapability.STT and sanitized_extra.get("stt_active", True):
             sibling_stt = await repo.list_by_capability(AICapability.STT.value)
@@ -668,6 +661,14 @@ async def upsert_provider_profile(
                     sibling_extra["stt_active"] = False
                     sibling.extra_config_json = sibling_extra
                     await repo.upsert(sibling)
+
+    if payload.capability == AICapability.TTS and payload.provider == "onnx_sbv2":
+        onnx_cache = getattr(request.app.state, "onnx_tts_cache", None)
+        if isinstance(onnx_cache, dict):
+            char_id = str(sanitized_extra.get("character_id", "miku_nakano"))
+            cached = onnx_cache.pop(char_id, None)
+            if cached is not None and hasattr(cached, "unload"):
+                cached.unload()
 
     ai_router = getattr(request.app.state, "ai_router", None)
     if ai_router is not None and hasattr(ai_router, "set_route"):
@@ -1397,6 +1398,8 @@ async def preview_onnx_voice_endpoint(
             status_code=status_code,
             detail={"error": exc.error_code, "message": safe_msg},
         ) from exc
+    finally:
+        provider.unload()
 
     return Response(
         content=audio_bytes,

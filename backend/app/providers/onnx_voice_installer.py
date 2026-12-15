@@ -487,7 +487,7 @@ class OnnxVoiceCatalogDownloader:
                     ) as client,
                     client.stream("GET", safe_url, headers=req_headers) as resp,
                 ):
-                    if resp.status_code >= 400:
+                    if resp.status_code >= 300:
                         raise OnnxVoiceInstallerError(
                             "catalog_download_failed",
                             f"Tải gói giọng thất bại (HTTP {resp.status_code}).",
