@@ -264,7 +264,6 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
         motionTimerRef.current = null;
       }
       setActiveMotion('');
-      prevEmotionRef.current = vnState.emotion;
       return;
     }
 

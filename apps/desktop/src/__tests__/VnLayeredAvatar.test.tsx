@@ -601,6 +601,29 @@ describe('VnLayeredSprite, AvatarStage, LipSync & StageSync', () => {
         .querySelector('.vn-layered-shell--current')
         ?.classList.contains('vn-motion--hop_soft'),
     ).toBe(false);
+
+    // Trigger idle decay (25s), then change emotion to surprised -> ATL motion must still fire
+    await act(async () => {
+      vi.advanceTimersByTime(25_000);
+    });
+    expect(screen.getByTestId('vn-layered-stage').getAttribute('data-vn-emotion')).toBe('neutral');
+
+    rerender(
+      <VnLayeredSprite
+        vnState={makeVnState({ emotion: 'surprised', motion: 'surprised_jump' })}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Ngạc nhiên"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loader}
+      />,
+    );
+    expect(
+      container
+        .querySelector('.vn-layered-shell--current')
+        ?.classList.contains('vn-motion--surprised_jump'),
+    ).toBe(true);
   });
 
   it('enforces zero rotate() in VN keyframes and bottom-center max-width:none on outgoing shell', () => {
