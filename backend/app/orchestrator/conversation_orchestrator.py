@@ -393,22 +393,26 @@ class ConversationOrchestrator:
             self._db_manager,
             character_id,
             verify_files=True,
+            builtin_pack_dir=self._characters_dir / character_id,
         )
         vn_rig = loaded_vn_rig[1] if loaded_vn_rig is not None else None
         selected_vn_outfit: str | None = None
         if vn_rig is not None:
             async with self._db_manager.get_connection() as conn:
                 await run_migrations(conn)
-                preferred_outfit, schedule_enabled = await get_vn_outfit_pref(conn, character_id)
-            if schedule_enabled != vn_rig.outfit_schedule.enabled:
+                preferred_outfit, pref_schedule = await get_vn_outfit_pref(conn, character_id)
+            effective_schedule = (
+                pref_schedule if pref_schedule is not None else vn_rig.outfit_schedule.enabled
+            )
+            if effective_schedule != vn_rig.outfit_schedule.enabled:
                 vn_rig = vn_rig.model_copy(
                     update={
                         "outfit_schedule": vn_rig.outfit_schedule.model_copy(
-                            update={"enabled": schedule_enabled}
+                            update={"enabled": effective_schedule}
                         )
                     }
                 )
-            if not schedule_enabled and preferred_outfit and preferred_outfit in vn_rig.outfits:
+            if not effective_schedule and preferred_outfit and preferred_outfit in vn_rig.outfits:
                 selected_vn_outfit = preferred_outfit
         vn_session_state = self._vn_visual_state.setdefault(character_id, {})
         visual_state = visual_engine.resolve_visual_state(

@@ -203,3 +203,21 @@ async def test_try_load_character_vn_rig_falls_back_to_none_when_corrupt(tmp_pat
     (pack_dir / "outfits" / "casual" / "poses" / "front" / "body.png").unlink()
     fallback = await try_load_character_vn_rig(db, "miku_nakano", verify_files=True)
     assert fallback is None
+
+
+@pytest.mark.asyncio
+async def test_try_load_character_vn_rig_auto_loads_builtin_rig_without_app_settings(
+    tmp_path: Path,
+) -> None:
+    db = DatabaseManager(db_path=str(tmp_path / "vn_builtin.db"))
+    builtin_dir = _build_valid_vn_pack(tmp_path / "builtin_sora")
+
+    loaded = await try_load_character_vn_rig(
+        db,
+        "sora_kurosaki",
+        verify_files=True,
+        builtin_pack_dir=builtin_dir,
+    )
+    assert loaded is not None
+    assert loaded[0] == builtin_dir.resolve()
+    assert loaded[1].render_mode == "vn_layered"
