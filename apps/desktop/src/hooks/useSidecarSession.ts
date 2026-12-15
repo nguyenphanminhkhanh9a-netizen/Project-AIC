@@ -180,12 +180,47 @@ function getVnStateIdentityKey(vn: VnRenderState | null | undefined): string {
   return `${vn.outfit_id}|${vn.pose_id}|${vn.variant_id}|${vn.emotion}|${vn.intensity}|${vn.body_path}`;
 }
 
+function isHourInScheduleSlot(hour: number, startHour: number, endHour: number): boolean {
+  if (startHour <= endHour) {
+    return hour >= startHour && hour < endHour;
+  }
+  return hour >= startHour || hour < endHour;
+}
+
+function resolveScheduledOutfitId(rig: VnRigManifestPublic): string | null {
+  const slots = rig.outfit_schedule?.slots ?? [];
+  if (slots.length === 0) {
+    return null;
+  }
+  const currentHour = new Date().getHours();
+  for (const slot of slots) {
+    if (
+      isHourInScheduleSlot(currentHour, slot.start_hour, slot.end_hour) &&
+      rig.outfits[slot.outfit_id]
+    ) {
+      return slot.outfit_id;
+    }
+  }
+  return null;
+}
+
 function buildInitialVnStateFromRig(
   rig: VnRigManifestPublic,
   emotion: EmotionKey,
   intensity = 0.5,
+  preferredOutfitId?: string | null,
+  scheduleEnabled?: boolean,
 ): VnRenderState | null {
-  const outfitId = rig.default_outfit;
+  let outfitId = rig.default_outfit;
+  const effectiveSchedule = scheduleEnabled ?? rig.outfit_schedule?.enabled ?? false;
+  if (effectiveSchedule) {
+    const scheduled = resolveScheduledOutfitId(rig);
+    if (scheduled) {
+      outfitId = scheduled;
+    }
+  } else if (preferredOutfitId && rig.outfits[preferredOutfitId]) {
+    outfitId = preferredOutfitId;
+  }
   const outfitCfg = rig.outfits[outfitId];
   if (!outfitCfg) {
     return null;
@@ -451,6 +486,11 @@ export interface UseSidecarSessionResult {
   ) => Promise<RotationSettingsResponse>;
   loadAssetThumbnail: (characterId: string, assetId: string) => Promise<string | null>;
   loadVnAssetBlob: (characterId: string, relPath: string) => Promise<Blob>;
+  configureVnPackPath: (path: string | null) => Promise<CharacterSummary>;
+  selectVnOutfit: (
+    outfitId: string | null,
+    scheduleEnabled?: boolean,
+  ) => Promise<CharacterSummary>;
   activeVnState: VnRenderState | null;
   mouthLevel: MouthLevel;
   releaseSpriteUrl: (url: string) => void;
@@ -1265,7 +1305,13 @@ export function useSidecarSession(
               return;
             }
             activeVnRigRef.current = rig;
-            const initialVn = buildInitialVnStateFromRig(rig, activeEmotionRef.current);
+            const initialVn = buildInitialVnStateFromRig(
+              rig,
+              activeEmotionRef.current,
+              MOOD_PRESETS[activeEmotionRef.current].intensity,
+              primaryCharacter.active_vn_outfit,
+              primaryCharacter.vn_schedule_enabled,
+            );
             if (initialVn) {
               setActiveVnState(initialVn);
             }
@@ -1587,7 +1633,13 @@ export function useSidecarSession(
               return;
             }
             activeVnRigRef.current = rig;
-            const initialVn = buildInitialVnStateFromRig(rig, activeEmotionRef.current);
+            const initialVn = buildInitialVnStateFromRig(
+              rig,
+              activeEmotionRef.current,
+              MOOD_PRESETS[activeEmotionRef.current].intensity,
+              targetPack.active_vn_outfit,
+              targetPack.vn_schedule_enabled,
+            );
             if (initialVn) {
               setActiveVnState(initialVn);
             }
@@ -1841,7 +1893,13 @@ export function useSidecarSession(
       const targetCharacterId = character?.character_id ?? activeCharacterIdRef.current;
       const resolvedAsset = resolveCharacterAssetForEmotion(character, emotion);
       const nextVnState = activeVnRigRef.current
-        ? buildInitialVnStateFromRig(activeVnRigRef.current, emotion, preset.intensity)
+        ? buildInitialVnStateFromRig(
+            activeVnRigRef.current,
+            emotion,
+            preset.intensity,
+            character?.active_vn_outfit,
+            character?.vn_schedule_enabled,
+          )
         : activeVnStateRef.current;
       const payload: VisualStatePayload = {
         character_id: targetCharacterId,
@@ -2300,6 +2358,106 @@ export function useSidecarSession(
     return api.fetchCharacterVnAssetBlob(charId, relPath);
   }, []);
 
+  const applyUpdatedCharacterSummary = useCallback((updated: CharacterSummary) => {
+    const nextList = charactersRef.current.map((item) =>
+      item.character_id === updated.character_id ? updated : item,
+    );
+    charactersRef.current = nextList;
+    setCharacters(nextList);
+    if (characterRef.current?.character_id === updated.character_id) {
+      characterRef.current = updated;
+    }
+  }, []);
+
+  const configureVnPackPath = useCallback(
+    async (path: string | null): Promise<CharacterSummary> => {
+      const api = apiRef.current;
+      if (!api || typeof api.setCharacterVnPackPath !== 'function') {
+        throw new Error('Sidecar chưa sẵn sàng để cấu hình gói Visual Novel.');
+      }
+      const targetCharId = characterRef.current?.character_id ?? activeCharacterIdRef.current;
+      const updated = await api.setCharacterVnPackPath(targetCharId, path);
+      applyUpdatedCharacterSummary(updated);
+
+      if (updated.render_mode === 'vn_layered' && typeof api.getCharacterVnRig === 'function') {
+        const rig = await api.getCharacterVnRig(targetCharId);
+        activeVnRigRef.current = rig;
+        const emotionKey = activeEmotionRef.current;
+        const preset = MOOD_PRESETS[emotionKey];
+        const nextVn = buildInitialVnStateFromRig(
+          rig,
+          emotionKey,
+          preset.intensity,
+          updated.active_vn_outfit,
+          updated.vn_schedule_enabled,
+        );
+        setActiveVnState(nextVn);
+        if (nextVn) {
+          wsRef.current?.sendVisualState({
+            character_id: targetCharId,
+            state: preset.state,
+            emotion: emotionKey,
+            intensity: preset.intensity,
+            scene: activeScene,
+            asset_id: updated.default_asset_id,
+            effects: activeEffects,
+            transition_ms: 280,
+            vn_state: nextVn,
+          });
+        }
+      } else {
+        activeVnRigRef.current = null;
+        setActiveVnState(null);
+      }
+
+      return updated;
+    },
+    [activeEffects, activeScene, applyUpdatedCharacterSummary],
+  );
+
+  const selectVnOutfit = useCallback(
+    async (outfitId: string | null, scheduleEnabled?: boolean): Promise<CharacterSummary> => {
+      const api = apiRef.current;
+      if (!api || typeof api.setCharacterVnOutfit !== 'function') {
+        throw new Error('Sidecar chưa sẵn sàng để đổi trang phục Visual Novel.');
+      }
+      const targetCharId = characterRef.current?.character_id ?? activeCharacterIdRef.current;
+      const updated = await api.setCharacterVnOutfit(targetCharId, {
+        outfit_id: outfitId,
+        schedule_enabled: scheduleEnabled ?? null,
+      });
+      applyUpdatedCharacterSummary(updated);
+
+      if (activeVnRigRef.current) {
+        const emotionKey = activeEmotionRef.current;
+        const preset = MOOD_PRESETS[emotionKey];
+        const nextVn = buildInitialVnStateFromRig(
+          activeVnRigRef.current,
+          emotionKey,
+          preset.intensity,
+          updated.active_vn_outfit,
+          updated.vn_schedule_enabled,
+        );
+        setActiveVnState(nextVn);
+        if (nextVn) {
+          wsRef.current?.sendVisualState({
+            character_id: targetCharId,
+            state: preset.state,
+            emotion: emotionKey,
+            intensity: preset.intensity,
+            scene: activeScene,
+            asset_id: updated.default_asset_id,
+            effects: activeEffects,
+            transition_ms: 280,
+            vn_state: nextVn,
+          });
+        }
+      }
+      return updated;
+    },
+    [activeEffects, activeScene, applyUpdatedCharacterSummary],
+  );
+
   const broadcastStageSync = useCallback(() => {
     if (!enableAudioPlaybackRef.current) {
       return;
@@ -2513,6 +2671,8 @@ export function useSidecarSession(
     updateRotationSettings,
     loadAssetThumbnail,
     loadVnAssetBlob,
+    configureVnPackPath,
+    selectVnOutfit,
     activeVnState,
     mouthLevel,
     releaseSpriteUrl,

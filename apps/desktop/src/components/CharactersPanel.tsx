@@ -27,6 +27,7 @@ import {
   IconUpload,
   IconWand,
 } from './Icons';
+import { VnModPackSection } from './VnModPackSection';
 
 export type OnnxVoicePackStatus = 'configured' | 'failed' | 'unconfigured';
 
@@ -67,6 +68,11 @@ export interface CharactersPanelProps {
     payload: UpdateRotationSettingsRequest,
   ) => Promise<RotationSettingsResponse>;
   onLoadThumbnail?: (characterId: string, assetId: string) => Promise<string | null>;
+  onConfigureVnPackPath?: (path: string | null) => Promise<CharacterSummary>;
+  onSelectVnOutfit?: (
+    outfitId: string | null,
+    scheduleEnabled?: boolean,
+  ) => Promise<CharacterSummary>;
   onOpenSettings: () => void;
   onBackToStage: () => void;
 }
@@ -82,6 +88,17 @@ interface WardrobeToastState {
 const REFILL_TIMEOUT_MS = 90_000;
 
 const EMOTION_SLOTS: EmotionKey[] = ['neutral', 'happy', 'shy', 'pout', 'comforting'];
+const VN_MOOD_EMOTION_SLOTS: EmotionKey[] = [
+  'neutral',
+  'happy',
+  'shy',
+  'pout',
+  'comforting',
+  'sad',
+  'surprised',
+  'thinking',
+  'angry',
+];
 
 const EMOTION_LABELS_VI: Record<string, string> = {
   neutral: 'Bình tĩnh',
@@ -256,6 +273,8 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   onResetDiscoveryHistory,
   onUpdateRotationSettings,
   onLoadThumbnail,
+  onConfigureVnPackPath,
+  onSelectVnOutfit,
   onOpenSettings,
   onBackToStage,
 }) => {
@@ -279,6 +298,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   const [switchingCharacterId, setSwitchingCharacterId] = useState<string | null>(null);
   const [wardrobeToast, setWardrobeToast] = useState<WardrobeToastState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [showStaticFallbackWardrobe, setShowStaticFallbackWardrobe] = useState(false);
   const [refillingSlots, setRefillingSlots] = useState<
     Record<string, { badgeLabel: string; emotion: EmotionKey }>
   >({});
@@ -302,6 +322,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   useEffect(() => {
     setLocalUndoCount(undoCount);
   }, [undoCount, currentCharacterId]);
+
+  useEffect(() => {
+    setShowStaticFallbackWardrobe(false);
+  }, [currentCharacterId, character?.render_mode]);
 
   useEffect(() => {
     const timeouts = refillTimeoutsRef.current;
@@ -940,7 +964,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           <div className="wardrobe-control-col">
             <div className="wardrobe-section-label">THỬ NHANH TÂM TRẠNG</div>
             <div className="wardrobe-chip-grid">
-              {dynamicEmotionList.map((emotionKey) => {
+              {(character?.render_mode === 'vn_layered'
+                ? VN_MOOD_EMOTION_SLOTS
+                : dynamicEmotionList
+              ).map((emotionKey) => {
                 const isSelected = activeEmotion === emotionKey;
                 return (
                   <button
@@ -984,7 +1011,44 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
         </div>
       </div>
 
-      {character ? (
+      {character && (
+        <VnModPackSection
+          character={character}
+          onConfigureVnPackPath={onConfigureVnPackPath}
+          onSelectVnOutfit={onSelectVnOutfit}
+          onNotify={(notice) => {
+            if (notice.variant === 'error') {
+              setErrorMessage(notice.subtitle ?? notice.title);
+            } else {
+              setErrorMessage(null);
+              setWardrobeToast({
+                variant: 'success',
+                title: notice.title,
+                subtitle: notice.subtitle,
+                showUndo: false,
+              });
+            }
+          }}
+        />
+      )}
+
+      {character &&
+      character.render_mode === 'vn_layered' &&
+      !showStaticFallbackWardrobe ? (
+        <div className="wardrobe-vn-collapsed-bar" aria-label="Tủ ảnh biểu cảm">
+          <span className="wardrobe-vn-collapsed-text">
+            Nhân vật đang dùng Visual Novel 3 lớp — tính năng tự tìm ảnh mạng &amp; xoay vòng cũ
+            đã tự động tắt.
+          </span>
+          <button
+            type="button"
+            className="overlay-btn-secondary"
+            onClick={() => setShowStaticFallbackWardrobe(true)}
+          >
+            Hiện tủ ảnh tĩnh dự phòng
+          </button>
+        </div>
+      ) : character ? (
         <div className="wardrobe-main-card" aria-label="Tủ ảnh biểu cảm">
           <div className="wardrobe-main-head">
             <div className="wardrobe-main-title-group">

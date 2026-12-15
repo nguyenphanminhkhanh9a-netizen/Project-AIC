@@ -10,10 +10,19 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.core import config as app_config
+from app.core.session_hub import SessionHub
 from app.domain.asset_resolver import CharacterAssetResolver
 from app.domain.character import AssetDefinition, CharacterManifest, FallbackConfig
+from app.domain.contracts import (
+    AIAccessMode,
+    AIAccessRouter,
+    AICapability,
+    AIExecutionRequest,
+    AIExecutionResult,
+)
 from app.domain.vn_rig import VnRigManifest
 from app.main import create_app
+from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
 from app.orchestrator.prompt_composer import CharacterPersona, PromptComposer
 from app.orchestrator.visual_engine import KNOWN_EMOTIONS, EmotionVisualEngine, normalize_emotion
 from app.providers.gpt_sovits_tts import resolve_emotion_prosody
@@ -387,3 +396,185 @@ def test_vn_character_api_endpoints_and_fifo_guard(
         )
         assert clear_put.status_code == 200
         assert clear_put.json()["render_mode"] == "static"
+
+
+def _create_multi_outfit_vn_pack(pack_root: Path) -> Path:
+    for outfit in ("school", "bluedress_day"):
+        pose_dir = pack_root / "outfits" / outfit / "poses" / "front"
+        _write_png(pose_dir / "body.png")
+        _write_png(pose_dir / "eyes" / "open.png")
+        _write_png(pose_dir / "mouths" / "closed.png")
+
+    rig = {
+        "schema_version": "1.0",
+        "character_id": "miku_nakano",
+        "render_mode": "vn_layered",
+        "default_outfit": "school",
+        "idle_decay_seconds": 25,
+        "outfit_schedule": {
+            "enabled": False,
+            "slots": [{"start_hour": 0, "end_hour": 23, "outfit_id": "bluedress_day"}],
+        },
+        "outfits": {
+            "school": {
+                "label": "Đồng phục",
+                "default_pose": "front",
+                "emotion_to_poses": {"neutral": ["front"]},
+                "poses": {
+                    "front": {
+                        "canvas": {"width": 1000, "height": 1500},
+                        "body": "outfits/school/poses/front/body.png",
+                        "layers": {
+                            "eye_rect": {"x": 350, "y": 400, "w": 300, "h": 120},
+                            "mouth_rect": {"x": 450, "y": 560, "w": 100, "h": 70},
+                        },
+                        "expressions": {
+                            "neutral": [
+                                {
+                                    "id": "n_school",
+                                    "blink": True,
+                                    "eyes": ["eyes/open.png"],
+                                    "mouth": ["mouths/closed.png"],
+                                }
+                            ]
+                        },
+                    }
+                },
+            },
+            "bluedress_day": {
+                "label": "Váy xanh ban ngày",
+                "default_pose": "front",
+                "emotion_to_poses": {"neutral": ["front"]},
+                "poses": {
+                    "front": {
+                        "canvas": {"width": 1000, "height": 1500},
+                        "body": "outfits/bluedress_day/poses/front/body.png",
+                        "layers": {
+                            "eye_rect": {"x": 350, "y": 400, "w": 300, "h": 120},
+                            "mouth_rect": {"x": 450, "y": 560, "w": 100, "h": 70},
+                        },
+                        "expressions": {
+                            "neutral": [
+                                {
+                                    "id": "n_blue",
+                                    "blink": True,
+                                    "eyes": ["eyes/open.png"],
+                                    "mouth": ["mouths/closed.png"],
+                                }
+                            ]
+                        },
+                    }
+                },
+            },
+        },
+    }
+    (pack_root / "vn_rig.json").write_text(json.dumps(rig), encoding="utf-8")
+    return pack_root
+
+
+class _StubByokStrategy:
+    mode = AIAccessMode.BYOK_DIRECT
+
+    async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
+        if request.capability == AICapability.LLM:
+            return AIExecutionResult(
+                capability=AICapability.LLM,
+                success=True,
+                route_used=AIAccessMode.BYOK_DIRECT,
+                data={
+                    "assistant_turn": {
+                        "text": "こんにちは。",
+                        "output_language": "ja-JP",
+                        "subtitle_translations": {"vi-VN": "Xin chào."},
+                        "emotion": {"label": "neutral", "intensity": 0.5},
+                        "scene": "default",
+                        "animation": "speaking",
+                        "effects": [],
+                    }
+                },
+            )
+        return AIExecutionResult(
+            capability=request.capability,
+            success=False,
+            route_used=AIAccessMode.BYOK_DIRECT,
+            error_message="unused",
+        )
+
+
+@pytest.mark.asyncio
+async def test_vn_outfit_endpoint_and_orchestrator_integration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = DatabaseManager(db_path=str(tmp_path / "vn_outfit.db"))
+    monkeypatch.setattr(app_config.settings, "custom_characters_dir", str(tmp_path / "custom"))
+    monkeypatch.setattr(app_config.settings, "session_token", "test-vn-outfit-token")
+
+    vn_pack = _create_multi_outfit_vn_pack(tmp_path / "miku-vn-pack")
+    test_app = create_app()
+    test_app.state.db_manager = db
+    headers = {"X-AIC-Session-Token": "test-vn-outfit-token"}
+
+    with TestClient(test_app) as client:
+        # Unconfigured VN character -> 404 vn_rig_not_configured
+        unconfigured_resp = client.put(
+            "/api/v1/characters/miku_nakano/vn-outfit",
+            headers=headers,
+            json={"outfit_id": "school", "schedule_enabled": False},
+        )
+        assert unconfigured_resp.status_code == 404
+        assert unconfigured_resp.json()["detail"]["code"] == "vn_rig_not_configured"
+
+        # Configure VN pack
+        put_pack = client.put(
+            "/api/v1/characters/miku_nakano/vn-pack-path",
+            headers=headers,
+            json={"path": str(vn_pack)},
+        )
+        assert put_pack.status_code == 200
+
+        # Invalid outfit -> 400 invalid_vn_outfit
+        bad_outfit = client.put(
+            "/api/v1/characters/miku_nakano/vn-outfit",
+            headers=headers,
+            json={"outfit_id": "non_existent_outfit", "schedule_enabled": False},
+        )
+        assert bad_outfit.status_code == 400
+        assert bad_outfit.json()["detail"]["code"] == "invalid_vn_outfit"
+
+        # Valid outfit -> 200 & persisted in SQLite, never leaks full host path
+        good_outfit = client.put(
+            "/api/v1/characters/miku_nakano/vn-outfit",
+            headers=headers,
+            json={"outfit_id": "bluedress_day", "schedule_enabled": False},
+        )
+        assert good_outfit.status_code == 200
+        body = good_outfit.json()
+        assert body["active_vn_outfit"] == "bluedress_day"
+        assert body["vn_schedule_enabled"] is False
+        assert body["vn_pack_folder_name"] == "miku-vn-pack"
+        assert str(vn_pack) not in json.dumps(body)
+
+        list_resp = client.get("/api/v1/characters", headers=headers)
+        assert list_resp.status_code == 200
+        miku = next(c for c in list_resp.json()["characters"] if c["character_id"] == "miku_nakano")
+        assert miku["active_vn_outfit"] == "bluedress_day"
+        assert miku["vn_pack_folder_name"] == "miku-vn-pack"
+        assert str(vn_pack) not in json.dumps(list_resp.json())
+
+    # Orchestrator respects persisted active_vn_outfit
+    router = AIAccessRouter()
+    router.register_strategy(_StubByokStrategy())
+    chars_dir = Path(__file__).resolve().parents[1] / "app" / "resources" / "characters"
+    orchestrator = ConversationOrchestrator(
+        db_manager=db,
+        ai_router=router,
+        session_hub=SessionHub(),
+        characters_dir=chars_dir,
+    )
+    outcome = await orchestrator.handle_user_text(
+        "conv-vn-outfit-1",
+        "Chào Miku!",
+        character_id="miku_nakano",
+    )
+    assert outcome.visual_state.vn_state is not None
+    assert outcome.visual_state.vn_state["outfit_id"] == "bluedress_day"

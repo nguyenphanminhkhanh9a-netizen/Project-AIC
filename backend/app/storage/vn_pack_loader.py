@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 
@@ -18,6 +19,12 @@ from app.storage.repositories import AppSettingRepository
 logger = logging.getLogger(__name__)
 
 VN_PACK_SETTING_PREFIX = "vn_pack_path:"
+VN_OUTFIT_PREF_PREFIX = "vn_outfit_pref:"
+
+
+def vn_outfit_pref_key(character_id: str) -> str:
+    """Return the `app_settings` key storing VN outfit & schedule preferences."""
+    return f"{VN_OUTFIT_PREF_PREFIX}{character_id}"
 
 # Cache verified VnRigManifests by (resolved_pack_root, vn_rig_mtime_ns, verify_files)
 _VN_RIG_CACHE: dict[tuple[str, int, bool], VnRigManifest] = {}
@@ -183,6 +190,7 @@ async def set_configured_vn_pack_path(
     if raw_path is None or not raw_path.strip():
         existing = await repo.get(key)
         await repo.set(key, "")
+        await repo.set(vn_outfit_pref_key(character_id), "")
         if existing and existing.strip():
             clear_vn_rig_cache(Path(existing.strip()))
         return None
@@ -192,6 +200,46 @@ async def set_configured_vn_pack_path(
     manifest = await asyncio.to_thread(_load_vn_rig_cached, pack_root, verify_files=True)
     await repo.set(key, str(pack_root))
     return pack_root, manifest
+
+
+async def get_vn_outfit_pref(
+    conn: aiosqlite.Connection,
+    character_id: str,
+) -> tuple[str | None, bool]:
+    """Return `(outfit_id, schedule_enabled)` persisted for `character_id`."""
+    raw = await AppSettingRepository(conn).get(vn_outfit_pref_key(character_id))
+    if raw is None or not raw.strip():
+        return None, False
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return None, False
+    if not isinstance(parsed, dict):
+        return None, False
+    raw_outfit = parsed.get("outfit_id")
+    outfit_id = raw_outfit.strip() if isinstance(raw_outfit, str) and raw_outfit.strip() else None
+    schedule_enabled = bool(parsed.get("schedule_enabled", False))
+    return outfit_id, schedule_enabled
+
+
+async def set_vn_outfit_pref(
+    conn: aiosqlite.Connection,
+    character_id: str,
+    outfit_id: str | None,
+    schedule_enabled: bool | None,
+) -> tuple[str | None, bool]:
+    """Persist VN outfit override & schedule toggle into `app_settings`."""
+    _cur_outfit, cur_schedule = await get_vn_outfit_pref(conn, character_id)
+    next_outfit = (
+        outfit_id.strip() if isinstance(outfit_id, str) and outfit_id.strip() else None
+    )
+    next_schedule = cur_schedule if schedule_enabled is None else bool(schedule_enabled)
+    payload = json.dumps(
+        {"outfit_id": next_outfit, "schedule_enabled": next_schedule},
+        separators=(",", ":"),
+    )
+    await AppSettingRepository(conn).set(vn_outfit_pref_key(character_id), payload)
+    return next_outfit, next_schedule
 
 
 async def try_load_character_vn_rig(

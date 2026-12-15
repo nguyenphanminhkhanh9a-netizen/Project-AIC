@@ -164,6 +164,14 @@ export interface CharacterSummary {
   vn_pack_configured?: boolean;
   vn_outfits?: VnOutfitOption[];
   vn_rig_summary?: Record<string, unknown> | null;
+  active_vn_outfit?: string | null;
+  vn_schedule_enabled?: boolean;
+  vn_pack_folder_name?: string | null;
+}
+
+export interface SetVnOutfitRequest {
+  outfit_id?: string | null;
+  schedule_enabled?: boolean | null;
 }
 
 export interface CharactersListResponse {
