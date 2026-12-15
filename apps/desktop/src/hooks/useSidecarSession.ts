@@ -1225,6 +1225,7 @@ export function useSidecarSession(
       }
 
       if (
+        api &&
         primaryCharacter?.render_mode === 'vn_layered' &&
         typeof api.getCharacterVnRig === 'function'
       ) {
@@ -1543,13 +1544,14 @@ export function useSidecarSession(
       }
 
       if (
-        primaryCharacter?.render_mode === 'vn_layered' &&
+        api &&
+        targetPack?.render_mode === 'vn_layered' &&
         typeof api.getCharacterVnRig === 'function'
       ) {
         void api
-          .getCharacterVnRig(resolvedCharId)
+          .getCharacterVnRig(characterId)
           .then((rig) => {
-            if (!isMountedRef.current || activeCharacterIdRef.current !== resolvedCharId) {
+            if (!isMountedRef.current || activeCharacterIdRef.current !== characterId) {
               return;
             }
             const initialVn = buildInitialVnStateFromRig(rig, activeEmotionRef.current);
@@ -1558,7 +1560,7 @@ export function useSidecarSession(
             }
           })
           .catch(() => {
-            if (isMountedRef.current && activeCharacterIdRef.current === resolvedCharId) {
+            if (isMountedRef.current && activeCharacterIdRef.current === characterId) {
               setActiveVnState(null);
             }
           });
