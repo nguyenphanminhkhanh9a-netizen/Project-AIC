@@ -1727,12 +1727,31 @@ async def import_character_vn_pack_archive(
             await run_migrations(conn)
             configured = await set_configured_vn_pack_path(conn, character_id, str(installed_root))
             outfit_pref = await get_vn_outfit_pref(conn, character_id)
-    except (OSError, FileNotFoundError, ValueError, ValidationError) as exc:
+    except FileNotFoundError as exc:
+        logger.warning("AICPACK import missing required file for %s: %s", character_id, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "code": "invalid_aicpack",
-                "message": f"Gói .aicpack không hợp lệ: {exc}",
+                "message": "Gói .aicpack thiếu vn_rig.json hoặc tệp ảnh được khai báo.",
+            },
+        ) from exc
+    except OSError as exc:
+        logger.warning("AICPACK import I/O failure for %s: %s", character_id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_aicpack",
+                "message": "Không thể đọc hoặc giải nén gói .aicpack.",
+            },
+        ) from exc
+    except (ValueError, ValidationError) as exc:
+        safe_msg = str(exc).replace(str(dest_root.parent), "<vn_pack>")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_aicpack",
+                "message": f"Gói .aicpack không hợp lệ: {safe_msg}",
             },
         ) from exc
 

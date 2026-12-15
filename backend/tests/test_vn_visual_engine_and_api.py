@@ -718,3 +718,43 @@ def test_aicpack_import_security_and_tristate_schedule(
         )
         assert resp_bomb.status_code == 400
         assert resp_bomb.json()["detail"]["code"] == "invalid_aicpack"
+
+        # 6. Missing referenced asset -> 400 without leaking host paths
+        monkeypatch.setattr(vn_loader, "MAX_AICPACK_UNCOMPRESSED_BYTES", 350 * 1024 * 1024)
+        missing_buf = BytesIO()
+        with zipfile.ZipFile(missing_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(
+                "vn_rig.json",
+                json.dumps(
+                    {
+                        "schema_version": "1.0",
+                        "character_id": "miku_nakano",
+                        "default_outfit": "school",
+                        "outfits": {
+                            "school": {
+                                "label": "School",
+                                "default_pose": "front",
+                                "poses": {
+                                    "front": {
+                                        "canvas": {"width": 100, "height": 100},
+                                        "body": "missing_body.png",
+                                        "layers": {
+                                            "eye_rect": {"x": 10, "y": 10, "w": 20, "h": 10},
+                                            "mouth_rect": {"x": 10, "y": 30, "w": 20, "h": 10},
+                                        },
+                                        "expressions": {},
+                                    }
+                                },
+                            }
+                        },
+                    }
+                ),
+            )
+        resp_missing = client.post(
+            "/api/v1/characters/miku_nakano/vn-pack-import",
+            headers=headers,
+            files={"file": ("missing.aicpack", missing_buf.getvalue(), "application/zip")},
+        )
+        assert resp_missing.status_code == 400
+        assert resp_missing.json()["detail"]["code"] == "invalid_aicpack"
+        assert str(custom_dir) not in resp_missing.text
