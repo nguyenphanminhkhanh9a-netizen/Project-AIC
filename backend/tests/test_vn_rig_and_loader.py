@@ -13,6 +13,7 @@ from app.domain.vn_rig import VnRigManifest
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.vn_pack_loader import (
+    clear_vn_rig_cache,
     load_vn_rig,
     set_configured_vn_pack_path,
     try_load_character_vn_rig,
@@ -182,7 +183,23 @@ async def test_try_load_character_vn_rig_falls_back_to_none_when_corrupt(tmp_pat
     loaded = await try_load_character_vn_rig(db, "miku_nakano", verify_files=True)
     assert loaded is not None
 
-    # Delete body.png to simulate missing external file on boot -> must return None safely
+    # Cache hit: second load reuses cached manifest
+    loaded_cached = await try_load_character_vn_rig(db, "miku_nakano", verify_files=True)
+    assert loaded_cached is not None
+    assert loaded_cached[1] is loaded[1]
+
+    # Cache invalidates when vn_rig.json mtime changes
+    rig_file = pack_dir / "vn_rig.json"
+    rig_json = json.loads(rig_file.read_text(encoding="utf-8"))
+    rig_json["idle_decay_seconds"] = 30
+    rig_file.write_text(json.dumps(rig_json), encoding="utf-8")
+    loaded_refreshed = await try_load_character_vn_rig(db, "miku_nakano", verify_files=True)
+    assert loaded_refreshed is not None
+    assert loaded_refreshed[1].idle_decay_seconds == 30
+    assert loaded_refreshed[1] is not loaded[1]
+
+    # Delete body.png and clear cache to simulate missing external file on boot -> must return None safely
+    clear_vn_rig_cache(pack_dir)
     (pack_dir / "outfits" / "casual" / "poses" / "front" / "body.png").unlink()
     fallback = await try_load_character_vn_rig(db, "miku_nakano", verify_files=True)
     assert fallback is None

@@ -143,6 +143,11 @@ export class AudioQueuePlayer {
     }
   }
 
+  dispose(): void {
+    this.clear();
+    this.lipSyncAnalyser.dispose();
+  }
+
   private pumpQueue(): void {
     if (this.currentAudio !== null) {
       return;

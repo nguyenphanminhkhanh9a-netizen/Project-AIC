@@ -32,6 +32,17 @@ function makeVnState(overrides: Partial<VnRenderState> = {}): VnRenderState {
       'outfits/school/poses/front/mouths/half.png',
       'outfits/school/poses/front/mouths/open.png',
     ],
+    neutral_eye_paths: [
+      'outfits/school/poses/front/eyes/neutral_open.png',
+      'outfits/school/poses/front/eyes/neutral_half.png',
+      'outfits/school/poses/front/eyes/neutral_closed.png',
+    ],
+    neutral_mouth_paths: [
+      'outfits/school/poses/front/mouths/neutral_closed.png',
+      'outfits/school/poses/front/mouths/neutral_half.png',
+      'outfits/school/poses/front/mouths/neutral_open.png',
+    ],
+    neutral_blink: true,
     pose_preload_paths: [
       'outfits/school/poses/front/body.png',
       'outfits/school/poses/front/eyes/open.png',
@@ -40,6 +51,12 @@ function makeVnState(overrides: Partial<VnRenderState> = {}): VnRenderState {
       'outfits/school/poses/front/mouths/closed.png',
       'outfits/school/poses/front/mouths/half.png',
       'outfits/school/poses/front/mouths/open.png',
+      'outfits/school/poses/front/eyes/neutral_open.png',
+      'outfits/school/poses/front/eyes/neutral_half.png',
+      'outfits/school/poses/front/eyes/neutral_closed.png',
+      'outfits/school/poses/front/mouths/neutral_closed.png',
+      'outfits/school/poses/front/mouths/neutral_half.png',
+      'outfits/school/poses/front/mouths/neutral_open.png',
     ],
     ...overrides,
   };
@@ -176,12 +193,26 @@ describe('VnLayeredSprite, AvatarStage, LipSync & StageSync', () => {
     });
     expect(getEyeFrame()).toBe('2');
 
-    // Idle decay fires at 25000ms
+    // Idle decay fires at 25000ms and switches eyes/mouth to neutral_eye_paths/neutral_mouth_paths
+    const eyeBeforeDecay = container
+      .querySelector('[data-vn-layer="eye"]')
+      ?.getAttribute('src');
+    const mouthBeforeDecay = container
+      .querySelector('[data-vn-layer="mouth"]')
+      ?.getAttribute('src');
     await act(async () => {
       vi.advanceTimersByTime(25_000);
     });
     expect(onIdleDecay).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('vn-layered-stage').getAttribute('data-vn-emotion')).toBe('neutral');
+    const eyeAfterDecay = container
+      .querySelector('[data-vn-layer="eye"]')
+      ?.getAttribute('src');
+    const mouthAfterDecay = container
+      .querySelector('[data-vn-layer="mouth"]')
+      ?.getAttribute('src');
+    expect(eyeAfterDecay).not.toBe(eyeBeforeDecay);
+    expect(mouthAfterDecay).not.toBe(mouthBeforeDecay);
 
     // When blink=false, eye stays on frame 0
     rerender(
@@ -344,9 +375,49 @@ describe('VnLayeredSprite, AvatarStage, LipSync & StageSync', () => {
       });
       player.cancelTurn('t1');
       expect(queueLevels[queueLevels.length - 1]).toBe(0);
+      player.dispose();
     } finally {
       globalThis.Audio = OriginalAudio;
     }
+  });
+
+  it('does not re-run preload or reset pose when receiving cloned vnState objects with identical identity key', async () => {
+    const loader = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+    const { rerender } = render(
+      <VnLayeredSprite
+        vnState={makeVnState()}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        isSpeaking={true}
+        mouthLevel={1}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const initialCallCount = loader.mock.calls.length;
+    rerender(
+      <VnLayeredSprite
+        vnState={makeVnState()}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        isSpeaking={true}
+        mouthLevel={2}
+        loadVnAssetBlob={loader}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(loader.mock.calls.length).toBe(initialCallCount);
   });
 
   it('stageSyncBridge forwards vnState, isSpeaking, and mouthLevel snapshots cleanly', async () => {

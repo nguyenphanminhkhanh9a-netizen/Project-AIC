@@ -280,6 +280,9 @@ def resolve_vn_render_state(
     if variant is None:
         return None
 
+    neutral_variants = pose_cfg.expressions.get("neutral")
+    neutral_default = neutral_variants[0] if neutral_variants else None
+
     return {
         "render_mode": "vn_layered",
         "outfit_id": outfit_id,
@@ -299,6 +302,11 @@ def resolve_vn_render_state(
         "body_path": pose_cfg.body,
         "eye_paths": list(variant.eyes),
         "mouth_paths": list(variant.mouth),
+        "neutral_eye_paths": list(neutral_default.eyes) if neutral_default else list(variant.eyes),
+        "neutral_mouth_paths": list(neutral_default.mouth)
+        if neutral_default
+        else list(variant.mouth),
+        "neutral_blink": neutral_default.blink if neutral_default else True,
         "pose_preload_paths": _collect_pose_preload_paths(pose_cfg),
     }
 

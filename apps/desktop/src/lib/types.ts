@@ -99,6 +99,9 @@ export interface VnRenderState {
   body_path: string;
   eye_paths: string[];
   mouth_paths: string[];
+  neutral_eye_paths?: string[];
+  neutral_mouth_paths?: string[];
+  neutral_blink?: boolean;
   pose_preload_paths: string[];
 }
 

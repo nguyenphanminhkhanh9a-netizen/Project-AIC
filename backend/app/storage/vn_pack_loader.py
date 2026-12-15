@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -17,6 +18,38 @@ from app.storage.repositories import AppSettingRepository
 logger = logging.getLogger(__name__)
 
 VN_PACK_SETTING_PREFIX = "vn_pack_path:"
+
+# Cache verified VnRigManifests by (resolved_pack_root, vn_rig_mtime_ns, verify_files)
+_VN_RIG_CACHE: dict[tuple[str, int, bool], VnRigManifest] = {}
+
+
+def clear_vn_rig_cache(pack_root: Path | None = None) -> None:
+    """Clear cached VN rig manifests globally or for a specific `pack_root`."""
+    if pack_root is None:
+        _VN_RIG_CACHE.clear()
+        return
+    resolved_str = str(pack_root.expanduser().resolve())
+    for key in [k for k in _VN_RIG_CACHE if k[0] == resolved_str]:
+        _VN_RIG_CACHE.pop(key, None)
+
+
+def _load_vn_rig_cached(pack_root: Path, *, verify_files: bool = True) -> VnRigManifest:
+    resolved_root = pack_root.expanduser().resolve()
+    rig_file = resolved_root / "vn_rig.json"
+    if not rig_file.is_file():
+        raise FileNotFoundError(f"vn_rig.json not found in '{resolved_root}'")
+    mtime_ns = rig_file.stat().st_mtime_ns
+    cache_key = (str(resolved_root), mtime_ns, verify_files)
+    cached = _VN_RIG_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    manifest = load_vn_rig(resolved_root, verify_files=verify_files)
+    # Remove older mtime entries for this pack_root before caching new one
+    clear_vn_rig_cache(resolved_root)
+    _VN_RIG_CACHE[cache_key] = manifest
+    if verify_files:
+        _VN_RIG_CACHE[(str(resolved_root), mtime_ns, False)] = manifest
+    return manifest
 
 
 def vn_pack_setting_key(character_id: str) -> str:
@@ -148,11 +181,15 @@ async def set_configured_vn_pack_path(
     key = vn_pack_setting_key(character_id)
 
     if raw_path is None or not raw_path.strip():
+        existing = await repo.get(key)
         await repo.set(key, "")
+        if existing and existing.strip():
+            clear_vn_rig_cache(Path(existing.strip()))
         return None
 
     pack_root = Path(raw_path.strip()).expanduser().resolve()
-    manifest = load_vn_rig(pack_root, verify_files=True)
+    clear_vn_rig_cache(pack_root)
+    manifest = await asyncio.to_thread(_load_vn_rig_cached, pack_root, verify_files=True)
     await repo.set(key, str(pack_root))
     return pack_root, manifest
 
@@ -180,7 +217,7 @@ async def try_load_character_vn_rig(
         return None
 
     try:
-        manifest = load_vn_rig(pack_root, verify_files=verify_files)
+        manifest = await asyncio.to_thread(_load_vn_rig_cached, pack_root, verify_files=verify_files)
         return pack_root, manifest
     except (OSError, FileNotFoundError, ValueError, ValidationError) as exc:
         logger.warning(

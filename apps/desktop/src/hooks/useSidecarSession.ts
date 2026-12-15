@@ -173,9 +173,17 @@ function normalizeEmotionKey(raw: string | undefined): EmotionKey {
   return EMOTION_SYNONYMS[cleaned] ?? 'neutral';
 }
 
+function getVnStateIdentityKey(vn: VnRenderState | null | undefined): string {
+  if (!vn) {
+    return '';
+  }
+  return `${vn.outfit_id}|${vn.pose_id}|${vn.variant_id}|${vn.emotion}|${vn.intensity}|${vn.body_path}`;
+}
+
 function buildInitialVnStateFromRig(
   rig: VnRigManifestPublic,
   emotion: EmotionKey,
+  intensity = 0.5,
 ): VnRenderState | null {
   const outfitId = rig.default_outfit;
   const outfitCfg = rig.outfits[outfitId];
@@ -193,10 +201,14 @@ function buildInitialVnStateFromRig(
     poseCfg.expressions[emotion] ??
     poseCfg.expressions.neutral ??
     Object.values(poseCfg.expressions).find((list) => list.length > 0);
-  const variant = variants?.[0];
-  if (!variant) {
+  if (!variants || variants.length === 0) {
     return null;
   }
+  const matchedByIntensity = variants.filter(
+    (item) => intensity >= item.min_intensity && intensity <= item.max_intensity,
+  );
+  const variant = matchedByIntensity[0] ?? variants[0];
+  const neutralVariant = poseCfg.expressions.neutral?.[0];
   const preloadSet = new Set<string>([poseCfg.body]);
   for (const list of Object.values(poseCfg.expressions)) {
     for (const v of list) {
@@ -210,7 +222,7 @@ function buildInitialVnStateFromRig(
     pose_id: poseId,
     variant_id: variant.id,
     emotion,
-    intensity: 0.5,
+    intensity,
     motion: variant.motion ?? 'none',
     blink: variant.blink ?? true,
     idle_decay_seconds: rig.idle_decay_seconds ?? 25,
@@ -220,6 +232,9 @@ function buildInitialVnStateFromRig(
     body_path: poseCfg.body,
     eye_paths: variant.eyes,
     mouth_paths: variant.mouth,
+    neutral_eye_paths: neutralVariant ? neutralVariant.eyes : variant.eyes,
+    neutral_mouth_paths: neutralVariant ? neutralVariant.mouth : variant.mouth,
+    neutral_blink: neutralVariant ? neutralVariant.blink : true,
     pose_preload_paths: Array.from(preloadSet),
   };
 }
@@ -626,6 +641,8 @@ export function useSidecarSession(
   const spriteUrlRef = useRef<string | null>(null);
   const allocatedBlobUrlsRef = useRef<Set<string>>(new Set());
   const audioQueueRef = useRef<AudioQueuePlayer | null>(null);
+  const activeVnRigRef = useRef<VnRigManifestPublic | null>(null);
+  const activeVnStateRef = useRef<VnRenderState | null>(null);
   const activeTurnIdRef = useRef<string | null>(null);
   const isMutedRef = useRef<boolean>(false);
   const enableAudioPlaybackRef = useRef<boolean>(enableAudioPlayback);
@@ -646,6 +663,7 @@ export function useSidecarSession(
   conversationIdRef.current = conversationId;
   historyLengthRef.current = history.length;
   characterRef.current = character;
+  activeVnStateRef.current = activeVnState;
   enableAudioPlaybackRef.current = enableAudioPlayback;
   isMutedRef.current = isMuted;
 
@@ -657,6 +675,8 @@ export function useSidecarSession(
         window.clearTimeout(bootstrapTimeoutRef.current);
         bootstrapTimeoutRef.current = null;
       }
+      audioQueueRef.current?.dispose();
+      audioQueueRef.current = null;
     };
   }, []);
 
@@ -922,8 +942,17 @@ export function useSidecarSession(
 
           const nextEmotion = normalizeEmotionKey(payload.emotion);
           setActiveEmotion(nextEmotion);
-          if (payload.vn_state !== undefined) {
-            setActiveVnState(payload.vn_state ?? null);
+          const resolvedPackForVn =
+            (payload.character_id
+              ? charactersRef.current.find((item) => item.character_id === payload.character_id)
+              : null) ?? characterRef.current;
+          if (payload.vn_state) {
+            setActiveVnState(payload.vn_state);
+          } else if (
+            payload.vn_state === null &&
+            resolvedPackForVn?.render_mode !== 'vn_layered'
+          ) {
+            setActiveVnState(null);
           }
           if (payload.scene) {
             setActiveScene(normalizeScenePreset(payload.scene));
@@ -1235,6 +1264,7 @@ export function useSidecarSession(
             if (!isMountedRef.current || activeCharacterIdRef.current !== resolvedCharId) {
               return;
             }
+            activeVnRigRef.current = rig;
             const initialVn = buildInitialVnStateFromRig(rig, activeEmotionRef.current);
             if (initialVn) {
               setActiveVnState(initialVn);
@@ -1242,10 +1272,12 @@ export function useSidecarSession(
           })
           .catch(() => {
             if (isMountedRef.current && activeCharacterIdRef.current === resolvedCharId) {
+              activeVnRigRef.current = null;
               setActiveVnState(null);
             }
           });
       } else {
+        activeVnRigRef.current = null;
         setActiveVnState(null);
       }
 
@@ -1554,6 +1586,7 @@ export function useSidecarSession(
             if (!isMountedRef.current || activeCharacterIdRef.current !== characterId) {
               return;
             }
+            activeVnRigRef.current = rig;
             const initialVn = buildInitialVnStateFromRig(rig, activeEmotionRef.current);
             if (initialVn) {
               setActiveVnState(initialVn);
@@ -1561,10 +1594,12 @@ export function useSidecarSession(
           })
           .catch(() => {
             if (isMountedRef.current && activeCharacterIdRef.current === characterId) {
+              activeVnRigRef.current = null;
               setActiveVnState(null);
             }
           });
       } else {
+        activeVnRigRef.current = null;
         setActiveVnState(null);
       }
 
@@ -1787,6 +1822,7 @@ export function useSidecarSession(
           resolvedAsset?.asset_id ?? character?.default_asset_id ?? 'miku_core_idle_neutral',
         effects: activeEffects,
         transition_ms: 280,
+        ...(activeVnStateRef.current ? { vn_state: activeVnStateRef.current } : {}),
       };
 
       setActiveScene(scene);
@@ -1804,6 +1840,9 @@ export function useSidecarSession(
       const preset = MOOD_PRESETS[emotion];
       const targetCharacterId = character?.character_id ?? activeCharacterIdRef.current;
       const resolvedAsset = resolveCharacterAssetForEmotion(character, emotion);
+      const nextVnState = activeVnRigRef.current
+        ? buildInitialVnStateFromRig(activeVnRigRef.current, emotion, preset.intensity)
+        : activeVnStateRef.current;
       const payload: VisualStatePayload = {
         character_id: targetCharacterId,
         state: preset.state,
@@ -1814,12 +1853,16 @@ export function useSidecarSession(
           resolvedAsset?.asset_id ?? character?.default_asset_id ?? 'miku_core_idle_neutral',
         effects: computePreviewEffectsForEmotion(emotion),
         transition_ms: 280,
+        ...(nextVnState ? { vn_state: nextVnState } : {}),
       };
 
       const sent = wsRef.current?.sendVisualState(payload) ?? false;
       if (!sent) {
         setActiveEmotion(emotion);
         setActiveAssetId(payload.asset_id);
+        if (nextVnState) {
+          setActiveVnState(nextVnState);
+        }
         setActiveEffects(payload.effects ?? []);
         setTransitionMs(payload.transition_ms ?? 280);
         setDialogueJa(preset.dialogueJa);
@@ -2392,7 +2435,10 @@ export function useSidecarSession(
         setActiveAssetId(snapshot.assetId);
         setSpriteRefreshNonce((n) => n + 1);
       }
-      if (snapshot.vnState !== undefined) {
+      if (
+        snapshot.vnState !== undefined &&
+        getVnStateIdentityKey(snapshot.vnState) !== getVnStateIdentityKey(activeVnStateRef.current)
+      ) {
         setActiveVnState(snapshot.vnState ?? null);
       }
       if (typeof snapshot.isSpeaking === 'boolean') {

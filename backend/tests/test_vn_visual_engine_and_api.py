@@ -229,6 +229,17 @@ def test_vn_pose_anti_jitter_and_variant_anti_repeat(tmp_path: Path) -> None:
     assert v1.vn_state is not None
     assert v1.vn_state["pose_id"] == "pose_a"
     assert v1.vn_state["variant_id"] == "happy_bright_1"
+    assert v1.vn_state["neutral_eye_paths"] == [
+        "outfits/school/poses/pose_a/eyes/open.png",
+        "outfits/school/poses/pose_a/eyes/half.png",
+        "outfits/school/poses/pose_a/eyes/closed.png",
+    ]
+    assert v1.vn_state["neutral_mouth_paths"] == [
+        "outfits/school/poses/pose_a/mouths/closed.png",
+        "outfits/school/poses/pose_a/mouths/half.png",
+        "outfits/school/poses/pose_a/mouths/open.png",
+    ]
+    assert v1.vn_state["neutral_blink"] is True
 
     v2 = engine.resolve_visual_state(
         character_id="miku_nakano",

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouthLevel, VnRenderState } from '../lib/types';
 
 export interface VnLayeredSpriteProps {
@@ -57,6 +57,12 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   onIdleDecay,
 }) => {
   const poseKey = `${characterId}:${vnState.outfit_id}:${vnState.pose_id}`;
+  const vnIdentityKey = `${poseKey}|${vnState.variant_id}|${vnState.emotion}|${vnState.intensity}|${vnState.body_path}`;
+  const preloadKey = `${poseKey}|${vnState.body_path}|${vnState.eye_paths.join(',')}|${vnState.mouth_paths.join(',')}|${(vnState.pose_preload_paths ?? []).join(',')}`;
+  const idleDecayKey = `${vnIdentityKey}|${vnState.idle_decay_seconds}`;
+
+  const vnStateRef = useRef<VnRenderState>(vnState);
+  vnStateRef.current = vnState;
 
   const [currentShell, setCurrentShell] = useState<ShellSnapshot>({ poseKey, vnState });
   const [outgoingShell, setOutgoingShell] = useState<ShellSnapshot | null>(null);
@@ -76,31 +82,37 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   idleDecayCbRef.current = onIdleDecay;
   const mountedRef = useRef(true);
 
-  const safeRevokeUrl = (url: string) => {
+  const safeRevokeUrl = useCallback((url: string) => {
     if (typeof URL.revokeObjectURL === 'function') {
       URL.revokeObjectURL(url);
     }
-  };
+  }, []);
 
-  const revokePoseUrls = (targetPoseKey: string) => {
-    const map = poseCacheRef.current.get(targetPoseKey);
-    if (!map) {
-      return;
-    }
-    for (const url of map.values()) {
-      safeRevokeUrl(url);
-    }
-    poseCacheRef.current.delete(targetPoseKey);
-  };
+  const revokePoseUrls = useCallback(
+    (targetPoseKey: string) => {
+      const map = poseCacheRef.current.get(targetPoseKey);
+      if (!map) {
+        return;
+      }
+      for (const url of map.values()) {
+        safeRevokeUrl(url);
+      }
+      poseCacheRef.current.delete(targetPoseKey);
+    },
+    [safeRevokeUrl],
+  );
 
-  // Preload all pose assets for zero-flicker eye/mouth switching
+  // Preload all pose assets for zero-flicker eye/mouth switching (keyed on stable primitive preloadKey)
   useEffect(() => {
     let cancelled = false;
+    const activeState = vnStateRef.current;
     const paths = new Set<string>([
-      vnState.body_path,
-      ...vnState.eye_paths,
-      ...vnState.mouth_paths,
-      ...(vnState.pose_preload_paths ?? []),
+      activeState.body_path,
+      ...activeState.eye_paths,
+      ...activeState.mouth_paths,
+      ...(activeState.neutral_eye_paths ?? []),
+      ...(activeState.neutral_mouth_paths ?? []),
+      ...(activeState.pose_preload_paths ?? []),
     ]);
 
     let poseMap = poseCacheRef.current.get(poseKey);
@@ -135,7 +147,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
           activeMap.set(relPath, url);
           setAssetVersion((v) => v + 1);
         } catch {
-          if (!cancelled && relPath === vnState.body_path) {
+          if (!cancelled && relPath === activeState.body_path) {
             loadErrorCbRef.current?.();
           }
         }
@@ -145,15 +157,16 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [characterId, loadVnAssetBlob, poseKey, vnState]);
+  }, [characterId, loadVnAssetBlob, poseKey, preloadKey, safeRevokeUrl]);
 
-  // Handle same-pose 0ms update vs cross-pose full-shell crossfade (no ghosting)
+  // Handle same-pose 0ms update vs cross-pose full-shell crossfade (keyed on vnIdentityKey)
   useEffect(() => {
+    const activeState = vnStateRef.current;
     setDecayedToNeutral(false);
     const prev = currentShellRef.current;
 
     if (prev.poseKey === poseKey) {
-      const updated: ShellSnapshot = { poseKey, vnState };
+      const updated: ShellSnapshot = { poseKey, vnState: activeState };
       currentShellRef.current = updated;
       setCurrentShell(updated);
       return;
@@ -172,7 +185,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       revokePoseUrls(outgoingShellRef.current.poseKey);
     }
 
-    const nextShell: ShellSnapshot = { poseKey, vnState };
+    const nextShell: ShellSnapshot = { poseKey, vnState: activeState };
     outgoingShellRef.current = prev;
     currentShellRef.current = nextShell;
     setOutgoingShell(prev);
@@ -193,13 +206,33 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       }
       poseTransitionTimerRef.current = null;
     }, 200);
-  }, [poseKey, vnState]);
+  }, [poseKey, vnIdentityKey, revokePoseUrls]);
+
+  const effectiveEyePaths = useMemo(() => {
+    const state = currentShell.vnState;
+    if (decayedToNeutral && state.neutral_eye_paths && state.neutral_eye_paths.length > 0) {
+      return state.neutral_eye_paths;
+    }
+    return state.eye_paths;
+  }, [currentShell.vnState, decayedToNeutral]);
+
+  const effectiveMouthPaths = useMemo(() => {
+    const state = currentShell.vnState;
+    if (decayedToNeutral && state.neutral_mouth_paths && state.neutral_mouth_paths.length > 0) {
+      return state.neutral_mouth_paths;
+    }
+    return state.mouth_paths;
+  }, [currentShell.vnState, decayedToNeutral]);
+
+  const effectiveBlink = decayedToNeutral
+    ? (currentShell.vnState.neutral_blink ?? true)
+    : currentShell.vnState.blink;
 
   // Auto-Blink loop (2800-5200ms)
   useEffect(() => {
     setBlinkFrameIndex(0);
-    const eyeCount = vnState.eye_paths.length;
-    if (!vnState.blink || eyeCount <= 1) {
+    const eyeCount = effectiveEyePaths.length;
+    if (!effectiveBlink || eyeCount <= 1) {
       return;
     }
 
@@ -258,14 +291,15 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
         window.clearTimeout(id);
       }
     };
-  }, [vnState.blink, vnState.eye_paths.length, vnState.variant_id, poseKey]);
+  }, [effectiveBlink, effectiveEyePaths.length, vnIdentityKey, decayedToNeutral]);
 
-  // Idle Decay after strong emotion when silent
+  // Idle Decay after strong emotion when silent (keyed on stable idleDecayKey)
   useEffect(() => {
-    if (isSpeaking || !shouldIdleDecay(vnState)) {
+    const activeState = vnStateRef.current;
+    if (isSpeaking || !shouldIdleDecay(activeState)) {
       return;
     }
-    const decayMs = Math.max(5, vnState.idle_decay_seconds ?? 25) * 1000;
+    const decayMs = Math.max(5, activeState.idle_decay_seconds ?? 25) * 1000;
     const timer = window.setTimeout(() => {
       setDecayedToNeutral(true);
       idleDecayCbRef.current?.();
@@ -273,7 +307,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [isSpeaking, vnState]);
+  }, [isSpeaking, idleDecayKey]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -289,17 +323,15 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       }
       for (const map of poseCache.values()) {
         for (const url of map.values()) {
-          if (typeof URL.revokeObjectURL === 'function') {
-            URL.revokeObjectURL(url);
-          }
+          safeRevokeUrl(url);
         }
       }
       poseCache.clear();
     };
-  }, []);
+  }, [safeRevokeUrl]);
 
   const activeMouthIndex = useMemo(() => {
-    const count = currentShell.vnState.mouth_paths.length;
+    const count = effectiveMouthPaths.length;
     if (count <= 1) {
       return 0;
     }
@@ -307,7 +339,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       return 0;
     }
     return Math.max(0, Math.min(mouthLevel, count - 1));
-  }, [currentShell.vnState.mouth_paths.length, isSpeaking, mouthLevel]);
+  }, [effectiveMouthPaths.length, isSpeaking, mouthLevel]);
 
   const resolveUrl = (targetPoseKey: string, relPath: string): string | undefined => {
     void assetVersion;
@@ -317,20 +349,24 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   const renderShell = (shell: ShellSnapshot, shellRole: 'current' | 'outgoing') => {
     const state = shell.vnState;
     const isCurrent = shellRole === 'current';
+    const shellEyes = isCurrent ? effectiveEyePaths : state.eye_paths;
+    const shellMouths = isCurrent ? effectiveMouthPaths : state.mouth_paths;
+
     const eyeIdx = isCurrent
-      ? Math.min(blinkFrameIndex, Math.max(0, state.eye_paths.length - 1))
+      ? Math.min(blinkFrameIndex, Math.max(0, shellEyes.length - 1))
       : 0;
     const mouthIdx = isCurrent ? activeMouthIndex : 0;
 
     const bodySrc = resolveUrl(shell.poseKey, state.body_path);
-    const eyeSrc = resolveUrl(shell.poseKey, state.eye_paths[eyeIdx] ?? state.eye_paths[0]);
-    const mouthSrc = resolveUrl(shell.poseKey, state.mouth_paths[mouthIdx] ?? state.mouth_paths[0]);
+    const eyeSrc = resolveUrl(shell.poseKey, shellEyes[eyeIdx] ?? shellEyes[0]);
+    const mouthSrc = resolveUrl(shell.poseKey, shellMouths[mouthIdx] ?? shellMouths[0]);
 
     const motionClass =
       isCurrent && !decayedToNeutral && state.motion && state.motion !== 'none'
         ? `vn-motion--${state.motion}`
         : '';
 
+    const shellRoleClass = isCurrent ? 'vn-layered-shell--current' : 'vn-layered-shell--outgoing';
     const shellStateClass = isCurrent
       ? outgoingShell && !fadingIn
         ? 'vn-layered-shell--entering'
@@ -342,7 +378,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     return (
       <div
         key={`${shellRole}-${shell.poseKey}-${isCurrent ? state.variant_id : 'out'}`}
-        className={`vn-layered-shell vn-breathe ${motionClass} ${shellStateClass}`}
+        className={`vn-layered-shell ${shellRoleClass} vn-breathe ${motionClass} ${shellStateClass}`}
         data-vn-pose={state.pose_id}
         data-vn-outfit={state.outfit_id}
         data-vn-variant={state.variant_id}
