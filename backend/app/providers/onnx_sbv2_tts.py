@@ -27,18 +27,136 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import Any, Literal, Protocol, cast, runtime_checkable
 
 import numpy as np
+from pydantic import BaseModel, Field
 
+from app.orchestrator.visual_engine import normalize_emotion
 from app.providers.gemini import ProbeResult
 from app.providers.gpt_sovits_tts import TTSProviderError
 from app.storage.character_pack import CharacterPackLoader
 
 _SAFE_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_HTS_PHONEME_RE = re.compile(r"-([^+]+)\+")
+_HTS_ACCENT_RE = re.compile(r"/A:(-?\d+|xx)\+(\d+|xx)\+(\d+|xx)/")
 DEFAULT_SAMPLING_RATE = 44100
 logger = logging.getLogger(__name__)
+
+_ONNX_EMOTION_PROSODY_DELTAS: dict[str, tuple[float, float, float, float]] = {
+    "happy": (-0.06, 0.12, 0.08, 0.06),
+    "shy": (0.07, 0.10, -0.05, 0.05),
+    "comforting": (0.09, -0.05, -0.08, -0.05),
+    "pout": (-0.04, 0.14, 0.07, 0.08),
+    "sad": (0.11, -0.06, -0.08, -0.06),
+    "surprised": (-0.08, 0.16, 0.10, 0.08),
+    "thinking": (0.08, 0.06, -0.06, 0.04),
+    "angry": (-0.06, 0.12, 0.09, 0.06),
+}
+
+_DEFAULT_STYLE_CANDIDATES: dict[str, tuple[str, ...]] = {
+    "neutral": ("Neutral",),
+    "happy": ("Happy", "Joy", "Smile", "Cheerful", "Laugh"),
+    "shy": ("Shy", "Embarrassed", "Whisper", "Gentle", "Soft"),
+    "comforting": ("Gentle", "Soft", "Kind", "Warm", "Happy"),
+    "pout": ("Angry", "Pout", "Tsundere", "Annoyed"),
+    "sad": ("Sad", "Cry", "Depressed", "Sorrow"),
+    "surprised": ("Surprise", "Surprised", "Shock"),
+    "thinking": ("Thinking", "Calm", "Whisper", "Neutral"),
+    "angry": ("Angry", "Rage", "Mad"),
+}
+
+
+class OnnxVoicePackInspection(BaseModel):
+    """Sanitized public metadata & readiness report for an ONNX Voice Pack."""
+
+    character_id: str
+    ready: bool
+    source_kind: Literal["external", "imported", "builtin", "missing"]
+    pack_folder_name: str | None = None
+    sampling_rate: int = DEFAULT_SAMPLING_RATE
+    available_styles: list[str] = Field(default_factory=list)
+    mapped_emotions: dict[str, str] = Field(default_factory=dict)
+    has_manifest_sha256: bool = False
+    sha256_verified: bool = False
+    onnx_size_mb: float = 0.0
+    onnxruntime_ready: bool = False
+    g2p_ready: bool = False
+    active_providers: list[str] = Field(default_factory=list)
+    missing_files: list[str] = Field(default_factory=list)
+    message: str
+
+
+def resolve_onnx_emotion_prosody(
+    emotion: str,
+    intensity: float = 0.7,
+    *,
+    base_length_scale: float = 1.0,
+    base_sdp_ratio: float = 0.2,
+    base_noise_scale: float = 0.6,
+    base_noise_scale_w: float = 0.8,
+    enabled: bool = True,
+) -> tuple[float, float, float, float]:
+    """Modulate `(length_scale, sdp_ratio, noise_scale, noise_scale_w)` by emotion."""
+
+    def _clamp_round(
+        ls: float, sdp: float, ns: float, nsw: float
+    ) -> tuple[float, float, float, float]:
+        return (
+            round(max(0.75, min(1.35, float(ls))), 3),
+            round(max(0.0, min(0.8, float(sdp))), 3),
+            round(max(0.3, min(0.9, float(ns))), 3),
+            round(max(0.4, min(1.1, float(nsw))), 3),
+        )
+
+    if not enabled:
+        return _clamp_round(
+            base_length_scale, base_sdp_ratio, base_noise_scale, base_noise_scale_w
+        )
+
+    normalized_emotion = normalize_emotion(emotion)
+    deltas = _ONNX_EMOTION_PROSODY_DELTAS.get(normalized_emotion)
+    if deltas is None:
+        return _clamp_round(
+            base_length_scale, base_sdp_ratio, base_noise_scale, base_noise_scale_w
+        )
+
+    clamped_intensity = max(0.0, min(1.0, float(intensity)))
+    d_ls, d_sdp, d_ns, d_nsw = deltas
+    return _clamp_round(
+        base_length_scale + d_ls * clamped_intensity,
+        base_sdp_ratio + d_sdp * clamped_intensity,
+        base_noise_scale + d_ns * clamped_intensity,
+        base_noise_scale_w + d_nsw * clamped_intensity,
+    )
+
+
+def resolve_mapped_emotions(
+    style2id: dict[str, int],
+    explicit_e2s: dict[str, str],
+) -> dict[str, str]:
+    """Map all 9 Project AIC emotions to available `style2id` keys cleanly."""
+    lower_to_actual = {k.strip().lower(): k for k in style2id if isinstance(k, str)}
+    neutral_style = lower_to_actual.get("neutral") or next(iter(style2id), "Neutral")
+    mapped: dict[str, str] = {}
+
+    for emo, candidates in _DEFAULT_STYLE_CANDIDATES.items():
+        explicit = explicit_e2s.get(emo)
+        if isinstance(explicit, str):
+            matched_explicit = lower_to_actual.get(explicit.strip().lower())
+            if matched_explicit:
+                mapped[emo] = matched_explicit
+                continue
+
+        chosen: str | None = None
+        for candidate in candidates:
+            found = lower_to_actual.get(candidate.lower())
+            if found:
+                chosen = found
+                break
+        mapped[emo] = chosen or neutral_style
+    return mapped
 
 
 @dataclass(frozen=True)
@@ -97,6 +215,35 @@ def resolve_voice_pack_dir(characters_dir: Path, character_id: str) -> Path:
             "invalid_config",
             f"Đường dẫn Voice Pack không hợp lệ: {exc}",
         ) from exc
+
+
+def resolve_effective_voice_pack_dir(
+    characters_dir: Path,
+    character_id: str,
+    external_pack_dir: str | Path | None = None,
+    *,
+    imported_voice_dir: Path | None = None,
+) -> Path:
+    """Resolve Voice Pack dir: external_pack_dir -> imported_voice_dir -> built-in."""
+    clean_ext = str(external_pack_dir).strip() if external_pack_dir is not None else ""
+    if clean_ext:
+        if "\x00" in clean_ext:
+            raise TTSProviderError("invalid_config", "Đường dẫn Voice Pack ONNX không hợp lệ.")
+        candidate = Path(clean_ext).expanduser().resolve()
+        nested_voice = candidate / "voice"
+        if (nested_voice / "voice.onnx").is_file():
+            return nested_voice
+        if candidate.is_dir():
+            return candidate
+        raise TTSProviderError(
+            "voice_pack_missing",
+            "Không tìm thấy thư mục Voice Pack ONNX đã chọn.",
+        )
+
+    if imported_voice_dir is not None and (imported_voice_dir / "voice.onnx").is_file():
+        return imported_voice_dir
+
+    return resolve_voice_pack_dir(characters_dir, character_id)
 
 
 def _compute_file_sha256(file_path: Path) -> str:
@@ -182,14 +329,40 @@ class OpenJTalkPhonemizer:
 
         phone_ids: list[int] = [bos_id]
         tone_ids: list[int] = [0]
-        for label in labels:
-            # Extract phoneme token between '-' and '+' in HTS full-context label
-            match = re.search(r"-([^+]+)\+", str(label))
+        pau_id = symbol_to_id.get("pau", symbol_to_id.get(",", unk_id))
+        raw_labels = list(labels)
+        total_labels = len(raw_labels)
+
+        for idx, raw_label in enumerate(raw_labels):
+            label_str = str(raw_label)
+            match = _HTS_PHONEME_RE.search(label_str)
             phoneme = match.group(1) if match else "pau"
-            if phoneme in ("sil", "pau"):
+            if phoneme == "sil":
                 continue
+            if phoneme == "pau":
+                # Preserve mid-utterance pauses; skip leading/trailing pauses
+                if idx == 0 or idx == total_labels - 1 or pau_id == unk_id:
+                    continue
+                phone_ids.append(pau_id)
+                tone_ids.append(0)
+                continue
+
+            tone = 0
+            accent_match = _HTS_ACCENT_RE.search(label_str)
+            if accent_match is not None:
+                a1_raw, a2_raw, _a3_raw = accent_match.groups()
+                if a1_raw != "xx" and a2_raw != "xx":
+                    try:
+                        a1 = int(a1_raw)
+                        a2 = int(a2_raw)
+                        if (a2 == 1 and a1 == 0) or (a2 >= 2 and a1 <= 0):
+                            tone = 1
+                    except ValueError:
+                        tone = 0
+
             phone_ids.append(symbol_to_id.get(phoneme, unk_id))
-            tone_ids.append(0)
+            tone_ids.append(tone)
+
         phone_ids.append(eos_id)
         tone_ids.append(0)
 
@@ -239,81 +412,178 @@ def _default_onnx_session_factory(model_path: Path) -> Any:
         ) from exc
 
 
-def probe_onnx_voice_pack(
+def inspect_onnx_voice_pack(
     characters_dir: Path,
     character_id: str = "miku_nakano",
     *,
+    voice_pack_dir: str | Path | None = None,
+    imported_voice_dir: Path | None = None,
     phonemizer_installed_override: bool | None = None,
-) -> ProbeResult:
-    """Validate Character Pack ONNX files, SHA-256, onnxruntime, and Japanese G2P readiness."""
-    checked_at = datetime.now(UTC).isoformat()
-    try:
-        voice_dir = resolve_voice_pack_dir(characters_dir, character_id)
-    except TTSProviderError as exc:
-        return ProbeResult(
-            ok=False,
-            status="connection_failed",
-            error_code="network_error",
-            message=exc.message,
-            checked_at=checked_at,
-        )
-
-    required_files = ["voice.onnx", "config.json", "style_vectors.npy"]
-    missing = [name for name in required_files if not (voice_dir / name).is_file()]
-    if missing:
-        return ProbeResult(
-            ok=False,
-            status="connection_failed",
-            error_code="network_error",
-            message=(
-                f"Chưa tìm thấy file Voice Pack ONNX ({', '.join(missing)}) tại "
-                f"`characters/{character_id}/voice/`."
-            ),
-            checked_at=checked_at,
-        )
-
-    try:
-        verify_voice_pack_integrity(voice_dir)
-    except TTSProviderError as exc:
-        return ProbeResult(
-            ok=False,
-            status="connection_failed",
-            error_code="network_error",
-            message=exc.message,
-            checked_at=checked_at,
-        )
-
-    if importlib.util.find_spec("onnxruntime") is None:
-        return ProbeResult(
-            ok=False,
-            status="connection_failed",
-            error_code="network_error",
-            message="Thiếu thư viện `onnxruntime` trong môi trường Python để chạy Voice Pack ONNX.",
-            checked_at=checked_at,
-        )
-
+) -> OnnxVoicePackInspection:
+    """Inspect ONNX Voice Pack files, styles, SHA-256, runtime & G2P without host path leaks."""
+    onnxruntime_ready = importlib.util.find_spec("onnxruntime") is not None
+    active_providers = select_onnx_providers() if onnxruntime_ready else ["CPUExecutionProvider"]
     g2p_ready = (
         phonemizer_installed_override
         if phonemizer_installed_override is not None
         else is_japanese_phonemizer_installed()
     )
-    if not g2p_ready:
+
+    clean_ext = str(voice_pack_dir).strip() if voice_pack_dir is not None else ""
+    source_kind: Literal["external", "imported", "builtin", "missing"] = "builtin"
+    if clean_ext:
+        source_kind = "external"
+    elif imported_voice_dir is not None and (imported_voice_dir / "voice.onnx").is_file():
+        source_kind = "imported"
+
+    try:
+        voice_dir = resolve_effective_voice_pack_dir(
+            characters_dir,
+            character_id,
+            voice_pack_dir,
+            imported_voice_dir=imported_voice_dir,
+        )
+    except TTSProviderError as exc:
+        return OnnxVoicePackInspection(
+            character_id=character_id,
+            ready=False,
+            source_kind="missing",
+            pack_folder_name=Path(clean_ext).name if clean_ext else None,
+            onnxruntime_ready=onnxruntime_ready,
+            g2p_ready=g2p_ready,
+            active_providers=active_providers,
+            missing_files=["voice.onnx", "config.json", "style_vectors.npy"],
+            message=exc.message,
+        )
+
+    required_files = ["voice.onnx", "config.json", "style_vectors.npy"]
+    missing = [name for name in required_files if not (voice_dir / name).is_file()]
+    folder_name = voice_dir.name if source_kind == "external" else f"{character_id}_voice"
+
+    if missing:
+        return OnnxVoicePackInspection(
+            character_id=character_id,
+            ready=False,
+            source_kind="missing" if source_kind == "builtin" else source_kind,
+            pack_folder_name=folder_name,
+            onnxruntime_ready=onnxruntime_ready,
+            g2p_ready=g2p_ready,
+            active_providers=active_providers,
+            missing_files=missing,
+            message=f"Chưa đủ file Voice Pack ONNX ({', '.join(missing)}).",
+        )
+
+    manifest_path = voice_dir / "voice_manifest.json"
+    has_manifest_sha256 = False
+    sha256_verified = False
+    if manifest_path.is_file():
+        try:
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(manifest_data, dict) and isinstance(manifest_data.get("sha256"), str):
+                has_manifest_sha256 = True
+        except (OSError, ValueError):
+            has_manifest_sha256 = False
+
+    try:
+        verify_voice_pack_integrity(voice_dir)
+        sha256_verified = has_manifest_sha256
+    except TTSProviderError as exc:
+        return OnnxVoicePackInspection(
+            character_id=character_id,
+            ready=False,
+            source_kind=source_kind,
+            pack_folder_name=folder_name,
+            has_manifest_sha256=has_manifest_sha256,
+            sha256_verified=False,
+            onnxruntime_ready=onnxruntime_ready,
+            g2p_ready=g2p_ready,
+            active_providers=active_providers,
+            message=exc.message,
+        )
+
+    sampling_rate = DEFAULT_SAMPLING_RATE
+    available_styles: list[str] = []
+    mapped_emotions: dict[str, str] = {}
+    try:
+        cfg = json.loads((voice_dir / "config.json").read_text(encoding="utf-8"))
+        data_cfg = cfg.get("data", {}) if isinstance(cfg.get("data"), dict) else {}
+        sampling_rate = int(
+            cfg.get("sampling_rate") or data_cfg.get("sampling_rate") or DEFAULT_SAMPLING_RATE
+        )
+        raw_style2id = cfg.get("style2id") or data_cfg.get("style2id") or {"Neutral": 0}
+        style2id = {str(k): int(v) for k, v in raw_style2id.items()}
+        available_styles = list(style2id.keys())
+        raw_e2s = cfg.get("emotion_to_style") or {}
+        explicit_e2s = (
+            {str(k).lower(): str(v) for k, v in raw_e2s.items()}
+            if isinstance(raw_e2s, dict)
+            else {}
+        )
+        mapped_emotions = resolve_mapped_emotions(style2id, explicit_e2s)
+    except (OSError, ValueError, TypeError):
+        pass
+
+    onnx_size_mb = round((voice_dir / "voice.onnx").stat().st_size / (1024 * 1024), 2)
+    ready = onnxruntime_ready and g2p_ready
+    if not onnxruntime_ready:
+        msg = "Thiếu thư viện `onnxruntime` trong môi trường Python để chạy Voice Pack ONNX."
+    elif not g2p_ready:
+        msg = (
+            "Đã có Voice Pack ONNX, nhưng thiếu gói G2P tiếng Nhật (`pyopenjtalk-plus`). "
+            "Chạy `uv sync --extra tts-onnx` trong thư mục backend/."
+        )
+    else:
+        msg = f"Voice Pack ONNX cho '{character_id}' sẵn sàng (DirectML/CPU)."
+
+    return OnnxVoicePackInspection(
+        character_id=character_id,
+        ready=ready,
+        source_kind=source_kind,
+        pack_folder_name=folder_name,
+        sampling_rate=sampling_rate,
+        available_styles=available_styles,
+        mapped_emotions=mapped_emotions,
+        has_manifest_sha256=has_manifest_sha256,
+        sha256_verified=sha256_verified,
+        onnx_size_mb=onnx_size_mb,
+        onnxruntime_ready=onnxruntime_ready,
+        g2p_ready=g2p_ready,
+        active_providers=active_providers,
+        missing_files=[],
+        message=msg,
+    )
+
+
+def probe_onnx_voice_pack(
+    characters_dir: Path,
+    character_id: str = "miku_nakano",
+    *,
+    phonemizer_installed_override: bool | None = None,
+    voice_pack_dir: str | Path | None = None,
+    imported_voice_dir: Path | None = None,
+) -> ProbeResult:
+    """Validate Character Pack ONNX files, SHA-256, onnxruntime, and Japanese G2P readiness."""
+    checked_at = datetime.now(UTC).isoformat()
+    inspection = inspect_onnx_voice_pack(
+        characters_dir,
+        character_id,
+        voice_pack_dir=voice_pack_dir,
+        imported_voice_dir=imported_voice_dir,
+        phonemizer_installed_override=phonemizer_installed_override,
+    )
+    if not inspection.ready:
         return ProbeResult(
             ok=False,
             status="connection_failed",
             error_code="network_error",
-            message=(
-                "Đã có Voice Pack ONNX, nhưng thiếu gói G2P tiếng Nhật (`pyopenjtalk-plus`). "
-                "Chạy `uv sync --extra tts-onnx` trong thư mục backend/."
-            ),
+            message=inspection.message,
             checked_at=checked_at,
         )
-
     return ProbeResult(
         ok=True,
         status="configured",
         error_code=None,
-        message=f"Voice Pack ONNX cho '{character_id}' sẵn sàng (DirectML/CPU).",
+        message=inspection.message,
         checked_at=checked_at,
         available_models=["style-bert-vits2-onnx"],
     )
@@ -330,12 +600,17 @@ class OnnxStyleBertVits2TTSProvider:
         *,
         characters_dir: Path,
         character_id: str = "miku_nakano",
+        voice_pack_dir: str | Path | None = None,
+        imported_voice_dir: Path | None = None,
         idle_timeout_seconds: float = 300.0,
         session_factory: Callable[[Path], Any] | None = None,
         phonemizer: JapanesePhonemizer | None = None,
     ) -> None:
         self._characters_dir = characters_dir
         self._character_id = character_id
+        clean_ext = str(voice_pack_dir).strip() if voice_pack_dir is not None else ""
+        self._voice_pack_dir: str | None = clean_ext or None
+        self._imported_voice_dir = imported_voice_dir
         self._idle_timeout_seconds = max(0.0, idle_timeout_seconds)
         self._session_factory = session_factory
         self._phonemizer = phonemizer if phonemizer is not None else OpenJTalkPhonemizer()
@@ -348,6 +623,11 @@ class OnnxStyleBertVits2TTSProvider:
         self._emotion_to_style: dict[str, str] = {}
         self._style_vectors: np.ndarray | None = None
         self._last_used_at: float = 0.0
+
+    @property
+    def voice_pack_dir(self) -> str | None:
+        """Configured external voice pack directory string, if any."""
+        return self._voice_pack_dir
 
     @property
     def is_loaded(self) -> bool:
@@ -379,7 +659,12 @@ class OnnxStyleBertVits2TTSProvider:
             self._last_used_at = time.monotonic()
             return
 
-        voice_dir = resolve_voice_pack_dir(self._characters_dir, self._character_id)
+        voice_dir = resolve_effective_voice_pack_dir(
+            self._characters_dir,
+            self._character_id,
+            self._voice_pack_dir,
+            imported_voice_dir=self._imported_voice_dir,
+        )
         onnx_path = voice_dir / "voice.onnx"
         config_path = voice_dir / "config.json"
         style_path = voice_dir / "style_vectors.npy"
@@ -417,11 +702,12 @@ class OnnxStyleBertVits2TTSProvider:
         self._style2id = {str(k): int(v) for k, v in raw_style2id.items()}
 
         raw_e2s = cfg.get("emotion_to_style") or {}
-        self._emotion_to_style = (
+        explicit_e2s = (
             {str(k).lower(): str(v) for k, v in raw_e2s.items()}
             if isinstance(raw_e2s, dict)
             else {}
         )
+        self._emotion_to_style = resolve_mapped_emotions(self._style2id, explicit_e2s)
 
         try:
             style_vectors = np.load(style_path, allow_pickle=False)
@@ -443,8 +729,11 @@ class OnnxStyleBertVits2TTSProvider:
     def _resolve_style_vector(self, emotion: str, intensity: float) -> np.ndarray:
         assert self._style_vectors is not None
         num_styles = self._style_vectors.shape[0]
-        clean_emotion = emotion.strip().lower() if isinstance(emotion, str) else "neutral"
-        style_name = self._emotion_to_style.get(clean_emotion, "Neutral")
+        clean_emotion = normalize_emotion(emotion)
+        style_name = self._emotion_to_style.get(clean_emotion)
+        if not style_name:
+            mapped = resolve_mapped_emotions(self._style2id, self._emotion_to_style)
+            style_name = mapped.get(clean_emotion, "Neutral")
         style_idx = self._style2id.get(style_name, self._style2id.get("Neutral", 0))
         if style_idx < 0 or style_idx >= num_styles:
             style_idx = 0
@@ -459,7 +748,27 @@ class OnnxStyleBertVits2TTSProvider:
 
         return cast(np.ndarray, target_vec.reshape(1, -1).astype(np.float32))
 
-    def _run_synthesize_sync(self, text: str, emotion: str, intensity: float) -> bytes:
+    def _run_synthesize_sync(
+        self,
+        text: str,
+        emotion: str,
+        intensity: float,
+        *,
+        length_scale: float = 1.0,
+        sdp_ratio: float = 0.2,
+        noise_scale: float = 0.6,
+        noise_scale_w: float = 0.8,
+        emotion_prosody_enabled: bool = True,
+    ) -> bytes:
+        eff_ls, eff_sdp, eff_ns, eff_nsw = resolve_onnx_emotion_prosody(
+            emotion,
+            intensity,
+            base_length_scale=length_scale,
+            base_sdp_ratio=sdp_ratio,
+            base_noise_scale=noise_scale,
+            base_noise_scale_w=noise_scale_w,
+            enabled=emotion_prosody_enabled,
+        )
         with self._lock:
             self._ensure_loaded_locked()
             features = self._phonemizer.phonemize(text, self._symbol_to_id)
@@ -481,10 +790,10 @@ class OnnxStyleBertVits2TTSProvider:
                 "ja_bert": np.zeros((1, 1024, features.phones.shape[1]), dtype=np.float32),
                 "en_bert": np.zeros((1, 1024, features.phones.shape[1]), dtype=np.float32),
                 "style_vec": style_vec,
-                "sdp_ratio": np.array([0.2], dtype=np.float32),
-                "noise_scale": np.array([0.6], dtype=np.float32),
-                "noise_scale_w": np.array([0.8], dtype=np.float32),
-                "length_scale": np.array([1.0], dtype=np.float32),
+                "sdp_ratio": np.array([eff_sdp], dtype=np.float32),
+                "noise_scale": np.array([eff_ns], dtype=np.float32),
+                "noise_scale_w": np.array([eff_nsw], dtype=np.float32),
+                "length_scale": np.array([eff_ls], dtype=np.float32),
             }
             if input_names:
                 feeds = {k: v for k, v in feeds.items() if k in input_names}
@@ -510,6 +819,11 @@ class OnnxStyleBertVits2TTSProvider:
         *,
         emotion: str = "neutral",
         intensity: float = 0.5,
+        length_scale: float | None = None,
+        sdp_ratio: float | None = None,
+        noise_scale: float | None = None,
+        noise_scale_w: float | None = None,
+        emotion_prosody_enabled: bool | None = None,
     ) -> bytes:
         """Synthesize Japanese (`ja-JP`) text into 16-bit PCM WAV bytes off-loop."""
         clean_text = text.strip() if isinstance(text, str) else ""
@@ -520,4 +834,11 @@ class OnnxStyleBertVits2TTSProvider:
             clean_text,
             emotion,
             intensity,
+            length_scale=1.0 if length_scale is None else float(length_scale),
+            sdp_ratio=0.2 if sdp_ratio is None else float(sdp_ratio),
+            noise_scale=0.6 if noise_scale is None else float(noise_scale),
+            noise_scale_w=0.8 if noise_scale_w is None else float(noise_scale_w),
+            emotion_prosody_enabled=(
+                True if emotion_prosody_enabled is None else bool(emotion_prosody_enabled)
+            ),
         )

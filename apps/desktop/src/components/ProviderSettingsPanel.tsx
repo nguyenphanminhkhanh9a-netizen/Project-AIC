@@ -13,9 +13,14 @@ import type {
 import type {
   AccessModeDescriptor,
   AIAccessMode,
+  EmotionKey,
   GptSovitsEmotionRefEntry,
   GptSovitsServerStatus,
+  OnnxCatalogEntryPublic,
+  OnnxInstallStatus,
+  OnnxVoicePackInspection,
   PreviewGptSovitsVoiceRequest,
+  PreviewOnnxVoiceRequest,
   ProviderProfilePublic,
   ProviderProfileStatus,
   PublicConfigResponse,
@@ -66,6 +71,24 @@ interface ProviderSettingsPanelProps {
   ) => Promise<GptSovitsServerStatus | null>;
   onStopGptSovitsServer?: (port?: number) => Promise<GptSovitsServerStatus | null>;
   onPreviewGptSovitsVoice?: (payload: PreviewGptSovitsVoiceRequest) => Promise<Blob | null>;
+  onnxPackInspection?: OnnxVoicePackInspection | null;
+  onnxCatalog?: OnnxCatalogEntryPublic[];
+  onnxInstallStatus?: OnnxInstallStatus | null;
+  isOnnxBusy?: boolean;
+  onInspectOnnxVoicePack?: (
+    characterId: string,
+    voicePackDir?: string | null,
+  ) => Promise<OnnxVoicePackInspection | null>;
+  onImportOnnxVoicePack?: (
+    characterId: string,
+    file: File,
+  ) => Promise<OnnxVoicePackInspection | null>;
+  onPreviewOnnxVoice?: (payload: PreviewOnnxVoiceRequest) => Promise<Blob | null>;
+  onInstallOnnxVoicePack?: (
+    characterId: string,
+    targetDir?: string | null,
+  ) => Promise<OnnxInstallStatus | null>;
+  onCancelOnnxInstall?: (characterId: string) => Promise<OnnxInstallStatus | null>;
   characterId?: string;
   onSaveSttByok?: (sttLanguage?: SttLanguageOption) => Promise<boolean>;
   onSaveSttGroq?: (sttLanguage?: SttLanguageOption) => Promise<boolean>;
@@ -225,6 +248,15 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onStartGptSovitsServer,
   onStopGptSovitsServer,
   onPreviewGptSovitsVoice,
+  onnxPackInspection = null,
+  onnxCatalog = [],
+  onnxInstallStatus = null,
+  isOnnxBusy = false,
+  onInspectOnnxVoicePack,
+  onImportOnnxVoicePack,
+  onPreviewOnnxVoice,
+  onInstallOnnxVoicePack,
+  onCancelOnnxInstall,
   characterId = 'miku_nakano',
   onSaveSttByok,
   onSaveSttGroq,
@@ -417,6 +449,27 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
 
+  const onnxExtra = (ttsOnnxProfile?.extra_config as Record<string, unknown> | undefined) ?? {};
+  const [onnxVoicePackDir, setOnnxVoicePackDir] = useState<string>(
+    typeof onnxExtra.voice_pack_dir === 'string' ? onnxExtra.voice_pack_dir : '',
+  );
+  const [onnxEmotionProsodyEnabled, setOnnxEmotionProsodyEnabled] = useState<boolean>(
+    typeof onnxExtra.emotion_prosody_enabled === 'boolean'
+      ? onnxExtra.emotion_prosody_enabled
+      : true,
+  );
+  const [onnxLengthScale, setOnnxLengthScale] = useState<number>(
+    typeof onnxExtra.length_scale === 'number' ? onnxExtra.length_scale : 1.0,
+  );
+  const [onnxSdpRatio, setOnnxSdpRatio] = useState<number>(
+    typeof onnxExtra.sdp_ratio === 'number' ? onnxExtra.sdp_ratio : 0.2,
+  );
+  const [onnxPreviewEmotion, setOnnxPreviewEmotion] = useState<EmotionKey>('happy');
+  const [onnxPreviewText, setOnnxPreviewText] = useState<string>(
+    'こんにちは！今日も一緒に頑張ろうね！',
+  );
+  const onnxArchiveInputRef = useRef<HTMLInputElement | null>(null);
+
   const stopPreviewAudio = () => {
     if (previewAudioRef.current) {
       previewAudioRef.current.pause();
@@ -561,6 +614,65 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     }
   };
 
+  const handlePreviewOnnxVoice = async () => {
+    if (isPreviewPlaying) {
+      stopPreviewAudio();
+      return;
+    }
+    if (!onPreviewOnnxVoice) {
+      return;
+    }
+    const blob = await onPreviewOnnxVoice({
+      character_id: characterId,
+      voice_pack_dir: onnxVoicePackDir.trim() || null,
+      text: onnxPreviewText.trim() || 'こんにちは！今日も一緒に頑張ろうね！',
+      emotion: onnxPreviewEmotion,
+      intensity: 0.8,
+      length_scale: onnxLengthScale,
+      sdp_ratio: onnxSdpRatio,
+      emotion_prosody_enabled: onnxEmotionProsodyEnabled,
+    });
+    if (!blob) {
+      return;
+    }
+    stopPreviewAudio();
+    const objectUrl = URL.createObjectURL(blob);
+    previewUrlRef.current = objectUrl;
+    const audio = new Audio(objectUrl);
+    previewAudioRef.current = audio;
+    audio.onended = () => stopPreviewAudio();
+    audio.onerror = () => stopPreviewAudio();
+    setIsPreviewPlaying(true);
+    try {
+      await audio.play();
+    } catch {
+      stopPreviewAudio();
+    }
+  };
+
+  const handleSaveOnnxSettings = async () => {
+    if (!onSaveAndTestTtsOnnx) {
+      return;
+    }
+    const trimmedDir = onnxVoicePackDir.trim();
+    const isDefaultProsody =
+      onnxEmotionProsodyEnabled === true &&
+      onnxLengthScale === 1.0 &&
+      onnxSdpRatio === 0.2;
+    if (!trimmedDir && isDefaultProsody) {
+      await onSaveAndTestTtsOnnx({ ttsEnabled, characterId });
+      return;
+    }
+    await onSaveAndTestTtsOnnx({
+      ttsEnabled,
+      characterId,
+      voicePackDir: trimmedDir,
+      emotionProsodyEnabled: onnxEmotionProsodyEnabled,
+      lengthScale: onnxLengthScale,
+      sdpRatio: onnxSdpRatio,
+    });
+  };
+
   const parsedPortFromUrl = (() => {
     try {
       const u = new URL(ttsLocalUrl.trim() || 'http://127.0.0.1:9880');
@@ -658,13 +770,22 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         setTtsEmotionRefs({});
       }
     }
+    if (ttsOnnxProfile) {
+      const onnxExtra = (ttsOnnxProfile.extra_config ?? {}) as Record<string, unknown>;
+      setOnnxVoicePackDir(String(onnxExtra.voice_pack_dir ?? ''));
+      setOnnxEmotionProsodyEnabled(onnxExtra.emotion_prosody_enabled !== false);
+      setOnnxLengthScale(
+        typeof onnxExtra.length_scale === 'number' ? onnxExtra.length_scale : 1.0,
+      );
+      setOnnxSdpRatio(typeof onnxExtra.sdp_ratio === 'number' ? onnxExtra.sdp_ratio : 0.2);
+    }
     if (ttsCloudProfile) {
       setTtsCloudProvider(
         ttsCloudProfile.provider as 'openai_tts' | 'fish_audio' | 'gemini_tts',
       );
       setTtsDisclosureAccepted(ttsCloudProfile.disclosure_accepted);
     }
-  }, [activeTtsProfile, ttsLocalProfile, ttsCloudProfile]);
+  }, [activeTtsProfile, ttsLocalProfile, ttsOnnxProfile, ttsCloudProfile]);
 
   const currentStatus: ProviderProfileStatus = selectedBrainProfile?.status ?? 'missing';
   const statusInfo = STATUS_LABELS[currentStatus];
@@ -1187,20 +1308,275 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       </div>
 
                       {localTtsEngine === 'onnx_sbv2' ? (
-                        <div className="settings-byok-form">
-                          <div className="settings-field">
-                            <span className="settings-field-label">Đường dẫn gói giọng chuẩn</span>
-                            <code className="settings-input">
-                              {`characters/${characterId}/voice/voice.onnx`}
-                            </code>
+                        <div className="onnx-studio-stack">
+                          <div className="gpt-sovits-card">
+                            <div className="gpt-sovits-card-head">
+                              <span className="gpt-sovits-card-title">
+                                Gói giọng ONNX (Style-Bert-VITS2)
+                              </span>
+                              <span
+                                className={`onnx-status-pill ${
+                                  onnxPackInspection?.ready
+                                    ? 'onnx-status-pill--ok'
+                                    : onnxPackInspection
+                                      ? 'onnx-status-pill--warn'
+                                      : ''
+                                }`}
+                              >
+                                {onnxPackInspection
+                                  ? onnxPackInspection.ready
+                                    ? 'Sẵn sàng'
+                                    : 'Cần bổ sung'
+                                  : 'Chưa quét'}
+                              </span>
+                            </div>
+
+                            <div className="settings-field">
+                              <span className="settings-field-label">Đường dẫn gói giọng chuẩn</span>
+                              <code className="settings-input">
+                                {`characters/${characterId}/voice/voice.onnx`}
+                              </code>
+                            </div>
+
+                            <div className="settings-field">
+                              <label className="settings-field-label" htmlFor="onnx-pack-dir-input">
+                                Thư mục gói giọng ngoài ổ đĩa (tùy chọn)
+                              </label>
+                              <div className="vn-mod-pack-input-row">
+                                <input
+                                  id="onnx-pack-dir-input"
+                                  type="text"
+                                  className="settings-input vn-mod-pack-input"
+                                  placeholder="Ví dụ: D:\Voices\miku-onnx"
+                                  value={onnxVoicePackDir}
+                                  disabled={isSubmitting || isOnnxBusy}
+                                  onChange={(e) => setOnnxVoicePackDir(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="overlay-btn-secondary"
+                                  disabled={isSubmitting || isOnnxBusy || !onInspectOnnxVoicePack}
+                                  onClick={() => {
+                                    void onInspectOnnxVoicePack?.(
+                                      characterId,
+                                      onnxVoicePackDir.trim() || null,
+                                    );
+                                  }}
+                                >
+                                  {isOnnxBusy ? 'Đang quét…' : 'Quét gói ONNX'}
+                                </button>
+                                <input
+                                  ref={onnxArchiveInputRef}
+                                  type="file"
+                                  accept=".zip,.aicvoice"
+                                  hidden
+                                  aria-label="Chọn tệp gói giọng ONNX (.zip hoặc .aicvoice)"
+                                  onChange={(e) => {
+                                    const picked = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (picked && onImportOnnxVoicePack) {
+                                      void onImportOnnxVoicePack(characterId, picked);
+                                    }
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="overlay-btn-secondary"
+                                  disabled={isSubmitting || isOnnxBusy || !onImportOnnxVoicePack}
+                                  onClick={() => onnxArchiveInputRef.current?.click()}
+                                >
+                                  Nhập gói giọng (.zip / .aicvoice)
+                                </button>
+                              </div>
+                            </div>
+
+                            {onnxPackInspection && (
+                              <div className="onnx-status-pills">
+                                <span className="onnx-status-pill">
+                                  Nguồn: {onnxPackInspection.source_kind}
+                                </span>
+                                <span className="onnx-status-pill">
+                                  Runtime: {onnxPackInspection.active_providers.join(' / ') || 'CPU'}
+                                </span>
+                                <span
+                                  className={`onnx-status-pill ${
+                                    onnxPackInspection.g2p_ready
+                                      ? 'onnx-status-pill--ok'
+                                      : 'onnx-status-pill--warn'
+                                  }`}
+                                >
+                                  G2P: {onnxPackInspection.g2p_ready ? 'Sẵn sàng' : 'Thiếu'}
+                                </span>
+                                <span className="onnx-status-pill">
+                                  SHA-256:{' '}
+                                  {onnxPackInspection.sha256_verified
+                                    ? 'Đã xác minh'
+                                    : 'Chưa có manifest'}
+                                </span>
+                                {onnxPackInspection.available_styles.length > 0 && (
+                                  <span className="onnx-status-pill">
+                                    Phong cách: {onnxPackInspection.available_styles.join(', ')}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
+
+                          <div className="gpt-sovits-card">
+                            <div className="gpt-sovits-card-head">
+                              <span className="gpt-sovits-card-title">
+                                Biểu cảm giọng 9 cảm xúc &amp; Ngữ điệu
+                              </span>
+                            </div>
+                            <label className="vn-toggle-switch">
+                              <input
+                                type="checkbox"
+                                className="vn-toggle-switch-input"
+                                checked={onnxEmotionProsodyEnabled}
+                                onChange={(e) => setOnnxEmotionProsodyEnabled(e.target.checked)}
+                              />
+                              <span
+                                className={`vn-toggle-switch-track ${
+                                  onnxEmotionProsodyEnabled ? 'is-on' : ''
+                                }`}
+                                aria-hidden="true"
+                              >
+                                <span className="vn-toggle-switch-thumb" />
+                              </span>
+                              <span className="vn-toggle-switch-copy">
+                                <span className="vn-toggle-switch-title">
+                                  Biểu cảm 9 cảm xúc tự động
+                                </span>
+                                <span className="vn-toggle-switch-sub">
+                                  Tự đổi sắc thái giọng và nhấn nhá theo tâm trạng khi trò chuyện
+                                </span>
+                              </span>
+                            </label>
+
+                            <div className="onnx-slider-grid">
+                              <label className="settings-field">
+                                <span className="settings-field-label">
+                                  Tốc độ nói (length_scale: {onnxLengthScale.toFixed(2)})
+                                </span>
+                                <input
+                                  type="range"
+                                  min={0.75}
+                                  max={1.35}
+                                  step={0.05}
+                                  value={onnxLengthScale}
+                                  onChange={(e) => setOnnxLengthScale(Number(e.target.value))}
+                                />
+                              </label>
+                              <label className="settings-field">
+                                <span className="settings-field-label">
+                                  Nhấn nhá ngữ điệu (sdp_ratio: {onnxSdpRatio.toFixed(2)})
+                                </span>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={0.8}
+                                  step={0.05}
+                                  value={onnxSdpRatio}
+                                  onChange={(e) => setOnnxSdpRatio(Number(e.target.value))}
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          <div className="gpt-sovits-card">
+                            <div className="gpt-sovits-card-head">
+                              <span className="gpt-sovits-card-title">
+                                Nghe thử giọng ONNX theo 9 cảm xúc
+                              </span>
+                            </div>
+                            <div className="vn-mod-pack-input-row">
+                              <select
+                                className="settings-input"
+                                aria-label="Cảm xúc nghe thử ONNX"
+                                value={onnxPreviewEmotion}
+                                onChange={(e) =>
+                                  setOnnxPreviewEmotion(e.target.value as EmotionKey)
+                                }
+                              >
+                                <option value="neutral">Bình tĩnh (neutral)</option>
+                                <option value="happy">Vui vẻ (happy)</option>
+                                <option value="shy">Ngại ngùng (shy)</option>
+                                <option value="pout">Giận dỗi (pout)</option>
+                                <option value="comforting">An ủi (comforting)</option>
+                                <option value="sad">Buồn bã (sad)</option>
+                                <option value="surprised">Ngạc nhiên (surprised)</option>
+                                <option value="thinking">Suy nghĩ (thinking)</option>
+                                <option value="angry">Tức giận (angry)</option>
+                              </select>
+                              <input
+                                type="text"
+                                className="settings-input vn-mod-pack-input"
+                                aria-label="Câu tiếng Nhật nghe thử ONNX"
+                                value={onnxPreviewText}
+                                onChange={(e) => setOnnxPreviewText(e.target.value)}
+                              />
+                              <button
+                                type="button"
+                                className="overlay-btn-secondary"
+                                disabled={isOnnxBusy || !onPreviewOnnxVoice}
+                                onClick={() => {
+                                  void handlePreviewOnnxVoice();
+                                }}
+                              >
+                                {isPreviewPlaying ? 'Dừng nghe thử' : 'Nghe thử giọng ONNX'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {onnxCatalog.length > 0 && (
+                            <div className="gpt-sovits-card">
+                              <div className="gpt-sovits-card-head">
+                                <span className="gpt-sovits-card-title">
+                                  Tải gói giọng mặc định chính thức
+                                </span>
+                              </div>
+                              <div className="onnx-studio-stack">
+                                {onnxCatalog.map((item) => (
+                                  <div key={item.character_id} className="vn-mod-pack-input-row">
+                                    <span>
+                                      {item.label} ({item.size_mb} MB · {item.license})
+                                    </span>
+                                    {onnxInstallStatus?.character_id === item.character_id &&
+                                    onnxInstallStatus.state === 'downloading' ? (
+                                      <button
+                                        type="button"
+                                        className="overlay-btn-secondary"
+                                        onClick={() =>
+                                          void onCancelOnnxInstall?.(item.character_id)
+                                        }
+                                      >
+                                        Hủy tải ({onnxInstallStatus.percent}%)
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="overlay-btn-secondary"
+                                        disabled={item.installed || isOnnxBusy}
+                                        onClick={() =>
+                                          void onInstallOnnxVoicePack?.(item.character_id)
+                                        }
+                                      >
+                                        {item.installed ? 'Đã cài' : 'Tải gói giọng'}
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
                           <div className="settings-actions-row">
                             <button
                               type="button"
                               className="settings-primary-btn"
                               disabled={isSubmitting || !onSaveAndTestTtsOnnx}
                               onClick={() => {
-                                void onSaveAndTestTtsOnnx?.({ ttsEnabled, characterId });
+                                void handleSaveOnnxSettings();
                               }}
                             >
                               {isSubmitting ? 'Đang kiểm tra…' : 'Kiểm tra Voice Pack ONNX'}

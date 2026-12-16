@@ -5,7 +5,11 @@ import type {
   AIAccessMode,
   GptSovitsEmotionRefEntry,
   GptSovitsServerStatus,
+  OnnxCatalogEntryPublic,
+  OnnxInstallStatus,
+  OnnxVoicePackInspection,
   PreviewGptSovitsVoiceRequest,
+  PreviewOnnxVoiceRequest,
   ProviderProfilePublic,
   SidecarConnectionInfo,
   StartGptSovitsServerRequest,
@@ -54,6 +58,12 @@ export interface SaveTtsLocalParams {
 export interface SaveTtsOnnxParams {
   ttsEnabled: boolean;
   characterId: string;
+  voicePackDir?: string;
+  emotionProsodyEnabled?: boolean;
+  lengthScale?: number;
+  sdpRatio?: number;
+  noiseScale?: number;
+  noiseScaleW?: number;
 }
 
 export interface SaveTtsCloudParams {
@@ -175,11 +185,30 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     null,
   );
   const [isGptSovitsBusy, setIsGptSovitsBusy] = useState(false);
+  const [onnxPackInspection, setOnnxPackInspection] = useState<OnnxVoicePackInspection | null>(
+    null,
+  );
+  const [onnxCatalog, setOnnxCatalog] = useState<OnnxCatalogEntryPublic[]>([]);
+  const [onnxInstallStatus, setOnnxInstallStatus] = useState<OnnxInstallStatus | null>(null);
+  const [isOnnxBusy, setIsOnnxBusy] = useState(false);
 
   const client = useMemo(
     () => (connection ? new SidecarApiClient(connection) : null),
     [connection],
   );
+
+  const refreshOnnxCatalog = useCallback(async (): Promise<OnnxCatalogEntryPublic[]> => {
+    if (!client) {
+      return [];
+    }
+    try {
+      const res = await client.getOnnxVoiceCatalog();
+      setOnnxCatalog(res.items);
+      return res.items;
+    } catch {
+      return [];
+    }
+  }, [client]);
 
   const refresh = useCallback(async () => {
     if (!client) {
@@ -203,13 +232,14 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       }
       setVaultAvailable(data.vault_available);
       setVaultError(data.vault_error);
+      void refreshOnnxCatalog();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể tải cấu hình AI Provider.';
       setFeedback({ kind: 'error', message: msg });
     } finally {
       setIsLoading(false);
     }
-  }, [client]);
+  }, [client, refreshOnnxCatalog]);
 
   useEffect(() => {
     void refresh();
@@ -514,7 +544,16 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   );
 
   const saveAndTestTtsOnnx = useCallback(
-    async ({ ttsEnabled, characterId }: SaveTtsOnnxParams): Promise<boolean> => {
+    async ({
+      ttsEnabled,
+      characterId,
+      voicePackDir,
+      emotionProsodyEnabled,
+      lengthScale,
+      sdpRatio,
+      noiseScale,
+      noiseScaleW,
+    }: SaveTtsOnnxParams): Promise<boolean> => {
       if (!client) {
         setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
         return false;
@@ -522,6 +561,29 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       setIsSubmitting(true);
       setFeedback(null);
       try {
+        const extraConfig: Record<string, unknown> = {
+          tts_enabled: ttsEnabled,
+          character_id: characterId,
+        };
+        if (voicePackDir !== undefined) {
+          extraConfig.voice_pack_dir = voicePackDir.trim();
+        }
+        if (emotionProsodyEnabled !== undefined) {
+          extraConfig.emotion_prosody_enabled = emotionProsodyEnabled;
+        }
+        if (lengthScale !== undefined) {
+          extraConfig.length_scale = lengthScale;
+        }
+        if (sdpRatio !== undefined) {
+          extraConfig.sdp_ratio = sdpRatio;
+        }
+        if (noiseScale !== undefined) {
+          extraConfig.noise_scale = noiseScale;
+        }
+        if (noiseScaleW !== undefined) {
+          extraConfig.noise_scale_w = noiseScaleW;
+        }
+
         const saved = await client.upsertProviderProfile({
           profile_id: 'tts_onnx_default',
           capability: 'tts',
@@ -530,10 +592,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
           access_mode: 'local',
           base_url: 'local://onnx-sbv2',
           disclosure_accepted: true,
-          extra_config: {
-            tts_enabled: ttsEnabled,
-            character_id: characterId,
-          },
+          extra_config: extraConfig,
         });
         upsertLocalProfile(saved);
         if (!ttsEnabled) {
@@ -869,6 +928,158 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client],
   );
 
+  const inspectOnnxVoicePack = useCallback(
+    async (
+      characterId: string,
+      voicePackDir?: string | null,
+    ): Promise<OnnxVoicePackInspection | null> => {
+      if (!client) {
+        return null;
+      }
+      setIsOnnxBusy(true);
+      try {
+        const result = await client.inspectOnnxVoicePack(characterId, voicePackDir);
+        setOnnxPackInspection(result);
+        return result;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể kiểm tra Voice Pack ONNX.';
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      } finally {
+        setIsOnnxBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const importOnnxVoicePack = useCallback(
+    async (characterId: string, file: File): Promise<OnnxVoicePackInspection | null> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return null;
+      }
+      setIsOnnxBusy(true);
+      setFeedback(null);
+      try {
+        const inspection = await client.importOnnxVoicePack(characterId, file);
+        setOnnxPackInspection(inspection);
+        setFeedback({
+          kind: inspection.ready ? 'success' : 'info',
+          message: inspection.message,
+        });
+        await refresh();
+        return inspection;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể nhập gói giọng ONNX.';
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      } finally {
+        setIsOnnxBusy(false);
+      }
+    },
+    [client, refresh],
+  );
+
+  const previewOnnxVoice = useCallback(
+    async (payload: PreviewOnnxVoiceRequest): Promise<Blob | null> => {
+      if (!client) {
+        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        return null;
+      }
+      setIsOnnxBusy(true);
+      try {
+        return await client.previewOnnxVoice(payload);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể nghe thử giọng ONNX.';
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      } finally {
+        setIsOnnxBusy(false);
+      }
+    },
+    [client],
+  );
+
+  useEffect(() => {
+    if (!client) {
+      return;
+    }
+    const state = onnxInstallStatus?.state;
+    const characterId = onnxInstallStatus?.character_id;
+    if (
+      !characterId ||
+      (state !== 'downloading' && state !== 'verifying' && state !== 'extracting')
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (cancelled || inFlight) {
+        return;
+      }
+      inFlight = true;
+      void client
+        .getOnnxInstallStatus(characterId)
+        .then((next) => {
+          if (cancelled) {
+            return;
+          }
+          setOnnxInstallStatus(next);
+          if (next.state === 'completed') {
+            void refreshOnnxCatalog();
+          }
+        })
+        .catch(() => {
+          // Keep polling on transient network errors until terminal state or unmount.
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [client, onnxInstallStatus?.character_id, onnxInstallStatus?.state, refreshOnnxCatalog]);
+
+  const installOnnxVoicePack = useCallback(
+    async (characterId: string, targetDir?: string | null): Promise<OnnxInstallStatus | null> => {
+      if (!client) {
+        return null;
+      }
+      setIsOnnxBusy(true);
+      try {
+        const status = await client.installOnnxVoicePack(characterId, targetDir);
+        setOnnxInstallStatus(status);
+        return status;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể tải gói giọng ONNX.';
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      } finally {
+        setIsOnnxBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const cancelOnnxInstall = useCallback(
+    async (characterId: string): Promise<OnnxInstallStatus | null> => {
+      if (!client) {
+        return null;
+      }
+      try {
+        const status = await client.cancelOnnxInstall(characterId);
+        setOnnxInstallStatus(status);
+        return status;
+      } catch {
+        return null;
+      }
+    },
+    [client],
+  );
+
   return {
     profiles,
     accessModes,
@@ -899,5 +1110,15 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     startGptSovitsServer,
     stopGptSovitsServer,
     previewGptSovitsVoice,
+    onnxPackInspection,
+    onnxCatalog,
+    onnxInstallStatus,
+    isOnnxBusy,
+    inspectOnnxVoicePack,
+    importOnnxVoicePack,
+    previewOnnxVoice,
+    refreshOnnxCatalog,
+    installOnnxVoicePack,
+    cancelOnnxInstall,
   };
 }

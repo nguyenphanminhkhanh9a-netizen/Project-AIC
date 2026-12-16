@@ -15,7 +15,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import sys
 import wave
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -26,16 +28,28 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.orchestrator_deps import build_orchestrator_from_state
+from app.core import config as app_config
 from app.core.config import settings
 from app.core.credential_store import InMemoryCredentialStore, build_byok_credential_ref
 from app.core.session_hub import SessionHub
+from app.domain.contracts import AIAccessMode, AICapability, AIExecutionRequest
 from app.main import create_app
 from app.providers.gemini import DEFAULT_GEMINI_BASE_URL
 from app.providers.gpt_sovits_tts import TTSProviderError
+from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.onnx_sbv2_tts import (
     OnnxStyleBertVits2TTSProvider,
+    OpenJTalkPhonemizer,
     PhonemeFeatures,
+    resolve_mapped_emotions,
+    resolve_onnx_emotion_prosody,
     select_onnx_providers,
+)
+from app.providers.onnx_voice_installer import (
+    OnnxCatalogEntry,
+    OnnxVoiceCatalogDownloader,
+    OnnxVoiceInstallerError,
+    extract_and_validate_onnx_voice_pack,
 )
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
@@ -431,3 +445,522 @@ class TestOnnxStrategyOrchestratorAndApi:
             assert probe_ok.status_code == 200
             assert probe_ok.json()["probe"]["ok"] is True
             assert probe_ok.json()["profile"]["status"] == "configured"
+
+
+def _build_onnx_zip_bytes(
+    *,
+    prefix: str = "",
+    onnx_bytes: bytes = b"synthetic-onnx-bytes-for-test",
+    style_names: list[str] | None = None,
+    manifest_sha: str | None = None,
+    extra_files: dict[str, bytes] | None = None,
+    symlink_name: str | None = None,
+) -> bytes:
+    styles = style_names or ["Neutral", "Happy", "Sad", "Angry", "Surprise", "Gentle", "Shy"]
+    style2id = {name: idx for idx, name in enumerate(styles)}
+    cfg = {
+        "sampling_rate": 44100,
+        "symbols": ["_", "^", "$", "pau", "k", "o", "n", "i", "ch", "w", "a"],
+        "style2id": style2id,
+    }
+    sv = np.zeros((len(styles), 4), dtype=np.float32)
+    for i in range(len(styles)):
+        sv[i, 0] = float(i + 1)
+    sv_buf = io.BytesIO()
+    np.save(sv_buf, sv, allow_pickle=False)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"{prefix}voice.onnx", onnx_bytes)
+        zf.writestr(f"{prefix}config.json", json.dumps(cfg))
+        zf.writestr(f"{prefix}style_vectors.npy", sv_buf.getvalue())
+        if manifest_sha is not None:
+            zf.writestr(
+                f"{prefix}voice_manifest.json",
+                json.dumps({"schema_version": "1.0", "sha256": manifest_sha}),
+            )
+        if extra_files:
+            for name, content in extra_files.items():
+                zf.writestr(name, content)
+        if symlink_name is not None:
+            zi = zipfile.ZipInfo(symlink_name)
+            zi.create_system = 3
+            zi.external_attr = (0o120777 << 16)
+            zf.writestr(zi, "/etc/passwd")
+    return buf.getvalue()
+
+
+class TestOnnxTier1ExpressiveEngineAndManager:
+    def test_resolve_onnx_emotion_prosody_nine_emotions_and_bounds(self) -> None:
+        assert resolve_onnx_emotion_prosody("neutral", 0.9) == (1.0, 0.2, 0.6, 0.8)
+        assert resolve_onnx_emotion_prosody("happy", 1.0, enabled=False) == (1.0, 0.2, 0.6, 0.8)
+
+        for emo in (
+            "neutral",
+            "happy",
+            "shy",
+            "pout",
+            "comforting",
+            "sad",
+            "surprised",
+            "thinking",
+            "angry",
+        ):
+            ls_0, sdp_0, ns_0, nsw_0 = resolve_onnx_emotion_prosody(emo, 0.0)
+            assert (ls_0, sdp_0, ns_0, nsw_0) == (1.0, 0.2, 0.6, 0.8)
+            ls_1, sdp_1, ns_1, nsw_1 = resolve_onnx_emotion_prosody(emo, 1.0)
+            assert 0.75 <= ls_1 <= 1.35
+            assert 0.0 <= sdp_1 <= 0.8
+            assert 0.3 <= ns_1 <= 0.9
+            assert 0.4 <= nsw_1 <= 1.1
+
+        # Clamping bounds
+        assert resolve_onnx_emotion_prosody("surprised", 1.0, base_length_scale=0.75, base_sdp_ratio=0.78) == (
+            0.75,
+            0.8,
+            0.7,
+            0.88,
+        )
+
+    def test_auto_maps_nine_emotions_to_style2id_without_emotion_to_style(self) -> None:
+        style2id = {
+            "Neutral": 0,
+            "Happy": 1,
+            "Shy": 2,
+            "Gentle": 3,
+            "Angry": 4,
+            "Sad": 5,
+            "Surprise": 6,
+            "Thinking": 7,
+        }
+        mapped = resolve_mapped_emotions(style2id, {})
+        assert mapped["neutral"] == "Neutral"
+        assert mapped["happy"] == "Happy"
+        assert mapped["shy"] == "Shy"
+        assert mapped["comforting"] == "Gentle"
+        assert mapped["pout"] == "Angry"
+        assert mapped["sad"] == "Sad"
+        assert mapped["surprised"] == "Surprise"
+        assert mapped["thinking"] == "Thinking"
+        assert mapped["angry"] == "Angry"
+
+    def test_openjtalk_phonemizer_extracts_hts_pitch_accent_and_pau(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake_pyopenjtalk = SimpleNamespace(
+            extract_fullcontext=lambda _text: [
+                "xx^xx-sil+k=o/A:xx+xx+xx/B:xx",
+                "xx^sil-k+o=n/A:-2+1+3/B:xx",
+                "sil^k-o+n=n/A:-1+2+3/B:xx",
+                "k^o-n+pau=a/A:0+3+3/B:xx",
+                "o^n-pau+a=i/A:xx+xx+xx/B:xx",
+                "n^pau-a+sil=xx/A:1+4+3/B:xx",
+                "pau^a-sil+xx=xx/A:xx+xx+xx/B:xx",
+            ]
+        )
+        monkeypatch.setitem(sys.modules, "pyopenjtalk", fake_pyopenjtalk)
+        symbol_to_id = {"_": 0, "^": 1, "$": 2, "pau": 3, "k": 4, "o": 5, "n": 6, "a": 7}
+        features = OpenJTalkPhonemizer().phonemize("こん、あ", symbol_to_id)
+        assert features.tones.shape == features.phones.shape
+        assert features.tones.dtype == np.int64
+        tones_list = features.tones[0].tolist()
+        # Contains both 0 and 1 pitch tones, and preserves mid-utterance pau token (id=3)
+        assert 1 in tones_list
+        assert 0 in tones_list
+        assert 3 in features.phones[0].tolist()
+
+    def test_archive_importer_validates_nested_zip_and_blocks_attacks(
+        self, tmp_path: Path
+    ) -> None:
+        dest = tmp_path / "custom" / "miku_nakano" / "onnx_voice"
+
+        # 1. Valid nested archive auto-generates voice_manifest.json SHA-256
+        valid_zip = tmp_path / "valid.aicvoice"
+        valid_zip.write_bytes(_build_onnx_zip_bytes(prefix="miku_pack/"))
+        out = extract_and_validate_onnx_voice_pack(valid_zip, dest)
+        assert (out / "voice.onnx").is_file()
+        assert (out / "voice_manifest.json").is_file()
+
+        # 2. Zip-Slip blocked
+        slip_zip = tmp_path / "slip.zip"
+        slip_zip.write_bytes(_build_onnx_zip_bytes(extra_files={"../../evil.onnx": b"bad"}))
+        with pytest.raises(OnnxVoiceInstallerError) as slip_exc:
+            extract_and_validate_onnx_voice_pack(slip_zip, dest)
+        assert slip_exc.value.error_code == "zip_slip_blocked"
+
+        # 3. Symlink blocked
+        sym_zip = tmp_path / "symlink.zip"
+        sym_zip.write_bytes(_build_onnx_zip_bytes(symlink_name="bad_link.txt"))
+        with pytest.raises(OnnxVoiceInstallerError) as sym_exc:
+            extract_and_validate_onnx_voice_pack(sym_zip, dest)
+        assert sym_exc.value.error_code == "symlink_blocked"
+
+        # 4. Disallowed extension blocked
+        exe_zip = tmp_path / "exe.zip"
+        exe_zip.write_bytes(_build_onnx_zip_bytes(extra_files={"payload.py": b"print(1)"}))
+        with pytest.raises(OnnxVoiceInstallerError) as exe_exc:
+            extract_and_validate_onnx_voice_pack(exe_zip, dest)
+        assert exe_exc.value.error_code == "disallowed_file_type"
+
+        # 5. Zip bomb blocked
+        bomb_zip = tmp_path / "bomb.zip"
+        bomb_zip.write_bytes(_build_onnx_zip_bytes(onnx_bytes=b"A" * 4096))
+        with pytest.raises(OnnxVoiceInstallerError) as bomb_exc:
+            extract_and_validate_onnx_voice_pack(bomb_zip, dest, max_uncompressed_bytes=1024)
+        assert bomb_exc.value.error_code == "zip_bomb_blocked"
+
+        # 6. Bad manifest SHA-256 blocked
+        bad_sha_zip = tmp_path / "bad_sha.zip"
+        bad_sha_zip.write_bytes(_build_onnx_zip_bytes(manifest_sha="0" * 64))
+        with pytest.raises(OnnxVoiceInstallerError) as sha_exc:
+            extract_and_validate_onnx_voice_pack(bad_sha_zip, dest)
+        assert sha_exc.value.error_code == "voice_pack_integrity_error"
+
+        # 7. Corrupt / pickled style_vectors.npy blocked
+        corrupt_npy_zip = tmp_path / "bad_npy.zip"
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("voice.onnx", b"onnx")
+            zf.writestr("config.json", json.dumps({"sampling_rate": 44100}))
+            zf.writestr("style_vectors.npy", b"not-a-valid-npy")
+        corrupt_npy_zip.write_bytes(buf.getvalue())
+        with pytest.raises(OnnxVoiceInstallerError) as npy_exc:
+            extract_and_validate_onnx_voice_pack(corrupt_npy_zip, dest)
+        assert npy_exc.value.error_code == "invalid_style_vectors"
+
+    @pytest.mark.asyncio
+    async def test_catalog_downloader_ssrf_range_resume_sha_cancel_and_lock(
+        self, tmp_path: Path
+    ) -> None:
+        archive_bytes = _build_onnx_zip_bytes()
+        archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+
+        # 1. SSRF domain blocked
+        bad_entry = OnnxCatalogEntry(
+            character_id="miku_nakano",
+            label="Miku",
+            version="1.0",
+            size_mb=1.0,
+            license="CC-BY-4.0",
+            url="https://evil.example.com/voice.zip",
+            sha256=archive_sha,
+        )
+        dl_ssrf = OnnxVoiceCatalogDownloader(
+            install_root=tmp_path / "ssrf_root",
+            catalog=(bad_entry,),
+            min_free_disk_bytes=1,
+        )
+        with pytest.raises(OnnxVoiceInstallerError) as ssrf_exc:
+            await dl_ssrf.start_install("miku_nakano")
+        assert ssrf_exc.value.error_code == "ssrf_blocked"
+
+        # 2. HTTP Range resume + SHA verification + atomic install
+        range_headers: list[str | None] = []
+
+        def range_handler(request: httpx.Request) -> httpx.Response:
+            range_hdr = request.headers.get("Range")
+            range_headers.append(range_hdr)
+            if range_hdr == "bytes=10-":
+                return httpx.Response(
+                    206,
+                    content=archive_bytes[10:],
+                    headers={"Content-Length": str(len(archive_bytes) - 10)},
+                )
+            return httpx.Response(
+                200,
+                content=archive_bytes,
+                headers={"Content-Length": str(len(archive_bytes))},
+            )
+
+        good_entry = OnnxCatalogEntry(
+            character_id="miku_nakano",
+            label="Miku Open",
+            version="1.0",
+            size_mb=0.1,
+            license="MIT",
+            url="https://huggingface.co/open/miku/resolve/main/voice.zip",
+            sha256=archive_sha,
+        )
+        install_root = tmp_path / "dl_root"
+        part_path = install_root / "miku_nakano" / ".miku_nakano_onnx_voice.zip.part"
+        part_path.parent.mkdir(parents=True, exist_ok=True)
+        part_path.write_bytes(archive_bytes[:10])
+
+        dl_ok = OnnxVoiceCatalogDownloader(
+            install_root=install_root,
+            catalog=(good_entry,),
+            transport=httpx.MockTransport(range_handler),
+            min_free_disk_bytes=1,
+        )
+        await dl_ok.start_install("miku_nakano")
+        task = dl_ok._tasks["miku_nakano"]
+        await task
+        assert range_headers == ["bytes=10-"]
+        assert dl_ok.get_status("miku_nakano").state == "completed"
+        assert (install_root / "miku_nakano" / "onnx_voice" / "voice.onnx").is_file()
+        assert not part_path.exists()
+
+        # 3. Bad SHA-256 cleans up .part and sets error
+        bad_sha_entry = good_entry.model_copy(update={"sha256": "f" * 64})
+        dl_bad_sha = OnnxVoiceCatalogDownloader(
+            install_root=tmp_path / "bad_sha_root",
+            catalog=(bad_sha_entry,),
+            transport=httpx.MockTransport(range_handler),
+            min_free_disk_bytes=1,
+        )
+        await dl_bad_sha.start_install("miku_nakano")
+        await dl_bad_sha._tasks["miku_nakano"]
+        assert dl_bad_sha.get_status("miku_nakano").state == "error"
+        assert not (tmp_path / "bad_sha_root" / "miku_nakano" / ".miku_nakano_onnx_voice.zip.part").exists()
+
+        # 4. Cancel cleans up .part
+        dl_cancel = OnnxVoiceCatalogDownloader(
+            install_root=tmp_path / "cancel_root",
+            catalog=(good_entry,),
+            transport=httpx.MockTransport(range_handler),
+            min_free_disk_bytes=1,
+        )
+        cancel_part = tmp_path / "cancel_root" / "miku_nakano" / ".miku_nakano_onnx_voice.zip.part"
+        cancel_part.parent.mkdir(parents=True, exist_ok=True)
+        cancel_part.write_bytes(b"partial")
+        cancelled = await dl_cancel.cancel_install("miku_nakano")
+        assert cancelled.state == "cancelled"
+        assert not cancel_part.exists()
+
+    def test_providers_onnx_inspect_import_and_preview_endpoints(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chars_dir = tmp_path / "characters"
+        chars_dir.mkdir(parents=True, exist_ok=True)
+        custom_dir = tmp_path / "custom_chars"
+        monkeypatch.setattr(app_config.settings, "custom_characters_dir", str(custom_dir))
+
+        external_pack = tmp_path / "external_miku_onnx"
+        _create_synthetic_voice_pack(external_pack.parent, external_pack.name)
+        # Move out of nested voice/ so external_pack directly holds voice.onnx
+        voice_sub = external_pack / "voice"
+        for f in voice_sub.iterdir():
+            f.replace(external_pack / f.name)
+        voice_sub.rmdir()
+
+        app = create_app()
+        app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "onnx_api.db"))
+        app.state.credential_store = InMemoryCredentialStore()
+        app.state.characters_dir = chars_dir
+        app.state.onnx_phonemizer_installed_override = True
+        app.state.onnx_session_factory = lambda _p: _FakeOrtSession()
+        app.state.onnx_phonemizer = _FakePhonemizer()
+        monkeypatch.setattr(settings, "session_token", "onnx-test-token")
+        headers = {"X-AIC-Session-Token": "onnx-test-token"}
+
+        with TestClient(app) as client:
+            # 1. Inspect external directory
+            insp = client.get(
+                "/api/v1/providers/tts/onnx/inspect",
+                params={"character_id": "miku_nakano", "voice_pack_dir": str(external_pack)},
+                headers=headers,
+            )
+            assert insp.status_code == 200
+            assert insp.json()["source_kind"] == "external"
+            assert insp.json()["pack_folder_name"] == "external_miku_onnx"
+
+            # 2. Import invalid Zip-Slip archive -> 400 without leaking host paths
+            slip_bytes = _build_onnx_zip_bytes(extra_files={"../../escape.onnx": b"bad"})
+            bad_import = client.post(
+                "/api/v1/providers/tts/onnx/import",
+                headers=headers,
+                data={"character_id": "miku_nakano"},
+                files={"file": ("evil.zip", slip_bytes, "application/zip")},
+            )
+            assert bad_import.status_code == 400
+            assert str(custom_dir.resolve()) not in bad_import.text
+            assert ".onnx_voice_staging_" not in bad_import.text
+
+            # 3. Import valid .aicvoice archive
+            good_bytes = _build_onnx_zip_bytes()
+            good_import = client.post(
+                "/api/v1/providers/tts/onnx/import",
+                headers=headers,
+                data={"character_id": "miku_nakano"},
+                files={"file": ("miku_voice.aicvoice", good_bytes, "application/zip")},
+            )
+            assert good_import.status_code == 200
+            assert good_import.json()["source_kind"] == "imported"
+
+            # 3b. Verify GET /profiles does NOT leak internal host path & profile /test works
+            profiles_res = client.get("/api/v1/providers/profiles", headers=headers)
+            assert profiles_res.status_code == 200
+            onnx_prof = next(
+                p
+                for p in profiles_res.json()["profiles"]
+                if p["profile_id"] == "tts_onnx_default"
+            )
+            assert onnx_prof["extra_config"]["voice_pack_dir"] == ""
+
+            test_prof = client.post(
+                "/api/v1/providers/profiles/tts_onnx_default/test",
+                headers=headers,
+            )
+            assert test_prof.status_code == 200
+            assert test_prof.json()["probe"]["ok"] is True
+
+            # 4. Preview endpoint returns audio/wav with Cache-Control: no-store
+            preview = client.post(
+                "/api/v1/providers/tts/onnx/preview",
+                headers=headers,
+                json={
+                    "character_id": "miku_nakano",
+                    "text": "こんにちは！",
+                    "emotion": "happy",
+                    "intensity": 0.85,
+                    "length_scale": 0.95,
+                    "sdp_ratio": 0.3,
+                    "emotion_prosody_enabled": True,
+                },
+            )
+            assert preview.status_code == 200
+            assert preview.headers.get("content-type") == "audio/wav"
+            assert preview.headers.get("cache-control") == "no-store"
+            assert preview.content[:4] == b"RIFF"
+
+    @pytest.mark.asyncio
+    async def test_local_strategy_uses_external_voice_pack_dir_and_evicts_on_change(
+        self, tmp_path: Path
+    ) -> None:
+        chars_dir = tmp_path / "characters"
+        chars_dir.mkdir(parents=True, exist_ok=True)
+        pack_a = tmp_path / "ext_pack_a"
+        pack_b = tmp_path / "ext_pack_b"
+        _create_synthetic_voice_pack(pack_a.parent, pack_a.name)
+        for f in (pack_a / "voice").iterdir():
+            f.replace(pack_a / f.name)
+        (pack_a / "voice").rmdir()
+        _create_synthetic_voice_pack(pack_b.parent, pack_b.name)
+        for f in (pack_b / "voice").iterdir():
+            f.replace(pack_b / f.name)
+        (pack_b / "voice").rmdir()
+
+        db = DatabaseManager(db_path=str(tmp_path / "strat_onnx.db"))
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="tts_onnx_default",
+                    capability=AICapability.TTS.value,
+                    provider="onnx_sbv2",
+                    model_id="style-bert-vits2-onnx",
+                    access_mode=AIAccessMode.LOCAL.value,
+                    credential_ref="byok:onnx_sbv2:tts_onnx_default",
+                    base_url="local://onnx-sbv2",
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={
+                        "tts_enabled": True,
+                        "character_id": "miku_nakano",
+                        "voice_pack_dir": str(pack_a),
+                    },
+                )
+            )
+
+        loaded_paths: list[Path] = []
+
+        def session_factory(onnx_path: Path) -> _FakeOrtSession:
+            loaded_paths.append(onnx_path)
+            return _FakeOrtSession()
+
+        cache: dict[str, OnnxStyleBertVits2TTSProvider] = {}
+        strategy = LocalAccessStrategy(
+            db_manager=db,
+            characters_dir=chars_dir,
+            onnx_tts_cache=cache,
+            onnx_session_factory=session_factory,
+            onnx_phonemizer=_FakePhonemizer(),
+        )
+        res1 = await strategy.execute(
+            AIExecutionRequest(
+                capability=AICapability.TTS,
+                action="synthesize",
+                payload={"text": "おはよう", "emotion": "happy", "intensity": 0.8},
+            )
+        )
+        assert res1.success is True
+        assert loaded_paths[-1] == pack_a.resolve() / "voice.onnx"
+
+        # Change voice_pack_dir to pack_b -> cache automatically reloads
+        async with db.get_connection() as conn:
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="tts_onnx_default",
+                    capability=AICapability.TTS.value,
+                    provider="onnx_sbv2",
+                    model_id="style-bert-vits2-onnx",
+                    access_mode=AIAccessMode.LOCAL.value,
+                    credential_ref="byok:onnx_sbv2:tts_onnx_default",
+                    base_url="local://onnx-sbv2",
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={
+                        "tts_enabled": True,
+                        "character_id": "miku_nakano",
+                        "voice_pack_dir": str(pack_b),
+                    },
+                )
+            )
+
+        res2 = await strategy.execute(
+            AIExecutionRequest(
+                capability=AICapability.TTS,
+                action="synthesize",
+                payload={"text": "こんにちは", "emotion": "shy", "intensity": 0.6},
+            )
+        )
+        assert res2.success is True
+        assert loaded_paths[-1] == pack_b.resolve() / "voice.onnx"
+
+    @pytest.mark.asyncio
+    async def test_catalog_downloader_isolates_target_dir_and_rejects_null_byte(
+        self, tmp_path: Path
+    ) -> None:
+        zip_bytes = _build_onnx_zip_bytes()
+        sha = hashlib.sha256(zip_bytes).hexdigest()
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=zip_bytes,
+                headers={"content-length": str(len(zip_bytes))},
+            )
+
+        entry = OnnxCatalogEntry(
+            character_id="miku_nakano",
+            label="Miku ONNX Test",
+            version="1.0.0",
+            size_mb=1,
+            license="MIT",
+            url="https://huggingface.co/open/miku/resolve/main/voice.zip",
+            sha256=sha,
+        )
+        parent_dir = tmp_path / "custom_voice_parent"
+        existing_file = parent_dir / "existing_pack" / "keep.txt"
+        existing_file.parent.mkdir(parents=True, exist_ok=True)
+        existing_file.write_text("do-not-delete", encoding="utf-8")
+
+        downloader = OnnxVoiceCatalogDownloader(
+            install_root=tmp_path / "default_install_root",
+            catalog=(entry,),
+            transport=httpx.MockTransport(handler),
+            min_free_disk_bytes=1024,
+        )
+
+        with pytest.raises(OnnxVoiceInstallerError) as exc_info:
+            downloader._dest_dir_for("miku_nakano", "D:\\Voices\\bad\x00path")
+        assert exc_info.value.error_code == "invalid_target_dir"
+
+        await downloader.start_install("miku_nakano", target_dir=str(parent_dir))
+        task = downloader._tasks.get("miku_nakano")
+        assert task is not None
+        await task
+
+        assert (parent_dir / "miku_nakano" / "onnx_voice" / "voice.onnx").is_file()
+        assert existing_file.is_file()
+        assert existing_file.read_text(encoding="utf-8") == "do-not-delete"

@@ -29,6 +29,7 @@ from app.core.credential_store import InMemoryCredentialStore, build_byok_creden
 from app.core.session_hub import SessionHub
 from app.domain.contracts import AIAccessRouter
 from app.main import create_app
+from app.memory.sensitivity_filter import SensitivityFilter
 from app.memory.service import MemoryService
 from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
 from app.orchestrator.prompt_composer import CharacterPersona, PromptComposer
@@ -593,3 +594,14 @@ class TestMemoriesRESTAPI:
             assert res.status_code == 500
             assert res.json()["detail"]["error"] == "export_sensitivity_violation"
             assert settings.session_token not in res.text
+
+    def test_uuid4_with_hex_letters_not_false_positive_luhn_while_real_card_blocked(self) -> None:
+        sf = SensitivityFilter()
+        assert sf.check_text("6c151c20-2494-4023-850e-dcf13aad7a8a").allowed is True
+        assert (
+            sf.check_text("Conversation 6c151c20-2494-4023-850e-dcf13aad7a8a active").allowed
+            is True
+        )
+        blocked = sf.check_text("4532-0151-1283-0366")
+        assert blocked.allowed is False
+        assert blocked.matched_category == "payment_card"

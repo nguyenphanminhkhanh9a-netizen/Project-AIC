@@ -91,6 +91,10 @@ _PASSWORD_PIN_OTP_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 # 4. Payment Card (Luhn candidates + explicit card context markers)
+_UUID_WITH_HEX_LETTER_RE = re.compile(
+    r"\b(?=[0-9a-f-]*[a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+    re.IGNORECASE,
+)
 _CARD_CANDIDATE_RE = re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")
 _CARD_CONTEXT_MARKER_RE = re.compile(
     r"(?:\b(?:credit\s+card|debit\s+card|card\s+number)\b|"
@@ -275,8 +279,9 @@ class SensitivityFilter:
             if pattern.search(normalized):
                 return _blocked("password_pin_otp")
 
-        # 4. Payment cards (Luhn + explicit card context)
-        for match in _CARD_CANDIDATE_RE.finditer(normalized):
+        # 4. Payment cards (Luhn + explicit card context; mask UUID4s with hex letters first)
+        card_scan_text = _UUID_WITH_HEX_LETTER_RE.sub(" ", normalized)
+        for match in _CARD_CANDIDATE_RE.finditer(card_scan_text):
             if is_luhn_valid(match.group(0)):
                 return _blocked("payment_card")
         if _CVV_CONTEXT_RE.search(normalized):
