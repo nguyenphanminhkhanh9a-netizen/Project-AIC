@@ -6025,3 +6025,27 @@ body.overlay-mode #root {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.wardrobe-static-fallback-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: var(--bg-surface, rgba(20, 18, 28, 0.72));
+  border: 1px solid rgba(255, 138, 180, 0.2);
+}
+
+.wardrobe-static-fallback-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary, rgba(235, 228, 242, 0.78));
+}
+
+.onnx-save-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary, rgba(235, 228, 242, 0.72));
+}

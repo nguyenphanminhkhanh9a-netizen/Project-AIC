@@ -511,11 +511,13 @@ class ConversationOrchestrator:
         if active_tts_profile is not None and self._audio_store is not None:
             extra_tts = active_tts_profile.extra_config_json or {}
             tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
-            default_sync = active_tts_profile.provider == "gpt_sovits"
+            default_sync = active_tts_profile.provider in {"gpt_sovits", "onnx_sbv2"}
             sync_first = bool(extra_tts.get("sync_first_audio_with_text", default_sync))
             # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
             if active_tts_profile.provider == "gpt_sovits" and sync_first:
                 sentences = split_japanese_sentences(turn.text, first_clause_max_chars=18)
+            elif active_tts_profile.provider == "onnx_sbv2" and sync_first:
+                sentences = split_japanese_sentences(turn.text, first_clause_max_chars=24)
             else:
                 sentences = split_japanese_sentences(turn.text)
             total_chunks = len(sentences)

@@ -18,25 +18,17 @@ import type {
   CharacterAssetSummary,
   CharacterSummary,
   ConversationSummary,
-  CustomAssetImportResponse,
-  CustomAssetSlot,
-  DeleteCustomAssetResponse,
   DialogueHistoryEntry,
   EmotionKey,
   HealthResponse,
   MoodPreset,
   MouthLevel,
   PublicConfigResponse,
-  ResetDiscoveryHistoryResponse,
-  RotateVariantsResponse,
-  RotationSettingsResponse,
   ScenePresetId,
   SidecarConnectionInfo,
   SidecarStatus,
   StoredMessage,
   TurnLatencyMetrics,
-  UndoCustomAssetResponse,
-  UpdateRotationSettingsRequest,
   VisualStatePayload,
   VnRenderState,
   VnRigManifestPublic,
@@ -129,11 +121,6 @@ export const MOOD_PRESETS: Record<EmotionKey, MoodPreset> = {
 };
 
 const DEFAULT_CONVERSATION_ID = 'm0-main-stage-session';
-const IDLE_VARIANT_REFRESH_MS = 45_000;
-const IDLE_VARIANT_CONTINUE_MS = 120_000;
-const IDLE_VARIANT_BOOTSTRAP_WAIT_MS = 60_000;
-const IDLE_VARIANT_BACKOFF_MS = 600_000;
-const IDLE_VARIANT_FRESH_RECHECK_MS = 1_800_000;
 const VALID_EMOTIONS: ReadonlySet<string> = new Set([
   'neutral',
   'shy',
@@ -538,8 +525,6 @@ export interface UseSidecarSessionResult {
   journalEntries: DialogueHistoryEntry[];
   conversations: ConversationSummary[];
   activeProactiveNotice: ActiveProactiveNotice | null;
-  isBootstrappingSprites: boolean;
-  assetUndoCount: number;
   toastMessage: string | null;
   isLoading: boolean;
   dismissProactiveNotice: () => void;
@@ -548,27 +533,6 @@ export interface UseSidecarSessionResult {
   previewAsset: (asset: CharacterAssetSummary) => void;
   refreshCharacters: () => Promise<void>;
   switchCharacter: (characterId: string) => Promise<void>;
-  importCustomAsset: (
-    emotion: EmotionKey,
-    file: File,
-    removeBackground: boolean,
-    slot?: CustomAssetSlot,
-  ) => Promise<CustomAssetImportResponse>;
-  autoDiscoverAsset: (
-    emotion: EmotionKey,
-    removeBackground: boolean,
-    slot?: CustomAssetSlot,
-  ) => Promise<CustomAssetImportResponse>;
-  rotateVariantsNow: () => Promise<RotateVariantsResponse>;
-  deleteCustomAsset: (
-    assetId: string,
-    options?: { autoRefill?: boolean; removeBackground?: boolean },
-  ) => Promise<DeleteCustomAssetResponse>;
-  undoLastAsset: () => Promise<UndoCustomAssetResponse>;
-  resetDiscoveryHistory: () => Promise<ResetDiscoveryHistoryResponse>;
-  updateRotationSettings: (
-    payload: UpdateRotationSettingsRequest,
-  ) => Promise<RotationSettingsResponse>;
   loadAssetThumbnail: (characterId: string, assetId: string) => Promise<string | null>;
   loadVnAssetBlob: (characterId: string, relPath: string) => Promise<Blob>;
   configureVnPackPath: (path: string | null) => Promise<CharacterSummary>;
@@ -638,7 +602,6 @@ export function useSidecarSession(
   const [spriteUrl, setSpriteUrl] = useState<string | null>(null);
   const [activeProactiveNotice, setActiveProactiveNotice] =
     useState<ActiveProactiveNotice | null>(null);
-  const [isBootstrappingSprites, setIsBootstrappingSprites] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [history, setHistory] = useState<DialogueHistoryEntry[]>([
@@ -775,8 +738,6 @@ export function useSidecarSession(
   const enableAudioPlaybackRef = useRef<boolean>(enableAudioPlayback);
   const toastTimerRef = useRef<number | null>(null);
   const pendingCharacterSwitchRef = useRef<string | null>(null);
-  const bootstrappedCharactersRef = useRef<Set<string>>(new Set());
-  const bootstrapTimeoutRef = useRef<number | null>(null);
   const muteLipSyncIntervalRef = useRef<number | null>(null);
   const muteLipSyncEndTimeoutRef = useRef<number | null>(null);
   const refreshCharactersRef = useRef<(() => Promise<void>) | null>(null);
@@ -841,10 +802,6 @@ export function useSidecarSession(
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      if (bootstrapTimeoutRef.current !== null) {
-        window.clearTimeout(bootstrapTimeoutRef.current);
-        bootstrapTimeoutRef.current = null;
-      }
       stopMuteTextLipSync();
       audioQueueRef.current?.dispose();
       audioQueueRef.current = null;
@@ -1047,13 +1004,6 @@ export function useSidecarSession(
             void refreshCharacters();
             if (payload.character_id && payload.character_id === activeCharacterIdRef.current) {
               const readyEmotion = normalizeEmotionKey(payload.emotion);
-              if (readyEmotion === 'neutral' || readyEmotion === activeEmotionRef.current) {
-                setIsBootstrappingSprites(false);
-                if (bootstrapTimeoutRef.current !== null) {
-                  window.clearTimeout(bootstrapTimeoutRef.current);
-                  bootstrapTimeoutRef.current = null;
-                }
-              }
               if (payload.asset_id && readyEmotion === activeEmotionRef.current) {
                 setActiveAssetId(payload.asset_id);
                 setSpriteRefreshNonce((n) => n + 1);
@@ -1467,46 +1417,6 @@ export function useSidecarSession(
         activeVnRigRef.current = null;
         setActiveVnState(null);
       }
-
-      if (
-        enableAudioPlaybackRef.current &&
-        primaryCharacter &&
-        primaryCharacter.render_mode !== 'vn_layered' &&
-        !bootstrappedCharactersRef.current.has(resolvedCharId) &&
-        typeof api.autoBootstrapCharacterAssets === 'function'
-      ) {
-        bootstrappedCharactersRef.current.add(resolvedCharId);
-        void api
-          .autoBootstrapCharacterAssets(resolvedCharId, {
-            removeBackground: true,
-            conversationId: effectiveConversationId,
-          })
-          .then((res) => {
-            if (!isMountedRef.current || activeCharacterIdRef.current !== resolvedCharId) {
-              return;
-            }
-            if (
-              (res.status === 'started' || res.status === 'already_running') &&
-              res.missing_emotions.length > 0 &&
-              (res.missing_emotions.includes('neutral') ||
-                res.missing_emotions.includes(activeEmotionRef.current))
-            ) {
-              setIsBootstrappingSprites(true);
-              if (bootstrapTimeoutRef.current !== null) {
-                window.clearTimeout(bootstrapTimeoutRef.current);
-              }
-              bootstrapTimeoutRef.current = window.setTimeout(() => {
-                if (isMountedRef.current) {
-                  setIsBootstrappingSprites(false);
-                }
-                bootstrapTimeoutRef.current = null;
-              }, 20000);
-            }
-          })
-          .catch(() => {
-            // Non-fatal: keep fallback sprite if offline or unsupported
-          });
-      }
     },
     [cleanupAndRefreshConversations, connectSessionWs, restoreVisualFromMessages],
   );
@@ -1702,11 +1612,6 @@ export function useSidecarSession(
       setJournalEntries([]);
       setConversations([]);
       setSpriteRefreshNonce((n) => n + 1);
-      setIsBootstrappingSprites(false);
-      if (bootstrapTimeoutRef.current !== null) {
-        window.clearTimeout(bootstrapTimeoutRef.current);
-        bootstrapTimeoutRef.current = null;
-      }
 
       const api = apiRef.current;
       let switchErrorMessage: string | null = null;
@@ -1795,188 +1700,8 @@ export function useSidecarSession(
         activeVnRigRef.current = null;
         setActiveVnState(null);
       }
-
-      if (
-        enableAudioPlaybackRef.current &&
-        api &&
-        targetPack &&
-        targetPack.render_mode !== 'vn_layered' &&
-        !bootstrappedCharactersRef.current.has(characterId) &&
-        typeof api.autoBootstrapCharacterAssets === 'function'
-      ) {
-        bootstrappedCharactersRef.current.add(characterId);
-        void api
-          .autoBootstrapCharacterAssets(characterId, {
-            removeBackground: true,
-            conversationId: nextConvId,
-          })
-          .then((res) => {
-            if (!isMountedRef.current || activeCharacterIdRef.current !== characterId) {
-              return;
-            }
-            if (
-              (res.status === 'started' || res.status === 'already_running') &&
-              res.missing_emotions.length > 0 &&
-              (res.missing_emotions.includes('neutral') ||
-                res.missing_emotions.includes(activeEmotionRef.current))
-            ) {
-              setIsBootstrappingSprites(true);
-              if (bootstrapTimeoutRef.current !== null) {
-                window.clearTimeout(bootstrapTimeoutRef.current);
-              }
-              bootstrapTimeoutRef.current = window.setTimeout(() => {
-                if (isMountedRef.current) {
-                  setIsBootstrappingSprites(false);
-                }
-                bootstrapTimeoutRef.current = null;
-              }, 20000);
-            }
-          })
-          .catch(() => {
-            // Non-fatal: keep fallback sprite
-          });
-      }
     },
     [cleanupAndRefreshConversations, connectSessionWs, notifyPlaceholder, stopAudio],
-  );
-
-  const importCustomAsset = useCallback(
-    async (
-      emotion: EmotionKey,
-      file: File,
-      removeBackground: boolean,
-      slot?: CustomAssetSlot,
-    ): Promise<CustomAssetImportResponse> => {
-      const api = apiRef.current;
-      if (!api) {
-        throw new Error('Backend sidecar chưa sẵn sàng.');
-      }
-      const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
-      const result = await api.importCharacterAsset(
-        targetCharId,
-        file,
-        emotion,
-        removeBackground,
-        conversationId,
-        slot,
-      );
-      await refreshCharacters();
-      setActiveEmotion(emotion);
-      setActiveAssetId(result.asset.asset_id);
-      setSpriteRefreshNonce((n) => n + 1);
-      return result;
-    },
-    [character, conversationId, refreshCharacters],
-  );
-
-  const autoDiscoverAsset = useCallback(
-    async (
-      emotion: EmotionKey,
-      removeBackground: boolean,
-      slot?: CustomAssetSlot,
-    ): Promise<CustomAssetImportResponse> => {
-      const api = apiRef.current;
-      if (!api) {
-        throw new Error('Backend sidecar chưa sẵn sàng.');
-      }
-      const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
-      const result = await api.autoDiscoverCharacterAsset(targetCharId, {
-        emotion,
-        remove_background: removeBackground,
-        conversation_id: conversationId,
-        ...(slot ? { slot } : {}),
-      });
-      await refreshCharacters();
-      setActiveEmotion(emotion);
-      setActiveAssetId(result.asset.asset_id);
-      setSpriteRefreshNonce((n) => n + 1);
-      return result;
-    },
-    [character, conversationId, refreshCharacters],
-  );
-
-  const rotateVariantsNow = useCallback(async (): Promise<RotateVariantsResponse> => {
-    const api = apiRef.current;
-    if (!api) {
-      throw new Error('Backend sidecar chưa sẵn sàng.');
-    }
-    const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
-    const result = await api.rotateCharacterVariants(targetCharId, {
-      maxAgeHours: 0,
-      removeBackground: true,
-      conversationId,
-    });
-    await refreshCharacters();
-    return result;
-  }, [character, conversationId, refreshCharacters]);
-
-  const deleteCustomAsset = useCallback(
-    async (
-      assetId: string,
-      options?: { autoRefill?: boolean; removeBackground?: boolean },
-    ): Promise<DeleteCustomAssetResponse> => {
-      const api = apiRef.current;
-      if (!api) {
-        throw new Error('Backend sidecar chưa sẵn sàng.');
-      }
-      const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
-      const result = await api.deleteCustomCharacterAsset(targetCharId, assetId, {
-        ...options,
-        conversationId,
-      });
-      setActiveAssetId((prev) => (prev === assetId ? null : prev));
-      await refreshCharacters();
-      return result;
-    },
-    [character, conversationId, refreshCharacters],
-  );
-
-  const undoLastAsset = useCallback(async (): Promise<UndoCustomAssetResponse> => {
-    const api = apiRef.current;
-    if (!api) {
-      throw new Error('Backend sidecar chưa sẵn sàng.');
-    }
-    const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
-    const result = await api.undoLastCustomAsset(targetCharId, conversationId);
-    await refreshCharacters();
-    const restoredEmotion = result.asset.emotion as EmotionKey;
-    setActiveEmotion(restoredEmotion);
-    setActiveAssetId(result.asset.asset_id);
-    setSpriteRefreshNonce((n) => n + 1);
-    return result;
-  }, [character, conversationId, refreshCharacters]);
-
-  const resetDiscoveryHistory = useCallback(async (): Promise<ResetDiscoveryHistoryResponse> => {
-    const api = apiRef.current;
-    if (!api) {
-      throw new Error('Backend sidecar chưa sẵn sàng.');
-    }
-    const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
-    return api.resetDiscoveryHistory(targetCharId);
-  }, [character]);
-
-  const updateRotationSettings = useCallback(
-    async (payload: UpdateRotationSettingsRequest): Promise<RotationSettingsResponse> => {
-      const api = apiRef.current;
-      if (!api) {
-        throw new Error('Backend sidecar chưa sẵn sàng.');
-      }
-      const targetCharId = character?.character_id ?? activeCharacterIdRef.current;
-      const updated = await api.updateCharacterRotationSettings(targetCharId, payload);
-      const nextList = charactersRef.current.map((item) =>
-        item.character_id === updated.character_id
-          ? {
-              ...item,
-              auto_rotate_all: updated.auto_rotate_all,
-              paused_rotation_emotions: updated.paused_emotions,
-            }
-          : item,
-      );
-      charactersRef.current = nextList;
-      setCharacters(nextList);
-      return updated;
-    },
-    [character],
   );
 
   const loadAssetThumbnail = useCallback(
@@ -2401,95 +2126,6 @@ export function useSidecarSession(
     setMissingKeyError(null);
   }, []);
 
-  const autoRotateAll = character?.auto_rotate_all ?? true;
-  const pausedEmotionsList = character?.paused_rotation_emotions ?? [];
-  const pausedEmotionsKey = pausedEmotionsList.join(',');
-  const allCoreEmotionsPaused =
-    !autoRotateAll ||
-    (['neutral', 'happy', 'shy', 'pout', 'comforting'] as const).every((emo) =>
-      pausedEmotionsList.includes(emo),
-    );
-
-  useEffect(() => {
-    const api = apiRef.current;
-    const activeChar = charactersRef.current.find(
-      (item) => item.character_id === activeCharacterId,
-    );
-    if (
-      !enableAudioPlaybackRef.current ||
-      !wsConnected ||
-      isThinking ||
-      isSpeakingAudio ||
-      !activeCharacterId ||
-      activeChar?.render_mode === 'vn_layered' ||
-      allCoreEmotionsPaused ||
-      !api ||
-      typeof api.rotateCharacterVariants !== 'function'
-    ) {
-      return;
-    }
-
-    let cancelled = false;
-    let timerId: number | null = null;
-
-    const scheduleNext = (delayMs: number) => {
-      if (cancelled) {
-        return;
-      }
-      timerId = window.setTimeout(() => {
-        if (cancelled) {
-          return;
-        }
-        void api
-          .rotateCharacterVariants(activeCharacterId, {
-            removeBackground: true,
-            conversationId,
-          })
-          .then((res) => {
-            if (cancelled || !isMountedRef.current) {
-              return;
-            }
-            if (res.rotated) {
-              void refreshCharacters();
-              scheduleNext(IDLE_VARIANT_CONTINUE_MS);
-            } else if (res.reason === 'rotation_paused_by_user') {
-              return;
-            } else if (res.reason === 'variant_pool_fresh') {
-              scheduleNext(IDLE_VARIANT_FRESH_RECHECK_MS);
-            } else if (res.reason === 'bootstrap_running') {
-              scheduleNext(IDLE_VARIANT_BOOTSTRAP_WAIT_MS);
-            } else {
-              scheduleNext(IDLE_VARIANT_BACKOFF_MS);
-            }
-          })
-          .catch(() => {
-            if (!cancelled && isMountedRef.current) {
-              scheduleNext(IDLE_VARIANT_BACKOFF_MS);
-            }
-          });
-      }, delayMs);
-    };
-
-    scheduleNext(IDLE_VARIANT_REFRESH_MS);
-
-    return () => {
-      cancelled = true;
-      if (timerId !== null) {
-        window.clearTimeout(timerId);
-      }
-    };
-  }, [
-    activeCharacterId,
-    allCoreEmotionsPaused,
-    autoRotateAll,
-    conversationId,
-    isSpeakingAudio,
-    isThinking,
-    pausedEmotionsKey,
-    refreshCharacters,
-    wsConnected,
-  ]);
-
   const activePreset = useMemo(() => MOOD_PRESETS[activeEmotion], [activeEmotion]);
 
   const loadVnAssetBlob = useCallback(async (charId: string, relPath: string): Promise<Blob> => {
@@ -2886,8 +2522,6 @@ export function useSidecarSession(
     journalEntries,
     conversations,
     activeProactiveNotice,
-    isBootstrappingSprites,
-    assetUndoCount: character?.undo_count ?? 0,
     toastMessage,
     isLoading,
     dismissProactiveNotice,
@@ -2896,13 +2530,6 @@ export function useSidecarSession(
     previewAsset,
     refreshCharacters,
     switchCharacter,
-    importCustomAsset,
-    autoDiscoverAsset,
-    rotateVariantsNow,
-    deleteCustomAsset,
-    undoLastAsset,
-    resetDiscoveryHistory,
-    updateRotationSettings,
     loadAssetThumbnail,
     loadVnAssetBlob,
     configureVnPackPath,

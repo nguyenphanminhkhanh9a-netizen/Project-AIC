@@ -177,8 +177,8 @@ describe('M3 Task 3.1: Expressive Visuals, Overlay Auto-Fade & CharactersPanel',
     expect(screen.queryByText(secondSub)).toBeNull();
   });
 
-  it('renders real Character Pack metadata & Expression Gallery and triggers preview on click', () => {
-    const onPreviewAsset = vi.fn();
+  it('renders real Character Pack metadata & static fallback card and triggers emotion selection on click', () => {
+    const onSelectEmotion = vi.fn();
     const onOpenSettings = vi.fn();
     const onBackToStage = vi.fn();
 
@@ -188,23 +188,18 @@ describe('M3 Task 3.1: Expressive Visuals, Overlay Auto-Fade & CharactersPanel',
         activeEmotion="neutral"
         activeAssetId="miku_core_idle_neutral"
         onnxVoicePackStatus="configured"
-        onPreviewAsset={onPreviewAsset}
+        onSelectEmotion={onSelectEmotion}
         onOpenSettings={onOpenSettings}
         onBackToStage={onBackToStage}
       />,
     );
 
-    expect(screen.getByText('Nhân vật & Tủ ảnh biểu cảm')).toBeInTheDocument();
+    expect(screen.getByText('Nhân vật & Visual Novel Studio')).toBeInTheDocument();
     expect(screen.getByText('Nakano Miku')).toBeInTheDocument();
     expect(screen.getByText('Giọng nói: Sẵn sàng')).toBeInTheDocument();
+    expect(screen.getByText('Chế độ ảnh tĩnh dự phòng')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: /Ngại ngùng/i }));
-    const shyPreviewBtn = screen.getByRole('button', {
-      name: 'Xem thử Mặc định trên Sân khấu',
-    });
-    fireEvent.click(shyPreviewBtn);
-
-    expect(onPreviewAsset).toHaveBeenCalledTimes(1);
-    expect(onPreviewAsset).toHaveBeenCalledWith(SAMPLE_CHARACTER.assets[1]);
+    fireEvent.click(screen.getByRole('button', { name: /Ngại ngùng/i }));
+    expect(onSelectEmotion).toHaveBeenCalledWith('shy');
   });
 });

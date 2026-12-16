@@ -74,8 +74,6 @@ export function App() {
     journalEntries,
     conversations,
     activeProactiveNotice,
-    isBootstrappingSprites,
-    assetUndoCount,
     toastMessage,
     isLoading,
     dismissProactiveNotice,
@@ -83,13 +81,6 @@ export function App() {
     selectScene,
     previewAsset,
     switchCharacter,
-    importCustomAsset,
-    autoDiscoverAsset,
-    rotateVariantsNow,
-    deleteCustomAsset,
-    undoLastAsset,
-    resetDiscoveryHistory,
-    updateRotationSettings,
     loadAssetThumbnail,
     loadVnAssetBlob,
     configureVnPackPath,
@@ -373,13 +364,6 @@ export function App() {
           />
         )}
 
-        {isBootstrappingSprites && activeTab === 'stage' && (
-          <div className="bootstrap-status-pill" role="status" aria-live="polite">
-            <span className="bootstrap-status-dot" aria-hidden="true" />
-            <span>Đang tự động tìm &amp; tách nền ảnh anime cho {characterName}…</span>
-          </div>
-        )}
-
         {activeProactiveNotice && (
           <div
             className="proactive-notice-banner"
@@ -514,14 +498,6 @@ export function App() {
             onSelectEmotion={selectEmotion}
             onSwitchCharacter={switchCharacter}
             onSelectScene={selectScene}
-            onImportCustomAsset={importCustomAsset}
-            onAutoDiscoverAsset={autoDiscoverAsset}
-            onRotateVariants={rotateVariantsNow}
-            onDeleteCustomAsset={deleteCustomAsset}
-            undoCount={assetUndoCount}
-            onUndoLastAsset={undoLastAsset}
-            onResetDiscoveryHistory={resetDiscoveryHistory}
-            onUpdateRotationSettings={updateRotationSettings}
             onLoadThumbnail={loadAssetThumbnail}
             onConfigureVnPackPath={configureVnPackPath}
             onImportVnPackArchive={importVnPackArchive}

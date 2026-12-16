@@ -1,7 +1,5 @@
 import type {
   ActiveCharacterResponse,
-  AutoBootstrapAssetsResponse,
-  AutoDiscoverAssetRequest,
   CharacterJournalResponse,
   CharactersListResponse,
   CharacterSummary,
@@ -10,12 +8,8 @@ import type {
   ConversationSummary,
   CreateMemoryRequest,
   CreateReminderRequest,
-  CustomAssetImportResponse,
-  CustomAssetSlot,
-  DeleteCustomAssetResponse,
   DeleteMemoryResponse,
   DeleteReminderResponse,
-  EmotionKey,
   GptSovitsServerStatus,
   HealthResponse,
   M4MemoryStatus,
@@ -35,11 +29,7 @@ import type {
   ProactiveSettingsPublic,
   ProactiveTriggerKind,
   ProviderProfilePublic,
-  ResetDiscoveryHistoryResponse,
-  RotationSettingsResponse,
   StartGptSovitsServerRequest,
-  UndoCustomAssetResponse,
-  UpdateRotationSettingsRequest,
   VoicePackInspectionResult,
   ProviderProfilesResponse,
   ProviderTestResponse,
@@ -48,7 +38,6 @@ import type {
   ReminderPublic,
   RemindersListResponse,
   ReminderStatus,
-  RotateVariantsResponse,
   SetVnOutfitRequest,
   SidecarConnectionInfo,
   UpdateMemoryRequest,
@@ -537,217 +526,6 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể gửi lượt nói giọng nói'));
     }
     return (await res.json()) as VoiceTurnResponse;
-  }
-
-  async importCharacterAsset(
-    characterId: string,
-    file: File,
-    emotion: EmotionKey,
-    removeBackground = true,
-    conversationId?: string,
-    slot?: CustomAssetSlot,
-  ): Promise<CustomAssetImportResponse> {
-    const encodedChar = encodeURIComponent(characterId);
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('emotion', emotion);
-    formData.append('remove_background', removeBackground ? 'true' : 'false');
-    if (conversationId) {
-      formData.append('conversation_id', conversationId);
-    }
-    if (slot) {
-      formData.append('slot', slot);
-    }
-
-    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/assets/import`, {
-      method: 'POST',
-      headers: {
-        'X-AIC-Session-Token': this.sessionToken,
-        Accept: 'application/json',
-      },
-      body: formData,
-    });
-    if (!res.ok) {
-      throw new Error(await this.extractErrorMessage(res, 'Không thể nạp & tách nền ảnh anime'));
-    }
-    return (await res.json()) as CustomAssetImportResponse;
-  }
-
-  async autoDiscoverCharacterAsset(
-    characterId: string,
-    payload: AutoDiscoverAssetRequest,
-  ): Promise<CustomAssetImportResponse> {
-    const encodedChar = encodeURIComponent(characterId);
-    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/assets/auto-discover`, {
-      method: 'POST',
-      headers: {
-        ...this.authHeaders(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      throw new Error(await this.extractErrorMessage(res, 'Không thể tự tìm ảnh biểu cảm'));
-    }
-    return (await res.json()) as CustomAssetImportResponse;
-  }
-
-  async autoBootstrapCharacterAssets(
-    characterId: string,
-    options?: {
-      removeBackground?: boolean;
-      conversationId?: string;
-    },
-  ): Promise<AutoBootstrapAssetsResponse> {
-    const encodedChar = encodeURIComponent(characterId);
-    const res = await fetch(
-      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/auto-bootstrap`,
-      {
-        method: 'POST',
-        headers: {
-          ...this.authHeaders(),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          remove_background: options?.removeBackground ?? true,
-          ...(options?.conversationId ? { conversation_id: options.conversationId } : {}),
-        }),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(
-        await this.extractErrorMessage(res, 'Không thể tự động nạp ảnh biểu cảm'),
-      );
-    }
-    return (await res.json()) as AutoBootstrapAssetsResponse;
-  }
-
-  async rotateCharacterVariants(
-    characterId: string,
-    options?: {
-      maxAgeHours?: number;
-      removeBackground?: boolean;
-      conversationId?: string;
-    },
-  ): Promise<RotateVariantsResponse> {
-    const encodedChar = encodeURIComponent(characterId);
-    const res = await fetch(
-      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/rotate-variants`,
-      {
-        method: 'POST',
-        headers: {
-          ...this.authHeaders(),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          max_age_hours: options?.maxAgeHours ?? 24.0,
-          remove_background: options?.removeBackground ?? true,
-          ...(options?.conversationId ? { conversation_id: options.conversationId } : {}),
-        }),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(
-        await this.extractErrorMessage(res, 'Không thể làm mới biến thể biểu cảm'),
-      );
-    }
-    return (await res.json()) as RotateVariantsResponse;
-  }
-
-  async deleteCustomCharacterAsset(
-    characterId: string,
-    assetId: string,
-    options?: {
-      autoRefill?: boolean;
-      removeBackground?: boolean;
-      conversationId?: string | null;
-    },
-  ): Promise<DeleteCustomAssetResponse> {
-    const encodedChar = encodeURIComponent(characterId);
-    const encodedAsset = encodeURIComponent(assetId);
-    const params = new URLSearchParams();
-    if (options?.autoRefill) {
-      params.set('auto_refill', 'true');
-    }
-    if (typeof options?.removeBackground === 'boolean') {
-      params.set('remove_background', options.removeBackground ? 'true' : 'false');
-    }
-    if (options?.conversationId) {
-      params.set('conversation_id', options.conversationId);
-    }
-    const query = params.toString();
-    const suffix = query ? `?${query}` : '';
-    const res = await fetch(
-      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/custom/${encodedAsset}${suffix}`,
-      {
-        method: 'DELETE',
-        headers: this.authHeaders(),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(await this.extractErrorMessage(res, 'Không thể xóa ảnh custom'));
-    }
-    return (await res.json()) as DeleteCustomAssetResponse;
-  }
-
-  async undoLastCustomAsset(
-    characterId: string,
-    conversationId?: string | null,
-  ): Promise<UndoCustomAssetResponse> {
-    const encodedChar = encodeURIComponent(characterId);
-    const query = conversationId
-      ? `?conversation_id=${encodeURIComponent(conversationId)}`
-      : '';
-    const res = await fetch(
-      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/custom/undo-last${query}`,
-      {
-        method: 'POST',
-        headers: this.authHeaders(),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(await this.extractErrorMessage(res, 'Không thể hoàn tác ảnh trước đó'));
-    }
-    return (await res.json()) as UndoCustomAssetResponse;
-  }
-
-  async resetDiscoveryHistory(characterId: string): Promise<ResetDiscoveryHistoryResponse> {
-    const encodedChar = encodeURIComponent(characterId);
-    const res = await fetch(
-      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/discovery-history`,
-      {
-        method: 'DELETE',
-        headers: this.authHeaders(),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(await this.extractErrorMessage(res, 'Không thể mở lại ảnh đã ẩn'));
-    }
-    return (await res.json()) as ResetDiscoveryHistoryResponse;
-  }
-
-  async updateCharacterRotationSettings(
-    characterId: string,
-    payload: UpdateRotationSettingsRequest,
-  ): Promise<RotationSettingsResponse> {
-    const encodedChar = encodeURIComponent(characterId);
-    const res = await fetch(
-      `${this.baseUrl}/api/v1/characters/${encodedChar}/assets/rotation-settings`,
-      {
-        method: 'PATCH',
-        headers: {
-          ...this.authHeaders(),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      },
-    );
-    if (!res.ok) {
-      throw new Error(
-        await this.extractErrorMessage(res, 'Không thể cập nhật cài đặt tự tìm ảnh mới'),
-      );
-    }
-    return (await res.json()) as RotationSettingsResponse;
   }
 
   async listMemories(
