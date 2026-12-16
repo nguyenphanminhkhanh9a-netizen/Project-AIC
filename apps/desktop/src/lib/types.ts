@@ -793,6 +793,9 @@ export interface OnnxVoicePackInspection {
   onnx_size_mb: number;
   onnxruntime_ready: boolean;
   g2p_ready: boolean;
+  bert_ready?: boolean;
+  bert_source_kind?: 'external' | 'managed' | 'missing';
+  soul_engine_active?: boolean;
   active_providers: string[];
   missing_files: string[];
   message: string;
@@ -801,6 +804,8 @@ export interface OnnxVoicePackInspection {
 export interface PreviewOnnxVoiceRequest {
   character_id?: string;
   voice_pack_dir?: string | null;
+  bert_model_dir?: string | null;
+  soul_engine_enabled?: boolean;
   text?: string;
   emotion?: EmotionKey;
   intensity?: number;
@@ -809,6 +814,19 @@ export interface PreviewOnnxVoiceRequest {
   noise_scale?: number;
   noise_scale_w?: number;
   emotion_prosody_enabled?: boolean;
+}
+
+export interface OnnxBertStatus {
+  ready: boolean;
+  source_kind: 'external' | 'managed' | 'missing';
+  state: 'idle' | 'downloading' | 'verifying' | 'completed' | 'failed' | 'cancelled';
+  progress_percent: number;
+  downloaded_bytes: number;
+  total_bytes: number;
+  model_size_mb: number;
+  active_providers: string[];
+  message: string;
+  error?: string | null;
 }
 
 export interface OnnxInstallStatus {

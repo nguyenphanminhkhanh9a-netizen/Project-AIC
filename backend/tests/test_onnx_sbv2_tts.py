@@ -37,14 +37,24 @@ from app.main import create_app
 from app.providers.gemini import DEFAULT_GEMINI_BASE_URL
 from app.providers.gpt_sovits_tts import TTSProviderError
 from app.providers.local_strategy import LocalAccessStrategy
+from app.providers.onnx_jp_bert import (
+    DEBERTA_ONNX_MODEL_URL,
+    DEBERTA_ONNX_VOCAB_URL,
+    CharVocabTokenizer,
+    OnnxDebertaDownloader,
+    OnnxJapaneseDebertaEngine,
+)
+from app.providers.onnx_jp_g2p import g2p_jp_sbv2, normalize_jp_text
 from app.providers.onnx_sbv2_tts import (
     DEFAULT_SBV2_SYMBOLS,
+    ONNX_EMOTION_ACTING_RECIPES,
     SBV2_JP_LANGUAGE_ID,
     SBV2_JP_TONE_START,
     OnnxStyleBertVits2TTSProvider,
     OpenJTalkPhonemizer,
     PhonemeFeatures,
     resolve_mapped_emotions,
+    resolve_onnx_acting_weights,
     resolve_onnx_emotion_prosody,
     select_onnx_providers,
 )
@@ -221,8 +231,9 @@ class TestOnnxStyleBertVits2TTSProvider:
             assert wf.getframerate() == 24000
             assert wf.getnframes() == 2400
 
-        # Style vector blended between Neutral [0,0,0,0] and Happy [1,0,0,0] at intensity 0.8
-        assert fake_session.recorded_style_vecs[0][0, 0] == pytest.approx(0.8)
+        # Style vector extrapolated from Neutral [0,0,0,0] -> Happy [1,0,0,0] at intensity 0.8:
+        # 0.35 + (1.80 - 0.35) * 0.8 = 1.51
+        assert fake_session.recorded_style_vecs[0][0, 0] == pytest.approx(1.51)
 
         # Idle eviction frees memory
         assert provider.evict_if_idle(now=provider._last_used_at + 15.0) is True
@@ -399,9 +410,10 @@ class TestOnnxStrategyOrchestratorAndApi:
         out_2 = await orch_2.handle_user_text("conv-onnx-1", "Kể tiếp đi")
         assert out_2.audio_id is not None
 
-        # Session loaded once across 2 turns, and Shy vector [0, 1, 0, 0] * 0.9 used!
+        # Session loaded once across 2 turns, and Shy extrapolated weight at 0.9:
+        # 0.35 + (1.85 - 0.35) * 0.9 = 1.7
         assert session_loads == 1
-        assert fake_session.recorded_style_vecs[0][0, 1] == pytest.approx(0.9)
+        assert fake_session.recorded_style_vecs[0][0, 1] == pytest.approx(1.7)
 
     def test_providers_api_upsert_and_probe_onnx_voice_pack(self, tmp_path: Path) -> None:
         chars_dir = tmp_path / "chars_api"
@@ -495,8 +507,8 @@ def _build_onnx_zip_bytes(
 
 class TestOnnxTier1ExpressiveEngineAndManager:
     def test_resolve_onnx_emotion_prosody_nine_emotions_and_bounds(self) -> None:
-        assert resolve_onnx_emotion_prosody("neutral", 0.9) == (1.0, 0.2, 0.6, 0.8)
-        assert resolve_onnx_emotion_prosody("happy", 1.0, enabled=False) == (1.0, 0.2, 0.6, 0.8)
+        assert resolve_onnx_emotion_prosody("neutral", 0.9) == (1.0, 0.423, 0.6, 0.82)
+        assert resolve_onnx_emotion_prosody("happy", 1.0, enabled=False) == (1.0, 0.45, 0.6, 0.82)
 
         for emo in (
             "neutral",
@@ -510,7 +522,7 @@ class TestOnnxTier1ExpressiveEngineAndManager:
             "angry",
         ):
             ls_0, sdp_0, ns_0, nsw_0 = resolve_onnx_emotion_prosody(emo, 0.0)
-            assert (ls_0, sdp_0, ns_0, nsw_0) == (1.0, 0.2, 0.6, 0.8)
+            assert (ls_0, sdp_0, ns_0, nsw_0) == (1.0, 0.45, 0.6, 0.82)
             ls_1, sdp_1, ns_1, nsw_1 = resolve_onnx_emotion_prosody(emo, 1.0)
             assert 0.75 <= ls_1 <= 1.35
             assert 0.0 <= sdp_1 <= 0.8
@@ -521,8 +533,8 @@ class TestOnnxTier1ExpressiveEngineAndManager:
         assert resolve_onnx_emotion_prosody("surprised", 1.0, base_length_scale=0.75, base_sdp_ratio=0.78) == (
             0.75,
             0.8,
-            0.7,
-            0.88,
+            0.6,
+            0.82,
         )
 
     def test_auto_maps_nine_emotions_to_style2id_without_emotion_to_style(self) -> None:
@@ -1014,16 +1026,18 @@ class TestAuthenticSbv2JpExtraG2p:
         odd_tones = features.tones[0, 1::2].tolist()
         odd_langs = features.language_ids[0, 1::2].tolist()
 
-        # Leading and trailing pad '_'
+        # Leading and trailing pad '_' receive SBV2_JP_LANGUAGE_ID and SBV2_JP_TONE_START
         assert odd_phones[0] == symbol_to_id["_"]
         assert odd_phones[-1] == symbol_to_id["_"]
-        assert odd_langs[0] == 0
-        assert odd_langs[-1] == 0
+        assert odd_langs[0] == SBV2_JP_LANGUAGE_ID
+        assert odd_langs[-1] == SBV2_JP_LANGUAGE_ID
+        assert odd_tones[0] == SBV2_JP_TONE_START
+        assert odd_tones[-1] == SBV2_JP_TONE_START
 
         # Trailing '?' appears right before final pad '_'
         assert odd_phones[-2] == symbol_to_id["?"]
         assert odd_langs[-2] == SBV2_JP_LANGUAGE_ID
-        assert odd_tones[-2] == 0
+        assert odd_tones[-2] == SBV2_JP_TONE_START
 
         # cl -> q, I -> i, U -> u
         assert symbol_to_id["q"] in odd_phones
@@ -1039,11 +1053,7 @@ class TestAuthenticSbv2JpExtraG2p:
             if p not in (symbol_to_id["_"], symbol_to_id[","], symbol_to_id["?"])
         ]
         assert set(phoneme_tones) == {SBV2_JP_TONE_START, SBV2_JP_TONE_START + 1}
-        assert all(
-            lang == SBV2_JP_LANGUAGE_ID
-            for p, lang in zip(odd_phones, odd_langs, strict=True)
-            if p != symbol_to_id["_"]
-        )
+        assert all(lang == SBV2_JP_LANGUAGE_ID for lang in odd_langs)
 
     @pytest.mark.asyncio
     async def test_onnx_provider_falls_back_to_default_sbv2_symbols_and_supports_tones_input_alias(
@@ -1239,3 +1249,357 @@ class TestOnnxBootWarmupAndLegacyDecommission:
                 headers=headers,
             )
             assert sora_resp.status_code == 200
+
+
+def _write_synthetic_vocab(vocab_path: Path, chars: str) -> None:
+    lines = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]"]
+    for ch in chars:
+        if ch not in lines:
+            lines.append(ch)
+    vocab_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+class TestOnnxSoulEngineG2pDebertaAndActing:
+    def test_g2p_jp_sbv2_preserves_punctuation_digits_long_vowels_and_strips_emoji(self) -> None:
+        # 1. Normalization keeps digits, maps ~ -> ー, … -> ..., strips emojis
+        norm = normalize_jp_text("100円～…すごい😊♪！")
+        assert norm == "100円ー...すごい!"
+
+        # 2. Works with both legacy pyopenjtalk (pron="、") and pyopenjtalk-plus (pron="！"/"？", string="，"/"．")
+        for comma_str, bang_pron in (("、", "、"), ("，", "！")):
+            fake_parsed = [
+                {"string": "今日", "pron": "キョー"},
+                {"string": comma_str, "pron": "、"},
+                {"string": "100", "pron": "ヒャク"},
+                {"string": "…", "pron": "、"},
+                {"string": "すごい", "pron": "スゴイ"},
+                {"string": "！", "pron": bang_pron},
+            ]
+            fake_labels = [
+                "sil^sil-sil+ky=o/A:xx+xx+xx/F:xx_xx",
+                "sil^sil-ky+o=o/A:-1+1+3/F:3_1",
+                "sil^ky-o+o=hy/A:0+2+3/F:3_1",
+                "ky^o-o+hy=a/A:1+3+3/F:3_1",
+                "o^o-hy+a=k/A:-1+1+3/F:3_1",
+                "o^hy-a+k=u/A:0+2+3/F:3_1",
+                "hy^a-k+u=s/A:1+3+3/F:3_1",
+                "a^k-u+pau=s/A:2+4+3/F:3_1",
+                "k^u-pau+s=u/A:xx+xx+xx/F:xx_xx",
+                "u^pau-s+u=g/A:-1+1+3/F:3_1",
+                "pau^s-u+g=o/A:0+2+3/F:3_1",
+                "s^u-g+o=i/A:1+3+3/F:3_1",
+                "u^g-o+i=sil/A:2+4+3/F:3_1",
+                "g^o-i+sil=xx/A:xx+xx+xx/F:xx_xx",
+            ]
+            fake_mod = SimpleNamespace(
+                run_frontend=lambda _t, fp=fake_parsed: fp,
+                make_label=lambda _p, fl=fake_labels: fl,
+            )
+            clean_text, phones, tones, word2ph = g2p_jp_sbv2(
+                "今日、100…すごい！😊", fake_mod
+            )
+            assert clean_text == "今日,100...すごい!"
+            assert "," in phones
+            assert "." in phones
+            assert "!" in phones
+            assert "ky" in phones
+            assert len(phones) == len(tones) == sum(word2ph)
+            assert len(word2ph) == len(clean_text) + 2
+
+    def test_char_vocab_tokenizer_zero_unk_and_deberta_engine_extract_and_fallback(
+        self, tmp_path: Path
+    ) -> None:
+        bert_dir = tmp_path / "deberta-jp-onnx"
+        bert_dir.mkdir()
+        vocab_path = bert_dir / "vocab.txt"
+        model_path = bert_dir / "model_fp16.onnx"
+        _write_synthetic_vocab(
+            vocab_path,
+            "わーい！すっごく嬉しいよふふっ楽しいねえっとそのちょっと恥ずかしいかも"
+            "今日はよい天気ですね,.!",
+        )
+        model_path.write_bytes(b"fake-deberta-fp16")
+
+        tok = CharVocabTokenizer(vocab_path)
+        encoded = tok.encode("今日はよい天気,!")
+        assert len(encoded) == len("今日はよい天気,!") + 2
+        assert tok.count_unks(encoded) == 0
+
+        provider_calls: list[list[str]] = []
+        run_calls = 0
+
+        class _FakeDebertaSession:
+            def __init__(self, providers: list[str], *, fail_first_run: bool = False) -> None:
+                self._providers = providers
+                self._fail_first_run = fail_first_run
+
+            def get_providers(self) -> list[str]:
+                return list(self._providers)
+
+            def get_inputs(self) -> list[Any]:
+                return [SimpleNamespace(name="input_ids"), SimpleNamespace(name="attention_mask")]
+
+            def run(self, _out: Any, feeds: dict[str, Any]) -> list[np.ndarray]:
+                nonlocal run_calls
+                run_calls += 1
+                if self._fail_first_run and "DmlExecutionProvider" in self._providers:
+                    raise RuntimeError("DirectML FP16 failed")
+                n_tok = int(feeds["input_ids"].shape[1])
+                base = np.arange(1, n_tok + 1, dtype=np.float32)[:, None]
+                hidden = np.repeat(base, 1024, axis=1)
+                if n_tok > 12:
+                    hidden = hidden * 2.0
+                return [hidden[None, :, :]]
+
+        def _fallback_factory(path: Path, providers: list[str]) -> _FakeDebertaSession:
+            provider_calls.append(list(providers))
+            if providers == ["DmlExecutionProvider", "CPUExecutionProvider"]:
+                return _FakeDebertaSession(providers, fail_first_run=True)
+            return _FakeDebertaSession(["CPUExecutionProvider"], fail_first_run=False)
+
+        # Missing dir returns None cleanly
+        missing_engine = OnnxJapaneseDebertaEngine(
+            external_dir=str(tmp_path / "missing-dir"),
+            managed_dir=tmp_path / "missing-managed",
+        )
+        assert missing_engine.extract_ja_bert("今日は", [1, 2, 2, 1]) is None
+
+        engine = OnnxJapaneseDebertaEngine(
+            external_dir=str(bert_dir),
+            managed_dir=tmp_path / "unused-managed",
+            session_factory=_fallback_factory,
+        )
+        # word2ph len == len("今日は") + 2 == 5
+        ja_blank = engine.extract_ja_bert(
+            "今日は", [1, 2, 2, 2, 1], emotion="happy", assist_weight=0.0, add_blank=True
+        )
+        assert ja_blank is not None
+        assert ja_blank.shape == (1, 1024, 17)
+        assert ja_blank.dtype == np.float32
+        assert engine.active_providers == ["CPUExecutionProvider"]
+
+        ja_no_blank = engine.extract_ja_bert(
+            "今日は", [1, 2, 2, 2, 1], emotion="happy", assist_weight=0.0, add_blank=False
+        )
+        assert ja_no_blank is not None
+        assert ja_no_blank.shape == (1, 1024, 8)
+
+        ja_assisted = engine.extract_ja_bert(
+            "今日は", [1, 2, 2, 2, 1], emotion="happy", assist_weight=0.35, add_blank=True
+        )
+        assert ja_assisted is not None
+        assert not np.allclose(ja_blank, ja_assisted)
+
+        # Shared engine is NOT unloaded when provider.unload() runs with owns_bert_engine=False
+        pack_dir = tmp_path / "chars"
+        _create_synthetic_voice_pack(pack_dir, "miku_nakano")
+        tts = OnnxStyleBertVits2TTSProvider(
+            characters_dir=pack_dir,
+            character_id="miku_nakano",
+            session_factory=lambda _p: _FakeOrtSession(),
+            phonemizer=_FakePhonemizer(),
+            bert_engine=engine,
+            soul_engine_enabled=True,
+            owns_bert_engine=False,
+        )
+        tts.unload()
+        assert engine.is_loaded is True
+        engine.unload()
+        assert engine.is_loaded is False
+
+    def test_acting_recipes_nine_emotions_intensity_scaling_and_disabled(self) -> None:
+        assert len(ONNX_EMOTION_ACTING_RECIPES) == 9
+        assert resolve_onnx_acting_weights("happy", 0.0, enabled=True) == (0.0, 0.0)
+        sw_mid, aw_mid = resolve_onnx_acting_weights("happy", 0.5, enabled=True)
+        sw_full, aw_full = resolve_onnx_acting_weights("happy", 1.0, enabled=True)
+        assert 0.35 < sw_mid < sw_full <= 2.0
+        assert 0.0 < aw_mid < aw_full
+        assert resolve_onnx_acting_weights("angry", 1.0, enabled=True)[0] <= 2.0
+        assert resolve_onnx_acting_weights("happy", 0.7, enabled=False) == (0.7, 0.0)
+
+    @pytest.mark.asyncio
+    async def test_deberta_downloader_mock_transport_redirects_ssrf_sha_and_cancel(
+        self, tmp_path: Path
+    ) -> None:
+        vocab_bytes = b"[PAD]\n[UNK]\n[CLS]\n[SEP]\n"
+        model_bytes = b"synthetic-deberta-onnx-weights"
+        vocab_sha = hashlib.sha256(vocab_bytes).hexdigest()
+        model_sha = hashlib.sha256(model_bytes).hexdigest()
+
+        # 1. Successful 2-file download with allowlisted 302 redirect
+        def ok_handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url == DEBERTA_ONNX_VOCAB_URL:
+                return httpx.Response(200, content=vocab_bytes, headers={"Content-Length": str(len(vocab_bytes))})
+            if url == DEBERTA_ONNX_MODEL_URL:
+                return httpx.Response(
+                    302,
+                    headers={"Location": "https://cas-bridge.xethub.hf.co/deberta/model_fp16.onnx"},
+                )
+            if url == "https://cas-bridge.xethub.hf.co/deberta/model_fp16.onnx":
+                return httpx.Response(200, content=model_bytes, headers={"Content-Length": str(len(model_bytes))})
+            return httpx.Response(404)
+
+        from app.providers import onnx_jp_bert as bert_mod
+
+        orig_vocab_sha = bert_mod.DEBERTA_ONNX_VOCAB_SHA256
+        orig_model_sha = bert_mod.DEBERTA_ONNX_MODEL_SHA256
+        try:
+            bert_mod.DEBERTA_ONNX_VOCAB_SHA256 = vocab_sha
+            bert_mod.DEBERTA_ONNX_MODEL_SHA256 = model_sha
+
+            dl_dir = tmp_path / "dl_ok"
+            dl = OnnxDebertaDownloader(
+                managed_dir=dl_dir,
+                transport=httpx.MockTransport(ok_handler),
+                min_free_bytes=1,
+            )
+            await dl.start_download()
+            assert dl._task is not None
+            await dl._task
+            status_ok = dl.get_status()
+            assert status_ok.ready is True
+            assert status_ok.state == "completed"
+            assert (dl_dir / "vocab.txt").is_file()
+            assert (dl_dir / "model_fp16.onnx").is_file()
+
+            # 2. SSRF redirect to disallowed domain is blocked & cleans .part
+            def ssrf_handler(_req: httpx.Request) -> httpx.Response:
+                return httpx.Response(302, headers={"Location": "http://127.0.0.1:9999/evil"})
+
+            ssrf_dir = tmp_path / "dl_ssrf"
+            dl_ssrf = OnnxDebertaDownloader(
+                managed_dir=ssrf_dir,
+                transport=httpx.MockTransport(ssrf_handler),
+                min_free_bytes=1,
+            )
+            await dl_ssrf.start_download()
+            assert dl_ssrf._task is not None
+            await dl_ssrf._task
+            st_ssrf = dl_ssrf.get_status()
+            assert st_ssrf.state == "failed"
+            assert st_ssrf.ready is False
+            assert str(ssrf_dir) not in (st_ssrf.error or "")
+            assert not (ssrf_dir / "vocab.txt.part").exists()
+
+            # 3. Bad SHA-256 cleans .part
+            bert_mod.DEBERTA_ONNX_VOCAB_SHA256 = "0" * 64
+            bad_sha_dir = tmp_path / "dl_bad_sha"
+            dl_sha = OnnxDebertaDownloader(
+                managed_dir=bad_sha_dir,
+                transport=httpx.MockTransport(ok_handler),
+                min_free_bytes=1,
+            )
+            await dl_sha.start_download()
+            assert dl_sha._task is not None
+            await dl_sha._task
+            assert dl_sha.get_status().state == "failed"
+            assert not (bad_sha_dir / "vocab.txt.part").exists()
+
+            # 4. Cancel cleans .part
+            cancel_dir = tmp_path / "dl_cancel"
+            cancel_dir.mkdir()
+            part_file = cancel_dir / "model_fp16.onnx.part"
+            part_file.write_bytes(b"partial")
+            dl_cancel = OnnxDebertaDownloader(managed_dir=cancel_dir, min_free_bytes=1)
+            dl_cancel._part_paths.append(part_file)
+            st_cancel = await dl_cancel.cancel_download()
+            assert st_cancel.state == "cancelled"
+            assert not part_file.exists()
+        finally:
+            bert_mod.DEBERTA_ONNX_VOCAB_SHA256 = orig_vocab_sha
+            bert_mod.DEBERTA_ONNX_MODEL_SHA256 = orig_model_sha
+
+    def test_bert_endpoints_auth_and_preview_passes_real_ja_bert(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(app_config.settings, "custom_characters_dir", str(tmp_path / "custom"))
+        monkeypatch.setattr(settings, "session_token", "soul-token")
+        chars_dir = tmp_path / "chars"
+        voice_dir = _create_synthetic_voice_pack(chars_dir, "miku_nakano")
+        cfg = json.loads((voice_dir / "config.json").read_text(encoding="utf-8"))
+        cfg["add_blank"] = True
+        (voice_dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        db = DatabaseManager(db_path=str(tmp_path / "soul_api.db"))
+
+        recorded_ja_bert: list[np.ndarray] = []
+
+        class _RecordingOrtSession(_FakeOrtSession):
+            def get_inputs(self) -> list[Any]:
+                return [*super().get_inputs(), SimpleNamespace(name="ja_bert")]
+
+            def run(self, output_names: Any, feeds: dict[str, Any]) -> list[np.ndarray]:
+                if "ja_bert" in feeds:
+                    recorded_ja_bert.append(np.array(feeds["ja_bert"], copy=True))
+                return super().run(output_names, feeds)
+
+        class _PhonemizerWithCleanText(OpenJTalkPhonemizer):
+            def phonemize(
+                self, text: str, symbol_to_id: dict[str, int], *, add_blank: bool | None = None
+            ) -> PhonemeFeatures:
+                return PhonemeFeatures(
+                    phones=np.array([[0, 0, 0, 8, 0, 0, 0]], dtype=np.int64),
+                    tones=np.array([[0, 6, 0, 6, 0, 6, 0]], dtype=np.int64),
+                    word2ph=np.ones((1, 7), dtype=np.int64),
+                    language_ids=np.array([[0, 1, 0, 1, 0, 1, 0]], dtype=np.int64),
+                    clean_text="あ",
+                    char_word2ph=(1, 1, 1),
+                )
+
+        bert_dir = tmp_path / "ext_bert"
+        bert_dir.mkdir()
+        _write_synthetic_vocab(bert_dir / "vocab.txt", "あ")
+        (bert_dir / "model_fp16.onnx").write_bytes(b"fake")
+
+        test_app = create_app()
+        test_app.state.db_manager = db
+        test_app.state.characters_dir = chars_dir
+        test_app.state.onnx_phonemizer_installed_override = True
+        test_app.state.onnx_session_factory = lambda _p: _RecordingOrtSession()
+        test_app.state.onnx_phonemizer = _PhonemizerWithCleanText()
+        test_app.state.onnx_bert_engine = OnnxJapaneseDebertaEngine(
+            external_dir=str(bert_dir),
+            session_factory=lambda _p, _prov: SimpleNamespace(
+                get_providers=lambda: ["CPUExecutionProvider"],
+                get_inputs=lambda: [SimpleNamespace(name="input_ids")],
+                run=lambda _o, feeds: [
+                    np.ones((1, int(feeds["input_ids"].shape[1]), 1024), dtype=np.float32) * 3.5
+                ],
+            ),
+        )
+
+        headers = {"X-AIC-Session-Token": "soul-token"}
+        with TestClient(test_app) as client:
+            # 1. Auth enforced
+            assert client.get("/api/v1/providers/tts/onnx/bert/status").status_code == 401
+            assert client.post("/api/v1/providers/tts/onnx/bert/download", json={}).status_code == 401
+            assert client.post("/api/v1/providers/tts/onnx/bert/download/cancel").status_code == 401
+
+            # 2. Status returns ready=True without leaking host path
+            st_resp = client.get(
+                "/api/v1/providers/tts/onnx/bert/status",
+                params={"bert_model_dir": str(bert_dir)},
+                headers=headers,
+            )
+            assert st_resp.status_code == 200
+            st_json = st_resp.json()
+            assert st_json["ready"] is True
+            assert st_json["source_kind"] == "external"
+            assert str(bert_dir) not in json.dumps(st_json)
+
+            # 3. Preview passes non-zero ja_bert from DeBERTa engine
+            prev_resp = client.post(
+                "/api/v1/providers/tts/onnx/preview",
+                headers=headers,
+                json={
+                    "character_id": "miku_nakano",
+                    "bert_model_dir": str(bert_dir),
+                    "soul_engine_enabled": True,
+                    "text": "あ",
+                    "emotion": "happy",
+                },
+            )
+            assert prev_resp.status_code == 200
+            assert prev_resp.headers["content-type"].startswith("audio/wav")
+            assert len(recorded_ja_bert) == 1
+            assert float(np.linalg.norm(recorded_ja_bert[0])) > 0.0
