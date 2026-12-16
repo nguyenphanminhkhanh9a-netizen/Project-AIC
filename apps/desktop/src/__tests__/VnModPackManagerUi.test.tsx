@@ -157,7 +157,11 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
     );
 
     expect(screen.getByText('Ảnh tĩnh mặc định')).toBeInTheDocument();
-    expect(screen.getByText('Tủ ảnh biểu cảm')).toBeInTheDocument();
+    expect(screen.getByText('Chế độ ảnh tĩnh dự phòng')).toBeInTheDocument();
+    expect(screen.queryByText(/Tự tìm ảnh mới/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tự tách nền/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Mở lại ảnh đã ẩn/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Xoay vòng ảnh mới/i)).not.toBeInTheDocument();
 
     const input = screen.getByLabelText('Đường dẫn thư mục gói Visual Novel');
     fireEvent.change(input, { target: { value: 'D:\\Characters\\miku-vn-pack' } });
@@ -218,10 +222,10 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
     }
 
-    // FIFO wardrobe is collapsed by default until expanded
+    // Legacy FIFO wardrobe & IS-Net controls are permanently removed
     expect(screen.queryByRole('heading', { name: 'Tủ ảnh biểu cảm' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Hiện tủ ảnh tĩnh dự phòng' }));
-    expect(screen.getByRole('heading', { name: 'Tủ ảnh biểu cảm' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Hiện tủ ảnh tĩnh dự phòng' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Chế độ ảnh tĩnh dự phòng/i)).not.toBeInTheDocument();
 
     // Outfit selection
     await act(async () => {

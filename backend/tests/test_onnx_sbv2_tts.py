@@ -1119,3 +1119,123 @@ class TestAuthenticSbv2JpExtraG2p:
         assert "tones" in captured_feeds[0]
         assert "tone" not in captured_feeds[0]
         assert np.all(captured_feeds[0]["tones"][0, ::2] == 0)
+
+
+class TestOnnxBootWarmupAndLegacyDecommission:
+    def test_boot_warmup_populates_cache_and_unloads_on_shutdown(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio
+
+        from app.storage.database import DatabaseManager
+        from app.storage.migrations import run_migrations
+        from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
+
+        chars_dir = _create_synthetic_voice_pack(tmp_path / "characters", "miku_nakano").parent.parent
+        db = DatabaseManager(db_path=str(tmp_path / "warmup.db"))
+
+        async def _seed() -> None:
+            async with db.get_connection() as conn:
+                await run_migrations(conn)
+                await ProviderProfileRepository(conn).upsert(
+                    ProviderProfileRecord(
+                        profile_id="tts_onnx_default",
+                        capability=AICapability.TTS.value,
+                        provider="onnx_sbv2",
+                        model_id="style-bert-vits2-onnx",
+                        access_mode=AIAccessMode.LOCAL.value,
+                        credential_ref="byok:onnx_sbv2:tts_onnx_default",
+                        base_url="local://onnx-sbv2",
+                        status="configured",
+                        disclosure_accepted=True,
+                        extra_config_json={
+                            "tts_enabled": True,
+                            "character_id": "miku_nakano",
+                            "voice_pack_dir": "",
+                        },
+                    )
+                )
+
+        asyncio.run(_seed())
+        monkeypatch.setattr(app_config.settings, "custom_characters_dir", str(tmp_path / "custom"))
+        monkeypatch.setattr(settings, "session_token", "warmup-token")
+        import importlib.util as _importlib_util
+
+        _orig_find_spec = _importlib_util.find_spec
+        monkeypatch.setattr(
+            _importlib_util,
+            "find_spec",
+            lambda name, *a, **kw: object() if name == "onnxruntime" else _orig_find_spec(name, *a, **kw),
+        )
+        monkeypatch.setitem(
+            sys.modules,
+            "onnxruntime",
+            SimpleNamespace(get_available_providers=lambda: ["CPUExecutionProvider"]),
+        )
+
+        synth_calls: list[str] = []
+
+        class _WarmupSession(_FakeOrtSession):
+            def run(self, output_names: Any, feeds: dict[str, Any]) -> list[np.ndarray]:
+                synth_calls.append("run")
+                return super().run(output_names, feeds)
+
+        test_app = create_app()
+        test_app.state.db_manager = db
+        test_app.state.characters_dir = chars_dir
+        test_app.state.onnx_phonemizer_installed_override = True
+        test_app.state.onnx_session_factory = lambda _p: _WarmupSession()
+        test_app.state.onnx_phonemizer = _FakePhonemizer()
+
+        cached_provider: OnnxStyleBertVits2TTSProvider | None = None
+        with TestClient(test_app):
+            task = test_app.state.onnx_warmup_task
+            assert task is not None
+            # Wait briefly for background warmup task inside running TestClient loop
+            import time as _time
+
+            for _ in range(50):
+                if task.done():
+                    break
+                _time.sleep(0.02)
+            assert "miku_nakano" in test_app.state.onnx_tts_cache
+            cached_provider = test_app.state.onnx_tts_cache["miku_nakano"]
+            assert cached_provider.is_loaded is True
+            assert len(synth_calls) >= 1
+
+        # After shutdown: cache cleared and provider unloaded
+        assert test_app.state.onnx_tts_cache == {}
+        assert cached_provider is not None
+        assert cached_provider.is_loaded is False
+
+    def test_boot_warmup_is_noop_when_pack_missing_and_legacy_routes_removed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.storage.database import DatabaseManager
+
+        monkeypatch.setattr(app_config.settings, "custom_characters_dir", str(tmp_path / "custom"))
+        monkeypatch.setattr(settings, "session_token", "noop-token")
+        db = DatabaseManager(db_path=str(tmp_path / "noop.db"))
+
+        test_app = create_app()
+        test_app.state.db_manager = db
+        headers = {"X-AIC-Session-Token": "noop-token"}
+
+        with TestClient(test_app) as client:
+            assert test_app.state.onnx_warmup_task is None
+            assert test_app.state.onnx_tts_cache == {}
+
+            for method, path in (
+                ("POST", "/api/v1/characters/miku_nakano/assets/auto-discover"),
+                ("POST", "/api/v1/characters/miku_nakano/assets/auto-bootstrap"),
+                ("POST", "/api/v1/characters/miku_nakano/assets/rotate-variants"),
+                ("PATCH", "/api/v1/characters/miku_nakano/assets/rotation-settings"),
+            ):
+                resp = client.request(method, path, headers=headers, json={})
+                assert resp.status_code in (404, 405), f"{method} {path} returned {resp.status_code}"
+
+            sora_resp = client.get(
+                "/api/v1/characters/sora_kurosaki/assets/sora_core_idle_neutral",
+                headers=headers,
+            )
+            assert sora_resp.status_code == 200

@@ -80,7 +80,7 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
     fireEvent.click(screen.getByRole('radio', { name: /ONNX Nhẹ máy/i }));
     expect(screen.getByText('characters/miku_nakano/voice/voice.onnx')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra Voice Pack ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith({
         ttsEnabled: false,
@@ -236,7 +236,7 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
     // 4. Toggle prosody switch & save
     const prosodySwitch = screen.getByRole('checkbox', { name: /Biểu cảm 9 cảm xúc tự động/i });
     fireEvent.click(prosodySwitch);
-    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra Voice Pack ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -304,7 +304,7 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
     }) as HTMLInputElement;
     expect(prosodySwitch.checked).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra Voice Pack ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith(
         expect.objectContaining({

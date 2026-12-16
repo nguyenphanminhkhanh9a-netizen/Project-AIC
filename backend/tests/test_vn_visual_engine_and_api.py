@@ -379,24 +379,26 @@ def test_vn_character_api_endpoints_and_fifo_guard(
         )
         assert trav_resp.status_code == 400
 
-        # FIFO Auto-Fallback Guard: skip bootstrap & variant rotation in vn_layered mode
+        # Legacy scraper/FIFO routes decommissioned -> 404/405; static fallback assets stay 200
         boot_resp = client.post(
             "/api/v1/characters/miku_nakano/assets/auto-bootstrap",
             headers=headers,
             json={},
         )
-        assert boot_resp.status_code == 200
-        assert boot_resp.json()["started"] is False
-        assert boot_resp.json()["status"] == "already_complete"
+        assert boot_resp.status_code in (404, 405)
 
         rot_resp = client.post(
             "/api/v1/characters/miku_nakano/assets/rotate-variants",
             headers=headers,
             json={},
         )
-        assert rot_resp.status_code == 200
-        assert rot_resp.json()["rotated"] is False
-        assert rot_resp.json()["reason"] == "vn_layered_mode"
+        assert rot_resp.status_code in (404, 405)
+
+        sora_asset = client.get(
+            "/api/v1/characters/sora_kurosaki/assets/sora_core_idle_neutral",
+            headers=headers,
+        )
+        assert sora_asset.status_code == 200
 
         # Clear VN pack -> back to static
         clear_put = client.put(

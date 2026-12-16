@@ -364,3 +364,111 @@ class TestStreamingTtsAndLatency:
             e["type"] == EventType.ERROR.value and e["payload"].get("non_fatal") is True
             for e in events
         )
+
+    async def test_onnx_sbv2_syncs_first_clause_with_max_24_chars_by_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db = DatabaseManager(db_path=str(tmp_path / "onnx_clause.db"))
+        store = InMemoryCredentialStore()
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            repo = ProviderProfileRepository(conn)
+            await repo.upsert(
+                ProviderProfileRecord(
+                    profile_id="llm_gemini_default",
+                    capability=AICapability.LLM.value,
+                    provider="gemini",
+                    model_id="gemini-2.5-flash",
+                    access_mode=AIAccessMode.BYOK_DIRECT.value,
+                    credential_ref=build_byok_credential_ref("gemini", "llm_gemini_default"),
+                    base_url=DEFAULT_GEMINI_BASE_URL,
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={"llm_active": True},
+                )
+            )
+            await repo.upsert(
+                ProviderProfileRecord(
+                    profile_id="tts_onnx_default",
+                    capability=AICapability.TTS.value,
+                    provider="onnx_sbv2",
+                    model_id="style-bert-vits2-onnx",
+                    access_mode=AIAccessMode.LOCAL.value,
+                    credential_ref="byok:onnx_sbv2:tts_onnx_default",
+                    base_url="local://onnx-sbv2",
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={"tts_enabled": True, "character_id": "miku_nakano"},
+                )
+            )
+        store.set(build_byok_credential_ref("gemini", "llm_gemini_default"), "AIza-fake-key-123456789")
+
+        hub = SessionHub()
+        events: list[dict[str, Any]] = []
+
+        class _FakeWs:
+            async def send_json(self, data: Any, mode: str = "text") -> None:
+                events.append(dict(data))
+
+            async def close(self, code: int = 1000, reason: str | None = None) -> None:
+                pass
+
+        await hub.connect("conv-onnx-clause-1", _FakeWs())
+
+        def llm_handler(_request: httpx.Request) -> httpx.Response:
+            return _gemini_llm_response(
+                "おはようございます、今日はいい天気ですね！一緒に頑張りましょうね。",
+            )
+
+        synthesized_chunks: list[str] = []
+
+        class _FakeOnnxProvider:
+            voice_pack_dir = None
+            mime_type = "audio/wav"
+
+            async def synthesize(
+                self,
+                text: str,
+                voice_profile_id: str = "default_ja_voice",
+                *,
+                emotion: str = "neutral",
+                intensity: float = 0.5,
+                **kwargs: Any,
+            ) -> bytes:
+                synthesized_chunks.append(text)
+                return _fake_wav_bytes()
+
+        router = AIAccessRouter()
+        router.register_strategy(
+            ByokDirectStrategy(
+                db_manager=db,
+                credential_store=store,
+                transport=httpx.MockTransport(llm_handler),
+                resolve_dns=False,
+            )
+        )
+        router.register_strategy(
+            LocalAccessStrategy(
+                db_manager=db,
+                characters_dir=CHARACTERS_DIR,
+                onnx_tts_cache={"miku_nakano": _FakeOnnxProvider()},  # type: ignore[dict-item]
+            )
+        )
+        router.set_route(AICapability.TTS, AIAccessMode.LOCAL)
+
+        orchestrator = ConversationOrchestrator(
+            db_manager=db,
+            ai_router=router,
+            session_hub=hub,
+            characters_dir=CHARACTERS_DIR,
+            audio_store=EphemeralAudioStore(),
+        )
+
+        outcome = await orchestrator.handle_user_text("conv-onnx-clause-1", "おはよう")
+        assert outcome.audio_id is not None
+        assert len(synthesized_chunks) >= 2
+        assert len(synthesized_chunks[0]) <= 24
+        assert any(
+            e["type"] == EventType.TTS_AUDIO_CHUNK.value and e["payload"].get("chunk_index") == 0
+            for e in events
+        )

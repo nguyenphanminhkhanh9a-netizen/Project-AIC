@@ -1579,9 +1579,13 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                 void handleSaveOnnxSettings();
                               }}
                             >
-                              {isSubmitting ? 'Đang kiểm tra…' : 'Kiểm tra Voice Pack ONNX'}
+                              {isSubmitting ? 'Đang lưu & kiểm tra…' : 'Lưu & Kích hoạt ONNX'}
                             </button>
                           </div>
+                          <p className="settings-hint onnx-save-hint">
+                            Bấm nút này để lưu đường dẫn gói giọng và kích hoạt ONNX làm bộ đọc chính
+                            (tự khởi động sẵn khi mở app).
+                          </p>
                         </div>
                       ) : (
                         <div className="gpt-sovits-manager-stack">
