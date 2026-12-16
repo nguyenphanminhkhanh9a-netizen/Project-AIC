@@ -188,7 +188,13 @@ def extract_and_validate_onnx_voice_pack(
             "Không tìm thấy tệp gói giọng ONNX để giải nén.",
         )
 
-    dest_parent = dest_dir.parent
+    resolved_dest = dest_dir.resolve()
+    dest_parent = resolved_dest.parent
+    if resolved_dest == dest_parent:
+        raise OnnxVoiceInstallerError(
+            "invalid_target_dir",
+            "Không thể giải nén trực tiếp vào thư mục gốc của ổ đĩa.",
+        )
     dest_parent.mkdir(parents=True, exist_ok=True)
     staging_dir = dest_parent / f".onnx_voice_staging_{uuid.uuid4().hex[:12]}"
     backup_dir = dest_parent / f".onnx_voice_backup_{uuid.uuid4().hex[:12]}"
@@ -330,20 +336,20 @@ def extract_and_validate_onnx_voice_pack(
         # Atomic swap with rollback
         moved_old = False
         try:
-            if dest_dir.exists():
-                shutil.move(str(dest_dir), str(backup_dir))
+            if resolved_dest.exists():
+                shutil.move(str(resolved_dest), str(backup_dir))
                 moved_old = True
-            shutil.move(str(staging_dir), str(dest_dir))
+            shutil.move(str(staging_dir), str(resolved_dest))
         except Exception as exc:
-            if moved_old and backup_dir.exists() and not dest_dir.exists():
+            if moved_old and backup_dir.exists() and not resolved_dest.exists():
                 with contextlib.suppress(OSError):
-                    shutil.move(str(backup_dir), str(dest_dir))
+                    shutil.move(str(backup_dir), str(resolved_dest))
             raise OnnxVoiceInstallerError(
                 "install_swap_failed",
                 "Không thể hoàn tất cài đặt gói giọng ONNX vào thư mục đích.",
             ) from exc
 
-        return dest_dir
+        return resolved_dest
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
         shutil.rmtree(backup_dir, ignore_errors=True)
@@ -380,8 +386,15 @@ class OnnxVoiceCatalogDownloader:
         return lock
 
     def _dest_dir_for(self, character_id: str, target_dir: str | None = None) -> Path:
-        if target_dir and target_dir.strip():
-            return Path(target_dir.strip()).expanduser().resolve()
+        if target_dir is not None:
+            if "\x00" in target_dir:
+                raise OnnxVoiceInstallerError(
+                    "invalid_target_dir",
+                    "Thư mục đích không hợp lệ.",
+                )
+            clean_target = target_dir.strip()
+            if clean_target:
+                return Path(clean_target).expanduser().resolve() / character_id / "onnx_voice"
         return self._install_root / character_id / "onnx_voice"
 
     def _part_path_for(self, character_id: str) -> Path:

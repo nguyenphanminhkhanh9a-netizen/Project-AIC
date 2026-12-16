@@ -770,13 +770,22 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         setTtsEmotionRefs({});
       }
     }
+    if (ttsOnnxProfile) {
+      const onnxExtra = (ttsOnnxProfile.extra_config ?? {}) as Record<string, unknown>;
+      setOnnxVoicePackDir(String(onnxExtra.voice_pack_dir ?? ''));
+      setOnnxEmotionProsodyEnabled(onnxExtra.emotion_prosody_enabled !== false);
+      setOnnxLengthScale(
+        typeof onnxExtra.length_scale === 'number' ? onnxExtra.length_scale : 1.0,
+      );
+      setOnnxSdpRatio(typeof onnxExtra.sdp_ratio === 'number' ? onnxExtra.sdp_ratio : 0.2);
+    }
     if (ttsCloudProfile) {
       setTtsCloudProvider(
         ttsCloudProfile.provider as 'openai_tts' | 'fish_audio' | 'gemini_tts',
       );
       setTtsDisclosureAccepted(ttsCloudProfile.disclosure_accepted);
     }
-  }, [activeTtsProfile, ttsLocalProfile, ttsCloudProfile]);
+  }, [activeTtsProfile, ttsLocalProfile, ttsOnnxProfile, ttsCloudProfile]);
 
   const currentStatus: ProviderProfileStatus = selectedBrainProfile?.status ?? 'missing';
   const statusInfo = STATUS_LABELS[currentStatus];

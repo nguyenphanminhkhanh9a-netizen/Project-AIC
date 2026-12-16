@@ -10,6 +10,7 @@ Enforces:
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import re
 import tempfile
@@ -1288,7 +1289,7 @@ async def import_onnx_voice_pack_endpoint(
                     )
                 tmp_fh.write(chunk)
 
-        extract_and_validate_onnx_voice_pack(tmp_path, dest_dir)
+        await asyncio.to_thread(extract_and_validate_onnx_voice_pack, tmp_path, dest_dir)
     except OnnxVoiceInstallerError as exc:
         safe_msg = sanitize_installer_error(exc.message, asset_root, dest_dir)
         raise HTTPException(
@@ -1319,7 +1320,7 @@ async def import_onnx_voice_pack_endpoint(
         existing = await repo.get("tts_onnx_default")
         next_extra: dict[str, Any] = dict(existing.extra_config_json or {}) if existing else {}
         next_extra["character_id"] = clean_id
-        next_extra["voice_pack_dir"] = str(dest_dir)
+        next_extra["voice_pack_dir"] = ""
         if "tts_enabled" not in next_extra:
             next_extra["tts_enabled"] = False
         await repo.upsert(

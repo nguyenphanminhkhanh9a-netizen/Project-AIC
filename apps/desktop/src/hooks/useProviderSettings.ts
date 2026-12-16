@@ -197,6 +197,19 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [connection],
   );
 
+  const refreshOnnxCatalog = useCallback(async (): Promise<OnnxCatalogEntryPublic[]> => {
+    if (!client) {
+      return [];
+    }
+    try {
+      const res = await client.getOnnxVoiceCatalog();
+      setOnnxCatalog(res.items);
+      return res.items;
+    } catch {
+      return [];
+    }
+  }, [client]);
+
   const refresh = useCallback(async () => {
     if (!client) {
       return;
@@ -219,13 +232,14 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       }
       setVaultAvailable(data.vault_available);
       setVaultError(data.vault_error);
+      void refreshOnnxCatalog();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể tải cấu hình AI Provider.';
       setFeedback({ kind: 'error', message: msg });
     } finally {
       setIsLoading(false);
     }
-  }, [client]);
+  }, [client, refreshOnnxCatalog]);
 
   useEffect(() => {
     void refresh();
@@ -986,18 +1000,48 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client],
   );
 
-  const refreshOnnxCatalog = useCallback(async (): Promise<OnnxCatalogEntryPublic[]> => {
+  useEffect(() => {
     if (!client) {
-      return [];
+      return;
     }
-    try {
-      const res = await client.getOnnxVoiceCatalog();
-      setOnnxCatalog(res.items);
-      return res.items;
-    } catch {
-      return [];
+    const state = onnxInstallStatus?.state;
+    const characterId = onnxInstallStatus?.character_id;
+    if (
+      !characterId ||
+      (state !== 'downloading' && state !== 'verifying' && state !== 'extracting')
+    ) {
+      return;
     }
-  }, [client]);
+    let cancelled = false;
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (cancelled || inFlight) {
+        return;
+      }
+      inFlight = true;
+      void client
+        .getOnnxInstallStatus(characterId)
+        .then((next) => {
+          if (cancelled) {
+            return;
+          }
+          setOnnxInstallStatus(next);
+          if (next.state === 'completed') {
+            void refreshOnnxCatalog();
+          }
+        })
+        .catch(() => {
+          // Keep polling on transient network errors until terminal state or unmount.
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [client, onnxInstallStatus?.character_id, onnxInstallStatus?.state, refreshOnnxCatalog]);
 
   const installOnnxVoicePack = useCallback(
     async (characterId: string, targetDir?: string | null): Promise<OnnxInstallStatus | null> => {

@@ -1,8 +1,14 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProviderSettingsPanel } from '../components/ProviderSettingsPanel';
-import type { AccessModeDescriptor, PublicConfigResponse } from '../lib/types';
+import { useProviderSettings } from '../hooks/useProviderSettings';
+import type {
+  AccessModeDescriptor,
+  ProviderProfilePublic,
+  PublicConfigResponse,
+  SidecarConnectionInfo,
+} from '../lib/types';
 
 const LLM_MODES: AccessModeDescriptor[] = [
   {
@@ -240,5 +246,198 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
         }),
       );
     });
+  });
+
+  it('syncs ttsOnnxProfile fields when profiles load asynchronously after mount', async () => {
+    const onSaveAndTestTtsOnnx = vi.fn().mockResolvedValue(true);
+    const baseProps = {
+      accessModes: LLM_MODES,
+      ttsAccessModes: TTS_MODES,
+      supportedModels: { gemini: ['gemini-2.5-flash'], onnx_sbv2: ['style-bert-vits2-onnx'] },
+      config: CONFIG,
+      vaultAvailable: true,
+      vaultError: null,
+      isLoading: false,
+      isSubmitting: false,
+      feedback: null,
+      characterId: 'miku_nakano',
+      onSaveAndTest: vi.fn().mockResolvedValue(true),
+      onSaveAndTestTtsLocal: vi.fn().mockResolvedValue(true),
+      onSaveAndTestTtsOnnx,
+      onSaveAndTestTtsCloud: vi.fn().mockResolvedValue(true),
+      onDeleteCredential: vi.fn().mockResolvedValue(true),
+      onBackToStage: vi.fn(),
+    };
+
+    const { rerender } = render(<ProviderSettingsPanel profiles={[]} {...baseProps} />);
+
+    const loadedProfile: ProviderProfilePublic = {
+      profile_id: 'tts_onnx_default',
+      capability: 'tts',
+      provider: 'onnx_sbv2',
+      model_id: 'style-bert-vits2-onnx',
+      access_mode: 'local',
+      base_url: 'local://onnx-sbv2',
+      status: 'configured',
+      has_credential: false,
+      disclosure_accepted: true,
+      extra_config: {
+        tts_enabled: true,
+        character_id: 'miku_nakano',
+        voice_pack_dir: 'D:\\Voices\\miku-onnx',
+        length_scale: 1.15,
+        sdp_ratio: 0.35,
+        emotion_prosody_enabled: false,
+      },
+      created_at: '2026-12-16T00:00:00Z',
+      updated_at: '2026-12-16T00:00:00Z',
+    };
+
+    rerender(<ProviderSettingsPanel profiles={[loadedProfile]} {...baseProps} />);
+
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+
+    const dirInput = screen.getByLabelText(/Thư mục gói giọng ngoài ổ đĩa/i) as HTMLInputElement;
+    expect(dirInput.value).toBe('D:\\Voices\\miku-onnx');
+    const prosodySwitch = screen.getByRole('checkbox', {
+      name: /Biểu cảm 9 cảm xúc tự động/i,
+    }) as HTMLInputElement;
+    expect(prosodySwitch.checked).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra Voice Pack ONNX/i }));
+    await waitFor(() => {
+      expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ttsEnabled: true,
+          characterId: 'miku_nakano',
+          voicePackDir: 'D:\\Voices\\miku-onnx',
+          lengthScale: 1.15,
+          sdpRatio: 0.35,
+          emotionProsodyEnabled: false,
+        }),
+      );
+    });
+  });
+});
+
+describe('useProviderSettings ONNX catalog & install status polling', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('loads ONNX catalog on refresh and polls getOnnxInstallStatus until completed', async () => {
+    vi.useFakeTimers();
+    let statusCalls = 0;
+    let catalogCalls = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/providers/profiles')) {
+        return new Response(
+          JSON.stringify({
+            profiles: [],
+            access_modes: LLM_MODES,
+            capability_access_modes: { tts: TTS_MODES, stt: [] },
+            supported_models: { gemini: ['gemini-2.5-flash'] },
+            vault_available: true,
+            vault_error: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/v1/providers/tts/onnx/catalog')) {
+        catalogCalls += 1;
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                character_id: 'miku_nakano',
+                label: 'Miku ONNX',
+                version: '1.0.0',
+                size_mb: 100,
+                license: 'MIT',
+                installed: statusCalls > 0,
+                install_status: {
+                  character_id: 'miku_nakano',
+                  state: statusCalls > 0 ? 'completed' : 'idle',
+                  progress_pct: statusCalls > 0 ? 100 : 0,
+                  downloaded_bytes: 0,
+                  total_bytes: 0,
+                  message: '',
+                  error: null,
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/v1/providers/tts/onnx/install')) {
+        return new Response(
+          JSON.stringify({
+            character_id: 'miku_nakano',
+            state: 'downloading',
+            progress_pct: 12,
+            downloaded_bytes: 120,
+            total_bytes: 1000,
+            message: 'Đang tải...',
+            error: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/v1/providers/tts/onnx/install/status')) {
+        statusCalls += 1;
+        return new Response(
+          JSON.stringify({
+            character_id: 'miku_nakano',
+            state: 'completed',
+            progress_pct: 100,
+            downloaded_bytes: 1000,
+            total_bytes: 1000,
+            message: 'Hoàn tất!',
+            error: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const conn: SidecarConnectionInfo = {
+      baseUrl: 'http://127.0.0.1:18421',
+      sessionToken: 'test-token',
+      wsUrl: 'ws://127.0.0.1:18421/ws/v1',
+    };
+
+    const { result, unmount } = renderHook(() => useProviderSettings(conn));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(catalogCalls).toBeGreaterThanOrEqual(1);
+    expect(result.current.onnxCatalog).toHaveLength(1);
+
+    await act(async () => {
+      await result.current.installOnnxVoicePack('miku_nakano');
+    });
+    expect(result.current.onnxInstallStatus?.state).toBe('downloading');
+    expect(result.current.onnxInstallStatus?.progress_pct).toBe(12);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1050);
+    });
+
+    expect(statusCalls).toBe(1);
+    expect(result.current.onnxInstallStatus?.state).toBe('completed');
+    expect(result.current.onnxInstallStatus?.progress_pct).toBe(100);
+    expect(catalogCalls).toBeGreaterThanOrEqual(2);
+
+    unmount();
   });
 });

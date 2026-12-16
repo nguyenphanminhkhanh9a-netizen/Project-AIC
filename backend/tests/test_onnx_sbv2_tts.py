@@ -787,6 +787,23 @@ class TestOnnxTier1ExpressiveEngineAndManager:
             assert good_import.status_code == 200
             assert good_import.json()["source_kind"] == "imported"
 
+            # 3b. Verify GET /profiles does NOT leak internal host path & profile /test works
+            profiles_res = client.get("/api/v1/providers/profiles", headers=headers)
+            assert profiles_res.status_code == 200
+            onnx_prof = next(
+                p
+                for p in profiles_res.json()["profiles"]
+                if p["profile_id"] == "tts_onnx_default"
+            )
+            assert onnx_prof["extra_config"]["voice_pack_dir"] == ""
+
+            test_prof = client.post(
+                "/api/v1/providers/profiles/tts_onnx_default/test",
+                headers=headers,
+            )
+            assert test_prof.status_code == 200
+            assert test_prof.json()["probe"]["ok"] is True
+
             # 4. Preview endpoint returns audio/wav with Cache-Control: no-store
             preview = client.post(
                 "/api/v1/providers/tts/onnx/preview",
@@ -899,3 +916,51 @@ class TestOnnxTier1ExpressiveEngineAndManager:
         )
         assert res2.success is True
         assert loaded_paths[-1] == pack_b.resolve() / "voice.onnx"
+
+    @pytest.mark.asyncio
+    async def test_catalog_downloader_isolates_target_dir_and_rejects_null_byte(
+        self, tmp_path: Path
+    ) -> None:
+        zip_bytes = _build_onnx_zip_bytes()
+        sha = hashlib.sha256(zip_bytes).hexdigest()
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=zip_bytes,
+                headers={"content-length": str(len(zip_bytes))},
+            )
+
+        entry = OnnxCatalogEntry(
+            character_id="miku_nakano",
+            label="Miku ONNX Test",
+            version="1.0.0",
+            size_mb=1,
+            license="MIT",
+            url="https://huggingface.co/open/miku/resolve/main/voice.zip",
+            sha256=sha,
+        )
+        parent_dir = tmp_path / "custom_voice_parent"
+        existing_file = parent_dir / "existing_pack" / "keep.txt"
+        existing_file.parent.mkdir(parents=True, exist_ok=True)
+        existing_file.write_text("do-not-delete", encoding="utf-8")
+
+        downloader = OnnxVoiceCatalogDownloader(
+            install_root=tmp_path / "default_install_root",
+            catalog=(entry,),
+            transport=httpx.MockTransport(handler),
+            min_free_disk_bytes=1024,
+        )
+
+        with pytest.raises(OnnxVoiceInstallerError) as exc_info:
+            downloader._dest_dir_for("miku_nakano", "D:\\Voices\\bad\x00path")
+        assert exc_info.value.error_code == "invalid_target_dir"
+
+        await downloader.start_install("miku_nakano", target_dir=str(parent_dir))
+        task = downloader._tasks.get("miku_nakano")
+        assert task is not None
+        await task
+
+        assert (parent_dir / "miku_nakano" / "onnx_voice" / "voice.onnx").is_file()
+        assert existing_file.is_file()
+        assert existing_file.read_text(encoding="utf-8") == "do-not-delete"
