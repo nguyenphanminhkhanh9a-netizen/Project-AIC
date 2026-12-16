@@ -46,6 +46,12 @@ _NEGATION_OR_INFO_PHRASES_NORM: tuple[str, ...] = (
     "who sings",
     "don't sing",
     "do not sing",
+    "to sing",
+    "can sing",
+    "like to sing",
+    "do you sing",
+    "want to sing",
+    "how to sing",
 )
 
 _HUMMING_KEYWORDS_NORM: tuple[str, ...] = (
@@ -72,7 +78,10 @@ _SINGING_TRIGGERS_NORM: tuple[str, ...] = (
     "hat len",
     "sing a song",
     "sing me",
-    "sing ",
+    "sing for me",
+    "please sing",
+    "can you sing",
+    "could you sing",
 )
 _SINGING_TRIGGERS_RAW: tuple[str, ...] = ("歌って",)
 
@@ -131,25 +140,44 @@ _ACCEPT_HUMMING_NORM: tuple[str, ...] = (
 )
 _ACCEPT_HUMMING_RAW: tuple[str, ...] = ("鼻歌",)
 
-_ACCEPT_FULL_NORM: tuple[str, ...] = (
-    "co",
-    "u",
-    "um",
-    "ok",
-    "okay",
-    "duoc",
+_ACCEPT_FULL_EXPLICIT_NORM: tuple[str, ...] = (
     "hat di",
     "hat cho minh",
     "hat cho to",
     "hat nhe",
-    "lam on",
-    "nho cau",
-    "yes",
-    "yeah",
-    "sure",
-    "please",
+    "hat mot bai",
+    "hat 1 bai",
+    "lam on hat",
+    "nho cau hat",
 )
-_ACCEPT_FULL_RAW: tuple[str, ...] = ("歌って", "お願い", "うん")
+_ACCEPT_FULL_EXPLICIT_RAW: tuple[str, ...] = ("歌って", "お願い")
+
+_SHORT_AFFIRM_HEADS_NORM: frozenset[str] = frozenset(
+    {"u", "um", "uh", "uhm", "ok", "okay", "duoc", "yes", "yeah", "sure", "please"}
+)
+_AFFIRM_PARTICLES_NORM: frozenset[str] = frozenset(
+    {
+        "di",
+        "nhe",
+        "nha",
+        "chu",
+        "a",
+        "luon",
+        "miku",
+        "nho",
+        "ne",
+        "voi",
+        "please",
+        "pls",
+        "ok",
+        "okay",
+        "sure",
+        "yes",
+    }
+)
+_ENGLISH_GENERIC_SONG_QUERIES: frozenset[str] = frozenset(
+    {"a song", "song", "something", "anything", "me", "for me", "please", "now"}
+)
 
 
 def _normalize_for_match(text: str) -> str:
@@ -224,8 +252,10 @@ def detect_singing_request(user_text: str) -> SingingRequestMatch | None:
     is_humming = any(raw in user_text for raw in _HUMMING_KEYWORDS_RAW) or any(
         _contains_norm_phrase(norm, kw) for kw in _HUMMING_KEYWORDS_NORM
     )
-    is_singing = any(raw in user_text for raw in _SINGING_TRIGGERS_RAW) or any(
-        _contains_norm_phrase(norm, kw) for kw in _SINGING_TRIGGERS_NORM
+    is_singing = (
+        any(raw in user_text for raw in _SINGING_TRIGGERS_RAW)
+        or any(_contains_norm_phrase(norm, kw) for kw in _SINGING_TRIGGERS_NORM)
+        or re.match(r"^sing\s+\S+", norm) is not None
     )
 
     if not is_humming and not is_singing:
@@ -245,6 +275,17 @@ def detect_singing_request(user_text: str) -> SingingRequestMatch | None:
             raw_q,
         )
         query = _WHITESPACE_RE.sub(" ", raw_q).strip()
+    else:
+        en_query_match = re.search(
+            r"(?:please\s+|can you\s+|could you\s+)?(?:sing|hum)\s+(?:me\s+|for me\s+)?(?:the song\s+|a song\s+)?(.+)$",
+            norm,
+        )
+        if en_query_match:
+            raw_q = en_query_match.group(1).strip()
+            raw_q = re.sub(r"\b(?:for me|to me|please|pls|now)\b", "", raw_q)
+            candidate_q = _WHITESPACE_RE.sub(" ", raw_q).strip()
+            if candidate_q and candidate_q not in _ENGLISH_GENERIC_SONG_QUERIES:
+                query = candidate_q
 
     return SingingRequestMatch(requested_kind=requested_kind, query=query)
 
@@ -287,10 +328,31 @@ def classify_offer_response(
     ):
         return "accept_humming"
 
-    if any(raw in user_text for raw in _ACCEPT_FULL_RAW) or any(
-        _contains_norm_phrase(norm, tok) for tok in _ACCEPT_FULL_NORM
+    if any(raw in user_text for raw in _ACCEPT_FULL_EXPLICIT_RAW) or any(
+        _contains_norm_phrase(norm, tok) for tok in _ACCEPT_FULL_EXPLICIT_NORM
     ):
         return "accept_full"
+
+    stripped_raw = user_text.strip()
+    if stripped_raw.startswith("うん") and len(stripped_raw) <= 12:
+        return "accept_full"
+
+    raw_clean = _WHITESPACE_RE.sub(" ", re.sub(r"[^\w\s]", " ", user_text.lower())).strip()
+    raw_tokens = raw_clean.split()
+    norm_tokens = norm.split()
+    if 1 <= len(raw_tokens) <= 4 and len(norm_tokens) == len(raw_tokens):
+        if (
+            len(norm_tokens) >= 2
+            and " ".join(norm_tokens[:2]) in {"lam on", "nho cau"}
+            and all(tok in _AFFIRM_PARTICLES_NORM for tok in norm_tokens[2:])
+        ):
+            return "accept_full"
+        if all(tok in _AFFIRM_PARTICLES_NORM for tok in norm_tokens[1:]):
+            if norm_tokens[0] == "co":
+                if raw_tokens[0] in {"có", "co"}:
+                    return "accept_full"
+            elif norm_tokens[0] in _SHORT_AFFIRM_HEADS_NORM:
+                return "accept_full"
 
     return "unrelated"
 
@@ -306,7 +368,10 @@ def match_song_by_query(
         return None
 
     same_kind = [s for s in songs if s.kind == preferred_kind]
-    search_pool = same_kind if same_kind else list(songs)
+    if preferred_kind == "humming":
+        search_pool = same_kind
+    else:
+        search_pool = same_kind if same_kind else list(songs)
 
     for song in search_pool:
         candidates = [_normalize_for_match(song.title), *(_normalize_for_match(a) for a in song.aliases)]

@@ -720,10 +720,13 @@ class ProactiveService:
                             ):
                                 last_id = self._last_humming_song_id.get(character_id)
                                 if len(humming_songs) >= 2 and last_id:
-                                    candidates = [s for s in humming_songs if s.id != last_id]
-                                    picked = candidates[0] if candidates else humming_songs[0]
+                                    candidates = [s for s in humming_songs if s.id != last_id] or list(
+                                        humming_songs
+                                    )
                                 else:
-                                    picked = humming_songs[0]
+                                    candidates = list(humming_songs)
+                                idx = max(0, min(int(self._rng() * len(candidates)), len(candidates) - 1))
+                                picked = candidates[idx]
                                 self._last_humming_song_id[character_id] = picked.id
                                 humming_reason = "allowed_inactivity_humming"
                                 event_record = ProactiveEventRecord(

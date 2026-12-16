@@ -589,3 +589,131 @@ class TestScenarios2And3OrchestratorSinging:
         ws.events.clear()
         await orch.handle_user_text("conv-song-1", "ừ")
         assert not any(e["type"] == EventType.CHARACTER_SINGING.value for e in ws.events)
+
+    def test_adversarial_offer_response_singing_request_and_humming_query_guards(self) -> None:
+        from app.domain.songbook import SongEntry
+        from app.orchestrator.songbook_director import (
+            classify_offer_response,
+            detect_singing_request,
+            match_song_by_query,
+        )
+
+        # False-positive comfort responses must remain 'unrelated'
+        for false_msg in (
+            "Mình đang cố gắng vượt qua mà khó quá",
+            "À hôm nay mình có cuộc họp lúc 3 giờ",
+            "Cô giáo mắng mình nữa",
+            "Mình cũng muốn được nghỉ ngơi sớm",
+            "Mình có việc bận rồi",
+        ):
+            assert classify_offer_response(false_msg) == "unrelated", false_msg
+
+        # Genuine short affirmations still return 'accept_full'
+        for yes_msg in ("Có", "Có chứ", "Ừ", "Ok", "Được nhé"):
+            assert classify_offer_response(yes_msg) == "accept_full", yes_msg
+
+        # English non-requests must NOT trigger singing
+        assert detect_singing_request("I want to learn how to sing") is None
+        assert detect_singing_request("Do you like to sing?") is None
+
+        # Explicit English request extracts song title
+        en_match = detect_singing_request("sing Sakura please")
+        assert en_match is not None
+        assert en_match.requested_kind == "full_song"
+        assert en_match.query == "sakura"
+
+        # Humming query NEVER falls back to full_song
+        only_full = [
+            SongEntry(
+                id="sakura_full",
+                title="Sakura",
+                aliases=["Hoa Anh Đào"],
+                kind="full_song",
+                moods=["happy"],
+                source="uploaded",
+                mime_type="audio/mp3",
+                file_size_bytes=1234,
+            )
+        ]
+        hum_req = detect_singing_request("ngâm nga bài Sakura")
+        assert hum_req is not None
+        assert hum_req.requested_kind == "humming"
+        assert match_song_by_query(only_full, hum_req.query, hum_req.requested_kind) is None
+
+    @pytest.mark.asyncio
+    async def test_mismatch_character_does_not_mutate_songbook_director(
+        self, tmp_path: Path
+    ) -> None:
+        import shutil
+
+        from app.orchestrator.conversation_orchestrator import OrchestratorTurnError
+
+        orch, ws, _sb, director = await self._build_orchestrator(tmp_path)
+        isolated_chars = tmp_path / "chars_isolated"
+        shutil.copytree(REAL_CHARACTERS_DIR / "miku_nakano", isolated_chars / "miku_nakano")
+        shutil.copytree(REAL_CHARACTERS_DIR / "miku_nakano", isolated_chars / "other_char")
+        manifest_path = isolated_chars / "other_char" / "manifest.json"
+        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_data["character_id"] = "other_char"
+        manifest_path.write_text(json.dumps(manifest_data), encoding="utf-8")
+        orch._characters_dir = isolated_chars
+
+        await orch.handle_user_text("conv-mismatch-1", "chào Miku")
+        ws.events.clear()
+
+        with pytest.raises(OrchestratorTurnError) as exc_info:
+            await orch.handle_user_text(
+                "conv-mismatch-1",
+                "dừng hát đi",
+                character_id="other_char",
+            )
+        assert exc_info.value.error_code == "character_conversation_mismatch"
+        assert not any(e["type"] == EventType.CHARACTER_SINGING_STOP.value for e in ws.events)
+        assert ("conv-mismatch-1", "other_char") not in director._sessions
+
+    @pytest.mark.asyncio
+    async def test_idle_humming_rotates_three_or_more_songs(self, tmp_path: Path) -> None:
+        db = DatabaseManager(str(tmp_path / "rotate3.db"))
+        now_dt = await TestScenario1IdleHummingEasterEgg()._seed_inactivity_db(db)
+        hub = SessionHub()
+        ws = _FakeWs()
+        await hub.connect("conv-rot-3", ws)
+        store = SongbookStore(custom_root=tmp_path / "custom_rot")
+        for idx in range(1, 4):
+            store.save_uploaded_song(
+                "miku_nakano",
+                filename=f"hum_{idx}.mp3",
+                data=_make_mp3_bytes(),
+                title=f"Hum {idx}",
+                kind="humming",
+            )
+
+        rolls = iter([0.0, 0.0, 0.0, 0.6, 0.0, 0.99])
+        svc = ProactiveService(
+            db_manager=db,
+            session_hub=hub,
+            songbook_store=store,
+            rng=lambda: next(rolls),
+        )
+        played_ids: list[str] = []
+        for step in range(3):
+            step_now = now_dt + timedelta(days=step)
+            if step > 0:
+                async with db.get_connection() as conn:
+                    await MessageRepository(conn).create(
+                        MessageRecord(
+                            id=f"msg-idle-rot-{step}",
+                            conversation_id="conv-idle-1",
+                            role="user",
+                            text="chào",
+                            locale="vi-VN",
+                            created_at=(step_now - timedelta(minutes=120)).isoformat(),
+                        )
+                    )
+            ws.events.clear()
+            await svc.evaluate_due_triggers("miku_nakano", now=step_now)
+            sing_evs = [e for e in ws.events if e["type"] == EventType.CHARACTER_SINGING.value]
+            assert len(sing_evs) == 1
+            played_ids.append(sing_evs[0]["payload"]["song_id"])
+
+        assert len(set(played_ids)) == 3

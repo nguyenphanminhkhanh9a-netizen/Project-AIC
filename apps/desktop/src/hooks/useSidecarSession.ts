@@ -963,24 +963,43 @@ export function useSidecarSession(
         onMouthLevelChange: (level) => {
           setMouthLevel(level);
         },
+        onQueueDrained: () => {
+          ttsActiveTurnsRef.current.clear();
+          const queued = pendingSongRef.current;
+          if (queued && !isMutedRef.current) {
+            pendingSongRef.current = null;
+            void startSongPlayback({
+              songId: queued.song_id,
+              characterId: queued.character_id,
+              title: queued.title,
+              kind: queued.kind,
+              trigger: queued.trigger,
+              volume: queued.volume,
+              lyrics: queued.lyrics,
+            });
+          }
+        },
       });
     }
     return audioQueueRef.current;
   }, [startSongPlayback]);
 
-  const stopAudio = useCallback(() => {
-    stopMuteTextLipSync();
-    audioQueueRef.current?.clear();
-    isSpeakingAudioRef.current = false;
-    ttsActiveTurnsRef.current.clear();
-    setIsSpeakingAudio(false);
-    setMouthLevel(0);
-    stopSinging(0);
-  }, [stopMuteTextLipSync, stopSinging]);
+  const stopAudio = useCallback(
+    (songFadeOutMs = 260) => {
+      stopMuteTextLipSync();
+      audioQueueRef.current?.clear();
+      isSpeakingAudioRef.current = false;
+      ttsActiveTurnsRef.current.clear();
+      setIsSpeakingAudio(false);
+      setMouthLevel(0);
+      stopSinging(songFadeOutMs);
+    },
+    [stopMuteTextLipSync, stopSinging],
+  );
 
   const playSongPreview = useCallback(
     async (song: SongEntry) => {
-      stopAudio();
+      stopAudio(0);
       await startSongPlayback({
         songId: song.id,
         characterId: activeCharacterIdRef.current,
@@ -999,7 +1018,7 @@ export function useSidecarSession(
       const next = !prev;
       isMutedRef.current = next;
       if (next) {
-        stopAudio();
+        stopAudio(260);
       } else {
         stopMuteTextLipSync();
       }
@@ -1380,6 +1399,12 @@ export function useSidecarSession(
         onTtsAudioChunk: (payload, envelope) => {
           if (payload.audio_id) {
             const turnId = payload.turn_id || envelope.turn_id || 'default-turn';
+            if (
+              pendingSongRef.current?.turn_id &&
+              pendingSongRef.current.turn_id !== turnId
+            ) {
+              pendingSongRef.current = null;
+            }
             ttsActiveTurnsRef.current.add(turnId);
             const chunkIndex = payload.chunk_index ?? 0;
             enqueueEphemeralAudioChunk(turnId, chunkIndex, payload.audio_id, payload.is_final);
@@ -1388,6 +1413,23 @@ export function useSidecarSession(
         onCharacterSinging: (payload) => {
           if (!enableAudioPlaybackRef.current || isMutedRef.current) {
             return;
+          }
+          if (payload.trigger === 'idle_humming' && payload.emotion) {
+            const nextEmotion = normalizeEmotionKey(payload.emotion);
+            activeEmotionRef.current = nextEmotion;
+            setActiveEmotion(nextEmotion);
+            if (activeVnRigRef.current) {
+              const nextVn = buildInitialVnStateFromRig(
+                activeVnRigRef.current,
+                nextEmotion,
+                MOOD_PRESETS[nextEmotion].intensity,
+                characterRef.current?.active_vn_outfit,
+                characterRef.current?.vn_schedule_enabled ?? false,
+              );
+              if (nextVn) {
+                setActiveVnState(nextVn);
+              }
+            }
           }
           const turnId = payload.turn_id ?? null;
           const shouldWaitForIntroTts =
@@ -1438,6 +1480,8 @@ export function useSidecarSession(
       notifyPlaceholder,
       refreshCharacters,
       startMuteTextLipSync,
+      startSongPlayback,
+      stopSinging,
     ],
   );
 
@@ -1780,8 +1824,7 @@ export function useSidecarSession(
       }
       const prevCharacterId = activeCharacterIdRef.current;
       const prevConversationId = conversationIdRef.current;
-      stopAudio();
-      stopSinging(260);
+      stopAudio(260);
       activeTurnIdRef.current = null;
       setIsThinking(false);
       setMissingKeyError(null);
@@ -2040,8 +2083,7 @@ export function useSidecarSession(
       if (!cleanText) {
         return;
       }
-      stopAudio();
-      stopSinging(260);
+      stopAudio(260);
       pendingCharacterSwitchRef.current = null;
       activeTurnIdRef.current = null;
       setMissingKeyError(null);
@@ -2143,12 +2185,11 @@ export function useSidecarSession(
         }
       }
     },
-    [character, conversationId, notifyPlaceholder],
+    [character, conversationId, notifyPlaceholder, stopSinging],
   );
 
   const startNewConversation = useCallback(async () => {
-    stopAudio();
-    stopSinging(260);
+    stopAudio(260);
     pendingCharacterSwitchRef.current = null;
     activeTurnIdRef.current = null;
     setLastTurnLatency(null);
@@ -2196,8 +2237,7 @@ export function useSidecarSession(
         return;
       }
 
-      stopAudio();
-      stopSinging(260);
+      stopAudio(260);
       pendingCharacterSwitchRef.current = null;
       activeTurnIdRef.current = null;
       setLastTurnLatency(null);
@@ -2270,8 +2310,7 @@ export function useSidecarSession(
       setJournalEntries((prev) => prev.filter((entry) => entry.conversationId !== trimmedId));
 
       if (trimmedId === conversationIdRef.current) {
-        stopAudio();
-        stopSinging(260);
+        stopAudio(260);
         activeTurnIdRef.current = null;
         setIsThinking(false);
         setMissingKeyError(null);

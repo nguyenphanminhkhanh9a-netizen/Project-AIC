@@ -12,6 +12,7 @@ export interface AudioQueuePlayerOptions {
   fetchAudioBlob: (audioId: string) => Promise<Blob>;
   onSpeakingChange: (speaking: boolean) => void;
   onMouthLevelChange?: (level: MouthLevel) => void;
+  onQueueDrained?: () => void;
 }
 
 interface PendingSlot {
@@ -31,12 +32,14 @@ export class AudioQueuePlayer {
   private readonly fetchAudioBlob: (audioId: string) => Promise<Blob>;
   private readonly onSpeakingChange: (speaking: boolean) => void;
   private readonly onMouthLevelChange?: (level: MouthLevel) => void;
+  private readonly onQueueDrained?: () => void;
   private readonly lipSyncAnalyser = new LipSyncAnalyser();
 
   private generation = 0;
   private activeTurnId: string | null = null;
   private nextPlayIndex = 0;
   private isPlaying = false;
+  private hasEnqueuedSinceDrain = false;
   private currentAudio: HTMLAudioElement | null = null;
   private currentAudioUrl: string | null = null;
   private readonly slots = new Map<number, PendingSlot>();
@@ -47,6 +50,7 @@ export class AudioQueuePlayer {
     this.fetchAudioBlob = options.fetchAudioBlob;
     this.onSpeakingChange = options.onSpeakingChange;
     this.onMouthLevelChange = options.onMouthLevelChange;
+    this.onQueueDrained = options.onQueueDrained;
   }
 
   enqueue(chunk: QueuedAudioChunkInput): void {
@@ -60,6 +64,7 @@ export class AudioQueuePlayer {
       this.clear();
     }
     this.activeTurnId = turnId;
+    this.hasEnqueuedSinceDrain = true;
 
     const existingSlot = this.slots.get(chunk.chunkIndex);
     if (existingSlot?.blobUrl) {
@@ -120,6 +125,7 @@ export class AudioQueuePlayer {
     this.generation += 1;
     this.activeTurnId = null;
     this.nextPlayIndex = 0;
+    this.hasEnqueuedSinceDrain = false;
 
     if (this.currentAudio) {
       this.currentAudio.onended = null;
@@ -156,9 +162,15 @@ export class AudioQueuePlayer {
     while (true) {
       const nextSlot = this.slots.get(this.nextPlayIndex);
       if (!nextSlot || !nextSlot.ready) {
-        if (this.slots.size === 0 && this.isPlaying) {
-          this.isPlaying = false;
-          this.onSpeakingChange(false);
+        if (this.slots.size === 0 && this.currentAudio === null) {
+          if (this.isPlaying) {
+            this.isPlaying = false;
+            this.onSpeakingChange(false);
+          }
+          if (this.hasEnqueuedSinceDrain) {
+            this.hasEnqueuedSinceDrain = false;
+            this.onQueueDrained?.();
+          }
         }
         return;
       }

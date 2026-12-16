@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Annotated
 
@@ -12,12 +13,13 @@ from fastapi import (
     Form,
     HTTPException,
     Request,
-    Response,
     UploadFile,
     status,
 )
+from fastapi.responses import FileResponse
 
 from app.api.v1.characters import resolve_characters_dir
+from app.api.v1.orchestrator_deps import get_songbook_store_from_state
 from app.core.security import verify_session_token
 from app.domain.songbook import (
     SongbookListResponse,
@@ -50,12 +52,7 @@ def _resolve_chars_dir(request: Request) -> Path:
 
 
 def _resolve_songbook_store(request: Request) -> SongbookStore:
-    existing = getattr(request.app.state, "songbook_store", None)
-    if isinstance(existing, SongbookStore):
-        return existing
-    store = SongbookStore()
-    request.app.state.songbook_store = store
-    return store
+    return get_songbook_store_from_state(request.app.state)
 
 
 def _ensure_character_exists(chars_dir: Path, character_id: str) -> str:
@@ -166,7 +163,7 @@ async def upload_character_song(
         total_bytes += len(chunk)
         if total_bytes > MAX_SONG_UPLOAD_BYTES:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail={
                     "error": "song_too_large",
                     "message": "Tệp âm thanh vượt quá giới hạn tối đa 25 MB.",
@@ -176,7 +173,8 @@ async def upload_character_song(
 
     data = b"".join(chunks)
     try:
-        return store.save_uploaded_song(
+        return await asyncio.to_thread(
+            store.save_uploaded_song,
             clean_id,
             filename=file.filename or "",
             data=data,
@@ -231,7 +229,7 @@ async def get_character_song_audio(
     song_id: str,
     request: Request,
     _token: str = Depends(verify_session_token),
-) -> Response:
+) -> FileResponse:
     chars_dir = _resolve_chars_dir(request)
     clean_id = _ensure_character_exists(chars_dir, character_id)
     db = _resolve_db(request)
@@ -249,8 +247,8 @@ async def get_character_song_audio(
             detail={"error": exc.error_code, "message": exc.message},
         ) from exc
 
-    return Response(
-        content=resolved.file_path.read_bytes(),
+    return FileResponse(
+        resolved.file_path,
         media_type=resolved.entry.mime_type,
         headers={"Cache-Control": "no-store"},
     )

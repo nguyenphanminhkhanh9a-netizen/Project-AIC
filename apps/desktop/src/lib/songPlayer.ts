@@ -47,7 +47,8 @@ export class CharacterSongPlayer {
     }
   }
 
-  private cleanupAudioElement(): void {
+  private cleanupAudioElement(emitStopped = true): void {
+    const hadActivePlayback = this.currentAudio !== null || this.currentObjectUrl !== null;
     this.clearFadeTimer();
     this.lipSync.stop();
     if (this.currentAudio) {
@@ -72,7 +73,9 @@ export class CharacterSongPlayer {
       this.callbacks.onLyricChange?.(null);
     }
     this.callbacks.onMouthLevelChange?.(0);
-    this.callbacks.onPlayingChange?.(false);
+    if (emitStopped && hadActivePlayback) {
+      this.callbacks.onPlayingChange?.(false);
+    }
   }
 
   private emitCurrentLyric(currentTimeSec: number): void {
@@ -100,7 +103,7 @@ export class CharacterSongPlayer {
     if (this.disposed) {
       return;
     }
-    this.cleanupAudioElement();
+    this.cleanupAudioElement(false);
 
     const objectUrl = URL.createObjectURL(input.blob);
     const audio = new Audio(objectUrl);

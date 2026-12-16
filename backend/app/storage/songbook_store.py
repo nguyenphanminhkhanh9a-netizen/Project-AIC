@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -124,6 +125,7 @@ class SongbookStore:
 
     def __init__(self, *, custom_root: Path | None = None) -> None:
         self._custom_root = custom_root
+        self._io_lock = threading.Lock()
 
     def _uploaded_songs_dir(self, character_id: str) -> Path:
         root = self._custom_root if self._custom_root is not None else CustomAssetStore().root_dir
@@ -377,68 +379,69 @@ class SongbookStore:
         songs_dir.mkdir(parents=True, exist_ok=True)
         manifest_path = songs_dir / "songbook.json"
 
-        existing_items: list[dict[str, Any]] = []
-        existing_ids: set[str] = set()
-        if manifest_path.is_file():
+        with self._io_lock:
+            existing_items: list[dict[str, Any]] = []
+            existing_ids: set[str] = set()
+            if manifest_path.is_file():
+                try:
+                    raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    raw_list = (
+                        raw_manifest.get("songs", [])
+                        if isinstance(raw_manifest, dict)
+                        else raw_manifest
+                        if isinstance(raw_manifest, list)
+                        else []
+                    )
+                    for item in raw_list:
+                        if isinstance(item, dict) and isinstance(item.get("id"), str):
+                            existing_items.append(item)
+                            existing_ids.add(item["id"])
+                except (OSError, ValueError):
+                    existing_items = []
+
+            clean_title = title.strip()[:120] or Path(clean_name).stem or "Untitled"
+            song_id = _slugify_song_id(f"{clean_title}_{uuid4().hex[:6]}", existing_ids)
+            stored_filename = f"{song_id}{suffix}"
+            dest_audio_path = CharacterPackLoader.safe_resolve_path(songs_dir, stored_filename)
+
+            # Atomic write for audio bytes
+            tmp_fd, tmp_name = tempfile.mkstemp(dir=songs_dir, prefix=".song_", suffix=".part")
+            tmp_path = Path(tmp_name)
             try:
-                raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                raw_list = (
-                    raw_manifest.get("songs", [])
-                    if isinstance(raw_manifest, dict)
-                    else raw_manifest
-                    if isinstance(raw_manifest, list)
-                    else []
-                )
-                for item in raw_list:
-                    if isinstance(item, dict) and isinstance(item.get("id"), str):
-                        existing_items.append(item)
-                        existing_ids.add(item["id"])
-            except (OSError, ValueError):
-                existing_items = []
+                with os.fdopen(tmp_fd, "wb") as fh:
+                    fh.write(data)
+                os.replace(tmp_path, dest_audio_path)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
 
-        clean_title = title.strip()[:120] or Path(clean_name).stem or "Untitled"
-        song_id = _slugify_song_id(f"{clean_title}_{uuid4().hex[:6]}", existing_ids)
-        stored_filename = f"{song_id}{suffix}"
-        dest_audio_path = CharacterPackLoader.safe_resolve_path(songs_dir, stored_filename)
+            norm_aliases = [a.strip()[:80] for a in (aliases or []) if a.strip()]
+            norm_moods = [m.strip().lower()[:32] for m in (moods or []) if m.strip()]
+            if not norm_moods:
+                norm_moods = ["calm", "comforting"] if kind == "humming" else ["happy", "gentle"]
 
-        # Atomic write for audio bytes
-        tmp_fd, tmp_name = tempfile.mkstemp(dir=songs_dir, prefix=".song_", suffix=".part")
-        tmp_path = Path(tmp_name)
-        try:
-            with os.fdopen(tmp_fd, "wb") as fh:
-                fh.write(data)
-            os.replace(tmp_path, dest_audio_path)
-        except Exception:
-            tmp_path.unlink(missing_ok=True)
-            raise
+            new_item: dict[str, Any] = {
+                "id": song_id,
+                "title": clean_title,
+                "aliases": norm_aliases,
+                "kind": kind,
+                "moods": norm_moods,
+                "audio_path": stored_filename,
+                "lyrics": [],
+            }
+            existing_items.append(new_item)
 
-        norm_aliases = [a.strip()[:80] for a in (aliases or []) if a.strip()]
-        norm_moods = [m.strip().lower()[:32] for m in (moods or []) if m.strip()]
-        if not norm_moods:
-            norm_moods = ["calm", "comforting"] if kind == "humming" else ["happy", "gentle"]
-
-        new_item: dict[str, Any] = {
-            "id": song_id,
-            "title": clean_title,
-            "aliases": norm_aliases,
-            "kind": kind,
-            "moods": norm_moods,
-            "audio_path": stored_filename,
-            "lyrics": [],
-        }
-        existing_items.append(new_item)
-
-        manifest_tmp_fd, manifest_tmp_name = tempfile.mkstemp(
-            dir=songs_dir, prefix=".songbook_", suffix=".json.part"
-        )
-        manifest_tmp_path = Path(manifest_tmp_name)
-        try:
-            with os.fdopen(manifest_tmp_fd, "w", encoding="utf-8") as fh:
-                json.dump({"schema_version": "1.0", "songs": existing_items}, fh, ensure_ascii=False, indent=2)
-            os.replace(manifest_tmp_path, manifest_path)
-        except Exception:
-            manifest_tmp_path.unlink(missing_ok=True)
-            raise
+            manifest_tmp_fd, manifest_tmp_name = tempfile.mkstemp(
+                dir=songs_dir, prefix=".songbook_", suffix=".json.part"
+            )
+            manifest_tmp_path = Path(manifest_tmp_name)
+            try:
+                with os.fdopen(manifest_tmp_fd, "w", encoding="utf-8") as fh:
+                    json.dump({"schema_version": "1.0", "songs": existing_items}, fh, ensure_ascii=False, indent=2)
+                os.replace(manifest_tmp_path, manifest_path)
+            except Exception:
+                manifest_tmp_path.unlink(missing_ok=True)
+                raise
 
         return SongEntry(
             id=song_id,
@@ -475,28 +478,36 @@ class SongbookStore:
         songs_dir = self._uploaded_songs_dir(clean_char_id)
         manifest_path = songs_dir / "songbook.json"
 
-        rec.file_path.unlink(missing_ok=True)
-        if manifest_path.is_file():
-            try:
-                raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                raw_list = (
-                    raw_manifest.get("songs", [])
-                    if isinstance(raw_manifest, dict)
-                    else raw_manifest
-                    if isinstance(raw_manifest, list)
-                    else []
-                )
-                kept = [
-                    item
-                    for item in raw_list
-                    if isinstance(item, dict) and item.get("id") != rec.entry.id
-                ]
-                manifest_path.write_text(
-                    json.dumps({"schema_version": "1.0", "songs": kept}, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
-            except (OSError, ValueError):
-                pass
+        with self._io_lock:
+            rec.file_path.unlink(missing_ok=True)
+            if manifest_path.is_file():
+                try:
+                    raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    raw_list = (
+                        raw_manifest.get("songs", [])
+                        if isinstance(raw_manifest, dict)
+                        else raw_manifest
+                        if isinstance(raw_manifest, list)
+                        else []
+                    )
+                    kept = [
+                        item
+                        for item in raw_list
+                        if isinstance(item, dict) and item.get("id") != rec.entry.id
+                    ]
+                    manifest_tmp_fd, manifest_tmp_name = tempfile.mkstemp(
+                        dir=songs_dir, prefix=".songbook_", suffix=".json.part"
+                    )
+                    manifest_tmp_path = Path(manifest_tmp_name)
+                    try:
+                        with os.fdopen(manifest_tmp_fd, "w", encoding="utf-8") as fh:
+                            json.dump({"schema_version": "1.0", "songs": kept}, fh, ensure_ascii=False, indent=2)
+                        os.replace(manifest_tmp_path, manifest_path)
+                    except Exception:
+                        manifest_tmp_path.unlink(missing_ok=True)
+                        raise
+                except (OSError, ValueError):
+                    pass
 
     async def get_settings(
         self,

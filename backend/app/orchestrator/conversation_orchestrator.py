@@ -244,46 +244,6 @@ class ConversationOrchestrator:
                 type(exc).__name__,
             )
             active_memories = []
-        turn_plan = SongbookTurnPlan()
-        try:
-            async with self._db_manager.get_connection() as sb_conn:
-                await run_migrations(sb_conn)
-                songs = await self._songbook_store.list_songs(
-                    sb_conn,
-                    character_id,
-                    characters_dir=self._characters_dir,
-                )
-                songbook_settings = await self._songbook_store.get_settings(sb_conn, character_id)
-            turn_plan = self._songbook_director.prepare_turn(
-                conversation_id=conversation_id,
-                character_id=character_id,
-                user_text=clean_text,
-                songs=songs,
-                settings=songbook_settings,
-            )
-        except Exception as exc:  # noqa: BLE001 - songbook failure must never block chat
-            logger.warning(
-                "Non-fatal songbook preparation failure for character=%s (%s)",
-                character_id,
-                type(exc).__name__,
-            )
-
-        if turn_plan.stop_singing:
-            await self._session_hub.broadcast(
-                conversation_id,
-                EventEnvelope.create(
-                    event_type=EventType.CHARACTER_SINGING_STOP,
-                    conversation_id=conversation_id,
-                    turn_id=resolved_turn_id,
-                    payload={"character_id": character_id, "reason": "user_request"},
-                ),
-            )
-
-        system_instruction = self._prompt_composer.build_system_instruction(
-            persona,
-            memories=active_memories,
-            extra_directives=turn_plan.extra_directives,
-        )
 
         user_message_id = str(uuid4())
         mismatch_character_id: str | None = None
@@ -359,6 +319,47 @@ class ConversationOrchestrator:
                 ),
             )
             raise OrchestratorTurnError("character_conversation_mismatch", mismatch_msg)
+
+        turn_plan = SongbookTurnPlan()
+        try:
+            async with self._db_manager.get_connection() as sb_conn:
+                await run_migrations(sb_conn)
+                songs = await self._songbook_store.list_songs(
+                    sb_conn,
+                    character_id,
+                    characters_dir=self._characters_dir,
+                )
+                songbook_settings = await self._songbook_store.get_settings(sb_conn, character_id)
+            turn_plan = self._songbook_director.prepare_turn(
+                conversation_id=conversation_id,
+                character_id=character_id,
+                user_text=clean_text,
+                songs=songs,
+                settings=songbook_settings,
+            )
+        except Exception as exc:  # noqa: BLE001 - songbook failure must never block chat
+            logger.warning(
+                "Non-fatal songbook preparation failure for character=%s (%s)",
+                character_id,
+                type(exc).__name__,
+            )
+
+        if turn_plan.stop_singing:
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.CHARACTER_SINGING_STOP,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={"character_id": character_id, "reason": "user_request"},
+                ),
+            )
+
+        system_instruction = self._prompt_composer.build_system_instruction(
+            persona,
+            memories=active_memories,
+            extra_directives=turn_plan.extra_directives,
+        )
 
         await self._session_hub.broadcast(
             conversation_id,
