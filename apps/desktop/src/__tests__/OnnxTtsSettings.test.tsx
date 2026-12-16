@@ -318,6 +318,188 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
       );
     });
   });
+
+  it('renders DeBERTa Soul Engine card, supports scan/download/cancel, and forwards bertModelDir & soulEngineEnabled', async () => {
+    const onRefreshOnnxBertStatus = vi.fn().mockResolvedValue({
+      ready: false,
+      source_kind: 'missing',
+      state: 'idle',
+      progress_percent: 0,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      model_size_mb: 0,
+      active_providers: ['CPUExecutionProvider'],
+      message: 'Chưa có bộ não',
+      error: null,
+    });
+    const onDownloadOnnxBert = vi.fn().mockResolvedValue({
+      ready: false,
+      source_kind: 'missing',
+      state: 'downloading',
+      progress_percent: 42,
+      downloaded_bytes: 250,
+      total_bytes: 600,
+      model_size_mb: 0,
+      active_providers: ['CPUExecutionProvider'],
+      message: 'Đang tải...',
+      error: null,
+    });
+    const onCancelOnnxBertDownload = vi.fn().mockResolvedValue({
+      ready: false,
+      source_kind: 'missing',
+      state: 'cancelled',
+      progress_percent: 0,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      model_size_mb: 0,
+      active_providers: ['CPUExecutionProvider'],
+      message: 'Đã hủy',
+      error: null,
+    });
+    const onPreviewOnnxVoice = vi.fn().mockResolvedValue(new Blob(['RIFF'], { type: 'audio/wav' }));
+    const onSaveAndTestTtsOnnx = vi.fn().mockResolvedValue(true);
+
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: vi.fn(() => 'blob:onnx-soul-preview-wav'),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.stubGlobal(
+      'Audio',
+      vi.fn(() => ({
+        play: vi.fn(async () => undefined),
+        pause: vi.fn(),
+        currentTime: 0,
+        onended: null,
+        onerror: null,
+      })),
+    );
+
+    const { rerender } = render(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={LLM_MODES}
+        ttsAccessModes={TTS_MODES}
+        supportedModels={{ gemini: ['gemini-2.5-flash'], onnx_sbv2: ['style-bert-vits2-onnx'] }}
+        config={CONFIG}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        characterId="miku_nakano"
+        onnxBertStatus={{
+          ready: false,
+          source_kind: 'missing',
+          state: 'idle',
+          progress_percent: 0,
+          downloaded_bytes: 0,
+          total_bytes: 0,
+          model_size_mb: 0,
+          active_providers: ['CPUExecutionProvider'],
+          message: 'Chưa có bộ não',
+          error: null,
+        }}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsLocal={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsOnnx={onSaveAndTestTtsOnnx}
+        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
+        onPreviewOnnxVoice={onPreviewOnnxVoice}
+        onRefreshOnnxBertStatus={onRefreshOnnxBertStatus}
+        onDownloadOnnxBert={onDownloadOnnxBert}
+        onCancelOnnxBertDownload={onCancelOnnxBertDownload}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    fireEvent.click(screen.getByRole('radio', { name: /ONNX Nhẹ máy/i }));
+
+    expect(screen.getByText(/Bộ não Ngữ điệu & Thổi hồn/i)).toBeInTheDocument();
+    expect(screen.getByText('Chưa có bộ não ngữ điệu')).toBeInTheDocument();
+
+    const bertInput = screen.getByLabelText(/Thư mục DeBERTa ONNX tùy chọn/i);
+    fireEvent.change(bertInput, { target: { value: 'D:\\Voices\\sbv2-tools\\deberta-jp-onnx' } });
+    fireEvent.click(screen.getByRole('button', { name: /Quét bộ não/i }));
+    await waitFor(() => {
+      expect(onRefreshOnnxBertStatus).toHaveBeenCalledWith(
+        'D:\\Voices\\sbv2-tools\\deberta-jp-onnx',
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Tải bộ não ngữ điệu/i }));
+    await waitFor(() => {
+      expect(onDownloadOnnxBert).toHaveBeenCalledWith('D:\\Voices\\sbv2-tools\\deberta-jp-onnx');
+    });
+
+    // Rerender with downloading status to verify Cancel button
+    rerender(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={LLM_MODES}
+        ttsAccessModes={TTS_MODES}
+        supportedModels={{ gemini: ['gemini-2.5-flash'], onnx_sbv2: ['style-bert-vits2-onnx'] }}
+        config={CONFIG}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        characterId="miku_nakano"
+        onnxBertStatus={{
+          ready: false,
+          source_kind: 'missing',
+          state: 'downloading',
+          progress_percent: 42,
+          downloaded_bytes: 250,
+          total_bytes: 600,
+          model_size_mb: 0,
+          active_providers: ['CPUExecutionProvider'],
+          message: 'Đang tải...',
+          error: null,
+        }}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsLocal={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsOnnx={onSaveAndTestTtsOnnx}
+        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
+        onPreviewOnnxVoice={onPreviewOnnxVoice}
+        onRefreshOnnxBertStatus={onRefreshOnnxBertStatus}
+        onDownloadOnnxBert={onDownloadOnnxBert}
+        onCancelOnnxBertDownload={onCancelOnnxBertDownload}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Hủy tải \(42%\)/i }));
+    await waitFor(() => {
+      expect(onCancelOnnxBertDownload).toHaveBeenCalledTimes(1);
+    });
+
+    // Toggle Soul Engine switch, preview and save
+    const soulToggle = screen.getByRole('checkbox', { name: /Thổi hồn ngữ điệu/i });
+    fireEvent.click(soulToggle);
+    fireEvent.click(screen.getByRole('button', { name: /Nghe thử giọng ONNX/i }));
+    await waitFor(() => {
+      expect(onPreviewOnnxVoice).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bert_model_dir: 'D:\\Voices\\sbv2-tools\\deberta-jp-onnx',
+          soul_engine_enabled: false,
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
+    await waitFor(() => {
+      expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bertModelDir: 'D:\\Voices\\sbv2-tools\\deberta-jp-onnx',
+          soulEngineEnabled: false,
+        }),
+      );
+    });
+  });
 });
 
 describe('useProviderSettings ONNX catalog & install status polling', () => {
@@ -437,6 +619,98 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
     expect(result.current.onnxInstallStatus?.state).toBe('completed');
     expect(result.current.onnxInstallStatus?.progress_pct).toBe(100);
     expect(catalogCalls).toBeGreaterThanOrEqual(2);
+
+    unmount();
+  });
+
+  it('polls DeBERTa download status while downloading in useProviderSettings', async () => {
+    vi.useFakeTimers();
+    let bertStatusCalls = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/v1/providers/profiles')) {
+        return new Response(
+          JSON.stringify({
+            profiles: [],
+            access_modes: [],
+            capability_access_modes: {},
+            supported_models: {},
+            vault_available: true,
+            vault_error: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/v1/providers/tts/onnx/catalog')) {
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/v1/providers/tts/onnx/bert/download')) {
+        return new Response(
+          JSON.stringify({
+            ready: false,
+            source_kind: 'missing',
+            state: 'downloading',
+            progress_percent: 25,
+            downloaded_bytes: 150,
+            total_bytes: 600,
+            model_size_mb: 0,
+            active_providers: ['CPUExecutionProvider'],
+            message: 'Đang tải...',
+            error: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/v1/providers/tts/onnx/bert/status')) {
+        bertStatusCalls += 1;
+        return new Response(
+          JSON.stringify({
+            ready: true,
+            source_kind: 'managed',
+            state: 'completed',
+            progress_percent: 100,
+            downloaded_bytes: 600,
+            total_bytes: 600,
+            model_size_mb: 623.0,
+            active_providers: ['CPUExecutionProvider'],
+            message: 'Sẵn sàng',
+            error: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    const conn: SidecarConnectionInfo = {
+      baseUrl: 'http://127.0.0.1:18421',
+      sessionToken: 'test-token',
+      wsUrl: 'ws://127.0.0.1:18421/ws/v1',
+    };
+
+    const { result, unmount } = renderHook(() => useProviderSettings(conn));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await result.current.downloadOnnxBert();
+    });
+    expect(result.current.onnxBertStatus?.state).toBe('downloading');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1050);
+    });
+
+    expect(bertStatusCalls).toBe(1);
+    expect(result.current.onnxBertStatus?.state).toBe('completed');
+    expect(result.current.onnxBertStatus?.ready).toBe(true);
 
     unmount();
   });

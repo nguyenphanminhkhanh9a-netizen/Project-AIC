@@ -16,6 +16,7 @@ import type {
   EmotionKey,
   GptSovitsEmotionRefEntry,
   GptSovitsServerStatus,
+  OnnxBertStatus,
   OnnxCatalogEntryPublic,
   OnnxInstallStatus,
   OnnxVoicePackInspection,
@@ -74,10 +75,12 @@ interface ProviderSettingsPanelProps {
   onnxPackInspection?: OnnxVoicePackInspection | null;
   onnxCatalog?: OnnxCatalogEntryPublic[];
   onnxInstallStatus?: OnnxInstallStatus | null;
+  onnxBertStatus?: OnnxBertStatus | null;
   isOnnxBusy?: boolean;
   onInspectOnnxVoicePack?: (
     characterId: string,
     voicePackDir?: string | null,
+    bertModelDir?: string | null,
   ) => Promise<OnnxVoicePackInspection | null>;
   onImportOnnxVoicePack?: (
     characterId: string,
@@ -89,6 +92,9 @@ interface ProviderSettingsPanelProps {
     targetDir?: string | null,
   ) => Promise<OnnxInstallStatus | null>;
   onCancelOnnxInstall?: (characterId: string) => Promise<OnnxInstallStatus | null>;
+  onRefreshOnnxBertStatus?: (bertModelDir?: string | null) => Promise<OnnxBertStatus | null>;
+  onDownloadOnnxBert?: (targetDir?: string | null) => Promise<OnnxBertStatus | null>;
+  onCancelOnnxBertDownload?: () => Promise<OnnxBertStatus | null>;
   characterId?: string;
   onSaveSttByok?: (sttLanguage?: SttLanguageOption) => Promise<boolean>;
   onSaveSttGroq?: (sttLanguage?: SttLanguageOption) => Promise<boolean>;
@@ -251,12 +257,16 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onnxPackInspection = null,
   onnxCatalog = [],
   onnxInstallStatus = null,
+  onnxBertStatus = null,
   isOnnxBusy = false,
   onInspectOnnxVoicePack,
   onImportOnnxVoicePack,
   onPreviewOnnxVoice,
   onInstallOnnxVoicePack,
   onCancelOnnxInstall,
+  onRefreshOnnxBertStatus,
+  onDownloadOnnxBert,
+  onCancelOnnxBertDownload,
   characterId = 'miku_nakano',
   onSaveSttByok,
   onSaveSttGroq,
@@ -453,6 +463,14 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const [onnxVoicePackDir, setOnnxVoicePackDir] = useState<string>(
     typeof onnxExtra.voice_pack_dir === 'string' ? onnxExtra.voice_pack_dir : '',
   );
+  const [onnxBertDir, setOnnxBertDir] = useState<string>(
+    typeof onnxExtra.bert_model_dir === 'string' ? onnxExtra.bert_model_dir : '',
+  );
+  const onnxBertDirRef = useRef<string>(onnxBertDir);
+  onnxBertDirRef.current = onnxBertDir;
+  const [onnxSoulEngineEnabled, setOnnxSoulEngineEnabled] = useState<boolean>(
+    typeof onnxExtra.soul_engine_enabled === 'boolean' ? onnxExtra.soul_engine_enabled : true,
+  );
   const [onnxEmotionProsodyEnabled, setOnnxEmotionProsodyEnabled] = useState<boolean>(
     typeof onnxExtra.emotion_prosody_enabled === 'boolean'
       ? onnxExtra.emotion_prosody_enabled
@@ -462,7 +480,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     typeof onnxExtra.length_scale === 'number' ? onnxExtra.length_scale : 1.0,
   );
   const [onnxSdpRatio, setOnnxSdpRatio] = useState<number>(
-    typeof onnxExtra.sdp_ratio === 'number' ? onnxExtra.sdp_ratio : 0.2,
+    typeof onnxExtra.sdp_ratio === 'number' ? onnxExtra.sdp_ratio : 0.45,
   );
   const [onnxPreviewEmotion, setOnnxPreviewEmotion] = useState<EmotionKey>('happy');
   const [onnxPreviewText, setOnnxPreviewText] = useState<string>(
@@ -625,6 +643,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     const blob = await onPreviewOnnxVoice({
       character_id: characterId,
       voice_pack_dir: onnxVoicePackDir.trim() || null,
+      bert_model_dir: onnxBertDir.trim() || null,
+      soul_engine_enabled: onnxSoulEngineEnabled,
       text: onnxPreviewText.trim() || 'こんにちは！今日も一緒に頑張ろうね！',
       emotion: onnxPreviewEmotion,
       intensity: 0.8,
@@ -655,11 +675,13 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       return;
     }
     const trimmedDir = onnxVoicePackDir.trim();
+    const trimmedBertDir = onnxBertDir.trim();
     const isDefaultProsody =
       onnxEmotionProsodyEnabled === true &&
       onnxLengthScale === 1.0 &&
-      onnxSdpRatio === 0.2;
-    if (!trimmedDir && isDefaultProsody) {
+      onnxSdpRatio === 0.45 &&
+      onnxSoulEngineEnabled === true;
+    if (!trimmedDir && !trimmedBertDir && isDefaultProsody) {
       await onSaveAndTestTtsOnnx({ ttsEnabled, characterId });
       return;
     }
@@ -667,6 +689,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       ttsEnabled,
       characterId,
       voicePackDir: trimmedDir,
+      bertModelDir: trimmedBertDir,
+      soulEngineEnabled: onnxSoulEngineEnabled,
       emotionProsodyEnabled: onnxEmotionProsodyEnabled,
       lengthScale: onnxLengthScale,
       sdpRatio: onnxSdpRatio,
@@ -773,11 +797,13 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     if (ttsOnnxProfile) {
       const onnxExtra = (ttsOnnxProfile.extra_config ?? {}) as Record<string, unknown>;
       setOnnxVoicePackDir(String(onnxExtra.voice_pack_dir ?? ''));
+      setOnnxBertDir(String(onnxExtra.bert_model_dir ?? ''));
+      setOnnxSoulEngineEnabled(onnxExtra.soul_engine_enabled !== false);
       setOnnxEmotionProsodyEnabled(onnxExtra.emotion_prosody_enabled !== false);
       setOnnxLengthScale(
         typeof onnxExtra.length_scale === 'number' ? onnxExtra.length_scale : 1.0,
       );
-      setOnnxSdpRatio(typeof onnxExtra.sdp_ratio === 'number' ? onnxExtra.sdp_ratio : 0.2);
+      setOnnxSdpRatio(typeof onnxExtra.sdp_ratio === 'number' ? onnxExtra.sdp_ratio : 0.45);
     }
     if (ttsCloudProfile) {
       setTtsCloudProvider(
@@ -786,6 +812,12 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       setTtsDisclosureAccepted(ttsCloudProfile.disclosure_accepted);
     }
   }, [activeTtsProfile, ttsLocalProfile, ttsOnnxProfile, ttsCloudProfile]);
+
+  useEffect(() => {
+    if (localTtsEngine === 'onnx_sbv2' && onRefreshOnnxBertStatus) {
+      void onRefreshOnnxBertStatus(onnxBertDirRef.current.trim() || null);
+    }
+  }, [localTtsEngine, onRefreshOnnxBertStatus]);
 
   const currentStatus: ProviderProfileStatus = selectedBrainProfile?.status ?? 'missing';
   const statusInfo = STATUS_LABELS[currentStatus];
@@ -1357,10 +1389,19 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   className="overlay-btn-secondary"
                                   disabled={isSubmitting || isOnnxBusy || !onInspectOnnxVoicePack}
                                   onClick={() => {
-                                    void onInspectOnnxVoicePack?.(
-                                      characterId,
-                                      onnxVoicePackDir.trim() || null,
-                                    );
+                                    const trimmedBert = onnxBertDir.trim();
+                                    if (trimmedBert) {
+                                      void onInspectOnnxVoicePack?.(
+                                        characterId,
+                                        onnxVoicePackDir.trim() || null,
+                                        trimmedBert,
+                                      );
+                                    } else {
+                                      void onInspectOnnxVoicePack?.(
+                                        characterId,
+                                        onnxVoicePackDir.trim() || null,
+                                      );
+                                    }
                                   }}
                                 >
                                   {isOnnxBusy ? 'Đang quét…' : 'Quét gói ONNX'}
@@ -1420,6 +1461,103 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                 )}
                               </div>
                             )}
+                          </div>
+
+                          <div className="gpt-sovits-card">
+                            <div className="gpt-sovits-card-head">
+                              <span className="gpt-sovits-card-title">
+                                Bộ não Ngữ điệu &amp; Thổi hồn (DeBERTa ONNX)
+                              </span>
+                              <span
+                                className={`onnx-status-pill ${
+                                  onnxBertStatus?.ready && onnxSoulEngineEnabled
+                                    ? 'onnx-status-pill--ok'
+                                    : 'onnx-status-pill--warn'
+                                }`}
+                              >
+                                {onnxBertStatus?.ready
+                                  ? onnxSoulEngineEnabled
+                                    ? 'Đã bật (Thổi hồn)'
+                                    : 'Đang tắt'
+                                  : 'Chưa có bộ não ngữ điệu'}
+                              </span>
+                            </div>
+                            <label className="vn-toggle-switch">
+                              <input
+                                type="checkbox"
+                                className="vn-toggle-switch-input"
+                                checked={onnxSoulEngineEnabled}
+                                onChange={(e) => setOnnxSoulEngineEnabled(e.target.checked)}
+                              />
+                              <span
+                                className={`vn-toggle-switch-track ${
+                                  onnxSoulEngineEnabled ? 'is-on' : ''
+                                }`}
+                                aria-hidden="true"
+                              >
+                                <span className="vn-toggle-switch-thumb" />
+                              </span>
+                              <span className="vn-toggle-switch-copy">
+                                <span className="vn-toggle-switch-title">
+                                  Thổi hồn ngữ điệu (DeBERTa + 9 cảm xúc tự nhiên)
+                                </span>
+                                <span className="vn-toggle-switch-sub">
+                                  Đọc hiểu dấu câu, nhấn nhá ngữ cảnh tiếng Nhật và 9 sắc thái diễn xuất
+                                </span>
+                              </span>
+                            </label>
+                            <label className="settings-field" htmlFor="onnx-bert-dir-input">
+                              <span className="settings-field-label">
+                                Thư mục DeBERTa ONNX tùy chọn (nếu đã có sẵn trên ổ đĩa)
+                              </span>
+                              <input
+                                id="onnx-bert-dir-input"
+                                type="text"
+                                className="settings-input vn-mod-pack-input"
+                                value={onnxBertDir}
+                                onChange={(e) => setOnnxBertDir(e.target.value)}
+                                placeholder="Ví dụ: D:\Voices\sbv2-tools\deberta-jp-onnx"
+                              />
+                            </label>
+                            <div className="vn-mod-pack-input-row">
+                              <button
+                                type="button"
+                                className="overlay-btn-secondary"
+                                disabled={isOnnxBusy || !onRefreshOnnxBertStatus}
+                                onClick={() => {
+                                  void onRefreshOnnxBertStatus?.(onnxBertDir.trim() || null);
+                                }}
+                              >
+                                Quét bộ não
+                              </button>
+                              {!onnxBertStatus?.ready && (
+                                <>
+                                  {onnxBertStatus?.state === 'downloading' ||
+                                  onnxBertStatus?.state === 'verifying' ? (
+                                    <button
+                                      type="button"
+                                      className="overlay-btn-secondary"
+                                      onClick={() => {
+                                        void onCancelOnnxBertDownload?.();
+                                      }}
+                                    >
+                                      Hủy tải ({Math.round(onnxBertStatus.progress_percent)}%)
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="overlay-btn-secondary"
+                                      disabled={isOnnxBusy || !onDownloadOnnxBert}
+                                      onClick={() => {
+                                        void onDownloadOnnxBert?.(onnxBertDir.trim() || null);
+                                      }}
+                                    >
+                                      Tải bộ não ngữ điệu (623 MB · dùng chung)
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
                           </div>
 
                           <div className="gpt-sovits-card">

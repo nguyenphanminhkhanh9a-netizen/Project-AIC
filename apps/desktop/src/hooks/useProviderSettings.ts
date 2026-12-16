@@ -5,6 +5,7 @@ import type {
   AIAccessMode,
   GptSovitsEmotionRefEntry,
   GptSovitsServerStatus,
+  OnnxBertStatus,
   OnnxCatalogEntryPublic,
   OnnxInstallStatus,
   OnnxVoicePackInspection,
@@ -59,6 +60,8 @@ export interface SaveTtsOnnxParams {
   ttsEnabled: boolean;
   characterId: string;
   voicePackDir?: string;
+  bertModelDir?: string;
+  soulEngineEnabled?: boolean;
   emotionProsodyEnabled?: boolean;
   lengthScale?: number;
   sdpRatio?: number;
@@ -190,6 +193,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   );
   const [onnxCatalog, setOnnxCatalog] = useState<OnnxCatalogEntryPublic[]>([]);
   const [onnxInstallStatus, setOnnxInstallStatus] = useState<OnnxInstallStatus | null>(null);
+  const [onnxBertStatus, setOnnxBertStatus] = useState<OnnxBertStatus | null>(null);
   const [isOnnxBusy, setIsOnnxBusy] = useState(false);
 
   const client = useMemo(
@@ -548,6 +552,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       ttsEnabled,
       characterId,
       voicePackDir,
+      bertModelDir,
+      soulEngineEnabled,
       emotionProsodyEnabled,
       lengthScale,
       sdpRatio,
@@ -567,6 +573,12 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         };
         if (voicePackDir !== undefined) {
           extraConfig.voice_pack_dir = voicePackDir.trim();
+        }
+        if (bertModelDir !== undefined) {
+          extraConfig.bert_model_dir = bertModelDir.trim();
+        }
+        if (soulEngineEnabled !== undefined) {
+          extraConfig.soul_engine_enabled = soulEngineEnabled;
         }
         if (emotionProsodyEnabled !== undefined) {
           extraConfig.emotion_prosody_enabled = emotionProsodyEnabled;
@@ -932,13 +944,14 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     async (
       characterId: string,
       voicePackDir?: string | null,
+      bertModelDir?: string | null,
     ): Promise<OnnxVoicePackInspection | null> => {
       if (!client) {
         return null;
       }
       setIsOnnxBusy(true);
       try {
-        const result = await client.inspectOnnxVoicePack(characterId, voicePackDir);
+        const result = await client.inspectOnnxVoicePack(characterId, voicePackDir, bertModelDir);
         setOnnxPackInspection(result);
         return result;
       } catch (err) {
@@ -1080,6 +1093,98 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client],
   );
 
+  const refreshOnnxBertStatus = useCallback(
+    async (bertModelDir?: string | null): Promise<OnnxBertStatus | null> => {
+      if (!client) {
+        return null;
+      }
+      try {
+        const status = await client.getOnnxBertStatus(bertModelDir);
+        setOnnxBertStatus(status);
+        return status;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Không thể kiểm tra bộ não ngữ điệu DeBERTa ONNX.';
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      }
+    },
+    [client],
+  );
+
+  useEffect(() => {
+    if (!client) {
+      return;
+    }
+    const state = onnxBertStatus?.state;
+    if (state !== 'downloading' && state !== 'verifying') {
+      return;
+    }
+    let cancelled = false;
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (cancelled || inFlight) {
+        return;
+      }
+      inFlight = true;
+      void client
+        .getOnnxBertStatus()
+        .then((next) => {
+          if (cancelled) {
+            return;
+          }
+          setOnnxBertStatus(next);
+        })
+        .catch(() => {
+          // Keep polling on transient errors until terminal state or unmount.
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [client, onnxBertStatus?.state]);
+
+  const downloadOnnxBert = useCallback(
+    async (targetDir?: string | null): Promise<OnnxBertStatus | null> => {
+      if (!client) {
+        return null;
+      }
+      setIsOnnxBusy(true);
+      try {
+        const status = await client.downloadOnnxBert(targetDir);
+        setOnnxBertStatus(status);
+        return status;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Không thể tải bộ não ngữ điệu DeBERTa ONNX.';
+        setFeedback({ kind: 'error', message: msg });
+        return null;
+      } finally {
+        setIsOnnxBusy(false);
+      }
+    },
+    [client],
+  );
+
+  const cancelOnnxBertDownload = useCallback(async (): Promise<OnnxBertStatus | null> => {
+    if (!client) {
+      return null;
+    }
+    try {
+      const status = await client.cancelOnnxBertDownload();
+      setOnnxBertStatus(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, [client]);
+
   return {
     profiles,
     accessModes,
@@ -1113,6 +1218,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     onnxPackInspection,
     onnxCatalog,
     onnxInstallStatus,
+    onnxBertStatus,
     isOnnxBusy,
     inspectOnnxVoicePack,
     importOnnxVoicePack,
@@ -1120,5 +1226,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     refreshOnnxCatalog,
     installOnnxVoicePack,
     cancelOnnxInstall,
+    refreshOnnxBertStatus,
+    downloadOnnxBert,
+    cancelOnnxBertDownload,
   };
 }

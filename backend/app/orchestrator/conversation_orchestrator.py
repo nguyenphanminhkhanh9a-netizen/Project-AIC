@@ -517,19 +517,20 @@ class ConversationOrchestrator:
             if active_tts_profile.provider == "gpt_sovits" and sync_first:
                 sentences = split_japanese_sentences(turn.text, first_clause_max_chars=18)
             elif active_tts_profile.provider == "onnx_sbv2" and sync_first:
-                sentences = split_japanese_sentences(turn.text, first_clause_max_chars=24)
+                sentences = split_japanese_sentences(turn.text, first_clause_max_chars=42)
             else:
                 sentences = split_japanese_sentences(turn.text)
             total_chunks = len(sentences)
 
             if sync_first and sentences:
-                raw_sync_timeout = extra_tts.get("first_chunk_sync_timeout_s", 2.2)
+                default_sync_timeout = 3.5 if active_tts_profile.provider == "onnx_sbv2" else 2.2
+                raw_sync_timeout = extra_tts.get("first_chunk_sync_timeout_s", default_sync_timeout)
                 sync_timeout_s = (
                     float(raw_sync_timeout)
                     if isinstance(raw_sync_timeout, (int, float))
                     and not isinstance(raw_sync_timeout, bool)
                     and 0.1 <= float(raw_sync_timeout) <= 15.0
-                    else 2.2
+                    else default_sync_timeout
                 )
                 tts_start = time.monotonic()
                 remaining_start_index = 1

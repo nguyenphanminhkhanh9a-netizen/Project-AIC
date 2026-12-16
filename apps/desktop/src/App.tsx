@@ -457,12 +457,16 @@ export function App() {
             onnxPackInspection={providerSettings.onnxPackInspection}
             onnxCatalog={providerSettings.onnxCatalog}
             onnxInstallStatus={providerSettings.onnxInstallStatus}
+            onnxBertStatus={providerSettings.onnxBertStatus}
             isOnnxBusy={providerSettings.isOnnxBusy}
             onInspectOnnxVoicePack={providerSettings.inspectOnnxVoicePack}
             onImportOnnxVoicePack={providerSettings.importOnnxVoicePack}
             onPreviewOnnxVoice={providerSettings.previewOnnxVoice}
             onInstallOnnxVoicePack={providerSettings.installOnnxVoicePack}
             onCancelOnnxInstall={providerSettings.cancelOnnxInstall}
+            onRefreshOnnxBertStatus={providerSettings.refreshOnnxBertStatus}
+            onDownloadOnnxBert={providerSettings.downloadOnnxBert}
+            onCancelOnnxBertDownload={providerSettings.cancelOnnxBertDownload}
             characterId={currentCharacterId}
             onSaveSttByok={providerSettings.saveSttByok}
             onSaveSttGroq={providerSettings.saveSttGroq}

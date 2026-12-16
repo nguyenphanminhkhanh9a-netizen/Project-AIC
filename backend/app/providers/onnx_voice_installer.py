@@ -46,6 +46,8 @@ ALLOWED_CATALOG_DOMAINS: frozenset[str] = frozenset(
         "huggingface.co",
         "cdn-lfs.huggingface.co",
         "cdn-lfs-us-1.huggingface.co",
+        "cdn-lfs-eu-1.huggingface.co",
+        "cas-bridge.xethub.hf.co",
         "github.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",

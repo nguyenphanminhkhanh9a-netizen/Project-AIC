@@ -27,7 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -35,7 +35,11 @@ from pydantic import BaseModel, Field
 from app.orchestrator.visual_engine import normalize_emotion
 from app.providers.gemini import ProbeResult
 from app.providers.gpt_sovits_tts import TTSProviderError
+from app.providers.onnx_jp_g2p import g2p_jp_sbv2
 from app.storage.character_pack import CharacterPackLoader
+
+if TYPE_CHECKING:
+    from app.providers.onnx_jp_bert import OnnxJapaneseDebertaEngine
 
 _SAFE_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -56,15 +60,26 @@ DEFAULT_SBV2_SYMBOLS: tuple[str, ...] = (
 )
 logger = logging.getLogger(__name__)
 
-_ONNX_EMOTION_PROSODY_DELTAS: dict[str, tuple[float, float, float, float]] = {
-    "happy": (-0.06, 0.12, 0.08, 0.06),
-    "shy": (0.07, 0.10, -0.05, 0.05),
-    "comforting": (0.09, -0.05, -0.08, -0.05),
-    "pout": (-0.04, 0.14, 0.07, 0.08),
-    "sad": (0.11, -0.06, -0.08, -0.06),
-    "surprised": (-0.08, 0.16, 0.10, 0.08),
-    "thinking": (0.08, 0.06, -0.06, 0.04),
-    "angry": (-0.06, 0.12, 0.09, 0.06),
+@dataclass(frozen=True)
+class OnnxEmotionActingRecipe:
+    """9-emotion acting recipe combining style extrapolation, DeBERTa assist & prosody."""
+
+    peak_style_weight: float
+    peak_assist_w: float
+    delta_ls: float
+    delta_sdp: float
+
+
+ONNX_EMOTION_ACTING_RECIPES: dict[str, OnnxEmotionActingRecipe] = {
+    "neutral": OnnxEmotionActingRecipe(1.00, 0.00, 0.00, -0.03),
+    "happy": OnnxEmotionActingRecipe(1.80, 0.35, -0.02, 0.03),
+    "shy": OnnxEmotionActingRecipe(1.85, 0.35, 0.03, 0.03),
+    "pout": OnnxEmotionActingRecipe(1.80, 0.35, -0.02, 0.03),
+    "sad": OnnxEmotionActingRecipe(1.80, 0.35, 0.03, 0.03),
+    "surprised": OnnxEmotionActingRecipe(1.65, 0.42, -0.07, 0.10),
+    "angry": OnnxEmotionActingRecipe(1.95, 0.40, -0.05, 0.03),
+    "thinking": OnnxEmotionActingRecipe(1.00, 0.42, 0.06, 0.05),
+    "comforting": OnnxEmotionActingRecipe(1.75, 0.35, 0.04, 0.03),
 }
 
 _DEFAULT_STYLE_CANDIDATES: dict[str, tuple[str, ...]] = {
@@ -95,9 +110,38 @@ class OnnxVoicePackInspection(BaseModel):
     onnx_size_mb: float = 0.0
     onnxruntime_ready: bool = False
     g2p_ready: bool = False
+    bert_ready: bool = False
+    bert_source_kind: Literal["external", "managed", "missing"] = "missing"
+    soul_engine_active: bool = False
     active_providers: list[str] = Field(default_factory=list)
     missing_files: list[str] = Field(default_factory=list)
     message: str
+
+
+def resolve_onnx_acting_weights(
+    emotion: str,
+    intensity: float = 0.7,
+    *,
+    enabled: bool = True,
+) -> tuple[float, float]:
+    """Compute `(style_weight, assist_weight)` for 9-emotion acting with intensity scaling."""
+    clamped_intensity = max(0.0, min(1.0, float(intensity)))
+    if not enabled:
+        return round(clamped_intensity, 4), 0.0
+    if clamped_intensity <= 0.0:
+        return 0.0, 0.0
+
+    normalized_emotion = normalize_emotion(emotion)
+    recipe = ONNX_EMOTION_ACTING_RECIPES.get(
+        normalized_emotion, ONNX_EMOTION_ACTING_RECIPES["neutral"]
+    )
+    style_weight = min(2.0, 0.35 + (recipe.peak_style_weight - 0.35) * clamped_intensity)
+    assist_w = (
+        recipe.peak_assist_w * (0.30 + 0.70 * clamped_intensity)
+        if recipe.peak_assist_w > 0.0
+        else 0.0
+    )
+    return round(style_weight, 4), round(assist_w, 4)
 
 
 def resolve_onnx_emotion_prosody(
@@ -105,9 +149,9 @@ def resolve_onnx_emotion_prosody(
     intensity: float = 0.7,
     *,
     base_length_scale: float = 1.0,
-    base_sdp_ratio: float = 0.2,
+    base_sdp_ratio: float = 0.45,
     base_noise_scale: float = 0.6,
-    base_noise_scale_w: float = 0.8,
+    base_noise_scale_w: float = 0.82,
     enabled: bool = True,
 ) -> tuple[float, float, float, float]:
     """Modulate `(length_scale, sdp_ratio, noise_scale, noise_scale_w)` by emotion."""
@@ -128,19 +172,18 @@ def resolve_onnx_emotion_prosody(
         )
 
     normalized_emotion = normalize_emotion(emotion)
-    deltas = _ONNX_EMOTION_PROSODY_DELTAS.get(normalized_emotion)
-    if deltas is None:
+    recipe = ONNX_EMOTION_ACTING_RECIPES.get(normalized_emotion)
+    if recipe is None:
         return _clamp_round(
             base_length_scale, base_sdp_ratio, base_noise_scale, base_noise_scale_w
         )
 
     clamped_intensity = max(0.0, min(1.0, float(intensity)))
-    d_ls, d_sdp, d_ns, d_nsw = deltas
     return _clamp_round(
-        base_length_scale + d_ls * clamped_intensity,
-        base_sdp_ratio + d_sdp * clamped_intensity,
-        base_noise_scale + d_ns * clamped_intensity,
-        base_noise_scale_w + d_nsw * clamped_intensity,
+        base_length_scale + recipe.delta_ls * clamped_intensity,
+        base_sdp_ratio + recipe.delta_sdp * clamped_intensity,
+        base_noise_scale,
+        base_noise_scale_w,
     )
 
 
@@ -179,6 +222,8 @@ class PhonemeFeatures:
     tones: np.ndarray  # int64 [1, T_ph]
     word2ph: np.ndarray  # int64 [1, T_tok]
     language_ids: np.ndarray  # int64 [1, T_ph]
+    clean_text: str = ""
+    char_word2ph: tuple[int, ...] = ()
 
 
 @runtime_checkable
@@ -347,116 +392,135 @@ class OpenJTalkPhonemizer:
                 "Chưa cài đặt gói G2P tiếng Nhật (`pyopenjtalk-plus`). Chạy `uv sync --extra tts-onnx` trong thư mục backend/.",
             ) from exc
 
-        labels = pyopenjtalk.extract_fullcontext(text)
-        raw_labels = list(labels)
-        total_labels = len(raw_labels)
-
         is_sbv2 = "q" in symbol_to_id and "N" in symbol_to_id and "^" not in symbol_to_id
         use_add_blank = add_blank if add_blank is not None else is_sbv2
 
-        if is_sbv2:
+        clean_text_out = ""
+        char_word2ph_out: tuple[int, ...] = ()
+
+        if (
+            is_sbv2
+            and hasattr(pyopenjtalk, "run_frontend")
+            and hasattr(pyopenjtalk, "make_label")
+        ):
             pad_id = symbol_to_id.get("_", 0)
             unk_id = symbol_to_id.get("UNK", pad_id)
-            pau_id = symbol_to_id.get(",", symbol_to_id.get("pau", pad_id))
-
-            phone_ids: list[int] = [pad_id]
-            tone_ids: list[int] = [0]
-            lang_ids: list[int] = [0]
-
-            for idx, raw_label in enumerate(raw_labels):
-                label_str = str(raw_label)
-                match = _HTS_PHONEME_RE.search(label_str)
-                phoneme = match.group(1) if match else "pau"
-                if phoneme == "sil":
-                    continue
-                if phoneme == "pau":
-                    if idx == 0 or idx == total_labels - 1 or pau_id == pad_id:
-                        continue
-                    phone_ids.append(pau_id)
-                    tone_ids.append(0)
-                    lang_ids.append(SBV2_JP_LANGUAGE_ID)
-                    continue
-
-                if phoneme == "cl":
-                    phoneme = "q"
-                elif phoneme in ("A", "I", "U", "E", "O"):
-                    phoneme = phoneme.lower()
-
-                tone_val = 0
-                accent_match = _HTS_ACCENT_RE.search(label_str)
-                if accent_match is not None:
-                    a1_raw, a2_raw, _a3_raw = accent_match.groups()
-                    if a1_raw != "xx" and a2_raw != "xx":
-                        try:
-                            a1 = int(a1_raw)
-                            a2 = int(a2_raw)
-                            if (a2 == 1 and a1 == 0) or (a2 >= 2 and a1 <= 0):
-                                tone_val = 1
-                        except ValueError:
-                            tone_val = 0
-
-                phone_ids.append(symbol_to_id.get(phoneme, unk_id))
-                tone_ids.append(SBV2_JP_TONE_START + tone_val)
-                lang_ids.append(SBV2_JP_LANGUAGE_ID)
-
-            stripped_text = text.strip()
-            if stripped_text.endswith(("？", "?")) and "?" in symbol_to_id:
-                phone_ids.append(symbol_to_id["?"])
-                tone_ids.append(0)
-                lang_ids.append(SBV2_JP_LANGUAGE_ID)
-            elif stripped_text.endswith(("！", "!")) and "!" in symbol_to_id:
-                phone_ids.append(symbol_to_id["!"])
-                tone_ids.append(0)
-                lang_ids.append(SBV2_JP_LANGUAGE_ID)
-            elif stripped_text.endswith(("…", "...")) and "…" in symbol_to_id:
-                phone_ids.append(symbol_to_id["…"])
-                tone_ids.append(0)
-                lang_ids.append(SBV2_JP_LANGUAGE_ID)
-
-            phone_ids.append(pad_id)
-            tone_ids.append(0)
-            lang_ids.append(0)
+            clean_text_out, phones_sym, tones_raw, raw_w2p = g2p_jp_sbv2(text, pyopenjtalk)
+            char_word2ph_out = tuple(raw_w2p)
+            phone_ids = [symbol_to_id.get(sym, unk_id) for sym in phones_sym]
+            # Authentic Style-Bert-VITS2 `cleaned_text_to_sequence`:
+            # EVERY non-blank symbol (including `_` and punctuations) receives
+            # `tone = SBV2_JP_TONE_START + t` (6 or 7) and `lang = SBV2_JP_LANGUAGE_ID` (1).
+            tone_ids = [SBV2_JP_TONE_START + t for t in tones_raw]
+            lang_ids = [SBV2_JP_LANGUAGE_ID] * len(phone_ids)
         else:
-            unk_id = symbol_to_id.get("_", 0)
-            bos_id = symbol_to_id.get("^", unk_id)
-            eos_id = symbol_to_id.get("$", unk_id)
+            labels = pyopenjtalk.extract_fullcontext(text)
+            raw_labels = list(labels)
+            total_labels = len(raw_labels)
 
-            phone_ids = [bos_id]
-            tone_ids = [0]
-            pau_id = symbol_to_id.get("pau", symbol_to_id.get(",", unk_id))
+            if is_sbv2:
+                pad_id = symbol_to_id.get("_", 0)
+                unk_id = symbol_to_id.get("UNK", pad_id)
+                pau_id = symbol_to_id.get(",", symbol_to_id.get("pau", pad_id))
 
-            for idx, raw_label in enumerate(raw_labels):
-                label_str = str(raw_label)
-                match = _HTS_PHONEME_RE.search(label_str)
-                phoneme = match.group(1) if match else "pau"
-                if phoneme == "sil":
-                    continue
-                if phoneme == "pau":
-                    if idx == 0 or idx == total_labels - 1 or pau_id == unk_id:
+                phone_ids = [pad_id]
+                tone_ids = [SBV2_JP_TONE_START]
+                lang_ids = [SBV2_JP_LANGUAGE_ID]
+
+                for idx, raw_label in enumerate(raw_labels):
+                    label_str = str(raw_label)
+                    match = _HTS_PHONEME_RE.search(label_str)
+                    phoneme = match.group(1) if match else "pau"
+                    if phoneme == "sil":
                         continue
-                    phone_ids.append(pau_id)
-                    tone_ids.append(0)
-                    continue
+                    if phoneme == "pau":
+                        if idx == 0 or idx == total_labels - 1 or pau_id == pad_id:
+                            continue
+                        phone_ids.append(pau_id)
+                        tone_ids.append(SBV2_JP_TONE_START)
+                        lang_ids.append(SBV2_JP_LANGUAGE_ID)
+                        continue
 
-                tone = 0
-                accent_match = _HTS_ACCENT_RE.search(label_str)
-                if accent_match is not None:
-                    a1_raw, a2_raw, _a3_raw = accent_match.groups()
-                    if a1_raw != "xx" and a2_raw != "xx":
-                        try:
-                            a1 = int(a1_raw)
-                            a2 = int(a2_raw)
-                            if (a2 == 1 and a1 == 0) or (a2 >= 2 and a1 <= 0):
-                                tone = 1
-                        except ValueError:
-                            tone = 0
+                    if phoneme == "cl":
+                        phoneme = "q"
+                    elif phoneme in ("A", "I", "U", "E", "O"):
+                        phoneme = phoneme.lower()
 
-                phone_ids.append(symbol_to_id.get(phoneme, unk_id))
-                tone_ids.append(tone)
+                    tone_val = 0
+                    accent_match = _HTS_ACCENT_RE.search(label_str)
+                    if accent_match is not None:
+                        a1_raw, a2_raw, _a3_raw = accent_match.groups()
+                        if a1_raw != "xx" and a2_raw != "xx":
+                            try:
+                                a1 = int(a1_raw)
+                                a2 = int(a2_raw)
+                                if (a2 == 1 and a1 == 0) or (a2 >= 2 and a1 <= 0):
+                                    tone_val = 1
+                            except ValueError:
+                                tone_val = 0
 
-            phone_ids.append(eos_id)
-            tone_ids.append(0)
-            lang_ids = [0] * len(phone_ids)
+                    phone_ids.append(symbol_to_id.get(phoneme, unk_id))
+                    tone_ids.append(SBV2_JP_TONE_START + tone_val)
+                    lang_ids.append(SBV2_JP_LANGUAGE_ID)
+
+                stripped_text = text.strip()
+                if stripped_text.endswith(("？", "?")) and "?" in symbol_to_id:
+                    phone_ids.append(symbol_to_id["?"])
+                    tone_ids.append(SBV2_JP_TONE_START)
+                    lang_ids.append(SBV2_JP_LANGUAGE_ID)
+                elif stripped_text.endswith(("！", "!")) and "!" in symbol_to_id:
+                    phone_ids.append(symbol_to_id["!"])
+                    tone_ids.append(SBV2_JP_TONE_START)
+                    lang_ids.append(SBV2_JP_LANGUAGE_ID)
+                elif stripped_text.endswith(("…", "...")) and "…" in symbol_to_id:
+                    phone_ids.append(symbol_to_id["…"])
+                    tone_ids.append(SBV2_JP_TONE_START)
+                    lang_ids.append(SBV2_JP_LANGUAGE_ID)
+
+                phone_ids.append(pad_id)
+                tone_ids.append(SBV2_JP_TONE_START)
+                lang_ids.append(SBV2_JP_LANGUAGE_ID)
+            else:
+                unk_id = symbol_to_id.get("_", 0)
+                bos_id = symbol_to_id.get("^", unk_id)
+                eos_id = symbol_to_id.get("$", unk_id)
+
+                phone_ids = [bos_id]
+                tone_ids = [0]
+                pau_id = symbol_to_id.get("pau", symbol_to_id.get(",", unk_id))
+
+                for idx, raw_label in enumerate(raw_labels):
+                    label_str = str(raw_label)
+                    match = _HTS_PHONEME_RE.search(label_str)
+                    phoneme = match.group(1) if match else "pau"
+                    if phoneme == "sil":
+                        continue
+                    if phoneme == "pau":
+                        if idx == 0 or idx == total_labels - 1 or pau_id == unk_id:
+                            continue
+                        phone_ids.append(pau_id)
+                        tone_ids.append(0)
+                        continue
+
+                    tone = 0
+                    accent_match = _HTS_ACCENT_RE.search(label_str)
+                    if accent_match is not None:
+                        a1_raw, a2_raw, _a3_raw = accent_match.groups()
+                        if a1_raw != "xx" and a2_raw != "xx":
+                            try:
+                                a1 = int(a1_raw)
+                                a2 = int(a2_raw)
+                                if (a2 == 1 and a1 == 0) or (a2 >= 2 and a1 <= 0):
+                                    tone = 1
+                            except ValueError:
+                                tone = 0
+
+                    phone_ids.append(symbol_to_id.get(phoneme, unk_id))
+                    tone_ids.append(tone)
+
+                phone_ids.append(eos_id)
+                tone_ids.append(0)
+                lang_ids = [0] * len(phone_ids)
 
         if use_add_blank:
             phone_ids = _intersperse_zeros(phone_ids)
@@ -473,6 +537,8 @@ class OpenJTalkPhonemizer:
             tones=tones_arr,
             word2ph=word2ph_arr,
             language_ids=lang_arr,
+            clean_text=clean_text_out,
+            char_word2ph=char_word2ph_out,
         )
 
 
@@ -516,6 +582,8 @@ def inspect_onnx_voice_pack(
     voice_pack_dir: str | Path | None = None,
     imported_voice_dir: Path | None = None,
     phonemizer_installed_override: bool | None = None,
+    bert_model_dir: str | Path | None = None,
+    managed_bert_dir: Path | None = None,
 ) -> OnnxVoicePackInspection:
     """Inspect ONNX Voice Pack files, styles, SHA-256, runtime & G2P without host path leaks."""
     onnxruntime_ready = importlib.util.find_spec("onnxruntime") is not None
@@ -525,6 +593,17 @@ def inspect_onnx_voice_pack(
         if phonemizer_installed_override is not None
         else is_japanese_phonemizer_installed()
     )
+
+    from app.providers.onnx_jp_bert import resolve_deberta_model_dir
+
+    try:
+        resolved_bert_dir, bert_source_kind = resolve_deberta_model_dir(
+            bert_model_dir,
+            managed_dir=managed_bert_dir,
+        )
+    except ValueError:
+        resolved_bert_dir, bert_source_kind = None, "missing"
+    bert_ready = resolved_bert_dir is not None
 
     clean_ext = str(voice_pack_dir).strip() if voice_pack_dir is not None else ""
     source_kind: Literal["external", "imported", "builtin", "missing"] = "builtin"
@@ -548,6 +627,9 @@ def inspect_onnx_voice_pack(
             pack_folder_name=Path(clean_ext).name if clean_ext else None,
             onnxruntime_ready=onnxruntime_ready,
             g2p_ready=g2p_ready,
+            bert_ready=bert_ready,
+            bert_source_kind=bert_source_kind,
+            soul_engine_active=False,
             active_providers=active_providers,
             missing_files=["voice.onnx", "config.json", "style_vectors.npy"],
             message=exc.message,
@@ -565,6 +647,9 @@ def inspect_onnx_voice_pack(
             pack_folder_name=folder_name,
             onnxruntime_ready=onnxruntime_ready,
             g2p_ready=g2p_ready,
+            bert_ready=bert_ready,
+            bert_source_kind=bert_source_kind,
+            soul_engine_active=False,
             active_providers=active_providers,
             missing_files=missing,
             message=f"Chưa đủ file Voice Pack ONNX ({', '.join(missing)}).",
@@ -594,6 +679,9 @@ def inspect_onnx_voice_pack(
             sha256_verified=False,
             onnxruntime_ready=onnxruntime_ready,
             g2p_ready=g2p_ready,
+            bert_ready=bert_ready,
+            bert_source_kind=bert_source_kind,
+            soul_engine_active=False,
             active_providers=active_providers,
             message=exc.message,
         )
@@ -622,6 +710,7 @@ def inspect_onnx_voice_pack(
 
     onnx_size_mb = round((voice_dir / "voice.onnx").stat().st_size / (1024 * 1024), 2)
     ready = onnxruntime_ready and g2p_ready
+    soul_engine_active = ready and bert_ready
     if not onnxruntime_ready:
         msg = "Thiếu thư viện `onnxruntime` trong môi trường Python để chạy Voice Pack ONNX."
     elif not g2p_ready:
@@ -645,6 +734,9 @@ def inspect_onnx_voice_pack(
         onnx_size_mb=onnx_size_mb,
         onnxruntime_ready=onnxruntime_ready,
         g2p_ready=g2p_ready,
+        bert_ready=bert_ready,
+        bert_source_kind=bert_source_kind,
+        soul_engine_active=soul_engine_active,
         active_providers=active_providers,
         missing_files=[],
         message=msg,
@@ -702,6 +794,9 @@ class OnnxStyleBertVits2TTSProvider:
         idle_timeout_seconds: float = 300.0,
         session_factory: Callable[[Path], Any] | None = None,
         phonemizer: JapanesePhonemizer | None = None,
+        bert_engine: OnnxJapaneseDebertaEngine | None = None,
+        soul_engine_enabled: bool = True,
+        owns_bert_engine: bool = False,
     ) -> None:
         self._characters_dir = characters_dir
         self._character_id = character_id
@@ -711,6 +806,9 @@ class OnnxStyleBertVits2TTSProvider:
         self._idle_timeout_seconds = max(0.0, idle_timeout_seconds)
         self._session_factory = session_factory
         self._phonemizer = phonemizer if phonemizer is not None else OpenJTalkPhonemizer()
+        self._bert_engine = bert_engine
+        self._soul_engine_enabled = bool(soul_engine_enabled)
+        self._owns_bert_engine = bool(owns_bert_engine)
 
         self._lock = threading.Lock()
         self._session: Any = None
@@ -721,6 +819,19 @@ class OnnxStyleBertVits2TTSProvider:
         self._emotion_to_style: dict[str, str] = {}
         self._style_vectors: np.ndarray | None = None
         self._last_used_at: float = 0.0
+
+    def configure_soul_engine(
+        self,
+        *,
+        bert_engine: OnnxJapaneseDebertaEngine | None = None,
+        soul_engine_enabled: bool | None = None,
+    ) -> None:
+        """Update DeBERTa Soul Engine reference or toggle without dropping voice session."""
+        with self._lock:
+            if bert_engine is not None:
+                self._bert_engine = bert_engine
+            if soul_engine_enabled is not None:
+                self._soul_engine_enabled = bool(soul_engine_enabled)
 
     @property
     def voice_pack_dir(self) -> str | None:
@@ -738,6 +849,8 @@ class OnnxStyleBertVits2TTSProvider:
             self._session = None
             self._style_vectors = None
             self._last_used_at = 0.0
+            if self._owns_bert_engine and self._bert_engine is not None:
+                self._bert_engine.unload()
 
     def evict_if_idle(self, *, now: float | None = None) -> bool:
         """Evict ONNX session if idle longer than `idle_timeout_seconds`."""
@@ -749,6 +862,8 @@ class OnnxStyleBertVits2TTSProvider:
                 self._session = None
                 self._style_vectors = None
                 self._last_used_at = 0.0
+                if self._owns_bert_engine and self._bert_engine is not None:
+                    self._bert_engine.unload()
                 return True
             return False
 
@@ -833,7 +948,13 @@ class OnnxStyleBertVits2TTSProvider:
         self._session = factory(onnx_path)
         self._last_used_at = time.monotonic()
 
-    def _resolve_style_vector(self, emotion: str, intensity: float) -> np.ndarray:
+    def _resolve_style_vector(
+        self,
+        emotion: str,
+        intensity: float,
+        *,
+        emotion_prosody_enabled: bool = True,
+    ) -> np.ndarray:
         assert self._style_vectors is not None
         num_styles = self._style_vectors.shape[0]
         clean_emotion = normalize_emotion(emotion)
@@ -848,9 +969,11 @@ class OnnxStyleBertVits2TTSProvider:
         target_vec = self._style_vectors[style_idx]
         neutral_idx = self._style2id.get("Neutral", 0)
         if 0 <= neutral_idx < num_styles and neutral_idx != style_idx:
-            alpha = max(0.0, min(1.0, float(intensity)))
+            style_weight, _ = resolve_onnx_acting_weights(
+                clean_emotion, intensity, enabled=emotion_prosody_enabled
+            )
             neutral_vec = self._style_vectors[neutral_idx]
-            blended = (1.0 - alpha) * neutral_vec + alpha * target_vec
+            blended = neutral_vec + (target_vec - neutral_vec) * style_weight
             return cast(np.ndarray, blended.reshape(1, -1).astype(np.float32))
 
         return cast(np.ndarray, target_vec.reshape(1, -1).astype(np.float32))
@@ -862,9 +985,9 @@ class OnnxStyleBertVits2TTSProvider:
         intensity: float,
         *,
         length_scale: float = 1.0,
-        sdp_ratio: float = 0.2,
+        sdp_ratio: float = 0.45,
         noise_scale: float = 0.6,
-        noise_scale_w: float = 0.8,
+        noise_scale_w: float = 0.82,
         emotion_prosody_enabled: bool = True,
     ) -> bytes:
         eff_ls, eff_sdp, eff_ns, eff_nsw = resolve_onnx_emotion_prosody(
@@ -876,6 +999,9 @@ class OnnxStyleBertVits2TTSProvider:
             base_noise_scale_w=noise_scale_w,
             enabled=emotion_prosody_enabled,
         )
+        _, eff_assist_w = resolve_onnx_acting_weights(
+            emotion, intensity, enabled=emotion_prosody_enabled
+        )
         with self._lock:
             self._ensure_loaded_locked()
             if isinstance(self._phonemizer, OpenJTalkPhonemizer):
@@ -884,7 +1010,9 @@ class OnnxStyleBertVits2TTSProvider:
                 )
             else:
                 features = self._phonemizer.phonemize(text, self._symbol_to_id)
-            style_vec = self._resolve_style_vector(emotion, intensity)
+            style_vec = self._resolve_style_vector(
+                emotion, intensity, emotion_prosody_enabled=emotion_prosody_enabled
+            )
             session = self._session
             sampling_rate = self._sampling_rate
 
@@ -892,16 +1020,37 @@ class OnnxStyleBertVits2TTSProvider:
                 getattr(inp, "name", "")
                 for inp in (session.get_inputs() if hasattr(session, "get_inputs") else [])
             }
+            t_ph = features.phones.shape[1]
+            ja_bert: np.ndarray | None = None
+            if (
+                (not input_names or "ja_bert" in input_names)
+                and self._soul_engine_enabled
+                and self._bert_engine is not None
+                and features.clean_text
+                and features.char_word2ph
+            ):
+                candidate_bert = self._bert_engine.extract_ja_bert(
+                    features.clean_text,
+                    features.char_word2ph,
+                    emotion=emotion,
+                    assist_weight=eff_assist_w,
+                    add_blank=self._add_blank,
+                )
+                if candidate_bert is not None and candidate_bert.shape == (1, 1024, t_ph):
+                    ja_bert = candidate_bert
+            if ja_bert is None:
+                ja_bert = np.zeros((1, 1024, t_ph), dtype=np.float32)
+
             feeds: dict[str, Any] = {
                 "x_tst": features.phones,
-                "x_tst_lengths": np.array([features.phones.shape[1]], dtype=np.int64),
+                "x_tst_lengths": np.array([t_ph], dtype=np.int64),
                 "sid": np.array([0], dtype=np.int64),
                 "tone": features.tones,
                 "tones": features.tones,
                 "language": features.language_ids,
-                "bert": np.zeros((1, 1024, features.phones.shape[1]), dtype=np.float32),
-                "ja_bert": np.zeros((1, 1024, features.phones.shape[1]), dtype=np.float32),
-                "en_bert": np.zeros((1, 1024, features.phones.shape[1]), dtype=np.float32),
+                "bert": np.zeros((1, 1024, t_ph), dtype=np.float32),
+                "ja_bert": ja_bert,
+                "en_bert": np.zeros((1, 1024, t_ph), dtype=np.float32),
                 "style_vec": style_vec,
                 "sdp_ratio": np.array([eff_sdp], dtype=np.float32),
                 "noise_scale": np.array([eff_ns], dtype=np.float32),
@@ -948,9 +1097,9 @@ class OnnxStyleBertVits2TTSProvider:
             emotion,
             intensity,
             length_scale=1.0 if length_scale is None else float(length_scale),
-            sdp_ratio=0.2 if sdp_ratio is None else float(sdp_ratio),
+            sdp_ratio=0.45 if sdp_ratio is None else float(sdp_ratio),
             noise_scale=0.6 if noise_scale is None else float(noise_scale),
-            noise_scale_w=0.8 if noise_scale_w is None else float(noise_scale_w),
+            noise_scale_w=0.82 if noise_scale_w is None else float(noise_scale_w),
             emotion_prosody_enabled=(
                 True if emotion_prosody_enabled is None else bool(emotion_prosody_enabled)
             ),

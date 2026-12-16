@@ -165,6 +165,7 @@ async def build_orchestrator_from_state(
             state.onnx_tts_cache = onnx_tts_cache
         onnx_session_factory = getattr(state, "onnx_session_factory", None)
         onnx_phonemizer = getattr(state, "onnx_phonemizer", None)
+        onnx_bert_engine = getattr(state, "onnx_bert_engine", None)
         gpt_sovits_manager = getattr(state, "gpt_sovits_manager", None)
         ai_router.register_strategy(
             LocalAccessStrategy(
@@ -177,6 +178,7 @@ async def build_orchestrator_from_state(
                 onnx_tts_cache=onnx_tts_cache,
                 onnx_session_factory=onnx_session_factory,
                 onnx_phonemizer=onnx_phonemizer,
+                onnx_bert_engine=onnx_bert_engine,
                 gpt_sovits_manager=gpt_sovits_manager,
             )
         )

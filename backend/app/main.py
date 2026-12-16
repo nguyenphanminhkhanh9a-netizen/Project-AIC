@@ -27,6 +27,11 @@ from app.core.session_hub import SessionHub, get_session_hub
 from app.proactive.scheduler import ProactiveScheduler
 from app.providers.gpt_sovits_manager import GPTSoVitsServerManager, extract_loopback_port
 from app.providers.gpt_sovits_tts import DEFAULT_GPT_SOVITS_BASE_URL, LocalGPTSoVitsTTSProvider
+from app.providers.onnx_jp_bert import (
+    OnnxDebertaDownloader,
+    OnnxJapaneseDebertaEngine,
+    default_managed_deberta_dir,
+)
 from app.providers.onnx_sbv2_tts import (
     OnnxStyleBertVits2TTSProvider,
     inspect_onnx_voice_pack,
@@ -164,6 +169,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                         cache = {}
                         app.state.onnx_tts_cache = cache
 
+                    raw_bert_dir = str(onnx_extra.get("bert_model_dir") or "").strip() or None
+                    soul_engine_enabled = bool(onnx_extra.get("soul_engine_enabled", True))
+                    bert_engine = getattr(app.state, "onnx_bert_engine", None)
+                    if isinstance(bert_engine, OnnxJapaneseDebertaEngine):
+                        bert_engine.configure_dir(
+                            external_dir=raw_bert_dir,
+                            managed_dir=default_managed_deberta_dir(),
+                        )
+
                     provider = OnnxStyleBertVits2TTSProvider(
                         characters_dir=onnx_chars_dir,
                         character_id=onnx_char_id,
@@ -171,6 +185,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                         imported_voice_dir=onnx_imported_dir,
                         session_factory=getattr(app.state, "onnx_session_factory", None),
                         phonemizer=custom_phonemizer,
+                        bert_engine=bert_engine if isinstance(bert_engine, OnnxJapaneseDebertaEngine) else None,
+                        soul_engine_enabled=soul_engine_enabled,
+                        owns_bert_engine=False,
                     )
                     cache[onnx_char_id] = provider
                     await provider.synthesize("はい。", emotion="neutral", intensity=0.5)
@@ -223,6 +240,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     with contextlib.suppress(Exception):
                         cached_provider.unload()
             onnx_cache.clear()
+        onnx_bert_downloader = getattr(app.state, "onnx_bert_downloader", None)
+        if isinstance(onnx_bert_downloader, OnnxDebertaDownloader):
+            await onnx_bert_downloader.shutdown()
+        onnx_bert_engine = getattr(app.state, "onnx_bert_engine", None)
+        if isinstance(onnx_bert_engine, OnnxJapaneseDebertaEngine):
+            with contextlib.suppress(Exception):
+                onnx_bert_engine.unload()
         autostart_task = getattr(app.state, "gpt_sovits_autostart_task", None)
         if isinstance(autostart_task, asyncio.Task):
             if not autostart_task.done():
@@ -267,6 +291,8 @@ def create_app() -> FastAPI:
     application.state.auto_warmup_onnx_on_boot = True
     application.state.onnx_warmup_task = None
     application.state.onnx_tts_cache = {}
+    application.state.onnx_bert_engine = OnnxJapaneseDebertaEngine()
+    application.state.onnx_bert_downloader = None
     application.state.resolve_provider_dns = True
     application.state.proactive_tick_interval_seconds = 30.0
     proactive_service = get_proactive_service_from_state(

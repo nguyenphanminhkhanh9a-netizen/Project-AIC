@@ -31,6 +31,10 @@ from app.providers.gpt_sovits_tts import (
     validate_local_loopback_url,
 )
 from app.providers.local_whisper_stt import DEFAULT_WHISPER_MODEL, LocalWhisperSTTProvider
+from app.providers.onnx_jp_bert import (
+    OnnxJapaneseDebertaEngine,
+    default_managed_deberta_dir,
+)
 from app.providers.onnx_sbv2_tts import (
     JapanesePhonemizer,
     OnnxStyleBertVits2TTSProvider,
@@ -63,6 +67,7 @@ class LocalAccessStrategy:
         onnx_tts_cache: dict[str, OnnxStyleBertVits2TTSProvider] | None = None,
         onnx_session_factory: Callable[[Path], Any] | None = None,
         onnx_phonemizer: JapanesePhonemizer | None = None,
+        onnx_bert_engine: OnnxJapaneseDebertaEngine | None = None,
         gpt_sovits_manager: GPTSoVitsServerManager | None = None,
     ) -> None:
         self._db_manager = db_manager
@@ -79,6 +84,7 @@ class LocalAccessStrategy:
         )
         self._onnx_session_factory = onnx_session_factory
         self._onnx_phonemizer = onnx_phonemizer
+        self._onnx_bert_engine = onnx_bert_engine
         self._gpt_sovits_manager = gpt_sovits_manager
 
     @staticmethod
@@ -294,9 +300,20 @@ class LocalAccessStrategy:
 
             emotion_prosody_enabled = bool(extra.get("emotion_prosody_enabled", True))
             length_scale = _read_float("length_scale", 1.0)
-            sdp_ratio = _read_float("sdp_ratio", 0.2)
+            sdp_ratio = _read_float("sdp_ratio", 0.45)
             noise_scale = _read_float("noise_scale", 0.6)
-            noise_scale_w = _read_float("noise_scale_w", 0.8)
+            noise_scale_w = _read_float("noise_scale_w", 0.82)
+            raw_bert_dir = extra.get("bert_model_dir")
+            bert_model_dir = (
+                str(raw_bert_dir).strip() if isinstance(raw_bert_dir, str) else ""
+            ) or None
+            soul_engine_enabled = bool(extra.get("soul_engine_enabled", True))
+
+            if self._onnx_bert_engine is not None:
+                self._onnx_bert_engine.configure_dir(
+                    external_dir=bert_model_dir,
+                    managed_dir=default_managed_deberta_dir(),
+                )
 
             provider = self._onnx_tts_cache.get(character_id)
             if provider is not None and provider.voice_pack_dir != effective_ext_dir:
@@ -310,8 +327,17 @@ class LocalAccessStrategy:
                     imported_voice_dir=imported_voice_dir,
                     session_factory=self._onnx_session_factory,
                     phonemizer=self._onnx_phonemizer,
+                    bert_engine=self._onnx_bert_engine,
+                    soul_engine_enabled=soul_engine_enabled,
+                    owns_bert_engine=False,
                 )
                 self._onnx_tts_cache[character_id] = provider
+            else:
+                if hasattr(provider, "configure_soul_engine"):
+                    provider.configure_soul_engine(
+                        bert_engine=self._onnx_bert_engine,
+                        soul_engine_enabled=soul_engine_enabled,
+                    )
             try:
                 audio_bytes = await provider.synthesize(
                     text_to_speak,

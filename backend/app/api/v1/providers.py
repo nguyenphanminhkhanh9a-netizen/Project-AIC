@@ -74,6 +74,12 @@ from app.providers.local_whisper_stt import (
     ALLOWED_WHISPER_MODELS,
     probe_local_whisper_readiness,
 )
+from app.providers.onnx_jp_bert import (
+    OnnxBertStatus,
+    OnnxDebertaDownloader,
+    OnnxJapaneseDebertaEngine,
+    default_managed_deberta_dir,
+)
 from app.providers.onnx_sbv2_tts import (
     OnnxStyleBertVits2TTSProvider,
     OnnxVoicePackInspection,
@@ -651,6 +657,27 @@ async def upsert_provider_profile(
                     sibling.extra_config_json = sibling_extra
                     await repo.upsert(sibling)
 
+        if payload.capability == AICapability.TTS and payload.provider == "onnx_sbv2":
+            bert_engine = getattr(request.app.state, "onnx_bert_engine", None)
+            if isinstance(bert_engine, OnnxJapaneseDebertaEngine):
+                raw_bert_dir = sanitized_extra.get("bert_model_dir")
+                bert_dir = str(raw_bert_dir).strip() if isinstance(raw_bert_dir, str) else ""
+                bert_engine.configure_dir(
+                    external_dir=bert_dir or None,
+                    managed_dir=default_managed_deberta_dir(),
+                )
+            onnx_cache = getattr(request.app.state, "onnx_tts_cache", None)
+            if isinstance(onnx_cache, dict):
+                soul_enabled = bool(sanitized_extra.get("soul_engine_enabled", True))
+                for cached in onnx_cache.values():
+                    if isinstance(cached, OnnxStyleBertVits2TTSProvider):
+                        cached.configure_soul_engine(
+                            bert_engine=bert_engine
+                            if isinstance(bert_engine, OnnxJapaneseDebertaEngine)
+                            else None,
+                            soul_engine_enabled=soul_enabled,
+                        )
+
         # Ensure at most one STT profile is active (stt_active=True) at a time
         if payload.capability == AICapability.STT and sanitized_extra.get("stt_active", True):
             sibling_stt = await repo.list_by_capability(AICapability.STT.value)
@@ -1184,6 +1211,8 @@ def _get_onnx_downloader(request: Request) -> OnnxVoiceCatalogDownloader:
 class PreviewOnnxVoiceRequest(BaseModel):
     character_id: str = Field(default="miku_nakano", min_length=1, max_length=64)
     voice_pack_dir: str | None = Field(default=None, max_length=512)
+    bert_model_dir: str | None = Field(default=None, max_length=512)
+    soul_engine_enabled: bool = True
     text: str = Field(default="こんにちは！今日も一緒に頑張ろうね！", min_length=1, max_length=300)
     emotion: Literal[
         "neutral",
@@ -1198,9 +1227,9 @@ class PreviewOnnxVoiceRequest(BaseModel):
     ] = "neutral"
     intensity: float = Field(default=0.8, ge=0.0, le=1.0)
     length_scale: float = Field(default=1.0, ge=0.75, le=1.35)
-    sdp_ratio: float = Field(default=0.2, ge=0.0, le=0.8)
+    sdp_ratio: float = Field(default=0.45, ge=0.0, le=0.8)
     noise_scale: float = Field(default=0.6, ge=0.3, le=0.9)
-    noise_scale_w: float = Field(default=0.8, ge=0.4, le=1.1)
+    noise_scale_w: float = Field(default=0.82, ge=0.4, le=1.1)
     emotion_prosody_enabled: bool = True
 
 
@@ -1217,6 +1246,31 @@ class CancelOnnxInstallRequest(BaseModel):
     character_id: str = Field(..., min_length=1, max_length=64)
 
 
+class DownloadOnnxBertRequest(BaseModel):
+    target_dir: str | None = Field(default=None, max_length=512)
+
+
+def _get_onnx_bert_engine(request: Request) -> OnnxJapaneseDebertaEngine:
+    existing = getattr(request.app.state, "onnx_bert_engine", None)
+    if isinstance(existing, OnnxJapaneseDebertaEngine):
+        return existing
+    engine = OnnxJapaneseDebertaEngine()
+    request.app.state.onnx_bert_engine = engine
+    return engine
+
+
+def _get_onnx_bert_downloader(request: Request) -> OnnxDebertaDownloader:
+    existing = getattr(request.app.state, "onnx_bert_downloader", None)
+    if isinstance(existing, OnnxDebertaDownloader):
+        return existing
+    downloader = OnnxDebertaDownloader(
+        managed_dir=default_managed_deberta_dir(),
+        transport=getattr(request.app.state, "onnx_bert_transport", None),
+    )
+    request.app.state.onnx_bert_downloader = downloader
+    return downloader
+
+
 @router.get(
     "/tts/onnx/inspect",
     response_model=OnnxVoicePackInspection,
@@ -1226,6 +1280,7 @@ async def inspect_onnx_voice_pack_endpoint(
     request: Request,
     character_id: str = Query(default="miku_nakano", max_length=64),
     voice_pack_dir: str | None = Query(default=None, max_length=512),
+    bert_model_dir: str | None = Query(default=None, max_length=512),
     _token: str = Depends(verify_session_token),
 ) -> OnnxVoicePackInspection:
     clean_id = _validate_onnx_character_id(character_id)
@@ -1242,6 +1297,8 @@ async def inspect_onnx_voice_pack_endpoint(
         voice_pack_dir=voice_pack_dir,
         imported_voice_dir=imported_dir,
         phonemizer_installed_override=phonemizer_override,
+        bert_model_dir=bert_model_dir,
+        managed_bert_dir=default_managed_deberta_dir(),
     )
 
 
@@ -1367,6 +1424,11 @@ async def preview_onnx_voice_endpoint(
     imported_dir = CustomAssetStore().root_dir / clean_id / "onnx_voice"
     session_factory = getattr(request.app.state, "onnx_session_factory", None)
     phonemizer = getattr(request.app.state, "onnx_phonemizer", None)
+    bert_engine = _get_onnx_bert_engine(request)
+    bert_engine.configure_dir(
+        external_dir=payload.bert_model_dir,
+        managed_dir=default_managed_deberta_dir(),
+    )
 
     provider = OnnxStyleBertVits2TTSProvider(
         characters_dir=chars_dir,
@@ -1375,6 +1437,9 @@ async def preview_onnx_voice_endpoint(
         imported_voice_dir=imported_dir,
         session_factory=session_factory,
         phonemizer=phonemizer,
+        bert_engine=bert_engine,
+        soul_engine_enabled=payload.soul_engine_enabled,
+        owns_bert_engine=False,
     )
     try:
         audio_bytes = await provider.synthesize(
@@ -1471,3 +1536,53 @@ async def cancel_onnx_install_endpoint(
     clean_id = _validate_onnx_character_id(payload.character_id)
     downloader = _get_onnx_downloader(request)
     return await downloader.cancel_install(clean_id)
+
+
+@router.get(
+    "/tts/onnx/bert/status",
+    response_model=OnnxBertStatus,
+    summary="Get readiness & download progress for shared DeBERTa ONNX Soul Engine",
+)
+async def get_onnx_bert_status_endpoint(
+    request: Request,
+    bert_model_dir: str | None = Query(default=None, max_length=512),
+    _token: str = Depends(verify_session_token),
+) -> OnnxBertStatus:
+    downloader = _get_onnx_bert_downloader(request)
+    return downloader.get_status(
+        external_dir=bert_model_dir,
+        managed_dir=default_managed_deberta_dir(),
+    )
+
+
+@router.post(
+    "/tts/onnx/bert/download",
+    response_model=OnnxBertStatus,
+    summary="Start resumable download of shared DeBERTa-v2-large JP ONNX Soul Engine",
+)
+async def download_onnx_bert_endpoint(
+    payload: DownloadOnnxBertRequest,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> OnnxBertStatus:
+    downloader = _get_onnx_bert_downloader(request)
+    try:
+        return await downloader.start_download(target_dir=payload.target_dir)
+    except OnnxVoiceInstallerError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.error_code, "message": exc.message},
+        ) from exc
+
+
+@router.post(
+    "/tts/onnx/bert/download/cancel",
+    response_model=OnnxBertStatus,
+    summary="Cancel active DeBERTa ONNX Soul Engine download and clean partial files",
+)
+async def cancel_onnx_bert_download_endpoint(
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> OnnxBertStatus:
+    downloader = _get_onnx_bert_downloader(request)
+    return await downloader.cancel_download()

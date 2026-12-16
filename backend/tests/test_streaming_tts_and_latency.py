@@ -365,7 +365,7 @@ class TestStreamingTtsAndLatency:
             for e in events
         )
 
-    async def test_onnx_sbv2_syncs_first_clause_with_max_24_chars_by_default(
+    async def test_onnx_sbv2_syncs_first_clause_with_max_42_chars_by_default(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         db = DatabaseManager(db_path=str(tmp_path / "onnx_clause.db"))
@@ -415,9 +415,12 @@ class TestStreamingTtsAndLatency:
 
         await hub.connect("conv-onnx-clause-1", _FakeWs())
 
+        # Sentence 1 is 28 chars with '…' and '、' (kept whole <= 42 chars for DeBERTa context).
+        # Sentence 2 is > 42 chars so it still splits safely.
         def llm_handler(_request: httpx.Request) -> httpx.Response:
             return _gemini_llm_response(
-                "おはようございます、今日はいい天気ですね！一緒に頑張りましょうね。",
+                "えっと…そんなに見つめられると、ちょっと恥ずかしいかも！"
+                "おはようございます、今日はとてもいい天気ですね、一緒に頑張りましょうね！",
             )
 
         synthesized_chunks: list[str] = []
@@ -467,7 +470,8 @@ class TestStreamingTtsAndLatency:
         outcome = await orchestrator.handle_user_text("conv-onnx-clause-1", "おはよう")
         assert outcome.audio_id is not None
         assert len(synthesized_chunks) >= 2
-        assert len(synthesized_chunks[0]) <= 24
+        assert synthesized_chunks[0] == "えっと…そんなに見つめられると、ちょっと恥ずかしいかも！"
+        assert len(synthesized_chunks[0]) <= 42
         assert any(
             e["type"] == EventType.TTS_AUDIO_CHUNK.value and e["payload"].get("chunk_index") == 0
             for e in events

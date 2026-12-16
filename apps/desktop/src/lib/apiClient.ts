@@ -18,6 +18,7 @@ import type {
   MemoryChangelogResponse,
   MemoryExportResponse,
   MemoryPublic,
+  OnnxBertStatus,
   OnnxCatalogResponse,
   OnnxInstallStatus,
   OnnxVoicePackInspection,
@@ -948,10 +949,14 @@ export class SidecarApiClient {
   async inspectOnnxVoicePack(
     characterId: string,
     voicePackDir?: string | null,
+    bertModelDir?: string | null,
   ): Promise<OnnxVoicePackInspection> {
     const params = new URLSearchParams({ character_id: characterId });
     if (voicePackDir && voicePackDir.trim()) {
       params.set('voice_pack_dir', voicePackDir.trim());
+    }
+    if (bertModelDir && bertModelDir.trim()) {
+      params.set('bert_model_dir', bertModelDir.trim());
     }
     const res = await fetch(
       `${this.baseUrl}/api/v1/providers/tts/onnx/inspect?${params.toString()}`,
@@ -1059,5 +1064,56 @@ export class SidecarApiClient {
       throw new Error(await this.extractErrorMessage(res, 'Không thể hủy tải gói giọng ONNX'));
     }
     return (await res.json()) as OnnxInstallStatus;
+  }
+
+  async getOnnxBertStatus(bertModelDir?: string | null): Promise<OnnxBertStatus> {
+    const params = new URLSearchParams();
+    if (bertModelDir && bertModelDir.trim()) {
+      params.set('bert_model_dir', bertModelDir.trim());
+    }
+    const qs = params.toString();
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/providers/tts/onnx/bert/status${qs ? `?${qs}` : ''}`,
+      {
+        method: 'GET',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(
+        await this.extractErrorMessage(res, 'Không thể kiểm tra bộ não ngữ điệu DeBERTa ONNX'),
+      );
+    }
+    return (await res.json()) as OnnxBertStatus;
+  }
+
+  async downloadOnnxBert(targetDir?: string | null): Promise<OnnxBertStatus> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/onnx/bert/download`, {
+      method: 'POST',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ target_dir: targetDir ?? null }),
+    });
+    if (!res.ok) {
+      throw new Error(
+        await this.extractErrorMessage(res, 'Không thể tải bộ não ngữ điệu DeBERTa ONNX'),
+      );
+    }
+    return (await res.json()) as OnnxBertStatus;
+  }
+
+  async cancelOnnxBertDownload(): Promise<OnnxBertStatus> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/onnx/bert/download/cancel`, {
+      method: 'POST',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(
+        await this.extractErrorMessage(res, 'Không thể hủy tải bộ não ngữ điệu DeBERTa ONNX'),
+      );
+    }
+    return (await res.json()) as OnnxBertStatus;
   }
 }
