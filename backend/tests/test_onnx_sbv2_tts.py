@@ -38,6 +38,9 @@ from app.providers.gemini import DEFAULT_GEMINI_BASE_URL
 from app.providers.gpt_sovits_tts import TTSProviderError
 from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.onnx_sbv2_tts import (
+    DEFAULT_SBV2_SYMBOLS,
+    SBV2_JP_LANGUAGE_ID,
+    SBV2_JP_TONE_START,
     OnnxStyleBertVits2TTSProvider,
     OpenJTalkPhonemizer,
     PhonemeFeatures,
@@ -964,3 +967,155 @@ class TestOnnxTier1ExpressiveEngineAndManager:
         assert (parent_dir / "miku_nakano" / "onnx_voice" / "voice.onnx").is_file()
         assert existing_file.is_file()
         assert existing_file.read_text(encoding="utf-8") == "do-not-delete"
+
+
+class TestAuthenticSbv2JpExtraG2p:
+    def test_openjtalk_phonemizer_sbv2_jp_extra_encoding(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert len(DEFAULT_SBV2_SYMBOLS) == 112
+        symbol_to_id = {sym: idx for idx, sym in enumerate(DEFAULT_SBV2_SYMBOLS)}
+
+        fake_labels = [
+            "sil^sil-sil+k=o/A:xx+xx+xx/B:xx",
+            "sil^sil-k+o=N/A:-2+1+3/B:xx",
+            "sil^k-I+cl=N/A:-1+2+3/B:xx",
+            "k^I-cl+U=o/A:0+2+2/B:xx",
+            "I^cl-U+pau=n/A:xx+xx+xx/B:xx",
+            "cl^U-pau+n=a/A:xx+xx+xx/B:xx",
+            "U^pau-n+a=sil/A:0+1+1/B:xx",
+            "pau^n-sil+sil=sil/A:xx+xx+xx/B:xx",
+        ]
+        monkeypatch.setitem(
+            sys.modules,
+            "pyopenjtalk",
+            SimpleNamespace(extract_fullcontext=lambda _text: fake_labels),
+        )
+
+        features = OpenJTalkPhonemizer().phonemize("今日はどうしたのかな？", symbol_to_id)
+
+        assert features.phones.dtype == np.int64
+        assert features.tones.dtype == np.int64
+        assert features.language_ids.dtype == np.int64
+        assert features.word2ph.dtype == np.int64
+        assert (
+            features.phones.shape
+            == features.tones.shape
+            == features.language_ids.shape
+            == features.word2ph.shape
+        )
+
+        # add_blank=True -> all even indices are 0
+        assert np.all(features.phones[0, ::2] == 0)
+        assert np.all(features.tones[0, ::2] == 0)
+        assert np.all(features.language_ids[0, ::2] == 0)
+
+        odd_phones = features.phones[0, 1::2].tolist()
+        odd_tones = features.tones[0, 1::2].tolist()
+        odd_langs = features.language_ids[0, 1::2].tolist()
+
+        # Leading and trailing pad '_'
+        assert odd_phones[0] == symbol_to_id["_"]
+        assert odd_phones[-1] == symbol_to_id["_"]
+        assert odd_langs[0] == 0
+        assert odd_langs[-1] == 0
+
+        # Trailing '?' appears right before final pad '_'
+        assert odd_phones[-2] == symbol_to_id["?"]
+        assert odd_langs[-2] == SBV2_JP_LANGUAGE_ID
+        assert odd_tones[-2] == 0
+
+        # cl -> q, I -> i, U -> u
+        assert symbol_to_id["q"] in odd_phones
+        assert symbol_to_id["i"] in odd_phones
+        assert symbol_to_id["u"] in odd_phones
+        # Mid-utterance pau -> ','
+        assert symbol_to_id[","] in odd_phones
+
+        # Japanese phonemes have language_ids == 1 and tones in {6, 7} (both present)
+        phoneme_tones = [
+            t
+            for p, t in zip(odd_phones, odd_tones, strict=True)
+            if p not in (symbol_to_id["_"], symbol_to_id[","], symbol_to_id["?"])
+        ]
+        assert set(phoneme_tones) == {SBV2_JP_TONE_START, SBV2_JP_TONE_START + 1}
+        assert all(
+            lang == SBV2_JP_LANGUAGE_ID
+            for p, lang in zip(odd_phones, odd_langs, strict=True)
+            if p != symbol_to_id["_"]
+        )
+
+    @pytest.mark.asyncio
+    async def test_onnx_provider_falls_back_to_default_sbv2_symbols_and_supports_tones_input_alias(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chars_dir = tmp_path / "characters"
+        voice_dir = chars_dir / "miku_nakano" / "voice"
+        voice_dir.mkdir(parents=True, exist_ok=True)
+        (voice_dir / "voice.onnx").write_bytes(b"fake-onnx")
+        # Omit "symbols" intentionally, matching Hugging Face SBV2 config.json
+        (voice_dir / "config.json").write_text(
+            json.dumps(
+                {
+                    "data": {
+                        "add_blank": True,
+                        "sampling_rate": 44100,
+                        "style2id": {"Neutral": 0, "Happy": 1},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        np.save(
+            voice_dir / "style_vectors.npy",
+            np.array([[0.1, 0.2], [0.3, 0.4]], dtype=np.float32),
+        )
+
+        fake_labels = [
+            "sil^sil-sil+k=o/A:xx+xx+xx",
+            "sil^sil-k+o=N/A:-2+1+3",
+            "k^o-N+sil=sil/A:0+1+1",
+            "o^N-sil+sil=sil/A:xx+xx+xx",
+        ]
+        monkeypatch.setitem(
+            sys.modules,
+            "pyopenjtalk",
+            SimpleNamespace(extract_fullcontext=lambda _text: fake_labels),
+        )
+
+        captured_feeds: list[dict[str, Any]] = []
+
+        class _TonesAliasSession:
+            def get_inputs(self) -> list[Any]:
+                return [
+                    SimpleNamespace(name="x_tst"),
+                    SimpleNamespace(name="x_tst_lengths"),
+                    SimpleNamespace(name="sid"),
+                    SimpleNamespace(name="tones"),
+                    SimpleNamespace(name="language"),
+                    SimpleNamespace(name="ja_bert"),
+                    SimpleNamespace(name="style_vec"),
+                    SimpleNamespace(name="sdp_ratio"),
+                    SimpleNamespace(name="noise_scale"),
+                    SimpleNamespace(name="noise_scale_w"),
+                    SimpleNamespace(name="length_scale"),
+                ]
+
+            def run(self, _output_names: Any, feeds: dict[str, Any]) -> list[np.ndarray]:
+                captured_feeds.append(feeds)
+                return [np.linspace(-0.2, 0.2, 2205, dtype=np.float32)]
+
+        provider = OnnxStyleBertVits2TTSProvider(
+            characters_dir=chars_dir,
+            character_id="miku_nakano",
+            session_factory=lambda _p: _TonesAliasSession(),
+        )
+        wav_bytes = await provider.synthesize("こんにちは", emotion="happy", intensity=0.8)
+
+        assert wav_bytes[:4] == b"RIFF"
+        assert len(provider._symbol_to_id) == 112
+        assert provider._add_blank is True
+        assert len(captured_feeds) == 1
+        assert "tones" in captured_feeds[0]
+        assert "tone" not in captured_feeds[0]
+        assert np.all(captured_feeds[0]["tones"][0, ::2] == 0)

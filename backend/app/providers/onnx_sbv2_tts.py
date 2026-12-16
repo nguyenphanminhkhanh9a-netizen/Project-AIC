@@ -42,6 +42,18 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _HTS_PHONEME_RE = re.compile(r"-([^+]+)\+")
 _HTS_ACCENT_RE = re.compile(r"/A:(-?\d+|xx)\+(\d+|xx)\+(\d+|xx)/")
 DEFAULT_SAMPLING_RATE = 44100
+SBV2_JP_LANGUAGE_ID = 1
+SBV2_JP_TONE_START = 6
+DEFAULT_SBV2_SYMBOLS: tuple[str, ...] = (
+    "_", "AA", "E", "EE", "En", "N", "OO", "V", "a", "a:", "aa", "ae", "ah", "ai", "an", "ang",
+    "ao", "aw", "ay", "b", "by", "c", "ch", "d", "dh", "dy", "e", "e:", "eh", "ei", "en", "eng",
+    "er", "ey", "f", "g", "gy", "h", "hh", "hy", "i", "i0", "i:", "ia", "ian", "iang", "iao",
+    "ie", "ih", "in", "ing", "iong", "ir", "iu", "iy", "j", "jh", "k", "ky", "l", "m", "my", "n",
+    "ng", "ny", "o", "o:", "ong", "ou", "ow", "oy", "p", "py", "q", "r", "ry", "s", "sh", "t",
+    "th", "ts", "ty", "u", "u:", "ua", "uai", "uan", "uang", "uh", "ui", "un", "uo", "uw", "v",
+    "van", "ve", "vn", "w", "x", "y", "z", "zh", "zy", "!", "?", "…", ",", ".", "'", "-", "SP",
+    "UNK",
+)
 logger = logging.getLogger(__name__)
 
 _ONNX_EMOTION_PROSODY_DELTAS: dict[str, tuple[float, float, float, float]] = {
@@ -310,10 +322,23 @@ def float32_to_wav_bytes(audio: np.ndarray, sampling_rate: int = DEFAULT_SAMPLIN
     return buf.getvalue()
 
 
+def _intersperse_zeros(values: list[int]) -> list[int]:
+    """Insert `0` blanks at every even index (Style-Bert-VITS2 `add_blank` format)."""
+    result = [0] * (len(values) * 2 + 1)
+    result[1::2] = values
+    return result
+
+
 class OpenJTalkPhonemizer:
     """Optional `pyopenjtalk` / `pyopenjtalk-plus` Japanese G2P adapter."""
 
-    def phonemize(self, text: str, symbol_to_id: dict[str, int]) -> PhonemeFeatures:
+    def phonemize(
+        self,
+        text: str,
+        symbol_to_id: dict[str, int],
+        *,
+        add_blank: bool | None = None,
+    ) -> PhonemeFeatures:
         try:
             pyopenjtalk = importlib.import_module("pyopenjtalk")
         except ImportError as exc:
@@ -323,54 +348,126 @@ class OpenJTalkPhonemizer:
             ) from exc
 
         labels = pyopenjtalk.extract_fullcontext(text)
-        unk_id = symbol_to_id.get("_", 0)
-        bos_id = symbol_to_id.get("^", unk_id)
-        eos_id = symbol_to_id.get("$", unk_id)
-
-        phone_ids: list[int] = [bos_id]
-        tone_ids: list[int] = [0]
-        pau_id = symbol_to_id.get("pau", symbol_to_id.get(",", unk_id))
         raw_labels = list(labels)
         total_labels = len(raw_labels)
 
-        for idx, raw_label in enumerate(raw_labels):
-            label_str = str(raw_label)
-            match = _HTS_PHONEME_RE.search(label_str)
-            phoneme = match.group(1) if match else "pau"
-            if phoneme == "sil":
-                continue
-            if phoneme == "pau":
-                # Preserve mid-utterance pauses; skip leading/trailing pauses
-                if idx == 0 or idx == total_labels - 1 or pau_id == unk_id:
+        is_sbv2 = "q" in symbol_to_id and "N" in symbol_to_id and "^" not in symbol_to_id
+        use_add_blank = add_blank if add_blank is not None else is_sbv2
+
+        if is_sbv2:
+            pad_id = symbol_to_id.get("_", 0)
+            unk_id = symbol_to_id.get("UNK", pad_id)
+            pau_id = symbol_to_id.get(",", symbol_to_id.get("pau", pad_id))
+
+            phone_ids: list[int] = [pad_id]
+            tone_ids: list[int] = [0]
+            lang_ids: list[int] = [0]
+
+            for idx, raw_label in enumerate(raw_labels):
+                label_str = str(raw_label)
+                match = _HTS_PHONEME_RE.search(label_str)
+                phoneme = match.group(1) if match else "pau"
+                if phoneme == "sil":
                     continue
-                phone_ids.append(pau_id)
+                if phoneme == "pau":
+                    if idx == 0 or idx == total_labels - 1 or pau_id == pad_id:
+                        continue
+                    phone_ids.append(pau_id)
+                    tone_ids.append(0)
+                    lang_ids.append(SBV2_JP_LANGUAGE_ID)
+                    continue
+
+                if phoneme == "cl":
+                    phoneme = "q"
+                elif phoneme in ("A", "I", "U", "E", "O"):
+                    phoneme = phoneme.lower()
+
+                tone_val = 0
+                accent_match = _HTS_ACCENT_RE.search(label_str)
+                if accent_match is not None:
+                    a1_raw, a2_raw, _a3_raw = accent_match.groups()
+                    if a1_raw != "xx" and a2_raw != "xx":
+                        try:
+                            a1 = int(a1_raw)
+                            a2 = int(a2_raw)
+                            if (a2 == 1 and a1 == 0) or (a2 >= 2 and a1 <= 0):
+                                tone_val = 1
+                        except ValueError:
+                            tone_val = 0
+
+                phone_ids.append(symbol_to_id.get(phoneme, unk_id))
+                tone_ids.append(SBV2_JP_TONE_START + tone_val)
+                lang_ids.append(SBV2_JP_LANGUAGE_ID)
+
+            stripped_text = text.strip()
+            if stripped_text.endswith(("？", "?")) and "?" in symbol_to_id:
+                phone_ids.append(symbol_to_id["?"])
                 tone_ids.append(0)
-                continue
+                lang_ids.append(SBV2_JP_LANGUAGE_ID)
+            elif stripped_text.endswith(("！", "!")) and "!" in symbol_to_id:
+                phone_ids.append(symbol_to_id["!"])
+                tone_ids.append(0)
+                lang_ids.append(SBV2_JP_LANGUAGE_ID)
+            elif stripped_text.endswith(("…", "...")) and "…" in symbol_to_id:
+                phone_ids.append(symbol_to_id["…"])
+                tone_ids.append(0)
+                lang_ids.append(SBV2_JP_LANGUAGE_ID)
 
-            tone = 0
-            accent_match = _HTS_ACCENT_RE.search(label_str)
-            if accent_match is not None:
-                a1_raw, a2_raw, _a3_raw = accent_match.groups()
-                if a1_raw != "xx" and a2_raw != "xx":
-                    try:
-                        a1 = int(a1_raw)
-                        a2 = int(a2_raw)
-                        if (a2 == 1 and a1 == 0) or (a2 >= 2 and a1 <= 0):
-                            tone = 1
-                    except ValueError:
-                        tone = 0
+            phone_ids.append(pad_id)
+            tone_ids.append(0)
+            lang_ids.append(0)
+        else:
+            unk_id = symbol_to_id.get("_", 0)
+            bos_id = symbol_to_id.get("^", unk_id)
+            eos_id = symbol_to_id.get("$", unk_id)
 
-            phone_ids.append(symbol_to_id.get(phoneme, unk_id))
-            tone_ids.append(tone)
+            phone_ids = [bos_id]
+            tone_ids = [0]
+            pau_id = symbol_to_id.get("pau", symbol_to_id.get(",", unk_id))
 
-        phone_ids.append(eos_id)
-        tone_ids.append(0)
+            for idx, raw_label in enumerate(raw_labels):
+                label_str = str(raw_label)
+                match = _HTS_PHONEME_RE.search(label_str)
+                phoneme = match.group(1) if match else "pau"
+                if phoneme == "sil":
+                    continue
+                if phoneme == "pau":
+                    if idx == 0 or idx == total_labels - 1 or pau_id == unk_id:
+                        continue
+                    phone_ids.append(pau_id)
+                    tone_ids.append(0)
+                    continue
+
+                tone = 0
+                accent_match = _HTS_ACCENT_RE.search(label_str)
+                if accent_match is not None:
+                    a1_raw, a2_raw, _a3_raw = accent_match.groups()
+                    if a1_raw != "xx" and a2_raw != "xx":
+                        try:
+                            a1 = int(a1_raw)
+                            a2 = int(a2_raw)
+                            if (a2 == 1 and a1 == 0) or (a2 >= 2 and a1 <= 0):
+                                tone = 1
+                        except ValueError:
+                            tone = 0
+
+                phone_ids.append(symbol_to_id.get(phoneme, unk_id))
+                tone_ids.append(tone)
+
+            phone_ids.append(eos_id)
+            tone_ids.append(0)
+            lang_ids = [0] * len(phone_ids)
+
+        if use_add_blank:
+            phone_ids = _intersperse_zeros(phone_ids)
+            tone_ids = _intersperse_zeros(tone_ids)
+            lang_ids = _intersperse_zeros(lang_ids)
 
         length = len(phone_ids)
         phones_arr = np.array([phone_ids], dtype=np.int64)
         tones_arr = np.array([tone_ids], dtype=np.int64)
         word2ph_arr = np.ones((1, length), dtype=np.int64)
-        lang_arr = np.zeros((1, length), dtype=np.int64)
+        lang_arr = np.array([lang_ids], dtype=np.int64)
         return PhonemeFeatures(
             phones=phones_arr,
             tones=tones_arr,
@@ -619,6 +716,7 @@ class OnnxStyleBertVits2TTSProvider:
         self._session: Any = None
         self._sampling_rate: int = DEFAULT_SAMPLING_RATE
         self._symbol_to_id: dict[str, int] = {}
+        self._add_blank: bool = True
         self._style2id: dict[str, int] = {}
         self._emotion_to_style: dict[str, str] = {}
         self._style_vectors: np.ndarray | None = None
@@ -695,8 +793,17 @@ class OnnxStyleBertVits2TTSProvider:
         self._sampling_rate = int(
             cfg.get("sampling_rate") or data_cfg.get("sampling_rate") or DEFAULT_SAMPLING_RATE
         )
-        raw_symbols = cfg.get("symbols") or data_cfg.get("symbols") or []
+        raw_symbols = cfg.get("symbols") or data_cfg.get("symbols") or list(DEFAULT_SBV2_SYMBOLS)
         self._symbol_to_id = {str(sym): idx for idx, sym in enumerate(raw_symbols)}
+        raw_add_blank = cfg.get("add_blank") if "add_blank" in cfg else data_cfg.get("add_blank")
+        if raw_add_blank is None:
+            self._add_blank = (
+                "q" in self._symbol_to_id
+                and "N" in self._symbol_to_id
+                and "^" not in self._symbol_to_id
+            )
+        else:
+            self._add_blank = bool(raw_add_blank)
 
         raw_style2id = cfg.get("style2id") or data_cfg.get("style2id") or {"Neutral": 0}
         self._style2id = {str(k): int(v) for k, v in raw_style2id.items()}
@@ -771,7 +878,12 @@ class OnnxStyleBertVits2TTSProvider:
         )
         with self._lock:
             self._ensure_loaded_locked()
-            features = self._phonemizer.phonemize(text, self._symbol_to_id)
+            if isinstance(self._phonemizer, OpenJTalkPhonemizer):
+                features = self._phonemizer.phonemize(
+                    text, self._symbol_to_id, add_blank=self._add_blank
+                )
+            else:
+                features = self._phonemizer.phonemize(text, self._symbol_to_id)
             style_vec = self._resolve_style_vector(emotion, intensity)
             session = self._session
             sampling_rate = self._sampling_rate
@@ -785,6 +897,7 @@ class OnnxStyleBertVits2TTSProvider:
                 "x_tst_lengths": np.array([features.phones.shape[1]], dtype=np.int64),
                 "sid": np.array([0], dtype=np.int64),
                 "tone": features.tones,
+                "tones": features.tones,
                 "language": features.language_ids,
                 "bert": np.zeros((1, 1024, features.phones.shape[1]), dtype=np.float32),
                 "ja_bert": np.zeros((1, 1024, features.phones.shape[1]), dtype=np.float32),
