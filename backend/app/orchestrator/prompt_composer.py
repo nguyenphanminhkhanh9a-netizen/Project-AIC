@@ -78,6 +78,7 @@ class PromptComposer:
     def build_system_instruction(
         persona: CharacterPersona,
         memories: Sequence[MemoryRecord] | None = None,
+        extra_directives: Sequence[str] | None = None,
     ) -> str:
         """Combine immutable character persona with structured bilingual JSON output rules."""
         topics_line = (
@@ -99,22 +100,29 @@ class PromptComposer:
         ).strip()
 
         if not memories:
-            return base
+            result = base
+        else:
+            memory_lines: list[str] = []
+            for mem in list(memories)[:6]:
+                if mem.status != "active" or mem.sensitivity != "non_sensitive":
+                    continue
+                sanitized_content = " ".join(mem.content.split())[:240].strip()
+                if not sanitized_content:
+                    continue
+                safe_type = " ".join(mem.memory_type.split()) or "fact"
+                memory_lines.append(f"- [{safe_type}] {sanitized_content}")
 
-        memory_lines: list[str] = []
-        for mem in list(memories)[:6]:
-            if mem.status != "active" or mem.sensitivity != "non_sensitive":
-                continue
-            sanitized_content = " ".join(mem.content.split())[:240].strip()
-            if not sanitized_content:
-                continue
-            safe_type = " ".join(mem.memory_type.split()) or "fact"
-            memory_lines.append(f"- [{safe_type}] {sanitized_content}")
+            if memory_lines:
+                result = f"{base}\n\n[Long-Term User Memories]\n" + "\n".join(memory_lines)
+            else:
+                result = base
 
-        if not memory_lines:
-            return base
-
-        return f"{base}\n\n[Long-Term User Memories]\n" + "\n".join(memory_lines)
+        clean_directives = [
+            f"- {d.strip()}" for d in (extra_directives or ()) if isinstance(d, str) and d.strip()
+        ]
+        if clean_directives:
+            result = f"{result}\n\n[Singing & Songbook Context]\n" + "\n".join(clean_directives)
+        return result
 
     def build_context_window(
         self,

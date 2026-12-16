@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from pathlib import Path
+from typing import Any, Protocol
 from uuid import uuid4
 
 import aiosqlite
@@ -40,6 +43,7 @@ from app.storage.repositories import (
     ReminderRecord,
     ReminderRepository,
 )
+from app.storage.songbook_store import SongbookStore
 
 logger = logging.getLogger("project_aic.proactive.service")
 
@@ -225,6 +229,9 @@ class ProactiveService:
         session_hub: SessionHub | None = None,
         policy_engine: ProactivePolicyEngine | None = None,
         message_generator: ProactiveMessageGenerator | None = None,
+        songbook_store: SongbookStore | None = None,
+        rng: Callable[[], float] | None = None,
+        characters_dir: Path | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._session_hub = session_hub
@@ -236,6 +243,10 @@ class ProactiveService:
             if message_generator is not None
             else CharacterTemplateMessageGenerator()
         )
+        self._songbook_store = songbook_store
+        self._rng: Callable[[], float] = rng if rng is not None else random.random
+        self._characters_dir = characters_dir
+        self._last_humming_song_id: dict[str, str] = {}
         self._locks: dict[tuple[int, str, str], asyncio.Lock] = {}
 
     def set_session_hub(self, session_hub: SessionHub | None) -> None:
@@ -625,6 +636,7 @@ class ProactiveService:
         now_iso = now_dt.isoformat()
 
         pending_broadcasts: list[tuple[ProactiveEventRecord, ProactiveGeneratedMessage]] = []
+        pending_singing_broadcasts: list[dict[str, Any]] = []
         outcomes: list[EvaluatedTriggerOutcome] = []
         delivered_count = 0
         deferred_count = 0
@@ -692,6 +704,80 @@ class ProactiveService:
                 )
 
                 if policy_decision.allowed:
+                    if trigger_type == "inactivity" and self._songbook_store is not None:
+                        try:
+                            songs = await self._songbook_store.list_songs(
+                                conn,
+                                character_id,
+                                characters_dir=self._characters_dir,
+                            )
+                            humming_songs = [s for s in songs if s.kind == "humming"]
+                            sb_settings = await self._songbook_store.get_settings(conn, character_id)
+                            if (
+                                sb_settings.humming_easter_egg_enabled
+                                and humming_songs
+                                and self._rng() < sb_settings.humming_probability
+                            ):
+                                last_id = self._last_humming_song_id.get(character_id)
+                                if len(humming_songs) >= 2 and last_id:
+                                    candidates = [s for s in humming_songs if s.id != last_id]
+                                    picked = candidates[0] if candidates else humming_songs[0]
+                                else:
+                                    picked = humming_songs[0]
+                                self._last_humming_song_id[character_id] = picked.id
+                                humming_reason = "allowed_inactivity_humming"
+                                event_record = ProactiveEventRecord(
+                                    id=str(uuid4()),
+                                    character_id=character_id,
+                                    trigger_type=trigger_type,
+                                    dedupe_key=dedupe_key,
+                                    decision="delivered",
+                                    reason_code=humming_reason,
+                                    reminder_id=None,
+                                    message_ja="♪ …",
+                                    subtitle_vi=f"Đang khẽ ngân nga: {picked.title}",
+                                    emotion="shy",
+                                    created_at=now_iso,
+                                )
+                                await event_repo.append(event_record, commit=False)
+                                pending_singing_broadcasts.append(
+                                    {
+                                        "song_id": picked.id,
+                                        "character_id": character_id,
+                                        "title": picked.title,
+                                        "kind": "humming",
+                                        "trigger": "idle_humming",
+                                        "audio_url": (
+                                            f"/api/v1/characters/{character_id}/songs/{picked.id}/audio"
+                                        ),
+                                        "volume": sb_settings.humming_volume,
+                                        "emotion": "shy",
+                                        "lyrics": [
+                                            line.model_dump(mode="json") for line in picked.lyrics
+                                        ],
+                                    }
+                                )
+                                delivered_count += 1
+                                outcomes.append(
+                                    EvaluatedTriggerOutcome(
+                                        trigger_type=trigger_type,
+                                        dedupe_key=dedupe_key,
+                                        allowed=True,
+                                        decision="delivered",
+                                        reason_code=humming_reason,
+                                        reminder_id=None,
+                                        event_id=event_record.id,
+                                        logged=True,
+                                    )
+                                )
+                                return
+                        except Exception as exc:  # noqa: BLE001 - fall back to default inactivity message
+                            logger.warning(
+                                "Non-fatal idle humming check failure for character=%s (%s)",
+                                character_id,
+                                type(exc).__name__,
+                            )
+
                     generated = self._message_generator.generate(
                         character_id=character_id,
                         trigger_type=trigger_type,
@@ -813,7 +899,7 @@ class ProactiveService:
 
         # Broadcast outside DB transaction to avoid holding SQLite locks during WebSocket I/O
         broadcast_deliveries = 0
-        if pending_broadcasts and self._session_hub is not None:
+        if (pending_broadcasts or pending_singing_broadcasts) and self._session_hub is not None:
             target_conv_ids = await self._resolve_target_conversation_ids(character_id)
             for event_record, generated in pending_broadcasts:
                 for conv_id in target_conv_ids:
@@ -830,6 +916,14 @@ class ProactiveService:
                             "emotion": generated.emotion,
                             "intensity": generated.intensity,
                         },
+                    )
+                    broadcast_deliveries += await self._session_hub.broadcast(conv_id, envelope)
+            for singing_payload in pending_singing_broadcasts:
+                for conv_id in target_conv_ids:
+                    envelope = EventEnvelope.create(
+                        event_type=EventType.CHARACTER_SINGING,
+                        conversation_id=conv_id,
+                        payload=singing_payload,
                     )
                     broadcast_deliveries += await self._session_hub.broadcast(conv_id, envelope)
 

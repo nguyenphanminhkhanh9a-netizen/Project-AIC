@@ -40,6 +40,7 @@ from app.domain.events import EventEnvelope, EventType
 from app.memory.service import MemoryService
 from app.orchestrator.prompt_composer import PromptComposer
 from app.orchestrator.sentence_splitter import split_japanese_sentences
+from app.orchestrator.songbook_director import SongbookDirector, SongbookTurnPlan
 from app.orchestrator.visual_engine import (
     EmotionVisualEngine,
     detect_explicit_pose_change_request,
@@ -59,6 +60,7 @@ from app.storage.repositories import (
     ProviderProfileRecord,
     ProviderProfileRepository,
 )
+from app.storage.songbook_store import SongbookStore
 from app.storage.vn_pack_loader import get_vn_outfit_pref, try_load_character_vn_rig
 
 logger = logging.getLogger("project_aic.orchestrator")
@@ -138,6 +140,8 @@ class ConversationOrchestrator:
         memory_service: MemoryService | None = None,
         visual_rotation_state: dict[tuple[str, str], str] | None = None,
         vn_visual_state: dict[str, dict[str, Any]] | None = None,
+        songbook_director: SongbookDirector | None = None,
+        songbook_store: SongbookStore | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -157,6 +161,12 @@ class ConversationOrchestrator:
         )
         self._vn_visual_state: dict[str, dict[str, Any]] = (
             vn_visual_state if vn_visual_state is not None else {}
+        )
+        self._songbook_director = (
+            songbook_director if songbook_director is not None else SongbookDirector()
+        )
+        self._songbook_store = (
+            songbook_store if songbook_store is not None else SongbookStore()
         )
 
     async def _process_turn_memory_nonfatal(
@@ -234,9 +244,45 @@ class ConversationOrchestrator:
                 type(exc).__name__,
             )
             active_memories = []
+        turn_plan = SongbookTurnPlan()
+        try:
+            async with self._db_manager.get_connection() as sb_conn:
+                await run_migrations(sb_conn)
+                songs = await self._songbook_store.list_songs(
+                    sb_conn,
+                    character_id,
+                    characters_dir=self._characters_dir,
+                )
+                songbook_settings = await self._songbook_store.get_settings(sb_conn, character_id)
+            turn_plan = self._songbook_director.prepare_turn(
+                conversation_id=conversation_id,
+                character_id=character_id,
+                user_text=clean_text,
+                songs=songs,
+                settings=songbook_settings,
+            )
+        except Exception as exc:  # noqa: BLE001 - songbook failure must never block chat
+            logger.warning(
+                "Non-fatal songbook preparation failure for character=%s (%s)",
+                character_id,
+                type(exc).__name__,
+            )
+
+        if turn_plan.stop_singing:
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.CHARACTER_SINGING_STOP,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={"character_id": character_id, "reason": "user_request"},
+                ),
+            )
+
         system_instruction = self._prompt_composer.build_system_instruction(
             persona,
             memories=active_memories,
+            extra_directives=turn_plan.extra_directives,
         )
 
         user_message_id = str(uuid4())
@@ -757,6 +803,32 @@ class ConversationOrchestrator:
                         },
                     ),
                 )
+
+        if (
+            turn_plan.song_to_play is not None
+            and not self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id)
+        ):
+            song = turn_plan.song_to_play
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.CHARACTER_SINGING,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={
+                        "song_id": song.id,
+                        "character_id": character_id,
+                        "title": song.title,
+                        "kind": song.kind,
+                        "trigger": turn_plan.trigger,
+                        "audio_url": f"/api/v1/characters/{character_id}/songs/{song.id}/audio",
+                        "volume": turn_plan.volume,
+                        "emotion": turn_plan.emotion,
+                        "lyrics": [line.model_dump(mode="json") for line in song.lyrics],
+                        "turn_id": resolved_turn_id,
+                    },
+                ),
+            )
 
         end_to_end_ms = max(0, int((time.monotonic() - overall_start) * 1000))
 

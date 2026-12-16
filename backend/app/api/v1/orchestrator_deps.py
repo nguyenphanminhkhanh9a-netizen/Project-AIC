@@ -14,12 +14,14 @@ from app.core.session_hub import SessionHub
 from app.domain.contracts import AIAccessMode, AIAccessRouter, AICapability
 from app.memory.service import MemoryService
 from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
+from app.orchestrator.songbook_director import SongbookDirector
 from app.proactive.service import ProactiveService
 from app.providers.byok_strategy import ByokDirectStrategy
 from app.providers.local_strategy import LocalAccessStrategy
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRepository
+from app.storage.songbook_store import SongbookStore
 
 
 async def _resolve_llm_route(db: DatabaseManager) -> AIAccessMode | None:
@@ -74,6 +76,26 @@ def get_memory_service_from_state(
     return service
 
 
+def get_songbook_store_from_state(state: Any) -> SongbookStore:
+    """Return or lazily attach a shared `SongbookStore` on `app.state`."""
+    existing = getattr(state, "songbook_store", None)
+    if isinstance(existing, SongbookStore):
+        return existing
+    store = SongbookStore()
+    state.songbook_store = store
+    return store
+
+
+def get_songbook_director_from_state(state: Any) -> SongbookDirector:
+    """Return or lazily attach a shared `SongbookDirector` on `app.state`."""
+    existing = getattr(state, "songbook_director", None)
+    if isinstance(existing, SongbookDirector):
+        return existing
+    director = SongbookDirector()
+    state.songbook_director = director
+    return director
+
+
 def get_proactive_service_from_state(
     state: Any,
     resolved_db: DatabaseManager | None = None,
@@ -84,6 +106,13 @@ def get_proactive_service_from_state(
         resolved_db = active_db if isinstance(active_db, DatabaseManager) else db_manager
     active_hub = getattr(state, "session_hub", None)
     resolved_hub = active_hub if isinstance(active_hub, SessionHub) else None
+    songbook_store = get_songbook_store_from_state(state)
+    chars_dir_override = getattr(state, "characters_dir", None)
+    characters_dir = (
+        Path(chars_dir_override)
+        if chars_dir_override is not None
+        else resolve_characters_dir()
+    )
 
     existing = getattr(state, "proactive_service", None)
     if isinstance(existing, ProactiveService) and existing._db_manager is resolved_db:
@@ -91,7 +120,12 @@ def get_proactive_service_from_state(
             existing.set_session_hub(resolved_hub)
         return existing
 
-    service = ProactiveService(db_manager=resolved_db, session_hub=resolved_hub)
+    service = ProactiveService(
+        db_manager=resolved_db,
+        session_hub=resolved_hub,
+        songbook_store=songbook_store,
+        characters_dir=characters_dir,
+    )
     state.proactive_service = service
     return service
 
@@ -203,6 +237,9 @@ async def build_orchestrator_from_state(
         vn_visual_state = {}
         state.vn_visual_state = vn_visual_state
 
+    songbook_director = get_songbook_director_from_state(state)
+    songbook_store = get_songbook_store_from_state(state)
+
     return ConversationOrchestrator(
         db_manager=resolved_db,
         ai_router=ai_router,
@@ -212,4 +249,6 @@ async def build_orchestrator_from_state(
         memory_service=memory_service,
         visual_rotation_state=visual_rotation_state,
         vn_visual_state=vn_visual_state,
+        songbook_director=songbook_director,
+        songbook_store=songbook_store,
     )
