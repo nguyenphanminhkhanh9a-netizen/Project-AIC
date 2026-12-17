@@ -22,6 +22,15 @@ from app.domain.songbook import MusicMood, MusicTrigger, SongbookSettings, SongE
 _WHITESPACE_RE = re.compile(r"\s+")
 _PUNCT_STRIP_RE = re.compile(r"[^\w\s]+", flags=re.UNICODE)
 _DIRECTIVE_UNSAFE_RE = re.compile(r"[\x00-\x1f\x7f'\"`{}\[\]<>]+")
+_SPOKEN_SUFFIX_RE = re.compile(
+    r"\s*(?:\(|\[)\s*(?:"
+    r"slowed(?:\s*(?:\+|&|and)\s*reverb)?|"
+    r"reverb|sped\s*up|nightcore|"
+    r"official\s*(?:music\s*)?(?:mv|video|audio)|"
+    r"lyrics?(?:\s*video)?|hd|4k|visualizer"
+    r")\s*(?:\)|\])\s*",
+    flags=re.IGNORECASE,
+)
 
 _COMFORT_COOLDOWN_TURNS = 8
 _COMFORT_COOLDOWN_SECONDS = 900.0
@@ -49,6 +58,13 @@ def _contains_norm_phrase(norm_text: str, norm_phrase: str) -> bool:
     if not norm_text or not norm_phrase:
         return False
     return f" {norm_phrase} " in f" {norm_text} "
+
+
+def _clean_spoken_song_title(title: str) -> str:
+    """Strip bracketed technical suffixes (e.g. `(slowed + reverb)`) for spoken directives only."""
+    cleaned = _SPOKEN_SUFFIX_RE.sub(" ", title)
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
+    return cleaned or title
 
 
 def _sanitize_directive_label(text: str, *, max_length: int = 80) -> str:
@@ -154,6 +170,24 @@ _GENERIC_FILLER_TOKENS = frozenset(
         "thu",
         "cung",
         "hay",
+        "duoc",
+        "khong",
+        "ko",
+        "k",
+        "kh",
+        "ban",
+        "cau",
+        "nhi",
+        "ha",
+        "hen",
+        "xem",
+        "chut",
+        "ti",
+        "nua",
+        "dum",
+        "ho",
+        "choi",
+        "len",
     }
 )
 
@@ -560,7 +594,7 @@ class SongbookDirector:
                     plan.music_to_play = comfort_song
                     plan.trigger = "comfort_accepted"
                     plan.emotion = "comforting"
-                    safe_title = _sanitize_directive_label(comfort_song.title)
+                    safe_title = _sanitize_directive_label(_clean_spoken_song_title(comfort_song.title))
                     plan.extra_directives.append(
                         f"The user accepted your offer to play comforting music. Tell them warmly that you are putting on [{safe_title}] to listen together. Do NOT sing or write song lyrics."
                     )
@@ -579,13 +613,15 @@ class SongbookDirector:
                 plan.music_to_play = picked
                 plan.trigger = "user_request"
                 plan.emotion = "happy" if picked.mood == "upbeat" else "calm"
-                safe_title = _sanitize_directive_label(picked.title)
+                safe_title = _sanitize_directive_label(_clean_spoken_song_title(picked.title))
                 plan.extra_directives.append(
                     f"You are playing the track [{safe_title}] from the user's music library to listen together. Mention the track naturally; do NOT sing or write lyrics."
                 )
                 return plan
             if missing_query is not None:
-                available = ", ".join(_sanitize_directive_label(s.title) for s in songs[:5])
+                available = ", ".join(
+                    _sanitize_directive_label(_clean_spoken_song_title(s.title)) for s in songs[:5]
+                )
                 safe_query = _sanitize_directive_label(missing_query)
                 plan.emotion = "calm"
                 plan.extra_directives.append(

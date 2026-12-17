@@ -18,6 +18,9 @@ SBV2_PUNCTUATIONS: tuple[str, ...] = ("!", "?", "…", ",", ".", "'", "-")
 PUNCTUATION_SET: frozenset[str] = frozenset(SBV2_PUNCTUATIONS)
 
 _KATAKANA_OR_LONG_RE = re.compile(r"^[\u30A1-\u30F6\u30FC]+$")
+_ASCII_LATIN_RE = re.compile(r"[A-Za-z]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+")
+_CAMEL_SPLIT_RE = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _HTS_PHONEME_RE = re.compile(r"-([^+]+)\+")
 _HTS_PROSODY_A_RE = re.compile(r"/A:(-?\d+|xx)\+(\d+|xx)\+(\d+|xx)/")
 _HTS_PROSODY_F_RE = re.compile(r"/F:(\d+|xx)_")
@@ -262,6 +265,409 @@ def normalize_jp_text(text: str) -> str:
     return collapsed
 
 
+# Tier A: Common English/music/tech/everyday loanwords -> natural Japanese Katakana.
+_LATIN_LOANWORD_KATA: dict[str, str] = {
+    "under": "アンダー",
+    "your": "ユア",
+    "you": "ユー",
+    "spell": "スペル",
+    "snow": "スノー",
+    "stripper": "ストリッパー",
+    "strippers": "ストリッパーズ",
+    "fading": "フェイディング",
+    "fade": "フェイド",
+    "light": "ライト",
+    "lights": "ライツ",
+    "step": "ステップ",
+    "by": "バイ",
+    "night": "ナイト",
+    "rain": "レイン",
+    "love": "ラブ",
+    "song": "ソング",
+    "songs": "ソングス",
+    "music": "ミュージック",
+    "play": "プレイ",
+    "chill": "チル",
+    "lofi": "ローファイ",
+    "reverb": "リバーブ",
+    "slowed": "スロード",
+    "slow": "スロー",
+    "remix": "リミックス",
+    "cover": "カバー",
+    "anime": "アニメ",
+    "piano": "ピアノ",
+    "guitar": "ギター",
+    "dream": "ドリーム",
+    "dreams": "ドリームス",
+    "star": "スター",
+    "stars": "スターズ",
+    "moon": "ムーン",
+    "sky": "スカイ",
+    "blue": "ブルー",
+    "time": "タイム",
+    "world": "ワールド",
+    "voice": "ボイス",
+    "sound": "サウンド",
+    "beat": "ビート",
+    "bass": "ベース",
+    "melody": "メロディ",
+    "rhythm": "リズム",
+    "ambient": "アンビエント",
+    "acoustic": "アコースティック",
+    "ballad": "バラード",
+    "pop": "ポップ",
+    "rock": "ロック",
+    "jazz": "ジャズ",
+    "blues": "ブルース",
+    "edm": "イーディーエム",
+    "dance": "ダンス",
+    "disco": "ディスコ",
+    "hiphop": "ヒップホップ",
+    "rap": "ラップ",
+    "synth": "シンセ",
+    "wave": "ウェーブ",
+    "vibe": "バイブ",
+    "vibes": "バイブス",
+    "feat": "フィーチャリング",
+    "featuring": "フィーチャリング",
+    "official": "オフィシャル",
+    "lyrics": "リリックス",
+    "lyric": "リリック",
+    "version": "バージョン",
+    "ver": "バージョン",
+    "mix": "ミックス",
+    "edit": "エディット",
+    "speed": "スピード",
+    "up": "アップ",
+    "down": "ダウン",
+    "into": "イントゥ",
+    "the": "ザ",
+    "and": "アンド",
+    "of": "オブ",
+    "in": "イン",
+    "on": "オン",
+    "to": "トゥ",
+    "for": "フォー",
+    "with": "ウィズ",
+    "from": "フロム",
+    "my": "マイ",
+    "me": "ミー",
+    "we": "ウィー",
+    "our": "アワー",
+    "this": "ディス",
+    "that": "ザット",
+    "is": "イズ",
+    "are": "アー",
+    "am": "アム",
+    "coffee": "コーヒー",
+    "matcha": "マッチャ",
+    "tea": "ティー",
+    "hello": "ハロー",
+    "hi": "ハイ",
+    "bye": "バイ",
+    "sorry": "ソーリー",
+    "thank": "サンキュー",
+    "thanks": "サンクス",
+    "please": "プリーズ",
+    "happy": "ハッピー",
+    "sad": "サッド",
+    "good": "グッド",
+    "morning": "モーニング",
+    "evening": "イブニング",
+    "afternoon": "アフタヌーン",
+    "sleep": "スリープ",
+    "relax": "リラックス",
+    "focus": "フォーカス",
+    "study": "スタディ",
+    "work": "ワーク",
+    "game": "ゲーム",
+    "games": "ゲームズ",
+    "video": "ビデオ",
+    "videos": "ビデオズ",
+    "youtube": "ユーチューブ",
+    "google": "グーグル",
+    "spotify": "スポティファイ",
+    "discord": "ディスコード",
+    "twitter": "ツイッター",
+    "github": "ギットハブ",
+    "ok": "オーケー",
+    "okay": "オーケー",
+    "bgm": "ビージーエム",
+    "ai": "エーアイ",
+    "app": "アプリ",
+    "pc": "ピーシー",
+    "cpu": "シーピーユー",
+    "gpu": "ジーピーユー",
+    "ram": "ラム",
+    "api": "エーピーアイ",
+    "tts": "ティーティーエス",
+    "stt": "エスティーティー",
+    "llm": "エルエルエム",
+    "onnx": "オニキス",
+    "miku": "ミク",
+    "nakano": "ナカノ",
+    "sora": "ソラ",
+    "kurosaki": "クロサキ",
+    "sakura": "サクラ",
+    "cat": "キャット",
+    "dog": "ドッグ",
+    "home": "ホーム",
+    "room": "ルーム",
+    "day": "デイ",
+    "today": "トゥデイ",
+    "tonight": "トゥナイト",
+    "tomorrow": "トゥモロー",
+    "heart": "ハート",
+    "soul": "ソウル",
+    "mind": "マインド",
+    "life": "ライフ",
+    "smile": "スマイル",
+    "tears": "ティアーズ",
+    "wind": "ウィンド",
+    "cloud": "クラウド",
+    "sun": "サン",
+    "sea": "シー",
+    "ocean": "オーシャン",
+    "fire": "ファイア",
+    "ice": "アイス",
+    "dark": "ダーク",
+    "bright": "ブライト",
+    "soft": "ソフト",
+    "warm": "ウォーム",
+    "cool": "クール",
+    "sweet": "スイート",
+    "bitter": "ビター",
+    "little": "リトル",
+    "big": "ビッグ",
+    "new": "ニュー",
+    "old": "オールド",
+    "first": "ファースト",
+    "last": "ラスト",
+    "one": "ワン",
+    "two": "ツー",
+    "three": "スリー",
+    "forever": "フォーエバー",
+    "always": "オールウェイズ",
+    "never": "ネバー",
+    "again": "アゲイン",
+    "now": "ナウ",
+    "here": "ヒア",
+    "there": "ゼア",
+    "yes": "イエス",
+    "no": "ノー",
+}
+
+_CV_KATA: dict[str, dict[str, str]] = {
+    "k": {"a": "カ", "i": "キ", "u": "ク", "e": "ケ", "o": "コ"},
+    "c": {"a": "カ", "i": "シ", "u": "ク", "e": "セ", "o": "コ"},
+    "q": {"a": "カ", "i": "キ", "u": "ク", "e": "ケ", "o": "コ"},
+    "g": {"a": "ガ", "i": "ギ", "u": "グ", "e": "ゲ", "o": "ゴ"},
+    "s": {"a": "サ", "i": "シ", "u": "ス", "e": "セ", "o": "ソ"},
+    "z": {"a": "ザ", "i": "ジ", "u": "ズ", "e": "ゼ", "o": "ゾ"},
+    "j": {"a": "ジャ", "i": "ジ", "u": "ジュ", "e": "ジェ", "o": "ジョ"},
+    "t": {"a": "タ", "i": "ティ", "u": "トゥ", "e": "テ", "o": "ト"},
+    "d": {"a": "ダ", "i": "ディ", "u": "ドゥ", "e": "デ", "o": "ド"},
+    "n": {"a": "ナ", "i": "ニ", "u": "ヌ", "e": "ネ", "o": "ノ"},
+    "h": {"a": "ハ", "i": "ヒ", "u": "フ", "e": "ヘ", "o": "ホ"},
+    "f": {"a": "ファ", "i": "フィ", "u": "フ", "e": "フェ", "o": "フォ"},
+    "b": {"a": "バ", "i": "ビ", "u": "ブ", "e": "ベ", "o": "ボ"},
+    "p": {"a": "パ", "i": "ピ", "u": "プ", "e": "ペ", "o": "ポ"},
+    "m": {"a": "マ", "i": "ミ", "u": "ム", "e": "メ", "o": "モ"},
+    "y": {"a": "ヤ", "i": "イ", "u": "ユ", "e": "イェ", "o": "ヨ"},
+    "r": {"a": "ラ", "i": "リ", "u": "ル", "e": "レ", "o": "ロ"},
+    "l": {"a": "ラ", "i": "リ", "u": "ル", "e": "レ", "o": "ロ"},
+    "w": {"a": "ワ", "i": "ウィ", "u": "ウ", "e": "ウェ", "o": "ウォ"},
+    "v": {"a": "ヴァ", "i": "ヴィ", "u": "ヴ", "e": "ヴェ", "o": "ヴォ"},
+    "x": {"a": "ザ", "i": "ジ", "u": "ズ", "e": "ゼ", "o": "ゾ"},
+}
+
+_DIGRAPH_CV_KATA: dict[str, dict[str, str]] = {
+    "sh": {"a": "シャ", "i": "シ", "u": "シュ", "e": "シェ", "o": "ショ"},
+    "ch": {"a": "チャ", "i": "チ", "u": "チュ", "e": "チェ", "o": "チョ"},
+    "th": {"a": "サ", "i": "シ", "u": "ス", "e": "セ", "o": "ソ"},
+    "ph": {"a": "ファ", "i": "フィ", "u": "フ", "e": "フェ", "o": "フォ"},
+    "wh": {"a": "ワ", "i": "ウィ", "u": "ウ", "e": "ウェ", "o": "ウォ"},
+    "qu": {"a": "クァ", "i": "クィ", "u": "ク", "e": "クェ", "o": "クォ"},
+}
+
+_DIGRAPH_CODA_KATA: dict[str, str] = {
+    "sh": "シュ",
+    "ch": "チ",
+    "th": "ス",
+    "ph": "フ",
+    "wh": "ウ",
+    "qu": "ク",
+    "ck": "ック",
+    "ng": "ング",
+}
+
+_SINGLE_CODA_KATA: dict[str, str] = {
+    "t": "ト",
+    "d": "ド",
+    "k": "ク",
+    "c": "ク",
+    "q": "ク",
+    "g": "グ",
+    "s": "ス",
+    "z": "ズ",
+    "x": "クス",
+    "p": "プ",
+    "b": "ブ",
+    "f": "フ",
+    "v": "ヴ",
+    "l": "ル",
+    "r": "ル",
+    "m": "ム",
+    "n": "ン",
+    "h": "",
+    "j": "ジ",
+    "w": "ウ",
+}
+
+_VOWEL_KATA: dict[str, str] = {
+    "a": "ア",
+    "i": "イ",
+    "u": "ウ",
+    "e": "エ",
+    "o": "オ",
+}
+
+_VOWEL_DIGRAPH_KATA: dict[str, str] = {
+    "ee": "イー",
+    "ea": "イー",
+    "oo": "ウー",
+    "ou": "アウ",
+    "ow": "オウ",
+    "ai": "アイ",
+    "ay": "エイ",
+    "oi": "オイ",
+    "oy": "オイ",
+    "au": "オー",
+    "aw": "オー",
+}
+
+
+def _phonetic_latin_to_katakana(word_lower: str) -> str:
+    """Rule-based phonetic Latin -> Katakana fallback so pyopenjtalk never spells A-B-C."""
+    out: list[str] = []
+    i = 0
+    n = len(word_lower)
+
+    while i < n:
+        rem = word_lower[i:]
+        if rem.startswith("tion"):
+            out.append("ション")
+            i += 4
+            continue
+        if rem.startswith("sion"):
+            out.append("ジョン")
+            i += 4
+            continue
+        if rem.startswith("ing") and (i + 3 == n or word_lower[i + 3] not in _VOWEL_KATA):
+            out.append("イング")
+            i += 3
+            continue
+
+        # Digraph consonant onset / coda
+        if i + 2 <= n and word_lower[i : i + 2] in _DIGRAPH_CV_KATA:
+            dg = word_lower[i : i + 2]
+            if i + 2 < n and word_lower[i + 2] in _VOWEL_KATA:
+                out.append(_DIGRAPH_CV_KATA[dg][word_lower[i + 2]])
+                i += 3
+                continue
+            out.append(_DIGRAPH_CODA_KATA[dg])
+            i += 2
+            continue
+
+        if i + 2 <= n and word_lower[i : i + 2] in _DIGRAPH_CODA_KATA:
+            out.append(_DIGRAPH_CODA_KATA[word_lower[i : i + 2]])
+            i += 2
+            continue
+
+        # Double consonant geminate (except vowels / n / r / l)
+        if (
+            i + 2 <= n
+            and word_lower[i] == word_lower[i + 1]
+            and word_lower[i] not in _VOWEL_KATA
+            and word_lower[i] not in ("n", "r", "l", "h", "w", "y")
+        ):
+            out.append("ッ")
+            i += 1
+            continue
+
+        # Vowel digraphs
+        if i + 2 <= n and word_lower[i : i + 2] in _VOWEL_DIGRAPH_KATA:
+            out.append(_VOWEL_DIGRAPH_KATA[word_lower[i : i + 2]])
+            i += 2
+            continue
+
+        # Vowel + r coda (er/or/ar) when not followed by vowel
+        if (
+            i + 2 <= n
+            and word_lower[i : i + 2] in ("er", "or", "ar")
+            and (i + 2 == n or word_lower[i + 2] not in _VOWEL_KATA)
+        ):
+            vr = word_lower[i : i + 2]
+            out.append("オー" if vr == "or" else "アー")
+            i += 2
+            continue
+
+        ch = word_lower[i]
+        if ch in _VOWEL_KATA:
+            out.append(_VOWEL_KATA[ch])
+            i += 1
+            continue
+
+        if ch in _CV_KATA:
+            if i + 1 < n and word_lower[i + 1] in _VOWEL_KATA:
+                out.append(_CV_KATA[ch][word_lower[i + 1]])
+                i += 2
+                continue
+            if i + 1 < n and word_lower[i + 1] == "y" and (i + 2 == n or word_lower[i + 2] not in _VOWEL_KATA):
+                out.append(_CV_KATA[ch]["i"])
+                i += 2
+                continue
+            coda = _SINGLE_CODA_KATA.get(ch, "")
+            if coda:
+                out.append(coda)
+            i += 1
+            continue
+
+        i += 1
+
+    result = "".join(out)
+    return result or "ア"
+
+
+def _convert_latin_segment(segment: str) -> str:
+    lower = segment.lower()
+    if lower in _LATIN_LOANWORD_KATA:
+        return _LATIN_LOANWORD_KATA[lower]
+    if len(lower) >= 6:
+        for split_idx in range(len(lower) - 3, 2, -1):
+            left = lower[:split_idx]
+            right = lower[split_idx:]
+            if left in _LATIN_LOANWORD_KATA and right in _LATIN_LOANWORD_KATA:
+                return _LATIN_LOANWORD_KATA[left] + _LATIN_LOANWORD_KATA[right]
+    return _phonetic_latin_to_katakana(lower)
+
+
+def latin_to_katakana_fallback(text: str) -> str:
+    """Convert Latin tokens into Japanese Katakana so pyopenjtalk never spells A-B-C.
+
+    Fast-path invariant: returns `text` verbatim if no `[A-Za-z]` characters exist.
+    """
+    if not text or not _ASCII_LATIN_RE.search(text):
+        return text
+
+    def _replace_word(match: re.Match[str]) -> str:
+        raw_word = match.group(0)
+        parts = _CAMEL_SPLIT_RE.split(raw_word)
+        return "".join(_convert_latin_segment(part) for part in parts if part)
+
+    return _LATIN_WORD_RE.sub(_replace_word, text)
+
+
 def _distribute_phone(n_phone: int, n_word: int) -> list[int]:
     """Distribute `n_phone` phoneme counts evenly across `n_word` characters."""
     if n_word <= 0:
@@ -403,6 +809,7 @@ def g2p_jp_sbv2(text: str, pyopenjtalk_mod: Any) -> tuple[str, list[str], list[i
             "invalid_config",
             "Nội dung văn bản tiếng Nhật không hợp lệ sau khi chuẩn hóa.",
         )
+    norm_text = latin_to_katakana_fallback(norm_text)
 
     parsed = list(pyopenjtalk_mod.run_frontend(norm_text))
     labels = [str(item) for item in pyopenjtalk_mod.make_label(parsed)]

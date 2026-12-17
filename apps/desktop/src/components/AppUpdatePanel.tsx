@@ -1,6 +1,17 @@
 import React from 'react';
+import {
+  CURRENT_VERSION_RELEASE_NOTES,
+  parseReleaseNotesMarkdown,
+} from '../lib/releaseNotes';
 import type { AppUpdateStatus } from '../lib/types';
-import { IconAlert, IconCheck, IconDownload, IconRefresh, IconShield } from './Icons';
+import {
+  IconAlert,
+  IconArrowRight,
+  IconCheck,
+  IconDownload,
+  IconRefresh,
+  IconShield,
+} from './Icons';
 
 interface AppUpdatePanelProps {
   status: AppUpdateStatus;
@@ -15,6 +26,43 @@ function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const ReleaseNotesBody: React.FC<{
+  markdown?: string | null;
+  emptyText?: string;
+}> = ({ markdown, emptyText = 'Bản phát hành này không đính kèm ghi chú thay đổi chi tiết.' }) => {
+  const blocks = markdown ? parseReleaseNotesMarkdown(markdown) : [];
+  if (blocks.length === 0) {
+    return <p className="updater-release-empty">{emptyText}</p>;
+  }
+  return (
+    <div className="updater-release-notes">
+      {blocks.map((block, idx) => {
+        if (block.type === 'heading') {
+          return (
+            <h4 key={idx} className="updater-release-notes-heading">
+              {block.text}
+            </h4>
+          );
+        }
+        if (block.type === 'list') {
+          return (
+            <ul key={idx} className="updater-release-notes-list">
+              {block.items.map((item, itemIdx) => (
+                <li key={itemIdx}>{item}</li>
+              ))}
+            </ul>
+          );
+        }
+        return (
+          <p key={idx} className="updater-release-notes-para">
+            {block.text}
+          </p>
+        );
+      })}
+    </div>
+  );
+};
+
 export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
   status,
   isBusy,
@@ -28,6 +76,11 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
     status.state !== 'downloading' &&
     status.state !== 'ready_to_restart' &&
     status.state !== 'restarting';
+
+  const showIncomingReleaseNotes =
+    status.state === 'available' ||
+    status.state === 'downloading' ||
+    status.state === 'ready_to_restart';
 
   return (
     <div className="settings-section updater-panel" aria-label="Cập nhật ứng dụng">
@@ -112,9 +165,6 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
               <span>Tải bản cập nhật</span>
             </button>
           </div>
-          {status.releaseNotes && (
-            <pre className="updater-release-notes">{status.releaseNotes}</pre>
-          )}
         </div>
       )}
 
@@ -155,14 +205,28 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
           </div>
           <button
             type="button"
-            className="settings-primary-btn updater-restart-cta"
+            className="settings-primary-btn updater-restart-cta updater-restart-cta--blue"
             onClick={() => {
               void onRestartToUpdate();
             }}
           >
-            <IconRefresh size={14} />
             <span>Khởi động lại để cập nhật</span>
+            <IconArrowRight size={14} />
           </button>
+        </div>
+      )}
+
+      {showIncomingReleaseNotes && (
+        <div
+          className="updater-release-card"
+          role="region"
+          aria-label="Chi tiết thay đổi bản cập nhật"
+        >
+          <strong className="updater-release-title">
+            Thay đổi trong bản cập nhật
+            {status.latestVersion ? ` v${status.latestVersion}` : ''}
+          </strong>
+          <ReleaseNotesBody markdown={status.releaseNotes} />
         </div>
       )}
 
@@ -211,6 +275,28 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
           </button>
         </div>
       )}
+
+      <div
+        className="updater-release-card updater-changelog-card"
+        role="region"
+        aria-label="Có gì mới ở phiên bản hiện tại"
+      >
+        <strong className="updater-release-title">
+          Có gì mới ở phiên bản hiện tại (v{status.currentVersion})
+        </strong>
+        <div className="updater-changelog-groups">
+          {CURRENT_VERSION_RELEASE_NOTES.map((group) => (
+            <div key={group.title} className="updater-changelog-group">
+              <h4 className="updater-release-notes-heading">{group.title}</h4>
+              <ul className="updater-release-notes-list">
+                {group.items.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 };

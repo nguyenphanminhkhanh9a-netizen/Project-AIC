@@ -946,3 +946,109 @@ class TestRound2RegressionGuards:
         )
         assert p_missing.music_to_play is None
 
+
+class TestPR65PolishVoiceKatakanaAndDirector:
+    def test_latin_to_katakana_fallback_and_g2p_invariants(self) -> None:
+        from app.providers.onnx_jp_g2p import g2p_jp_sbv2, latin_to_katakana_fallback
+
+        pure_jp = "こんにちは、今日も一緒に頑張ろう！"
+        assert latin_to_katakana_fallback(pure_jp) == pure_jp
+
+        for phrase in (
+            "Under your spell Snow Strippers",
+            "fadinglight step by step",
+            "duoc khong",
+        ):
+            converted = latin_to_katakana_fallback(phrase)
+            assert not any("a" <= ch.lower() <= "z" for ch in converted), converted
+            assert "エスピーイーエルエル" not in converted
+            assert "ディーユーオーシー" not in converted
+
+        class _FakeOpenJTalk:
+            def run_frontend(self, text: str) -> list[dict[str, str]]:
+                # Return each non-space token as a Katakana reading word
+                return [
+                    {"string": tok, "pron": tok}
+                    for tok in text.split()
+                    if tok
+                ]
+
+            def make_label(self, parsed: list[dict[str, str]]) -> list[str]:
+                labels = ["sil"]
+                for part in parsed:
+                    for ch in part["pron"]:
+                        if ch in ("ア", "イ", "ウ", "エ", "オ"):
+                            labels.append(f"xx-a+{ch}/A:0+1+2/F:1_1")
+                        else:
+                            labels.append(f"xx-k+{ch}/A:0+1+2/F:1_1")
+                labels.append("sil")
+                return labels
+
+        clean_text, phones, tones, word2ph = g2p_jp_sbv2(
+            "「Under your spell」を流すね！",
+            _FakeOpenJTalk(),
+        )
+        assert not any("a" <= ch.lower() <= "z" for ch in clean_text)
+        assert len(phones) == len(tones) == sum(word2ph)
+        assert len(word2ph) == len(clean_text) + 2
+
+    def test_prompt_composer_includes_katakana_and_subtitle_rules(self) -> None:
+        from app.orchestrator.prompt_composer import CharacterPersona
+
+        persona = CharacterPersona(
+            character_id="miku_nakano",
+            display_name="Nakano Miku",
+            locale="ja-JP",
+            system_prompt_intro="You are Nakano Miku.",
+            default_tone="calm_gentle",
+            favorite_topics=("history",),
+        )
+        instruction = PromptComposer.build_system_instruction(persona)
+        assert "Katakana" in instruction
+        assert "reply_ja" in instruction
+        assert "subtitle_vi" in instruction
+
+    def test_director_filler_duoc_khong_and_spoken_title_cleanup(self) -> None:
+        director = SongbookDirector(rng=lambda: 0.0)
+        songs = [
+            SongEntry(
+                id="s_up",
+                title="Under your spell (slowed + reverb) [Official MV]",
+                mood="upbeat",
+                source="uploaded",
+                file_name="under.wav",
+            ),
+            SongEntry(
+                id="s_chill",
+                title="Midnight Rain (Lyrics)",
+                mood="chill",
+                source="uploaded",
+                file_name="rain.wav",
+            ),
+        ]
+        cfg = SongbookSettings()
+
+        plan = director.prepare_turn(
+            conversation_id="c-polish",
+            character_id="miku_nakano",
+            user_text="tâm trạng tôi đang vui . bạn bật bài hát nào vui vui được không",
+            songs=songs,
+            settings=cfg,
+        )
+        assert plan.music_to_play is not None
+        assert plan.music_to_play.id == "s_up"
+        assert plan.music_to_play.title == "Under your spell (slowed + reverb) [Official MV]"
+        assert "Under your spell" in plan.extra_directives[0]
+        assert "slowed" not in plan.extra_directives[0].lower()
+        assert "official mv" not in plan.extra_directives[0].lower()
+
+        missing = director.prepare_turn(
+            conversation_id="c-polish-miss",
+            character_id="miku_nakano",
+            user_text="Miku ơi bật bài Lạc Trôi của Sơn Tùng đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert missing.music_to_play is None
+
+

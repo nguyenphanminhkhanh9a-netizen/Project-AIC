@@ -517,15 +517,63 @@ describe('PR #62: In-App Updater UI, Hook & Security Invariants', () => {
     expect(screen.queryByText(/Có bản mới/i)).toBeNull();
   });
 
-  it('Zero-Emoji check passes across AppUpdatePanel.tsx, TopGlassHeader.tsx, and useAppUpdater.ts', () => {
+  it('Zero-Emoji check passes across AppUpdatePanel.tsx, TopGlassHeader.tsx, useAppUpdater.ts, and releaseNotes.ts', () => {
     const emojiPattern = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
     for (const relPath of [
       '../components/AppUpdatePanel.tsx',
       '../components/TopGlassHeader.tsx',
       '../hooks/useAppUpdater.ts',
+      '../lib/releaseNotes.ts',
     ]) {
       const src = fs.readFileSync(path.resolve(__dirname, relPath), 'utf-8');
       expect(emojiPattern.test(src)).toBe(false);
     }
+  });
+
+  it('PR #65: renders release notes safely in available/downloading/ready_to_restart and shows current changelog', () => {
+    const markdownNotes = [
+      '## Tính năng mới',
+      '- Đọc tên bài hát tiếng Anh bằng Katakana tự nhiên.',
+      '- <script>alert(1)</script><img src=x onerror=alert(1)>',
+    ].join('\n');
+
+    const { container, rerender } = render(
+      <AppUpdatePanel
+        status={makeStatus({
+          state: 'available',
+          latestVersion: '0.6.0',
+          releaseNotes: markdownNotes,
+        })}
+        isBusy={false}
+        onCheckForUpdates={vi.fn()}
+        onDownloadUpdate={vi.fn()}
+        onRestartToUpdate={vi.fn()}
+        onToggleAutoCheck={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Thay đổi trong bản cập nhật v0\.6\.0/i)).toBeInTheDocument();
+    expect(screen.getByText(/Đọc tên bài hát tiếng Anh bằng Katakana tự nhiên\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Có gì mới ở phiên bản hiện tại \(v0\.5\.0\)/i)).toBeInTheDocument();
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+
+    rerender(
+      <AppUpdatePanel
+        status={makeStatus({
+          state: 'ready_to_restart',
+          latestVersion: '0.6.0',
+          releaseNotes: markdownNotes,
+        })}
+        isBusy={false}
+        onCheckForUpdates={vi.fn()}
+        onDownloadUpdate={vi.fn()}
+        onRestartToUpdate={vi.fn()}
+        onToggleAutoCheck={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Thay đổi trong bản cập nhật v0\.6\.0/i)).toBeInTheDocument();
+    expect(screen.getByText(/Đọc tên bài hát tiếng Anh bằng Katakana tự nhiên\./i)).toBeInTheDocument();
   });
 });

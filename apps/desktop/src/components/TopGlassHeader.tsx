@@ -8,7 +8,15 @@ import type {
   SidecarLifecycleState,
   VoicePipelineState,
 } from '../lib/types';
-import { IconDownload, IconMouseLock, IconPin, IconRefresh, IconSpark, IconSticker } from './Icons';
+import {
+  IconArrowRight,
+  IconDownload,
+  IconMouseLock,
+  IconPin,
+  IconRefresh,
+  IconSpark,
+  IconSticker,
+} from './Icons';
 
 interface TopGlassHeaderProps {
   characterName: string;
@@ -104,12 +112,17 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
           <button
             type="button"
             className="header-update-pill header-update-pill--ready"
+            title={
+              appUpdateStatus.latestVersion
+                ? `Khởi động lại để cập nhật lên v${appUpdateStatus.latestVersion}`
+                : 'Khởi động lại để cập nhật'
+            }
             onClick={() => {
               onRestartToUpdate?.();
             }}
           >
-            <IconRefresh size={13} />
             <span>Khởi động lại để cập nhật</span>
+            <IconArrowRight size={13} />
           </button>
         )}
         {appUpdateStatus?.state === 'available' && appUpdateStatus.latestVersion && (
