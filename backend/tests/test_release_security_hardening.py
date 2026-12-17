@@ -167,7 +167,7 @@ class TestReleaseApiAndWebSocketAuth:
             ctx for ctx in all_contexts if not ctx.methods and ctx.dependant is None
         ]
 
-        assert len(http_contexts) == 66
+        assert len(http_contexts) == 67
         assert len(ws_contexts) == 1
         assert isinstance(ws_contexts[0].starlette_route, APIWebSocketRoute)
         assert (
@@ -232,7 +232,7 @@ class TestReleaseApiAndWebSocketAuth:
                     assert invalid_resp.json()["detail"]["error"] == "invalid_session_token"
                     checked_count += 1
 
-        assert checked_count == 65
+        assert checked_count == 66
 
     def test_public_health_endpoint_returns_200_without_auth_and_leaks_no_secrets(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

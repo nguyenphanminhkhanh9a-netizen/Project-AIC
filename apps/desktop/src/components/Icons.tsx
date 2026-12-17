@@ -262,3 +262,43 @@ export const IconMusicNote: React.FC<IconProps> = ({ size = 15, className }) => 
     <circle cx="18" cy="16" r="3" />
   </svg>
 );
+
+export const IconPlay: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <polygon points="6 3 20 12 6 21 6 3" />
+  </svg>
+);
+
+export const IconPause: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <rect x="6" y="4" width="4" height="16" rx="1" />
+    <rect x="14" y="4" width="4" height="16" rx="1" />
+  </svg>
+);
+
+export const IconSkipForward: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <polygon points="5 4 15 12 5 20 5 4" />
+    <line x1="19" y1="5" x2="19" y2="19" />
+  </svg>
+);
+
+export const IconStop: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <rect x="5" y="5" width="14" height="14" rx="2" />
+  </svg>
+);
+
+export const IconVolume: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+  </svg>
+);
+
+export const IconFolder: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+  </svg>
+);

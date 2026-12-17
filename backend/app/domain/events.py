@@ -40,8 +40,8 @@ class EventType(str, Enum):
     TTS_AUDIO_COMPLETED = "tts.audio.completed"
     TURN_COMPLETED = "turn.completed"
     PROACTIVE_MESSAGE = "proactive.message"
-    CHARACTER_SINGING = "character.singing"
-    CHARACTER_SINGING_STOP = "character.singing.stop"
+    MUSIC_PLAY = "music.play"
+    MUSIC_STOP = "music.stop"
     ERROR = "error"
 
 

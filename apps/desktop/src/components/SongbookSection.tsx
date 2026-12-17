@@ -1,325 +1,426 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { SidecarApiClient } from '../lib/apiClient';
+import { analyzeAudioDsp } from '../lib/audioAnalyzer';
 import type {
-  ActiveSingingState,
+  ActiveMusicState,
+  MusicMood,
   SidecarConnectionInfo,
-  SongEntry,
-  SongKind,
   SongbookSettings,
+  SongEntry,
 } from '../lib/types';
-import { IconMusicNote, IconTrash } from './Icons';
+import { IconFolder, IconMusicNote, IconPlay, IconStop } from './Icons';
 
 export interface SongbookSectionProps {
   characterId: string;
-  connection: SidecarConnectionInfo | null;
-  activeSinging?: ActiveSingingState | null;
-  onPlaySongPreview?: (song: SongEntry) => void | Promise<void>;
-  onStopSinging?: () => void;
-  onNotify?: (notice: { variant: 'info' | 'success' | 'error'; title: string; subtitle?: string }) => void;
+  connection?: SidecarConnectionInfo | null;
+  activeMusic?: ActiveMusicState | null;
+  onPlayMusicEntry?: (song: SongEntry) => void | Promise<void>;
+  onStopMusic?: () => void;
+  onNotify?: (notice: {
+    variant: 'info' | 'success' | 'error';
+    title: string;
+    subtitle?: string;
+  }) => void;
 }
 
 const DEFAULT_SETTINGS: SongbookSettings = {
-  humming_easter_egg_enabled: true,
-  humming_probability: 0.25,
-  humming_volume: 0.65,
-  song_volume: 0.85,
+  comfort_offer_enabled: true,
+  music_volume: 0.75,
+  local_music_dir: null,
+  has_local_music_dir: false,
+  local_music_folder_name: null,
 };
 
-const MOOD_PRESET_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'comforting,calm,gentle', label: 'An ủi & nhẹ nhàng' },
-  { value: 'happy,gentle', label: 'Vui vẻ' },
-  { value: 'calm,sad', label: 'Hoài niệm' },
-];
+const MOOD_LABELS_VI: Record<MusicMood, string> = {
+  soothing: 'Êm dịu',
+  melancholy: 'Trầm lắng',
+  chill: 'Thư giãn',
+  upbeat: 'Sôi động',
+};
+
+const MOOD_OPTIONS: MusicMood[] = ['soothing', 'melancholy', 'chill', 'upbeat'];
 
 export const SongbookSection: React.FC<SongbookSectionProps> = ({
   characterId,
-  connection,
-  activeSinging = null,
-  onPlaySongPreview,
-  onStopSinging,
+  connection = null,
+  activeMusic = null,
+  onPlayMusicEntry,
+  onStopMusic,
   onNotify,
 }) => {
-  const client = useMemo(
+  const api = useMemo(
     () => (connection ? new SidecarApiClient(connection) : null),
     [connection],
   );
+
   const [songs, setSongs] = useState<SongEntry[]>([]);
-  const [hummingCount, setHummingCount] = useState(0);
-  const [fullSongCount, setFullSongCount] = useState(0);
   const [settings, setSettings] = useState<SongbookSettings>(DEFAULT_SETTINGS);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [savingSettings, setSavingSettings] = useState<boolean>(false);
+  const [uploading, setUploading] = useState<boolean>(false);
 
+  const [localDirInput, setLocalDirInput] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [songTitle, setSongTitle] = useState('');
-  const [songKind, setSongKind] = useState<SongKind>('full_song');
-  const [songMood, setSongMood] = useState<string>('comforting,calm,gentle');
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [titleInput, setTitleInput] = useState<string>('');
+  const [artistInput, setArtistInput] = useState<string>('');
+  const [moodInput, setMoodInput] = useState<string>('');
+  const [aliasesInput, setAliasesInput] = useState<string>('');
 
-  const loadSongbook = useCallback(async () => {
-    if (!client) {
+  const loadMusicLibrary = useCallback(async () => {
+    if (!api) {
       return;
     }
-    setIsLoading(true);
+    setLoading(true);
     try {
-      const res = await client.getCharacterSongs(characterId);
+      const res = await api.getCharacterSongs(characterId);
       setSongs(res.songs);
-      setHummingCount(res.humming_count);
-      setFullSongCount(res.full_song_count);
       setSettings(res.settings);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Không thể tải Sổ Nhạc.';
-      onNotify?.({ variant: 'error', title: 'Lỗi tải Sổ Nhạc', subtitle: msg });
+    } catch (err: unknown) {
+      onNotify?.({
+        variant: 'error',
+        title: 'Không thể tải Hộp Nhạc',
+        subtitle: err instanceof Error ? err.message : undefined,
+      });
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
-  }, [characterId, client, onNotify]);
+  }, [api, characterId, onNotify]);
 
   useEffect(() => {
-    void loadSongbook();
-  }, [loadSongbook]);
+    void loadMusicLibrary();
+  }, [loadMusicLibrary]);
 
-  const handleSaveSettings = async (patch: Partial<SongbookSettings>) => {
-    const optimistic = { ...settings, ...patch };
-    setSettings(optimistic);
-    if (!client) {
+  const handleSaveSettings = async (
+    patch: Partial<Pick<SongbookSettings, 'comfort_offer_enabled' | 'music_volume' | 'local_music_dir'>>,
+  ) => {
+    if (!api) {
       return;
     }
+    setSavingSettings(true);
     try {
-      const saved = await client.updateSongbookSettings(characterId, patch);
-      setSettings(saved);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Không thể lưu cài đặt Sổ Nhạc.';
-      onNotify?.({ variant: 'error', title: 'Lỗi lưu cài đặt', subtitle: msg });
+      const updated = await api.updateSongbookSettings(characterId, patch);
+      setSettings(updated);
+      if ('local_music_dir' in patch) {
+        setLocalDirInput('');
+        await loadMusicLibrary();
+      }
+      onNotify?.({
+        variant: 'success',
+        title: 'Đã lưu cài đặt Hộp Nhạc',
+      });
+    } catch (err: unknown) {
+      onNotify?.({
+        variant: 'error',
+        title: 'Không thể lưu cài đặt Hộp Nhạc',
+        subtitle: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSavingSettings(false);
     }
   };
 
-  const handleUpload = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!client || !selectedFile) {
+  const handleUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!api || !selectedFile) {
       return;
     }
-    setIsUploading(true);
+    setUploading(true);
     try {
-      const titleToUse =
-        songTitle.trim() || selectedFile.name.replace(/\.[^.]+$/, '') || 'Bài hát mới';
-      await client.uploadCharacterSong(characterId, {
+      const dsp = await analyzeAudioDsp(selectedFile);
+      const created = await api.uploadCharacterSong(characterId, {
         file: selectedFile,
-        title: titleToUse,
-        kind: songKind,
-        moods: songMood,
+        title: titleInput.trim() || undefined,
+        artist: artistInput.trim() || undefined,
+        mood: (moodInput as MusicMood) || undefined,
+        aliases: aliasesInput.trim() || undefined,
+        dspBpm: dsp.bpm,
+        dspRms: dsp.rms,
+        dspBrightnessHz: dsp.brightnessHz,
+        dspDurationS: dsp.durationS,
       });
+      setSongs((prev) => [...prev, created]);
       setSelectedFile(null);
-      setSongTitle('');
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-      await loadSongbook();
+      setTitleInput('');
+      setArtistInput('');
+      setMoodInput('');
+      setAliasesInput('');
       onNotify?.({
         variant: 'success',
-        title: 'Đã thêm vào sổ nhạc',
-        subtitle: titleToUse,
+        title: `Đã thêm bài nhạc: ${created.title}`,
+        subtitle: `Tâm trạng: ${MOOD_LABELS_VI[created.mood]}`,
       });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Không thể tải tệp âm thanh.';
-      onNotify?.({ variant: 'error', title: 'Tải lên thất bại', subtitle: msg });
+    } catch (err: unknown) {
+      onNotify?.({
+        variant: 'error',
+        title: 'Không thể tải bài nhạc lên',
+        subtitle: err instanceof Error ? err.message : undefined,
+      });
     } finally {
-      setIsUploading(false);
+      setUploading(false);
+    }
+  };
+
+  const handleChangeMood = async (song: SongEntry, nextMood: MusicMood) => {
+    if (!api || song.mood === nextMood) {
+      return;
+    }
+    try {
+      const updated = await api.updateCharacterSong(characterId, song.id, { mood: nextMood });
+      setSongs((prev) => prev.map((item) => (item.id === song.id ? updated : item)));
+      onNotify?.({
+        variant: 'info',
+        title: `Đã đổi tâm trạng "${updated.title}" -> ${MOOD_LABELS_VI[updated.mood]}`,
+      });
+    } catch (err: unknown) {
+      onNotify?.({
+        variant: 'error',
+        title: 'Không thể đổi tâm trạng bài nhạc',
+        subtitle: err instanceof Error ? err.message : undefined,
+      });
     }
   };
 
   const handleDelete = async (song: SongEntry) => {
-    if (!client) {
+    if (!api) {
       return;
     }
-    if (activeSinging?.songId === song.id) {
-      onStopSinging?.();
-    }
     try {
-      await client.deleteCharacterSong(characterId, song.id);
-      await loadSongbook();
+      await api.deleteCharacterSong(characterId, song.id);
+      setSongs((prev) => prev.filter((item) => item.id !== song.id));
+      if (activeMusic?.songId === song.id) {
+        onStopMusic?.();
+      }
       onNotify?.({
         variant: 'info',
-        title: 'Đã xóa khỏi sổ nhạc',
-        subtitle: song.title,
+        title: `Đã xóa bài nhạc: ${song.title}`,
       });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Không thể xóa bài hát.';
-      onNotify?.({ variant: 'error', title: 'Xóa thất bại', subtitle: msg });
+    } catch (err: unknown) {
+      onNotify?.({
+        variant: 'error',
+        title: 'Không thể xóa bài nhạc',
+        subtitle: err instanceof Error ? err.message : undefined,
+      });
     }
   };
 
   return (
-    <section className="wardrobe-top-card songbook-section" aria-label="Sổ Nhạc và Ngân Nga">
+    <section className="wardrobe-top-card songbook-section" aria-label="Hộp Nhạc Đồng Hành">
       <div className="songbook-header">
         <div className="songbook-title-row">
           <IconMusicNote size={16} />
-          <span className="wardrobe-section-label">Sổ Nhạc &amp; Ngân Nga</span>
+          <h4>Hộp Nhạc Đồng Hành</h4>
         </div>
-        <span className="songbook-stats-pill">
-          {hummingCount} ngân nga · {fullSongCount} bài hát
-        </span>
+        <span className="songbook-stats-pill">{songs.length} bài nhạc</span>
       </div>
 
       <div className="songbook-easter-egg-box">
-        <label className="vn-toggle-switch">
-          <input
-            type="checkbox"
-            className="vn-toggle-switch-input"
-            checked={settings.humming_easter_egg_enabled}
-            onChange={(e) => {
-              void handleSaveSettings({ humming_easter_egg_enabled: e.target.checked });
-            }}
-          />
-          <span
-            className={`vn-toggle-switch-track ${
-              settings.humming_easter_egg_enabled ? 'is-on' : ''
-            }`}
-            aria-hidden="true"
-          >
-            <span className="vn-toggle-switch-thumb" />
-          </span>
-          <span className="vn-toggle-switch-copy">
-            <span className="vn-toggle-switch-title">
-              Ngâm nga ngẫu nhiên lúc rảnh (Easter Egg)
+        <div className="settings-toggle-row">
+          <div>
+            <strong>Đề xuất nhạc an ủi khi buồn sâu hoặc mệt mỏi</strong>
+            <p className="settings-hint">
+              Nhân vật chỉ hỏi ý kiến trước khi bật nhạc êm dịu/trầm lắng, không tự ý phát nhạc.
+            </p>
+          </div>
+          <label className="obsidian-switch">
+            <input
+              type="checkbox"
+              aria-label="Đề xuất nhạc an ủi khi buồn sâu"
+              checked={settings.comfort_offer_enabled}
+              disabled={savingSettings || !api}
+              onChange={(e) =>
+                void handleSaveSettings({ comfort_offer_enabled: e.target.checked })
+              }
+            />
+            <span
+              className={`obsidian-switch-track ${settings.comfort_offer_enabled ? 'is-on' : ''}`}
+            >
+              <span className="obsidian-switch-thumb" />
             </span>
-            <span className="vn-toggle-switch-sub">
-              Chỉ khẽ ngân nga khi im lặng lâu, không bao giờ tự bật bài có lời
-            </span>
-          </span>
-        </label>
+          </label>
+        </div>
 
         <label className="settings-field songbook-prob-field">
           <span className="settings-field-label">
-            Tỉ lệ ngân nga khi rảnh: {Math.round(settings.humming_probability * 100)}%
+            Âm lượng nhạc nền mặc định: {Math.round(settings.music_volume * 100)}%
           </span>
           <input
             type="range"
+            className="settings-range"
+            aria-label="Âm lượng nhạc nền mặc định"
             min={0}
             max={100}
             step={5}
-            aria-label="Tỉ lệ ngân nga ngẫu nhiên lúc rảnh"
-            value={Math.round(settings.humming_probability * 100)}
-            disabled={!settings.humming_easter_egg_enabled}
-            onChange={(e) => {
-              void handleSaveSettings({ humming_probability: Number(e.target.value) / 100 });
-            }}
+            value={Math.round(settings.music_volume * 100)}
+            disabled={savingSettings || !api}
+            onChange={(e) =>
+              void handleSaveSettings({ music_volume: Number(e.target.value) / 100 })
+            }
           />
         </label>
+
+        <div className="songbook-local-dir-row">
+          <span className="settings-field-label">
+            <IconFolder size={13} /> Thư mục nhạc cục bộ trên máy
+            {settings.has_local_music_dir && settings.local_music_folder_name
+              ? ` (${settings.local_music_folder_name})`
+              : ''}
+          </span>
+          <div className="songbook-upload-row">
+            <input
+              type="text"
+              className="settings-input songbook-title-input"
+              aria-label="Đường dẫn thư mục nhạc cục bộ"
+              placeholder="Ví dụ: D:\\Music\\Chill"
+              value={localDirInput}
+              onChange={(e) => setLocalDirInput(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn-glass-subtle"
+              disabled={savingSettings || !api}
+              onClick={() =>
+                void handleSaveSettings({ local_music_dir: localDirInput.trim() || '' })
+              }
+            >
+              Quét thư mục
+            </button>
+            {settings.has_local_music_dir && (
+              <button
+                type="button"
+                className="btn-glass-subtle"
+                disabled={savingSettings || !api}
+                onClick={() => void handleSaveSettings({ local_music_dir: '' })}
+              >
+                Gỡ thư mục
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       <form className="songbook-upload-form" onSubmit={(e) => void handleUpload(e)}>
         <div className="songbook-upload-row">
           <input
-            ref={fileInputRef}
             type="file"
-            accept=".mp3,.wav,.ogg,.flac"
-            aria-label="Chọn tệp nhạc (.mp3, .wav, .ogg, .flac)"
+            accept=".wav,.mp3,.ogg,.flac,audio/wav,audio/mpeg,audio/ogg,audio/flac"
+            aria-label="Chọn tệp nhạc (.wav, .mp3, .ogg, .flac)"
             className="songbook-file-input"
-            onChange={(e) => {
-              const file = e.target.files?.[0] ?? null;
-              setSelectedFile(file);
-              if (file && !songTitle.trim()) {
-                setSongTitle(file.name.replace(/\.[^.]+$/, ''));
-              }
-            }}
+            onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
           />
           <input
             type="text"
             className="settings-input songbook-title-input"
-            placeholder="Tên bài hát hoặc giai điệu..."
-            aria-label="Tên bài hát"
-            value={songTitle}
-            onChange={(e) => setSongTitle(e.target.value)}
+            placeholder="Tên bài nhạc (để trống sẽ tự đọc từ thẻ nhạc)"
+            value={titleInput}
+            onChange={(e) => setTitleInput(e.target.value)}
           />
         </div>
-
         <div className="songbook-upload-row">
-          <select
+          <input
+            type="text"
             className="settings-input"
-            aria-label="Loại bản thu"
-            value={songKind}
-            onChange={(e) => setSongKind(e.target.value as SongKind)}
-          >
-            <option value="full_song">Bài hát có lời</option>
-            <option value="humming">Ngân nga lúc rảnh</option>
-          </select>
-
+            placeholder="Nghệ sĩ (tùy chọn)"
+            value={artistInput}
+            onChange={(e) => setArtistInput(e.target.value)}
+          />
           <select
-            className="settings-input"
-            aria-label="Tâm trạng bài hát"
-            value={songMood}
-            onChange={(e) => setSongMood(e.target.value)}
+            className="settings-select"
+            aria-label="Tâm trạng bài nhạc"
+            value={moodInput}
+            onChange={(e) => setMoodInput(e.target.value)}
           >
-            {MOOD_PRESET_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
+            <option value="">Tự phân loại bằng sóng âm (DSP)</option>
+            {MOOD_OPTIONS.map((m) => (
+              <option key={m} value={m}>
+                {MOOD_LABELS_VI[m]}
               </option>
             ))}
           </select>
-
+          <input
+            type="text"
+            className="settings-input"
+            placeholder="Tên gọi phụ (cách nhau dấu phẩy)"
+            value={aliasesInput}
+            onChange={(e) => setAliasesInput(e.target.value)}
+          />
           <button
             type="submit"
-            className="overlay-btn-secondary"
-            disabled={!selectedFile || isUploading || !client}
+            className="btn-accent"
+            disabled={!api || !selectedFile || uploading}
           >
-            {isUploading ? 'Đang tải…' : 'Thêm vào sổ nhạc'}
+            {uploading ? 'Đang phân tích & tải...' : 'Thêm bài nhạc'}
           </button>
         </div>
       </form>
 
-      {isLoading ? (
-        <p className="settings-hint">Đang tải danh sách sổ nhạc…</p>
+      {loading ? (
+        <p className="settings-hint">Đang tải danh sách nhạc...</p>
       ) : songs.length === 0 ? (
         <p className="settings-hint">
-          Chưa có bài nào trong sổ nhạc. Bạn có thể nạp file .mp3/.wav/.ogg/.flac hoặc đặt vào thư mục songs/ của gói VN.
+          Chưa có bài nhạc nào. Hãy tải tệp âm thanh hoặc trỏ thư mục nhạc cục bộ ở trên.
         </p>
       ) : (
-        <ul className="songbook-list" aria-label="Danh sách bài hát trong sổ nhạc">
+        <ul className="songbook-list" aria-label="Danh sách bài nhạc trong hộp nhạc">
           {songs.map((song) => {
-            const isPlayingThis = activeSinging?.songId === song.id;
+            const isPlayingThis = activeMusic?.songId === song.id;
             return (
               <li key={song.id} className="songbook-item">
                 <div className="songbook-item-info">
-                  <strong className="songbook-item-title">{song.title}</strong>
+                  <strong className="songbook-item-title">
+                    {song.title}
+                    {song.artist ? ` — ${song.artist}` : ''}
+                  </strong>
                   <div className="songbook-item-badges">
-                    <span className="onnx-status-pill">
-                      {song.kind === 'humming' ? 'Ngân nga' : 'Bài hát'}
+                    <span className={`music-mood-pill music-mood-pill--${song.mood}`}>
+                      {MOOD_LABELS_VI[song.mood]}
                     </span>
-                    <span className="onnx-status-pill">
-                      {song.source === 'uploaded'
-                        ? 'Đã tải lên'
-                        : song.source === 'vn_pack'
-                          ? 'Từ gói VN'
-                          : 'Mặc định'}
+                    <span className="wardrobe-source-badge">
+                      {song.mood_source === 'auto' ? 'Tự phân loại' : 'Tự chọn'}
                     </span>
+                    {song.source === 'local_dir' && (
+                      <span className="wardrobe-source-badge">Thư mục máy</span>
+                    )}
                   </div>
                 </div>
                 <div className="songbook-item-actions">
-                  <button
-                    type="button"
-                    className="overlay-btn-secondary"
-                    onClick={() => {
-                      if (isPlayingThis) {
-                        onStopSinging?.();
-                      } else {
-                        void onPlaySongPreview?.(song);
-                      }
-                    }}
+                  <select
+                    className="settings-select songbook-mood-select"
+                    aria-label={`Đổi tâm trạng cho ${song.title}`}
+                    value={song.mood}
+                    disabled={!api}
+                    onChange={(e) => void handleChangeMood(song, e.target.value as MusicMood)}
                   >
-                    {isPlayingThis ? 'Dừng' : 'Nghe thử'}
-                  </button>
+                    {MOOD_OPTIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {MOOD_LABELS_VI[m]}
+                      </option>
+                    ))}
+                  </select>
+                  {isPlayingThis ? (
+                    <button
+                      type="button"
+                      className="btn-glass-subtle"
+                      onClick={() => onStopMusic?.()}
+                    >
+                      <IconStop size={13} /> Dừng
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-glass-subtle"
+                      disabled={!onPlayMusicEntry}
+                      onClick={() => void onPlayMusicEntry?.(song)}
+                    >
+                      <IconPlay size={13} /> Phát
+                    </button>
+                  )}
                   {song.source === 'uploaded' && (
                     <button
                       type="button"
-                      className="settings-danger-btn"
-                      aria-label={`Xóa ${song.title}`}
-                      onClick={() => {
-                        void handleDelete(song);
-                      }}
+                      className="btn-glass-subtle"
+                      onClick={() => void handleDelete(song)}
                     >
-                      <IconTrash size={14} />
-                      <span>Xóa</span>
+                      Xóa
                     </button>
                   )}
                 </div>

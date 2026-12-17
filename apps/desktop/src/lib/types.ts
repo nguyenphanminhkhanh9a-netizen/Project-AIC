@@ -850,66 +850,82 @@ export interface OnnxBertStatus {
   error?: string | null;
 }
 
-export type SongKind = 'humming' | 'full_song';
-export type SongTrigger = 'idle_humming' | 'user_request' | 'comfort_accepted' | 'preview';
-export type SongSource = 'uploaded' | 'vn_pack' | 'builtin';
-
-export interface SongLyricLine {
-  time_s: number;
-  text_ja: string;
-  text_vi: string;
-}
+export type MusicMood = 'soothing' | 'melancholy' | 'chill' | 'upbeat';
+export type MusicMoodSource = 'auto' | 'user';
+export type MusicTrigger = 'user_request' | 'comfort_accepted' | 'manual';
+export type MusicSource = 'uploaded' | 'local_dir' | 'vn_pack' | 'builtin';
 
 export interface SongEntry {
   id: string;
   title: string;
+  artist?: string | null;
   aliases: string[];
-  kind: SongKind;
-  moods: string[];
-  source: SongSource;
-  mime_type: string;
-  file_size_bytes: number;
-  lyrics: SongLyricLine[];
+  mood: MusicMood;
+  mood_source: MusicMoodSource;
+  duration_s?: number | null;
+  source: MusicSource;
+  file_name: string;
+}
+
+export interface SongEntryUpdate {
+  title?: string;
+  artist?: string | null;
+  mood?: MusicMood;
+  aliases?: string[];
 }
 
 export interface SongbookSettings {
-  humming_easter_egg_enabled: boolean;
-  humming_probability: number;
-  humming_volume: number;
-  song_volume: number;
+  comfort_offer_enabled: boolean;
+  music_volume: number;
+  local_music_dir?: string | null;
+  has_local_music_dir: boolean;
+  local_music_folder_name?: string | null;
 }
 
 export interface SongbookListResponse {
   character_id: string;
   songs: SongEntry[];
-  humming_count: number;
-  full_song_count: number;
+  mood_counts: Record<MusicMood, number>;
   settings: SongbookSettings;
 }
 
-export interface CharacterSingingPayload {
+export interface MusicPlayPayload {
   song_id: string;
   character_id: string;
   title: string;
-  kind: SongKind;
-  trigger: Exclude<SongTrigger, 'preview'>;
+  artist?: string | null;
+  mood: MusicMood;
+  duration_s?: number | null;
+  source?: MusicSource;
+  trigger: Exclude<MusicTrigger, 'manual'>;
   audio_url: string;
   volume: number;
   emotion: string;
-  lyrics?: SongLyricLine[];
   turn_id?: string | null;
 }
 
-export interface CharacterSingingStopPayload {
+export interface MusicStopPayload {
   character_id?: string;
   reason?: string;
 }
 
-export interface ActiveSingingState {
+export interface ActiveMusicState {
   songId: string;
   title: string;
-  kind: SongKind;
-  trigger: SongTrigger;
+  artist?: string | null;
+  mood: MusicMood;
+  durationS: number | null;
+  trigger: MusicTrigger;
+  audioUrl: string;
+  source?: MusicSource;
+}
+
+export interface MusicPlaybackState {
+  isPlaying: boolean;
+  currentTimeS: number;
+  durationS: number;
+  volume: number;
+  isDucked: boolean;
 }
 
 export interface OnnxInstallStatus {

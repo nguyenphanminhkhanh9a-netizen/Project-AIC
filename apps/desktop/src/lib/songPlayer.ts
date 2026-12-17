@@ -1,192 +1,259 @@
-import { LipSyncAnalyser } from './lipSyncAnalyser';
-import type { MouthLevel, SongKind, SongLyricLine, SongTrigger } from './types';
-
-export interface CharacterSongPlayerCallbacks {
-  onPlayingChange?: (playing: boolean) => void;
-  onMouthLevelChange?: (level: MouthLevel) => void;
-  onLyricChange?: (lyric: string | null) => void;
-  onError?: (message: string) => void;
-}
-
-export interface PlaySongInput {
-  songId: string;
-  title: string;
-  kind: SongKind;
-  trigger: SongTrigger;
-  blob: Blob;
-  volume: number;
-  lyrics?: SongLyricLine[];
-}
-
 /**
- * Single-owner audio player for Character Songbook (`Main Window` only).
- * Drives `LipSyncAnalyser` mouth levels, synced lyrics, and smooth fade-out on barge-in.
+ * Single-owner background music player for Companion Music (`Main Window` only).
+ * Supports play, pause, resume, seek, smooth fade-in/out, and TTS voice ducking (28%).
  */
-export class CharacterSongPlayer {
-  private readonly callbacks: CharacterSongPlayerCallbacks;
-  private readonly lipSync = new LipSyncAnalyser();
-  private currentAudio: HTMLAudioElement | null = null;
-  private currentObjectUrl: string | null = null;
-  private fadeTimerId: number | null = null;
-  private activeLyrics: SongLyricLine[] = [];
-  private lastLyricText: string | null = null;
-  private disposed = false;
 
-  constructor(callbacks: CharacterSongPlayerCallbacks = {}) {
+export interface CompanionMusicPlayerCallbacks {
+  onEnded?: () => void;
+  onError?: (err: unknown) => void;
+  onTimeUpdate?: (currentTimeS: number, durationS: number) => void;
+  onPlayStateChange?: (isPlaying: boolean) => void;
+}
+
+const DUCK_FACTOR = 0.28;
+
+export class CompanionMusicPlayer {
+  private audioEl: HTMLAudioElement | null = null;
+  private objectUrl: string | null = null;
+  private fadeTimer: number | null = null;
+  private generation = 0;
+  private baseVolume = 0.75;
+  private ducked = false;
+  private readonly callbacks: CompanionMusicPlayerCallbacks;
+
+  constructor(callbacks: CompanionMusicPlayerCallbacks = {}) {
     this.callbacks = callbacks;
   }
 
-  get isPlaying(): boolean {
-    return this.currentAudio !== null;
-  }
-
   private clearFadeTimer(): void {
-    if (this.fadeTimerId !== null) {
-      window.clearInterval(this.fadeTimerId);
-      this.fadeTimerId = null;
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
     }
   }
 
-  private cleanupAudioElement(emitStopped = true): void {
-    const hadActivePlayback = this.currentAudio !== null || this.currentObjectUrl !== null;
+  private effectiveVolume(): number {
+    const clamped = Math.max(0, Math.min(1, this.baseVolume));
+    return this.ducked ? clamped * DUCK_FACTOR : clamped;
+  }
+
+  private cleanupElement(): void {
     this.clearFadeTimer();
-    this.lipSync.stop();
-    if (this.currentAudio) {
-      this.currentAudio.onended = null;
-      this.currentAudio.onerror = null;
-      this.currentAudio.ontimeupdate = null;
+    if (this.audioEl) {
+      this.audioEl.pause();
+      this.audioEl.ontimeupdate = null;
+      this.audioEl.onended = null;
+      this.audioEl.onerror = null;
+      this.audioEl.onplay = null;
+      this.audioEl.onpause = null;
+      this.audioEl.src = '';
+      this.audioEl = null;
+    }
+    if (this.objectUrl) {
+      URL.revokeObjectURL(this.objectUrl);
+      this.objectUrl = null;
+    }
+  }
+
+  isPlaying(): boolean {
+    return this.audioEl !== null && !this.audioEl.paused && !this.audioEl.ended;
+  }
+
+  setVolume(volume: number): void {
+    this.baseVolume = Math.max(0, Math.min(1, volume));
+    if (this.audioEl) {
+      this.clearFadeTimer();
+      this.audioEl.volume = this.effectiveVolume();
+    }
+  }
+
+  setDucked(ducked: boolean): void {
+    if (this.ducked === ducked) {
+      return;
+    }
+    this.ducked = ducked;
+    if (this.audioEl) {
+      this.clearFadeTimer();
+      this.audioEl.volume = this.effectiveVolume();
+    }
+  }
+
+  seek(timeS: number): void {
+    if (!this.audioEl || !Number.isFinite(timeS)) {
+      return;
+    }
+    const duration = Number.isFinite(this.audioEl.duration) ? this.audioEl.duration : timeS;
+    const clamped = Math.max(0, Math.min(timeS, Math.max(0, duration)));
+    this.audioEl.currentTime = clamped;
+    this.callbacks.onTimeUpdate?.(clamped, Number.isFinite(this.audioEl.duration) ? this.audioEl.duration : 0);
+  }
+
+  pause(): void {
+    if (this.audioEl && !this.audioEl.paused) {
+      this.audioEl.pause();
+      this.callbacks.onPlayStateChange?.(false);
+    }
+  }
+
+  async resume(): Promise<void> {
+    if (this.audioEl && this.audioEl.paused) {
       try {
-        this.currentAudio.pause();
-        this.currentAudio.src = '';
-      } catch {
-        // Ignore teardown errors in headless environments
+        await this.audioEl.play();
+        this.callbacks.onPlayStateChange?.(true);
+      } catch (err) {
+        this.callbacks.onError?.(err);
       }
-      this.currentAudio = null;
-    }
-    if (this.currentObjectUrl) {
-      URL.revokeObjectURL(this.currentObjectUrl);
-      this.currentObjectUrl = null;
-    }
-    this.activeLyrics = [];
-    if (this.lastLyricText !== null) {
-      this.lastLyricText = null;
-      this.callbacks.onLyricChange?.(null);
-    }
-    this.callbacks.onMouthLevelChange?.(0);
-    if (emitStopped && hadActivePlayback) {
-      this.callbacks.onPlayingChange?.(false);
     }
   }
 
-  private emitCurrentLyric(currentTimeSec: number): void {
-    if (this.activeLyrics.length === 0) {
-      return;
+  async togglePause(): Promise<boolean> {
+    if (!this.audioEl) {
+      return false;
     }
-    let matched: SongLyricLine | null = null;
-    for (const line of this.activeLyrics) {
-      if (line.time_s <= currentTimeSec) {
-        matched = line;
-      } else {
-        break;
-      }
+    if (this.audioEl.paused) {
+      await this.resume();
+      return true;
     }
-    const nextText = matched
-      ? matched.text_vi.trim() || matched.text_ja.trim() || null
-      : null;
-    if (nextText !== this.lastLyricText) {
-      this.lastLyricText = nextText;
-      this.callbacks.onLyricChange?.(nextText);
-    }
+    this.pause();
+    return false;
   }
 
-  async play(input: PlaySongInput): Promise<void> {
-    if (this.disposed) {
-      return;
+  async play(
+    audioUrl: string,
+    sessionToken: string,
+    options: { volume?: number; fadeInMs?: number } = {},
+  ): Promise<void> {
+    const myGen = ++this.generation;
+    this.cleanupElement();
+
+    if (typeof options.volume === 'number') {
+      this.baseVolume = Math.max(0, Math.min(1, options.volume));
     }
-    this.cleanupAudioElement(false);
-
-    const objectUrl = URL.createObjectURL(input.blob);
-    const audio = new Audio(objectUrl);
-    const clampedVol = Math.max(0.05, Math.min(1.0, Number.isFinite(input.volume) ? input.volume : 0.75));
-    audio.volume = clampedVol;
-
-    this.currentAudio = audio;
-    this.currentObjectUrl = objectUrl;
-    this.activeLyrics = [...(input.lyrics ?? [])].sort((a, b) => a.time_s - b.time_s);
-    this.lastLyricText = null;
-    this.callbacks.onPlayingChange?.(true);
-
-    audio.ontimeupdate = () => {
-      if (this.currentAudio === audio) {
-        this.emitCurrentLyric(audio.currentTime || 0);
-      }
-    };
-    audio.onended = () => {
-      if (this.currentAudio === audio) {
-        this.cleanupAudioElement();
-      }
-    };
-    audio.onerror = () => {
-      if (this.currentAudio === audio) {
-        this.cleanupAudioElement();
-        this.callbacks.onError?.('Không thể phát tệp nhạc của nhân vật.');
-      }
-    };
-
-    this.lipSync.attach(audio, (level) => {
-      if (this.currentAudio === audio) {
-        this.callbacks.onMouthLevelChange?.(level);
-      }
-    });
+    const targetVolume = this.effectiveVolume();
+    const fadeInMs = options.fadeInMs ?? 300;
 
     try {
-      await audio.play();
-    } catch {
-      if (this.currentAudio === audio) {
-        this.cleanupAudioElement();
-        this.callbacks.onError?.('Trình duyệt chặn tự phát âm thanh hoặc tệp nhạc không hợp lệ.');
+      const response = await fetch(audioUrl, {
+        method: 'GET',
+        headers: {
+          'X-AIC-Session-Token': sessionToken,
+        },
+      });
+      if (myGen !== this.generation) {
+        return;
       }
+      if (!response.ok) {
+        throw new Error(`Không thể tải tệp nhạc (${response.status})`);
+      }
+
+      const blob = await response.blob();
+      if (myGen !== this.generation) {
+        return;
+      }
+
+      const objUrl = URL.createObjectURL(blob);
+      const audio = new Audio(objUrl);
+      audio.preload = 'auto';
+      audio.volume = fadeInMs > 0 ? 0.01 : targetVolume;
+
+      this.objectUrl = objUrl;
+      this.audioEl = audio;
+
+      audio.ontimeupdate = () => {
+        if (myGen !== this.generation) return;
+        const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+        this.callbacks.onTimeUpdate?.(audio.currentTime, duration);
+      };
+
+      audio.onplay = () => {
+        if (myGen !== this.generation) return;
+        this.callbacks.onPlayStateChange?.(true);
+      };
+
+      audio.onpause = () => {
+        if (myGen !== this.generation) return;
+        this.callbacks.onPlayStateChange?.(false);
+      };
+
+      audio.onended = () => {
+        if (myGen !== this.generation) return;
+        this.cleanupElement();
+        this.callbacks.onPlayStateChange?.(false);
+        this.callbacks.onEnded?.();
+      };
+
+      audio.onerror = () => {
+        if (myGen !== this.generation) return;
+        this.cleanupElement();
+        this.callbacks.onPlayStateChange?.(false);
+        this.callbacks.onError?.(new Error('Không thể phát tệp nhạc này.'));
+      };
+
+      await audio.play();
+      if (myGen !== this.generation) {
+        this.cleanupElement();
+        return;
+      }
+
+      if (fadeInMs > 0 && targetVolume > 0.01) {
+        const steps = 10;
+        const stepMs = Math.max(16, Math.floor(fadeInMs / steps));
+        let tick = 0;
+        this.fadeTimer = window.setInterval(() => {
+          if (myGen !== this.generation || !this.audioEl) {
+            this.clearFadeTimer();
+            return;
+          }
+          tick += 1;
+          const progress = Math.min(1, tick / steps);
+          this.audioEl.volume = this.effectiveVolume() * progress;
+          if (progress >= 1) {
+            this.clearFadeTimer();
+          }
+        }, stepMs);
+      }
+    } catch (err) {
+      if (myGen !== this.generation) {
+        return;
+      }
+      this.cleanupElement();
+      this.callbacks.onPlayStateChange?.(false);
+      this.callbacks.onError?.(err);
     }
   }
 
-  stop(options: { fadeOutMs?: number } = {}): void {
-    const audio = this.currentAudio;
-    if (!audio) {
-      return;
-    }
-    const fadeOutMs = Math.max(0, options.fadeOutMs ?? 280);
-    if (fadeOutMs <= 0 || this.disposed) {
-      this.cleanupAudioElement();
+  stop(fadeOutMs = 240): void {
+    const myGen = ++this.generation;
+    const audio = this.audioEl;
+    if (!audio || fadeOutMs <= 0) {
+      this.cleanupElement();
+      this.callbacks.onPlayStateChange?.(false);
       return;
     }
 
     this.clearFadeTimer();
     const startVol = audio.volume;
-    const steps = 7;
-    const stepMs = Math.max(15, Math.floor(fadeOutMs / steps));
-    let currentStep = 0;
+    const steps = 8;
+    const stepMs = Math.max(16, Math.floor(fadeOutMs / steps));
+    let tick = 0;
 
-    this.fadeTimerId = window.setInterval(() => {
-      if (this.currentAudio !== audio || this.disposed) {
+    this.fadeTimer = window.setInterval(() => {
+      if (myGen !== this.generation || !this.audioEl) {
         this.clearFadeTimer();
         return;
       }
-      currentStep += 1;
-      const ratio = Math.max(0, 1 - currentStep / steps);
-      try {
-        audio.volume = Math.max(0, Math.min(1, startVol * ratio));
-      } catch {
-        // Ignore read-only volume mocks
-      }
-      if (currentStep >= steps) {
-        this.cleanupAudioElement();
+      tick += 1;
+      const remaining = Math.max(0, 1 - tick / steps);
+      this.audioEl.volume = startVol * remaining;
+      if (tick >= steps) {
+        this.cleanupElement();
+        this.callbacks.onPlayStateChange?.(false);
       }
     }, stepMs);
   }
 
   dispose(): void {
-    this.disposed = true;
-    this.cleanupAudioElement();
-    this.lipSync.dispose();
+    this.generation += 1;
+    this.cleanupElement();
   }
 }

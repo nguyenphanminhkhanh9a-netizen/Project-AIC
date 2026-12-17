@@ -1,9 +1,9 @@
 import type {
   AssistantResponsePayload,
   AssistantThinkingPayload,
-  CharacterSingingPayload,
-  CharacterSingingStopPayload,
   EventEnvelope,
+  MusicPlayPayload,
+  MusicStopPayload,
   ProactiveMessagePayload,
   SidecarConnectionInfo,
   SttFinalPayload,
@@ -22,8 +22,8 @@ export interface SessionWsCallbacks {
   onSubtitleSegment?: (payload: SubtitleSegmentPayload, envelope: EventEnvelope) => void;
   onVisualState?: (payload: VisualStatePayload, envelope: EventEnvelope) => void;
   onProactiveMessage?: (payload: ProactiveMessagePayload, envelope: EventEnvelope) => void;
-  onCharacterSinging?: (payload: CharacterSingingPayload, envelope: EventEnvelope) => void;
-  onCharacterSingingStop?: (payload: CharacterSingingStopPayload, envelope: EventEnvelope) => void;
+  onMusicPlay?: (payload: MusicPlayPayload, envelope: EventEnvelope) => void;
+  onMusicStop?: (payload: MusicStopPayload, envelope: EventEnvelope) => void;
   onTtsAudioChunk?: (payload: TtsAudioChunkPayload, envelope: EventEnvelope) => void;
   onTtsAudioCompleted?: (payload: TtsAudioCompletedPayload, envelope: EventEnvelope) => void;
   onTurnCompleted?: (payload: TurnCompletedPayload, envelope: EventEnvelope) => void;
@@ -120,15 +120,15 @@ export class SidecarWsClient {
             envelope,
           );
           break;
-        case 'character.singing':
-          this.callbacks.onCharacterSinging?.(
-            envelope.payload as unknown as CharacterSingingPayload,
+        case 'music.play':
+          this.callbacks.onMusicPlay?.(
+            envelope.payload as unknown as MusicPlayPayload,
             envelope,
           );
           break;
-        case 'character.singing.stop':
-          this.callbacks.onCharacterSingingStop?.(
-            envelope.payload as unknown as CharacterSingingStopPayload,
+        case 'music.stop':
+          this.callbacks.onMusicStop?.(
+            envelope.payload as unknown as MusicStopPayload,
             envelope,
           );
           break;

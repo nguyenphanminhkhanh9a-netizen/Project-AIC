@@ -1,0 +1,598 @@
+"""Isolated tests for Companion Music (Hộp Nhạc Đồng Hành) — PR #64."""
+
+from __future__ import annotations
+
+import inspect
+import io
+import json
+import struct
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.v1.orchestrator_deps import resolve_characters_dir
+from app.core.config import settings
+from app.core.session_hub import SessionHub
+from app.domain.contracts import (
+    AIAccessMode,
+    AIAccessRouter,
+    AICapability,
+    AIExecutionRequest,
+    AIExecutionResult,
+    AssistantTurn,
+    EmotionState,
+)
+from app.domain.events import EventType
+from app.domain.songbook import SongbookSettings, SongbookSettingsUpdate, SongEntry, SongEntryUpdate
+from app.main import create_app
+from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
+from app.orchestrator.prompt_composer import PromptComposer
+from app.orchestrator.songbook_director import SongbookDirector
+from app.proactive.service import ProactiveService
+from app.storage.audio_classifier import (
+    analyze_wav_dsp,
+    classify_music_mood,
+    extract_embedded_audio_metadata,
+)
+from app.storage.database import DatabaseManager
+from app.storage.migrations import run_migrations
+from app.storage.songbook_store import SongbookStore
+
+
+def _make_wav_bytes(
+    *,
+    duration_s: float = 1.0,
+    sample_rate: int = 16000,
+    freq_hz: float = 440.0,
+    amplitude: float = 0.25,
+    pulse_hz: float | None = None,
+) -> bytes:
+    n_samples = int(duration_s * sample_rate)
+    t = np.arange(n_samples, dtype=np.float32) / float(sample_rate)
+    wave_f = amplitude * np.sin(2.0 * np.pi * freq_hz * t)
+    if pulse_hz is not None:
+        env = 0.2 + 0.8 * (np.sin(2.0 * np.pi * pulse_hz * t) > 0).astype(np.float32)
+        wave_f = wave_f * env
+    pcm = np.clip(wave_f * 32767.0, -32768, 32767).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def _make_mp3_with_id3v2(title: str, artist: str) -> bytes:
+    def _text_frame(frame_id: str, text: str) -> bytes:
+        payload = b"\x03" + text.encode("utf-8")
+        return frame_id.encode("ascii") + struct.pack(">I", len(payload)) + b"\x00\x00" + payload
+
+    frames = _text_frame("TIT2", title) + _text_frame("TPE1", artist)
+    size = len(frames)
+    syncsafe = bytes(
+        [
+            (size >> 21) & 0x7F,
+            (size >> 14) & 0x7F,
+            (size >> 7) & 0x7F,
+            size & 0x7F,
+        ]
+    )
+    return b"ID3\x03\x00\x00" + syncsafe + frames + b"\xff\xfb\x90\x00" + (b"\x00" * 64)
+
+
+def _make_flac_with_vorbis(title: str, artist: str) -> bytes:
+    def _vorbis_str(s: str) -> bytes:
+        b = s.encode("utf-8")
+        return struct.pack("<I", len(b)) + b
+
+    vendor = _vorbis_str("test-encoder")
+    comments = [_vorbis_str(f"TITLE={title}"), _vorbis_str(f"ARTIST={artist}")]
+    vorbis_block = vendor + struct.pack("<I", len(comments)) + b"".join(comments)
+    streaminfo = bytes(10) + ((44100 << 44) | (1 << 41) | (15 << 36) | 88200).to_bytes(8, "big") + bytes(16)
+    return (
+        b"fLaC"
+        + bytes([0x00])
+        + len(streaminfo).to_bytes(3, "big")
+        + streaminfo
+        + bytes([0x84])
+        + len(vorbis_block).to_bytes(3, "big")
+        + vorbis_block
+    )
+
+
+def _make_ogg_with_vorbis(title: str, artist: str) -> bytes:
+    def _vorbis_str(s: str) -> bytes:
+        b = s.encode("utf-8")
+        return struct.pack("<I", len(b)) + b
+
+    vendor = _vorbis_str("test-ogg")
+    comments = [_vorbis_str(f"TITLE={title}"), _vorbis_str(f"ARTIST={artist}")]
+    return (
+        b"OggS"
+        + (b"\x00" * 24)
+        + b"\x03vorbis"
+        + vendor
+        + struct.pack("<I", len(comments))
+        + b"".join(comments)
+    )
+
+
+def _build_isolated_test_app(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[TestClient, dict[str, str], DatabaseManager]:
+    db_path = tmp_path / "test_music.db"
+    custom_dir = tmp_path / "custom_characters"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "database_path", str(db_path))
+    monkeypatch.setattr(settings, "custom_characters_dir", str(custom_dir))
+    monkeypatch.setattr(settings, "session_token", "test-music-token")
+
+    app = create_app()
+    test_db = DatabaseManager(str(db_path))
+    app.state.db_manager = test_db
+    app.state.session_token = "test-music-token"
+    app.state.auto_warmup_onnx_on_boot = False
+    app.state.auto_start_gpt_sovits_on_boot = False
+    app.state.songbook_store = SongbookStore(custom_characters_dir=custom_dir)
+
+    headers = {"X-AIC-Session-Token": "test-music-token"}
+    return TestClient(app), headers, test_db
+
+
+class _FakeLLMStrategy:
+    mode = AIAccessMode.BYOK_DIRECT
+
+    def __init__(self, text_ja: str, subtitle_vi: str) -> None:
+        self._text_ja = text_ja
+        self._subtitle_vi = subtitle_vi
+
+    async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
+        turn = AssistantTurn(
+            text=self._text_ja,
+            output_language="ja-JP",
+            subtitle_translations={"vi-VN": self._subtitle_vi},
+            emotion=EmotionState(label="comforting", intensity=0.7),
+        )
+        return AIExecutionResult(
+            capability=request.capability,
+            success=True,
+            data={"assistant_turn": turn.model_dump(mode="json")},
+            route_used=self.mode,
+        )
+
+
+class _SpyWs:
+    def __init__(self) -> None:
+        self.events: list[dict[str, object]] = []
+
+    async def send_json(self, payload: dict[str, object]) -> None:
+        self.events.append(payload)
+
+
+class TestAudioClassifier:
+    def test_classifier_signature_never_accepts_filename_or_title(self) -> None:
+        params = set(inspect.signature(classify_music_mood).parameters.keys())
+        assert "filename" not in params
+        assert "title" not in params
+        assert params == {"bpm", "rms", "brightness_hz", "duration_s"}
+
+    def test_classify_four_moods_from_acoustic_features(self) -> None:
+        assert classify_music_mood(bpm=132.0, rms=0.22, brightness_hz=2800.0) == "upbeat"
+        assert classify_music_mood(bpm=68.0, rms=0.07, brightness_hz=800.0) == "melancholy"
+        assert classify_music_mood(bpm=84.0, rms=0.06, brightness_hz=1450.0) == "soothing"
+        assert classify_music_mood(bpm=102.0, rms=0.14, brightness_hz=1900.0) == "chill"
+        assert classify_music_mood() == "chill"
+
+    def test_embedded_metadata_extraction_mp3_flac_ogg_wav(self) -> None:
+        mp3_meta = extract_embedded_audio_metadata(
+            _make_mp3_with_id3v2("Midnight Rain", "Miku"), ".mp3"
+        )
+        assert mp3_meta.title == "Midnight Rain"
+        assert mp3_meta.artist == "Miku"
+
+        flac_meta = extract_embedded_audio_metadata(
+            _make_flac_with_vorbis("Sakura Breeze", "Acoustic"), ".flac"
+        )
+        assert flac_meta.title == "Sakura Breeze"
+        assert flac_meta.artist == "Acoustic"
+        assert flac_meta.duration_s == pytest.approx(2.0, abs=0.05)
+
+        ogg_meta = extract_embedded_audio_metadata(
+            _make_ogg_with_vorbis("Quiet Study", "LoFi"), ".ogg"
+        )
+        assert ogg_meta.title == "Quiet Study"
+        assert ogg_meta.artist == "LoFi"
+
+        wav_bytes = _make_wav_bytes(duration_s=1.5, freq_hz=520.0, amplitude=0.12)
+        wav_meta = extract_embedded_audio_metadata(wav_bytes, ".wav")
+        assert wav_meta.duration_s == pytest.approx(1.5, abs=0.02)
+
+        dsp = analyze_wav_dsp(wav_bytes)
+        assert dsp.duration_s == pytest.approx(1.5, abs=0.02)
+        assert dsp.rms is not None and dsp.rms > 0.05
+        assert dsp.brightness_hz is not None and 400.0 <= dsp.brightness_hz <= 650.0
+
+
+class TestSongbookStoreAndApi:
+    @pytest.mark.asyncio
+    async def test_local_dir_scan_ignores_subdirs_bad_magic_and_persists_overrides(
+        self, tmp_path: Path
+    ) -> None:
+        db = DatabaseManager(str(tmp_path / "store.db"))
+        custom_dir = tmp_path / "custom"
+        local_music = tmp_path / "SecretUserMusicFolder"
+        local_music.mkdir(parents=True)
+        (local_music / "nested").mkdir()
+        (local_music / "nested" / "ignored.wav").write_bytes(_make_wav_bytes())
+        (local_music / "not_audio.txt").write_text("hello", encoding="utf-8")
+        (local_music / "fake.mp3").write_bytes(b"NOT_AN_MP3_FILE")
+        (local_music / "track_a.wav").write_bytes(
+            _make_wav_bytes(duration_s=1.0, freq_hz=500.0, amplitude=0.06)
+        )
+
+        store = SongbookStore(custom_characters_dir=custom_dir)
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            updated_settings = await store.update_settings(
+                conn,
+                "miku_nakano",
+                SongbookSettingsUpdate(local_music_dir=str(local_music)),
+            )
+            assert updated_settings.has_local_music_dir is True
+            assert updated_settings.local_music_folder_name == "SecretUserMusicFolder"
+            # Excluded from public API JSON serialization
+            dumped = updated_settings.model_dump(mode="json")
+            assert "local_music_dir" not in dumped
+
+            songs = await store.list_songs(conn, "miku_nakano")
+            assert len(songs) == 1
+            assert songs[0].id.startswith("local_")
+            assert songs[0].source == "local_dir"
+
+            patched = await store.update_song_entry(
+                conn,
+                "miku_nakano",
+                songs[0].id,
+                SongEntryUpdate(mood="melancholy", title="Đêm Mưa", aliases=["dem mua"]),
+            )
+            assert patched.mood == "melancholy"
+            assert patched.mood_source == "user"
+            assert patched.title == "Đêm Mưa"
+
+            songs_after = await store.list_songs(conn, "miku_nakano")
+            assert songs_after[0].mood == "melancholy"
+            assert songs_after[0].mood_source == "user"
+            assert songs_after[0].title == "Đêm Mưa"
+
+    @pytest.mark.asyncio
+    async def test_legacy_humming_settings_ignored_cleanly(self, tmp_path: Path) -> None:
+        db = DatabaseManager(str(tmp_path / "legacy.db"))
+        store = SongbookStore(custom_characters_dir=tmp_path / "custom")
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            await conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES (?, ?, datetime('now'))
+                """,
+                (
+                    "songbook_settings:miku_nakano",
+                    json.dumps(
+                        {
+                            "humming_easter_egg_enabled": True,
+                            "humming_probability": 0.9,
+                            "humming_volume": 0.4,
+                            "comfort_offer_enabled": False,
+                            "music_volume": 0.55,
+                        }
+                    ),
+                ),
+            )
+            await conn.commit()
+            loaded = await store.get_settings(conn, "miku_nakano")
+            assert loaded.comfort_offer_enabled is False
+            assert loaded.music_volume == pytest.approx(0.55)
+
+    def test_rest_api_crud_and_no_host_path_leak(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client, headers, _ = _build_isolated_test_app(tmp_path, monkeypatch)
+        local_music = tmp_path / "MyLocalTunes"
+        local_music.mkdir()
+        (local_music / "calm.mp3").write_bytes(_make_mp3_with_id3v2("Calm Track", "Artist"))
+
+        with client:
+            # Invalid local_music_dir must not leak host path
+            missing_dir = tmp_path / "DoesNotExistSecretDir"
+            bad_res = client.put(
+                "/api/v1/characters/miku_nakano/songs/settings",
+                headers=headers,
+                json={"local_music_dir": str(missing_dir)},
+            )
+            assert bad_res.status_code == 400
+            assert str(tmp_path) not in bad_res.text
+            assert "DoesNotExistSecretDir" not in bad_res.text
+
+            # Valid local_music_dir must hide full path in response
+            ok_res = client.put(
+                "/api/v1/characters/miku_nakano/songs/settings",
+                headers=headers,
+                json={"local_music_dir": str(local_music), "music_volume": 0.65},
+            )
+            assert ok_res.status_code == 200
+            assert str(tmp_path) not in ok_res.text
+            ok_json = ok_res.json()
+            assert ok_json["has_local_music_dir"] is True
+            assert ok_json["local_music_folder_name"] == "MyLocalTunes"
+            assert "local_music_dir" not in ok_json
+
+            # Upload WAV with DSP features
+            wav_bytes = _make_wav_bytes(duration_s=1.0, freq_hz=700.0, amplitude=0.25)
+            up_res = client.post(
+                "/api/v1/characters/miku_nakano/songs/upload",
+                headers=headers,
+                files={"file": ("energetic.wav", wav_bytes, "audio/wav")},
+                data={
+                    "title": "Morning Boost",
+                    "dsp_bpm": "134",
+                    "dsp_rms": "0.24",
+                    "dsp_brightness_hz": "2800",
+                    "dsp_duration_s": "120",
+                },
+            )
+            assert up_res.status_code == 200
+            uploaded = up_res.json()
+            assert uploaded["mood"] == "upbeat"
+            assert uploaded["mood_source"] == "auto"
+
+            # PATCH mood override
+            patch_res = client.patch(
+                f"/api/v1/characters/miku_nakano/songs/{uploaded['id']}",
+                headers=headers,
+                json={"mood": "chill", "title": "Chill Morning"},
+            )
+            assert patch_res.status_code == 200
+            assert patch_res.json()["mood"] == "chill"
+            assert patch_res.json()["mood_source"] == "user"
+            assert patch_res.json()["title"] == "Chill Morning"
+
+            # GET list + mood_counts + no raw path leak
+            list_res = client.get("/api/v1/characters/miku_nakano/songs", headers=headers)
+            assert list_res.status_code == 200
+            assert str(tmp_path) not in list_res.text
+            list_json = list_res.json()
+            assert len(list_json["songs"]) == 2
+            assert list_json["mood_counts"]["chill"] == 2
+
+            # Stream audio
+            audio_res = client.get(
+                f"/api/v1/characters/miku_nakano/songs/{uploaded['id']}/audio",
+                headers=headers,
+            )
+            assert audio_res.status_code == 200
+            assert audio_res.content[:4] == b"RIFF"
+
+            # Delete uploaded track
+            del_res = client.delete(
+                f"/api/v1/characters/miku_nakano/songs/{uploaded['id']}",
+                headers=headers,
+            )
+            assert del_res.status_code == 200
+
+
+class TestSongbookDirectorAndProactive:
+    def _sample_songs(self) -> list[SongEntry]:
+        return [
+            SongEntry(
+                id="s_upbeat",
+                title="Jump Up",
+                mood="upbeat",
+                source="uploaded",
+                file_name="upbeat.wav",
+            ),
+            SongEntry(
+                id="s_soothing",
+                title="Warm Rain",
+                artist="Miku",
+                aliases=["mua am"],
+                mood="soothing",
+                source="uploaded",
+                file_name="soothing.wav",
+            ),
+            SongEntry(
+                id="s_melancholy",
+                title="Blue Dusk",
+                mood="melancholy",
+                source="uploaded",
+                file_name="melancholy.wav",
+            ),
+        ]
+
+    def test_parent_layer_play_stop_and_guards(self) -> None:
+        director = SongbookDirector(rng=lambda: 0.0)
+        songs = self._sample_songs()
+        cfg = SongbookSettings()
+
+        # Negation guard
+        neg = director.prepare_turn(
+            conversation_id="c1",
+            character_id="miku_nakano",
+            user_text="Đừng bật nhạc nhé, mình muốn yên tĩnh",
+            songs=songs,
+            settings=cfg,
+        )
+        assert neg.music_to_play is None
+
+        # Trivia guard
+        trivia = director.prepare_turn(
+            conversation_id="c1",
+            character_id="miku_nakano",
+            user_text="Nhạc là gì vậy Miku?",
+            songs=songs,
+            settings=cfg,
+        )
+        assert trivia.music_to_play is None
+
+        # Alias match
+        play_alias = director.prepare_turn(
+            conversation_id="c1",
+            character_id="miku_nakano",
+            user_text="Bật bài mưa ấm đi Miku",
+            songs=songs,
+            settings=cfg,
+        )
+        assert play_alias.music_to_play is not None
+        assert play_alias.music_to_play.id == "s_soothing"
+        assert play_alias.trigger == "user_request"
+
+        # Stop command
+        stop_plan = director.prepare_turn(
+            conversation_id="c1",
+            character_id="miku_nakano",
+            user_text="Tắt nhạc giúp mình nhé",
+            songs=songs,
+            settings=cfg,
+        )
+        assert stop_plan.stop_music is True
+
+    def test_child_layer_comfort_offer_and_mood_safety(self) -> None:
+        director = SongbookDirector(rng=lambda: 0.0)
+        songs = [
+            SongEntry(
+                id="s_upbeat",
+                title="Party Time",
+                mood="upbeat",
+                source="uploaded",
+                file_name="upbeat.wav",
+            ),
+            SongEntry(
+                id="s_melancholy",
+                title="Quiet Rain",
+                mood="melancholy",
+                source="uploaded",
+                file_name="mel.wav",
+            ),
+        ]
+        cfg = SongbookSettings(comfort_offer_enabled=True)
+
+        # Mild distress turn 1 -> no offer yet
+        p1 = director.prepare_turn(
+            conversation_id="c2",
+            character_id="miku_nakano",
+            user_text="Hôm nay mình hơi mệt mỏi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p1.music_to_play is None
+        assert not p1.extra_directives
+
+        # Sustained distress turn 2 -> offer asked, not auto-played
+        p2 = director.prepare_turn(
+            conversation_id="c2",
+            character_id="miku_nakano",
+            user_text="Áp lực quá, mình buồn quá",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p2.music_to_play is None
+        assert p2.extra_directives
+
+        # Tone guard: "cố" != "có"
+        assert SongbookDirector.classify_offer_response("mình sẽ cố gắng") == "other"
+        assert SongbookDirector.classify_offer_response("không cần đâu") == "decline"
+        assert SongbookDirector.classify_offer_response("hôm nay không vui, bật nhạc đi") == "accept"
+        assert SongbookDirector.classify_offer_response("có") == "accept"
+
+        # Accept -> picks melancholy (NEVER upbeat!)
+        p3 = director.prepare_turn(
+            conversation_id="c2",
+            character_id="miku_nakano",
+            user_text="Có, bật giúp mình nhé",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p3.music_to_play is not None
+        assert p3.music_to_play.id == "s_melancholy"
+        assert p3.music_to_play.mood != "upbeat"
+        assert p3.trigger == "comfort_accepted"
+
+        # Deep distress triggers immediately on turn 1
+        p_deep = director.prepare_turn(
+            conversation_id="c3",
+            character_id="miku_nakano",
+            user_text="Mình tuyệt vọng và suy sụp quá rồi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p_deep.music_to_play is None
+        assert p_deep.extra_directives
+
+    @pytest.mark.asyncio
+    async def test_proactive_service_never_emits_idle_humming(self, tmp_path: Path) -> None:
+        db = DatabaseManager(str(tmp_path / "proactive.db"))
+        hub = SessionHub()
+        ws = _SpyWs()
+        await hub.connect("conv-pro", ws)  # type: ignore[arg-type]
+
+        svc = ProactiveService(db_manager=db, session_hub=hub)
+        assert not hasattr(svc, "_songbook_store")
+        assert not hasattr(svc, "_last_humming_song_id")
+
+        res = await svc.evaluate_due_triggers("miku_nakano")
+        assert res is not None
+        assert not any(ev.get("type") == "character.singing" for ev in ws.events)
+
+    @pytest.mark.asyncio
+    async def test_orchestrator_broadcasts_music_play_and_stop(self, tmp_path: Path) -> None:
+        db = DatabaseManager(str(tmp_path / "orch.db"))
+        custom_dir = tmp_path / "custom"
+        store = SongbookStore(custom_characters_dir=custom_dir)
+        await store.save_uploaded_song(
+            character_id="miku_nakano",
+            filename="lofi.wav",
+            audio_bytes=_make_wav_bytes(duration_s=1.0, freq_hz=440.0, amplitude=0.08),
+            title="Lofi Night",
+            mood="soothing",
+        )
+
+        hub = SessionHub()
+        ws = _SpyWs()
+        await hub.connect("conv-music", ws)  # type: ignore[arg-type]
+
+        router = AIAccessRouter()
+        router.register_strategy(_FakeLLMStrategy("いいよ。", "Cùng nghe nhé."))
+        router.set_route(AICapability.LLM, AIAccessMode.BYOK_DIRECT)
+
+        orch = ConversationOrchestrator(
+            db_manager=db,
+            ai_router=router,
+            session_hub=hub,
+            characters_dir=resolve_characters_dir(),
+            prompt_composer=PromptComposer(),
+            songbook_store=store,
+            songbook_director=SongbookDirector(rng=lambda: 0.0),
+        )
+
+        await orch.handle_user_text(
+            "conv-music",
+            "Bật nhạc giúp mình",
+            character_id="miku_nakano",
+        )
+        play_events = [e for e in ws.events if e.get("type") == EventType.MUSIC_PLAY.value]
+        assert len(play_events) == 1
+        assert play_events[0]["payload"]["title"] == "Lofi Night"  # type: ignore[index]
+        assert play_events[0]["payload"]["mood"] == "soothing"  # type: ignore[index]
+
+        ws.events.clear()
+        await orch.handle_user_text(
+            "conv-music",
+            "Tắt nhạc đi",
+            character_id="miku_nakano",
+        )
+        stop_events = [e for e in ws.events if e.get("type") == EventType.MUSIC_STOP.value]
+        assert len(stop_events) == 1

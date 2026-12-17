@@ -79,8 +79,8 @@ export function App() {
     journalEntries,
     conversations,
     activeProactiveNotice,
-    activeSinging,
-    activeSongLyric,
+    activeMusic,
+    musicPlaybackState,
     toastMessage,
     soulEngineDegradedReason,
     isLoading,
@@ -105,8 +105,12 @@ export function App() {
     switchConversation,
     deleteConversation,
     toggleMute,
-    stopSinging,
-    playSongPreview,
+    playMusicEntry,
+    toggleMusicPause,
+    stopMusic,
+    setMusicVolume,
+    seekMusic,
+    playNextMusic,
     clearMissingKeyError,
     notifyPlaceholder,
     clearToastMessage,
@@ -124,7 +128,7 @@ export function App() {
     voiceError,
     toggleHandsFree,
   } = useHandsFreeVoice({
-    isSpeakingAudio: isSpeakingAudio || activeSinging !== null,
+    isSpeakingAudio,
     isThinking,
     echoGuardEnabled: true,
     autoStart: true,
@@ -433,7 +437,7 @@ export function App() {
           characterName={characterName}
           spriteUrl={spriteUrl}
           vnState={activeVnState}
-          isSpeaking={isSpeakingAudio || activeSinging !== null}
+          isSpeaking={isSpeakingAudio}
           mouthLevel={mouthLevel}
           emotionLabel={activePreset.labelVi}
           scene={activeScene}
@@ -441,9 +445,13 @@ export function App() {
           transitionMs={transitionMs}
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={releaseSpriteUrl}
-          activeSinging={activeTab === 'stage' ? activeSinging : null}
-          activeSongLyric={activeTab === 'stage' ? activeSongLyric : null}
-          onStopSinging={() => stopSinging(260)}
+          activeMusic={activeTab === 'stage' ? activeMusic : null}
+          musicPlaybackState={musicPlaybackState}
+          onToggleMusicPause={toggleMusicPause}
+          onStopMusic={() => stopMusic(260)}
+          onNextMusic={playNextMusic}
+          onSeekMusic={seekMusic}
+          onMusicVolumeChange={setMusicVolume}
         />
 
         {activeTab === 'stage' && (
@@ -618,14 +626,14 @@ export function App() {
             onSelectVnOutfit={selectVnOutfit}
             activeVnState={activeVnState}
             spriteUrl={spriteUrl}
-            isSpeaking={isSpeakingAudio || activeSinging !== null}
+            isSpeaking={isSpeakingAudio}
             mouthLevel={mouthLevel}
             loadVnAssetBlob={loadVnAssetBlob}
             onCycleVnVariant={cycleVnVariant}
             connection={connection}
-            activeSinging={activeSinging}
-            onPlaySongPreview={playSongPreview}
-            onStopSinging={() => stopSinging(260)}
+            activeMusic={activeMusic}
+            onPlayMusicEntry={(song) => playMusicEntry(song, 'manual')}
+            onStopMusic={() => stopMusic(260)}
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}
           />

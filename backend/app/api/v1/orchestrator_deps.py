@@ -106,13 +106,6 @@ def get_proactive_service_from_state(
         resolved_db = active_db if isinstance(active_db, DatabaseManager) else db_manager
     active_hub = getattr(state, "session_hub", None)
     resolved_hub = active_hub if isinstance(active_hub, SessionHub) else None
-    songbook_store = get_songbook_store_from_state(state)
-    chars_dir_override = getattr(state, "characters_dir", None)
-    characters_dir = (
-        Path(chars_dir_override)
-        if chars_dir_override is not None
-        else resolve_characters_dir()
-    )
 
     existing = getattr(state, "proactive_service", None)
     if isinstance(existing, ProactiveService) and existing._db_manager is resolved_db:
@@ -123,8 +116,6 @@ def get_proactive_service_from_state(
     service = ProactiveService(
         db_manager=resolved_db,
         session_hub=resolved_hub,
-        songbook_store=songbook_store,
-        characters_dir=characters_dir,
     )
     state.proactive_service = service
     return service

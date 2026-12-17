@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { resolveCharacterShortKanji } from '../lib/characterDisplay';
 import type {
-  ActiveSingingState,
+  ActiveMusicState,
   CharacterAssetSummary,
   CharacterSummary,
   EmotionKey,
@@ -49,9 +49,9 @@ export interface CharactersPanelProps {
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onCycleVnVariant?: () => void;
   connection?: SidecarConnectionInfo | null;
-  activeSinging?: ActiveSingingState | null;
-  onPlaySongPreview?: (song: SongEntry) => void | Promise<void>;
-  onStopSinging?: () => void;
+  activeMusic?: ActiveMusicState | null;
+  onPlayMusicEntry?: (song: SongEntry) => void | Promise<void>;
+  onStopMusic?: () => void;
   onOpenSettings: () => void;
   onBackToStage: () => void;
 }
@@ -143,9 +143,9 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   loadVnAssetBlob,
   onCycleVnVariant,
   connection = null,
-  activeSinging = null,
-  onPlaySongPreview,
-  onStopSinging,
+  activeMusic = null,
+  onPlayMusicEntry,
+  onStopMusic,
   onOpenSettings,
   onBackToStage,
 }) => {
@@ -407,9 +407,9 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           <SongbookSection
             characterId={currentCharacterId}
             connection={connection}
-            activeSinging={activeSinging}
-            onPlaySongPreview={onPlaySongPreview}
-            onStopSinging={onStopSinging}
+            activeMusic={activeMusic}
+            onPlayMusicEntry={onPlayMusicEntry}
+            onStopMusic={onStopMusic}
             onNotify={(notice) => {
               if (notice.variant === 'error') {
                 setErrorMessage(notice.subtitle ?? notice.title);

@@ -18,6 +18,7 @@ import type {
   MemoryChangelogResponse,
   MemoryExportResponse,
   MemoryPublic,
+  MusicMood,
   OnnxBertStatus,
   OnnxCatalogResponse,
   OnnxInstallStatus,
@@ -26,7 +27,7 @@ import type {
   SongbookListResponse,
   SongbookSettings,
   SongEntry,
-  SongKind,
+  SongEntryUpdate,
   PreviewGptSovitsVoiceRequest,
   PreviewOnnxVoiceRequest,
   ProactiveDecisionKind,
@@ -1159,14 +1160,14 @@ export class SidecarApiClient {
       headers: this.authHeaders(),
     });
     if (!res.ok) {
-      throw await this.buildApiError(res, 'Không thể tải Sổ Nhạc nhân vật');
+      throw await this.buildApiError(res, 'Không thể tải Hộp Nhạc nhân vật');
     }
     return (await res.json()) as SongbookListResponse;
   }
 
   async updateSongbookSettings(
     characterId: string,
-    patch: Partial<SongbookSettings>,
+    patch: Partial<Pick<SongbookSettings, 'comfort_offer_enabled' | 'music_volume' | 'local_music_dir'>>,
   ): Promise<SongbookSettings> {
     const encodedId = encodeURIComponent(characterId);
     const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedId}/songs/settings`, {
@@ -1178,7 +1179,7 @@ export class SidecarApiClient {
       body: JSON.stringify(patch),
     });
     if (!res.ok) {
-      throw await this.buildApiError(res, 'Không thể lưu cài đặt Sổ Nhạc');
+      throw await this.buildApiError(res, 'Không thể lưu cài đặt Hộp Nhạc');
     }
     return (await res.json()) as SongbookSettings;
   }
@@ -1187,22 +1188,42 @@ export class SidecarApiClient {
     characterId: string,
     payload: {
       file: File;
-      title: string;
-      kind: SongKind;
+      title?: string;
+      artist?: string;
+      mood?: MusicMood;
       aliases?: string;
-      moods?: string;
+      dspBpm?: number | null;
+      dspRms?: number | null;
+      dspBrightnessHz?: number | null;
+      dspDurationS?: number | null;
     },
   ): Promise<SongEntry> {
     const encodedId = encodeURIComponent(characterId);
     const form = new FormData();
     form.append('file', payload.file);
-    form.append('title', payload.title);
-    form.append('kind', payload.kind);
+    if (payload.title) {
+      form.append('title', payload.title);
+    }
+    if (payload.artist) {
+      form.append('artist', payload.artist);
+    }
+    if (payload.mood) {
+      form.append('mood', payload.mood);
+    }
     if (payload.aliases) {
       form.append('aliases', payload.aliases);
     }
-    if (payload.moods) {
-      form.append('moods', payload.moods);
+    if (payload.dspBpm != null && Number.isFinite(payload.dspBpm)) {
+      form.append('dsp_bpm', String(payload.dspBpm));
+    }
+    if (payload.dspRms != null && Number.isFinite(payload.dspRms)) {
+      form.append('dsp_rms', String(payload.dspRms));
+    }
+    if (payload.dspBrightnessHz != null && Number.isFinite(payload.dspBrightnessHz)) {
+      form.append('dsp_brightness_hz', String(payload.dspBrightnessHz));
+    }
+    if (payload.dspDurationS != null && Number.isFinite(payload.dspDurationS)) {
+      form.append('dsp_duration_s', String(payload.dspDurationS));
     }
     const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedId}/songs/upload`, {
       method: 'POST',
@@ -1210,7 +1231,31 @@ export class SidecarApiClient {
       body: form,
     });
     if (!res.ok) {
-      throw await this.buildApiError(res, 'Không thể tải bài hát lên Sổ Nhạc');
+      throw await this.buildApiError(res, 'Không thể tải bài nhạc lên Hộp Nhạc');
+    }
+    return (await res.json()) as SongEntry;
+  }
+
+  async updateCharacterSong(
+    characterId: string,
+    songId: string,
+    patch: SongEntryUpdate,
+  ): Promise<SongEntry> {
+    const encodedChar = encodeURIComponent(characterId);
+    const encodedSong = encodeURIComponent(songId);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/songs/${encodedSong}`,
+      {
+        method: 'PATCH',
+        headers: {
+          ...this.authHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(patch),
+      },
+    );
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể cập nhật thông tin bài nhạc');
     }
     return (await res.json()) as SongEntry;
   }
