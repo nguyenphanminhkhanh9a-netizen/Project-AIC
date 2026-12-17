@@ -391,6 +391,14 @@ describe('PR #62: In-App Updater UI, Hook & Security Invariants', () => {
         <div>
           <span data-testid="upd-state">{updater.status.state}</span>
           <span data-testid="upd-pct">{updater.status.percent}</span>
+          <button
+            type="button"
+            onClick={() => {
+              void updater.toggleAutoCheck(false);
+            }}
+          >
+            disable-auto-check
+          </button>
         </div>
       );
     }
@@ -421,7 +429,24 @@ describe('PR #62: In-App Updater UI, Hook & Security Invariants', () => {
 
     cleanup();
 
-    // 2. autoCheckOnStartup = true && signingConfigured = true -> auto-checks after 4000ms
+    // 2. toggleAutoCheck(false) before 4s cancels the scheduled startup check
+    getAppUpdateStatusMock.mockResolvedValueOnce(
+      makeStatus({ autoCheckOnStartup: true, signingConfigured: true }),
+    );
+    render(<HookHarness />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'disable-auto-check' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(checkForAppUpdateMock).not.toHaveBeenCalled();
+
+    cleanup();
+
+    // 3. autoCheckOnStartup = true && signingConfigured = true -> auto-checks after 4000ms
     getAppUpdateStatusMock.mockResolvedValueOnce(
       makeStatus({ autoCheckOnStartup: true, signingConfigured: true }),
     );

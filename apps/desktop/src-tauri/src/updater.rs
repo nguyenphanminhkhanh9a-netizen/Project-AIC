@@ -640,7 +640,7 @@ impl AppUpdaterManager {
                 let mut pending = self.pending_update.lock().await;
                 *pending = Some(PendingDownloadedUpdate {
                     update,
-                    verified_bytes: Some(verified_bytes),
+                    verified_bytes: None,
                 });
             }
             let _ = self.update_status(app, |st| {

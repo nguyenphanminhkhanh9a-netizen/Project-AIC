@@ -229,22 +229,28 @@ export function useAppUpdater(): UseAppUpdaterResult {
     }
   }, []);
 
-  const toggleAutoCheck = useCallback(async (enabled: boolean): Promise<void> => {
-    if (
-      !('setUpdaterAutoCheck' in tauriBridge) ||
-      typeof tauriBridge.setUpdaterAutoCheck !== 'function'
-    ) {
-      return;
-    }
-    try {
-      const next = await tauriBridge.setUpdaterAutoCheck(enabled);
-      if (isMountedRef.current && next) {
-        setStatus(next);
+  const toggleAutoCheck = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      if (!enabled) {
+        clearStartupTimer();
       }
-    } catch {
-      // Ignore transient preference error
-    }
-  }, []);
+      if (
+        !('setUpdaterAutoCheck' in tauriBridge) ||
+        typeof tauriBridge.setUpdaterAutoCheck !== 'function'
+      ) {
+        return;
+      }
+      try {
+        const next = await tauriBridge.setUpdaterAutoCheck(enabled);
+        if (isMountedRef.current && next) {
+          setStatus(next);
+        }
+      } catch {
+        // Ignore transient preference error
+      }
+    },
+    [clearStartupTimer],
+  );
 
   const isBusy =
     status.state === 'checking' ||
