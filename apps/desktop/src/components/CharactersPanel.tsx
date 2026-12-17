@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { resolveCharacterShortKanji } from '../lib/characterDisplay';
 import type {
   ActiveMusicState,
@@ -169,6 +169,22 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     setStatusToast(null);
     setErrorMessage(null);
   }, [character?.character_id]);
+
+  const handleSongbookNotify = useCallback(
+    (notice: { variant: 'info' | 'success' | 'error'; title: string; subtitle?: string }) => {
+      if (notice.variant === 'error') {
+        setErrorMessage(notice.subtitle ?? notice.title);
+      } else {
+        setErrorMessage(null);
+        setStatusToast({
+          variant: notice.variant,
+          title: notice.title,
+          subtitle: notice.subtitle,
+        });
+      }
+    },
+    [],
+  );
 
   // Dynamically combine core emotion list with any extra emotions present in assets
   const dynamicEmotionList = useMemo(() => {
@@ -413,18 +429,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
             onPlayMusicEntry={onPlayMusicEntry}
             onStopMusic={onStopMusic}
             onMusicVolumeSync={onMusicVolumeSync}
-            onNotify={(notice) => {
-              if (notice.variant === 'error') {
-                setErrorMessage(notice.subtitle ?? notice.title);
-              } else {
-                setErrorMessage(null);
-                setStatusToast({
-                  variant: notice.variant,
-                  title: notice.title,
-                  subtitle: notice.subtitle,
-                });
-              }
-            }}
+            onNotify={handleSongbookNotify}
           />
 
           <div className="wardrobe-top-card wardrobe-controls-card">

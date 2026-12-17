@@ -88,6 +88,8 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
   useEffect(() => {
     if (activeMusic) {
       setDrawerOpen(false);
+    } else {
+      setIsCollapsed(false);
     }
   }, [activeMusic]);
 

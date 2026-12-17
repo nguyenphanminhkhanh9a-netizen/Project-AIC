@@ -1,3 +1,4 @@
+import React, { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MusicDiscWidget } from '../components/MusicDiscWidget';
@@ -471,5 +472,80 @@ describe('Round 2 UI Regression Guards', () => {
 
     fireEvent.click(screen.getByTestId('music-disc-collapsed-badge'));
     expect(screen.getByTestId('music-disc-widget')).toBeInTheDocument();
+
+    // R2-L1: resetting to idle and playing again must start expanded (not collapsed)
+    fireEvent.click(screen.getByLabelText('Thu gọn trình phát nhạc'));
+    expect(screen.getByTestId('music-disc-collapsed-badge')).toBeInTheDocument();
+
+    rerender(
+      <MusicDiscWidget
+        activeMusic={null}
+        playbackState={playback}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+    rerender(
+      <MusicDiscWidget
+        activeMusic={{
+          songId: 's_quick',
+          title: 'Night Walk',
+          mood: 'chill',
+          durationS: 120,
+          trigger: 'manual',
+          audioUrl: '/audio',
+        }}
+        playbackState={playback}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('music-disc-widget')).toBeInTheDocument();
+  });
+
+  it('R2-H1: SongbookSection calls GET /songs strictly once even when parent state updates on onMusicVolumeSync and passes inline onNotify', async () => {
+    let getCalls = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/songs') && method === 'GET') {
+        getCalls += 1;
+        return new Response(
+          JSON.stringify({
+            character_id: 'miku_nakano',
+            songs: [],
+            mood_counts: { soothing: 0, melancholy: 0, chill: 0, upbeat: 0 },
+            settings: {
+              comfort_offer_enabled: true,
+              music_volume: 0.65,
+              has_local_music_dir: false,
+              local_music_folder_name: null,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const ParentHarness: React.FC = () => {
+      const [, setParentState] = useState<{ vol: number }>({ vol: 0.75 });
+      return (
+        <SongbookSection
+          characterId="miku_nakano"
+          connection={{ host: '127.0.0.1', port: 8000, sessionToken: 'tok' }}
+          onMusicVolumeSync={(vol) => setParentState({ vol })}
+          onNotify={() => {}}
+        />
+      );
+    };
+
+    render(<ParentHarness />);
+
+    await waitFor(() => {
+      expect(getCalls).toBe(1);
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(getCalls).toBe(1);
   });
 });

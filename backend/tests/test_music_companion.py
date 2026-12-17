@@ -862,3 +862,87 @@ class TestRound2RegressionGuards:
         assert ogg_meta.genre == "J-Pop"
         assert classify_music_mood(genre=ogg_meta.genre) == "upbeat"
 
+    def test_director_natural_vietnamese_play_phrases_and_negated_vui(self) -> None:
+        director = SongbookDirector(rng=lambda: 0.0)
+        songs = [
+            SongEntry(
+                id="s_soothing",
+                title="Warm Rain",
+                mood="soothing",
+                source="uploaded",
+                file_name="soothing.wav",
+            ),
+            SongEntry(
+                id="s_mel",
+                title="Blue Dusk",
+                mood="melancholy",
+                source="uploaded",
+                file_name="mel.wav",
+            ),
+            SongEntry(
+                id="s_up",
+                title="Jump Up",
+                mood="upbeat",
+                source="uploaded",
+                file_name="upbeat.wav",
+            ),
+        ]
+        cfg = SongbookSettings()
+
+        for generic_phrase in (
+            "Miku ơi bật bài hát cho mình nghe đi",
+            "Miku ơi bật bài nhạc cho mình nghe đi",
+            "Miku ơi bật 1 bài hát đi",
+        ):
+            plan = director.prepare_turn(
+                conversation_id="c-nat",
+                character_id="miku_nakano",
+                user_text=generic_phrase,
+                songs=songs,
+                settings=cfg,
+            )
+            assert plan.music_to_play is not None, generic_phrase
+
+        p_soothe = director.prepare_turn(
+            conversation_id="c-nat-s",
+            character_id="miku_nakano",
+            user_text="Miku ơi mở bài hát êm dịu cho mình nghe đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p_soothe.music_to_play is not None
+        assert p_soothe.music_to_play.mood == "soothing"
+
+        p_mel = director.prepare_turn(
+            conversation_id="c-nat-m",
+            character_id="miku_nakano",
+            user_text="Miku ơi mở bài hát buồn đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p_mel.music_to_play is not None
+        assert p_mel.music_to_play.mood == "melancholy"
+
+        p_up = director.prepare_turn(
+            conversation_id="c-nat-u",
+            character_id="miku_nakano",
+            user_text="Miku ơi bật bài nào vui vui đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p_up.music_to_play is not None
+        assert p_up.music_to_play.mood == "upbeat"
+
+        # Negated upbeat ("không vui") must NOT be treated as requesting upbeat mood
+        assert SongbookDirector.detect_requested_mood("Hôm nay không vui, bật nhạc đi") is None
+
+        # Specific non-existent song still declines politely
+        p_missing = director.prepare_turn(
+            conversation_id="c-nat-miss",
+            character_id="miku_nakano",
+            user_text="Miku ơi bật bài Lạc Trôi của Sơn Tùng đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p_missing.music_to_play is None
+

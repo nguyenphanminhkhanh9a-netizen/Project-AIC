@@ -50,9 +50,15 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
   onMusicVolumeSync,
   onNotify,
 }) => {
+  const connHost = connection?.host;
+  const connPort = connection?.port;
+  const connToken = connection?.sessionToken;
   const api = useMemo(
-    () => (connection ? new SidecarApiClient(connection) : null),
-    [connection],
+    () =>
+      connHost && connPort != null && connToken
+        ? new SidecarApiClient({ host: connHost, port: connPort, sessionToken: connToken })
+        : null,
+    [connHost, connPort, connToken],
   );
 
   const [songs, setSongs] = useState<SongEntry[]>([]);
@@ -69,6 +75,13 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
   const [moodInput, setMoodInput] = useState<string>('');
   const [aliasesInput, setAliasesInput] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const onNotifyRef = useRef(onNotify);
+  const onMusicVolumeSyncRef = useRef(onMusicVolumeSync);
+
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+    onMusicVolumeSyncRef.current = onMusicVolumeSync;
+  }, [onNotify, onMusicVolumeSync]);
 
   const loadMusicLibrary = useCallback(async () => {
     if (!api) {
@@ -80,9 +93,9 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       setSongs(res.songs);
       setSettings(res.settings);
       setVolumeDraft(res.settings.music_volume);
-      onMusicVolumeSync?.(res.settings.music_volume);
+      onMusicVolumeSyncRef.current?.(res.settings.music_volume);
     } catch (err: unknown) {
-      onNotify?.({
+      onNotifyRef.current?.({
         variant: 'error',
         title: 'Không thể tải Hộp Nhạc',
         subtitle: err instanceof Error ? err.message : undefined,
@@ -90,7 +103,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [api, characterId, onMusicVolumeSync, onNotify]);
+  }, [api, characterId]);
 
   useEffect(() => {
     void loadMusicLibrary();
@@ -107,17 +120,17 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       const updated = await api.updateSongbookSettings(characterId, patch);
       setSettings(updated);
       setVolumeDraft(updated.music_volume);
-      onMusicVolumeSync?.(updated.music_volume);
+      onMusicVolumeSyncRef.current?.(updated.music_volume);
       if ('local_music_dir' in patch) {
         setLocalDirInput('');
         await loadMusicLibrary();
       }
-      onNotify?.({
+      onNotifyRef.current?.({
         variant: 'success',
         title: 'Đã lưu cài đặt Hộp Nhạc',
       });
     } catch (err: unknown) {
-      onNotify?.({
+      onNotifyRef.current?.({
         variant: 'error',
         title: 'Không thể lưu cài đặt Hộp Nhạc',
         subtitle: err instanceof Error ? err.message : undefined,
@@ -173,13 +186,13 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       setArtistInput('');
       setMoodInput('');
       setAliasesInput('');
-      onNotify?.({
+      onNotifyRef.current?.({
         variant: 'success',
         title: `Đã thêm bài nhạc: ${created.title}`,
         subtitle: `Tâm trạng: ${MOOD_LABELS_VI[created.mood]}`,
       });
     } catch (err: unknown) {
-      onNotify?.({
+      onNotifyRef.current?.({
         variant: 'error',
         title: 'Không thể tải bài nhạc lên',
         subtitle: err instanceof Error ? err.message : undefined,
@@ -196,12 +209,12 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
     try {
       const updated = await api.updateCharacterSong(characterId, song.id, { mood: nextMood });
       setSongs((prev) => prev.map((item) => (item.id === song.id ? updated : item)));
-      onNotify?.({
+      onNotifyRef.current?.({
         variant: 'info',
         title: `Đã đổi tâm trạng "${updated.title}" -> ${MOOD_LABELS_VI[updated.mood]}`,
       });
     } catch (err: unknown) {
-      onNotify?.({
+      onNotifyRef.current?.({
         variant: 'error',
         title: 'Không thể đổi tâm trạng bài nhạc',
         subtitle: err instanceof Error ? err.message : undefined,
@@ -219,12 +232,12 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       if (activeMusic?.songId === song.id) {
         onStopMusic?.();
       }
-      onNotify?.({
+      onNotifyRef.current?.({
         variant: 'info',
         title: `Đã xóa bài nhạc: ${song.title}`,
       });
     } catch (err: unknown) {
-      onNotify?.({
+      onNotifyRef.current?.({
         variant: 'error',
         title: 'Không thể xóa bài nhạc',
         subtitle: err instanceof Error ? err.message : undefined,

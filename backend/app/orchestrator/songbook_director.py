@@ -84,6 +84,14 @@ _PLAY_MUSIC_PHRASES = (
     "mo bai",
     "phat bai",
     "nghe bai",
+    "bat mot bai",
+    "bat 1 bai",
+    "mo mot bai",
+    "mo 1 bai",
+    "phat mot bai",
+    "phat 1 bai",
+    "nghe mot bai",
+    "nghe 1 bai",
     "cho nghe nhac",
     "doi bai",
     "chuyen bai",
@@ -141,6 +149,11 @@ _GENERIC_FILLER_TOKENS = frozenset(
         "please",
         "miku",
         "sora",
+        "hat",
+        "nghe",
+        "thu",
+        "cung",
+        "hay",
     }
 )
 
@@ -168,7 +181,7 @@ _MOOD_KEYWORDS: dict[MusicMood, tuple[str, ...]] = {
     "soothing": ("diu dang", "em diu", "thu gian", "ngu ngon", "an ui", "nhe nhang", "soothing", "calm", "sleep"),
     "melancholy": ("buon", "sau lang", "tam trang", "co don", "mua", "melancholy", "sad"),
     "chill": ("chill", "lofi", "lo fi", "tap trung", "hoc bai", "lam viec", "nhe", "study", "focus"),
-    "upbeat": ("soi dong", "vui tuoi", "vui ve", "nhanh", "nhay", "nang dong", "upbeat", "happy", "energetic"),
+    "upbeat": ("soi dong", "vui tuoi", "vui ve", "vui vui", "vui", "nhanh", "nhay", "nang dong", "upbeat", "happy", "energetic"),
 }
 
 _ALL_MOOD_TOKENS = frozenset(
@@ -372,8 +385,14 @@ class SongbookDirector:
     def detect_requested_mood(user_text: str) -> MusicMood | None:
         """Extract an explicitly requested mood from user text, if any."""
         norm = _normalize_for_match(user_text)
+        # Strip negated upbeat expressions so "không vui" is not treated as requesting upbeat.
+        padded = f" {norm} "
+        for neg in ("khong vui", "chua vui", "het vui"):
+            padded = padded.replace(f" {neg} ", " ")
+        cleaned_norm = _WHITESPACE_RE.sub(" ", padded).strip()
         for mood, keywords in _MOOD_KEYWORDS.items():
-            if any(_contains_norm_phrase(norm, kw) for kw in keywords):
+            target = cleaned_norm if mood == "upbeat" else norm
+            if any(_contains_norm_phrase(target, kw) for kw in keywords):
                 return mood
         return None
 

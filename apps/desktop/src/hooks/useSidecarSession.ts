@@ -1061,10 +1061,10 @@ export function useSidecarSession(
         source: song.source,
         trigger,
         audioUrl: `/api/v1/characters/${encodeURIComponent(charId)}/songs/${encodeURIComponent(song.id)}/audio`,
-        volume: musicPlaybackState.volume,
+        volume: musicVolumeRef.current,
       });
     },
-    [musicPlaybackState.volume, startMusicPlayback],
+    [startMusicPlayback],
   );
 
   const toggleMusicPause = useCallback(async () => {
@@ -1077,7 +1077,9 @@ export function useSidecarSession(
     const clamped = Math.max(0, Math.min(1, volume));
     musicVolumeRef.current = clamped;
     musicPlayerRef.current?.setVolume(clamped);
-    setMusicPlaybackState((prev) => ({ ...prev, volume: clamped }));
+    setMusicPlaybackState((prev) =>
+      Math.abs(prev.volume - clamped) < 1e-6 ? prev : { ...prev, volume: clamped },
+    );
   }, []);
 
   const seekMusic = useCallback((timeS: number) => {
@@ -1727,7 +1729,9 @@ export function useSidecarSession(
               const clamped = Math.max(0, Math.min(1, vol));
               musicVolumeRef.current = clamped;
               musicPlayerRef.current?.setVolume(clamped);
-              setMusicPlaybackState((prev) => ({ ...prev, volume: clamped }));
+              setMusicPlaybackState((prev) =>
+                Math.abs(prev.volume - clamped) < 1e-6 ? prev : { ...prev, volume: clamped },
+              );
             }
           })
           .catch(() => {});
@@ -2029,7 +2033,9 @@ export function useSidecarSession(
               const clamped = Math.max(0, Math.min(1, vol));
               musicVolumeRef.current = clamped;
               musicPlayerRef.current?.setVolume(clamped);
-              setMusicPlaybackState((prev) => ({ ...prev, volume: clamped }));
+              setMusicPlaybackState((prev) =>
+                Math.abs(prev.volume - clamped) < 1e-6 ? prev : { ...prev, volume: clamped },
+              );
             }
           })
           .catch(() => {});
