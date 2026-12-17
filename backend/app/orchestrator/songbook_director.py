@@ -168,6 +168,7 @@ class _ConversationMusicState:
     last_played_song_id: str | None = None
     last_comfort_offer_turn: int = -100
     last_comfort_offer_ts: float = -10000.0
+    pending_comfort_offer_turn: int = -100
 
 
 @dataclass
@@ -288,9 +289,10 @@ class SongbookDirector:
             settings.comfort_offer_enabled
             and comfort_candidates
             and not fast_stop
-            and state.last_comfort_offer_turn > 0
-            and (state.turn_count - state.last_comfort_offer_turn == 1)
+            and state.pending_comfort_offer_turn > 0
+            and (state.turn_count - state.pending_comfort_offer_turn == 1)
         )
+        state.pending_comfort_offer_turn = -100
 
         library_header = (
             f"Local Music Box — Verified Disk Library ({len(songs)} tracks total, showing {_MAX_PROMPT_TRACKS} representative tracks across moods):"
@@ -435,5 +437,6 @@ class SongbookDirector:
         if pre_context.comfort_offer_allowed and self._looks_like_comfort_music_offer(turn):
             state.last_comfort_offer_turn = state.turn_count
             state.last_comfort_offer_ts = now
+            state.pending_comfort_offer_turn = state.turn_count
 
         return plan

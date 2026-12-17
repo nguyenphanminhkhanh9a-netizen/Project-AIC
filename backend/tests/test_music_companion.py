@@ -1283,6 +1283,34 @@ class TestPR65PolishVoiceKatakanaAndDirector:
         assert plan_accept.music_to_play.mood != "upbeat"
         assert plan_accept.trigger == "comfort_accepted"
 
+        # Turn 3 immediately after Turn 2: asking for an upbeat track directly must NOT chain-block!
+        ctx_turn3 = director.build_turn_context(
+            conversation_id="c-2turn",
+            character_id="miku_nakano",
+            user_text="Đỡ buồn rồi, giờ bật bài Party Jump đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert ctx_turn3.recent_comfort_offer is False
+        assert ctx_turn3.comfort_offer_allowed is False
+        plan_turn3 = director.resolve_post_llm_action(
+            conversation_id="c-2turn",
+            character_id="miku_nakano",
+            user_text="Đỡ buồn rồi, giờ bật bài Party Jump đi",
+            turn=AssistantTurn(
+                text="はい、パーティー ジャンプを流すね！",
+                subtitle_translations={"vi-VN": "Vâng, mình bật bài Party Jump nhé!"},
+                emotion=EmotionState(label="happy", intensity=0.85),
+                music_action=MusicAction(type="play", song_id="s_upbeat", trigger="user_request"),
+            ),
+            songs=songs,
+            settings=cfg,
+            pre_context=ctx_turn3,
+        )
+        assert plan_turn3.music_to_play is not None
+        assert plan_turn3.music_to_play.id == "s_upbeat"
+        assert plan_turn3.trigger == "user_request"
+
         # 4. [L-1] 80-char song.id is NOT truncated in prompt and matches cleanly in Phase 2
         assert f"id={long_id}" in joined_accept
 
