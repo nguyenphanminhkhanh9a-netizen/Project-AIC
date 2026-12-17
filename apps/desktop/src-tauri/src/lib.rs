@@ -1,4 +1,5 @@
 pub mod sidecar;
+pub mod updater;
 
 use serde::{Deserialize, Serialize};
 use sidecar::{SidecarConnectionInfo, SidecarManager, SidecarStatus};
@@ -10,6 +11,7 @@ use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Monitor, RunEvent, WebviewWindow,
     WindowEvent,
 };
+use updater::{AppUpdateStatus, AppUpdaterManager};
 
 const DEFAULT_OVERLAY_WIDTH: f64 = 420.0;
 const DEFAULT_OVERLAY_HEIGHT: f64 = 640.0;
@@ -683,14 +685,77 @@ fn reset_overlay_geometry(
     Ok(guard.clone())
 }
 
+fn ensure_main_window(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Chỉ Cửa sổ Chính mới được phép điều khiển cập nhật ứng dụng.".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_app_update_status(
+    window: WebviewWindow,
+    updater: tauri::State<'_, Arc<AppUpdaterManager>>,
+) -> Result<AppUpdateStatus, String> {
+    ensure_main_window(&window)?;
+    updater.get_status()
+}
+
+#[tauri::command]
+fn set_updater_auto_check(
+    app: AppHandle,
+    window: WebviewWindow,
+    updater: tauri::State<'_, Arc<AppUpdaterManager>>,
+    enabled: bool,
+) -> Result<AppUpdateStatus, String> {
+    ensure_main_window(&window)?;
+    updater.set_auto_check(&app, enabled)
+}
+
+#[tauri::command]
+async fn check_for_app_update(
+    app: AppHandle,
+    window: WebviewWindow,
+    updater: tauri::State<'_, Arc<AppUpdaterManager>>,
+) -> Result<AppUpdateStatus, String> {
+    ensure_main_window(&window)?;
+    updater.check_for_update(&app).await
+}
+
+#[tauri::command]
+async fn download_app_update(
+    app: AppHandle,
+    window: WebviewWindow,
+    updater: tauri::State<'_, Arc<AppUpdaterManager>>,
+) -> Result<AppUpdateStatus, String> {
+    ensure_main_window(&window)?;
+    updater.download_update(&app).await
+}
+
+#[tauri::command]
+async fn restart_to_apply_update(
+    app: AppHandle,
+    window: WebviewWindow,
+    updater: tauri::State<'_, Arc<AppUpdaterManager>>,
+    sidecar_manager: tauri::State<'_, Arc<SidecarManager>>,
+    app_exiting: tauri::State<'_, Arc<AtomicBool>>,
+) -> Result<(), String> {
+    ensure_main_window(&window)?;
+    updater
+        .restart_to_apply_update(&app, sidecar_manager.inner(), app_exiting.inner())
+        .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let sidecar_manager = Arc::new(SidecarManager::new());
+    let updater_manager = Arc::new(AppUpdaterManager::new());
     let overlay_state = Arc::new(Mutex::new(OverlayState::default()));
     let overlay_drag_ctx = Arc::new(Mutex::new(OverlayDragContext::default()));
     let app_exiting = Arc::new(AtomicBool::new(false));
     let main_was_minimized = Arc::new(AtomicBool::new(false));
     let setup_manager = Arc::clone(&sidecar_manager);
+    let setup_updater = Arc::clone(&updater_manager);
     let setup_overlay_state = Arc::clone(&overlay_state);
     let event_manager = Arc::clone(&sidecar_manager);
     let window_overlay_state = Arc::clone(&overlay_state);
@@ -698,13 +763,17 @@ pub fn run() {
     let exit_app_flag = Arc::clone(&app_exiting);
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(sidecar_manager)
+        .manage(updater_manager)
+        .manage(Arc::clone(&app_exiting))
         .manage(overlay_state)
         .manage(overlay_drag_ctx)
         .setup(move |app| {
             // Single shared Python sidecar for both Main Window and Character Overlay.
             // Non-fatal on startup error so Main Window opens with a diagnostic banner.
             let _ = setup_manager.start();
+            setup_updater.init_from_app(app.handle());
 
             let prefs = load_overlay_prefs(app.handle());
             if let Ok(mut guard) = setup_overlay_state.lock() {
@@ -821,7 +890,12 @@ pub fn run() {
             finish_overlay_drag,
             set_overlay_size,
             set_overlay_auto_show,
-            reset_overlay_geometry
+            reset_overlay_geometry,
+            get_app_update_status,
+            set_updater_auto_check,
+            check_for_app_update,
+            download_app_update,
+            restart_to_apply_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building Project AIC desktop application");

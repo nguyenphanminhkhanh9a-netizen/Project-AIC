@@ -1,6 +1,7 @@
 param(
     [switch]$SkipTests,
     [switch]$NoBundle,
+    [switch]$EnableUpdaterArtifacts,
     [string]$OutDir = ""
 )
 
@@ -99,8 +100,14 @@ if ($NoBundle) {
     exit 0
 }
 
+$ShouldCreateUpdaterArtifacts = $EnableUpdaterArtifacts -or (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY))
 Invoke-Step -Label "Tauri Windows NSIS Installer Build" -WorkingDirectory $DesktopDir -Command {
-    npm run tauri build -- --bundles nsis
+    if ($ShouldCreateUpdaterArtifacts) {
+        npm run tauri build -- --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}'
+    }
+    else {
+        npm run tauri build -- --bundles nsis
+    }
 }
 
 if (-not (Test-Path $NsisBundleDir)) {
@@ -144,6 +151,14 @@ foreach ($Installer in $Installers) {
     Write-Host "  Installer: $($Installer.FullName) ($SizeMB MB)"
     Write-Host "  Checksum : $ChecksumPath"
     Write-Host "  SHA-256  : $Hash"
+}
+
+$SignatureFiles = @(Get-ChildItem -Path $NsisBundleDir -Filter "*.sig" -File -ErrorAction SilentlyContinue)
+foreach ($SigFile in $SignatureFiles) {
+    if (-not [string]::IsNullOrWhiteSpace($ResolvedOutDir)) {
+        Copy-Item -Path $SigFile.FullName -Destination (Join-Path $ResolvedOutDir $SigFile.Name) -Force
+    }
+    Write-Host "  Signature: $($SigFile.FullName)"
 }
 
 if (-not [string]::IsNullOrWhiteSpace($ResolvedOutDir)) {

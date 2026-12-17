@@ -6217,3 +6217,178 @@ body.overlay-mode #root {
   align-items: center;
   gap: 8px;
 }
+
+/* PR #62: In-App Updater Pills & Settings Panel */
+.header-update-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--bg-surface, rgba(22, 18, 28, 0.85));
+  color: var(--text-primary, #f6f2fa);
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.header-update-pill--ready {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(22, 101, 52, 0.38);
+  color: #bbf7d0;
+}
+
+.header-update-pill--ready:hover {
+  transform: translateY(-1px);
+  border-color: rgba(74, 222, 128, 0.85);
+}
+
+.header-update-pill--available {
+  border-color: rgba(244, 143, 177, 0.5);
+  background: rgba(244, 143, 177, 0.14);
+  color: #ffd8e8;
+}
+
+.header-update-pill--downloading {
+  cursor: default;
+  border-color: rgba(147, 197, 253, 0.45);
+  color: #dbeafe;
+}
+
+.updater-version-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(244, 143, 177, 0.14);
+  border: 1px solid rgba(244, 143, 177, 0.35);
+  color: #ffd8e8;
+}
+
+.updater-meta-card,
+.updater-release-card,
+.updater-progress-card,
+.updater-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg-elevated, rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.updater-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.updater-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-primary, #f6f2fa);
+}
+
+.updater-last-checked {
+  font-size: 12px;
+  color: var(--text-muted, #a79ab2);
+}
+
+.updater-status-card {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.updater-status-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  flex: 1;
+}
+
+.updater-status-card--ok {
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+.updater-status-card--ready {
+  border-color: rgba(74, 222, 128, 0.5);
+  flex-wrap: wrap;
+}
+
+.updater-status-card--error {
+  border-color: rgba(248, 113, 113, 0.45);
+  flex-wrap: wrap;
+}
+
+.updater-ready-copy,
+.updater-error-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 220px;
+  font-size: 13px;
+}
+
+.updater-release-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.updater-release-title {
+  display: block;
+  font-size: 14px;
+  color: var(--text-primary, #f6f2fa);
+}
+
+.updater-release-date {
+  font-size: 12px;
+  color: var(--text-muted, #a79ab2);
+}
+
+.updater-release-notes {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: var(--text-secondary, #d8cde3);
+}
+
+.updater-progress-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--text-primary, #f6f2fa);
+}
+
+.updater-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.updater-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f48fb1 0%, #86efac 100%);
+  transition: width 0.2s ease;
+}

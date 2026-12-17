@@ -913,3 +913,30 @@ export interface OnnxCatalogEntryPublic {
 export interface OnnxCatalogResponse {
   items: OnnxCatalogEntryPublic[];
 }
+
+export type AppUpdateLifecycleState =
+  | 'idle'
+  | 'unconfigured'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'downloading'
+  | 'ready_to_restart'
+  | 'restarting'
+  | 'error';
+
+export interface AppUpdateStatus {
+  state: AppUpdateLifecycleState;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseNotes: string | null;
+  publishedAt: string | null;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+  autoCheckOnStartup: boolean;
+  signingConfigured: boolean;
+  lastCheckedAt: string | null;
+  message: string | null;
+  errorMessage: string | null;
+}

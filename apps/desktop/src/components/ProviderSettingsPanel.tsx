@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { UseAppUpdaterResult } from '../hooks/useAppUpdater';
 import type { UseProactiveResult } from '../hooks/useProactive';
 import type {
   LlmBrainProvider,
@@ -28,6 +29,7 @@ import type {
   StartGptSovitsServerRequest,
   VoicePackInspectionResult,
 } from '../lib/types';
+import { AppUpdatePanel } from './AppUpdatePanel';
 import { FloatingToastBanner } from './FloatingToast';
 import {
   IconArrowLeft,
@@ -44,7 +46,7 @@ import {
 } from './Icons';
 import { ProactivePanel } from './ProactivePanel';
 
-export type SettingsSubTabId = 'brain' | 'voice' | 'sticker' | 'proactive';
+export type SettingsSubTabId = 'brain' | 'voice' | 'sticker' | 'proactive' | 'updates';
 
 interface ProviderSettingsPanelProps {
   profiles: ProviderProfilePublic[];
@@ -113,7 +115,9 @@ interface ProviderSettingsPanelProps {
   onToggleOverlayAutoShow?: (enabled: boolean) => void | Promise<void>;
   onResetOverlayGeometry?: () => void | Promise<void>;
   proactive?: UseProactiveResult;
+  appUpdater?: UseAppUpdaterResult;
   initialTab?: SettingsSubTabId;
+  tabNavNonce?: number;
   onBackToStage: () => void;
 }
 
@@ -231,6 +235,12 @@ const SUB_TABS: Array<{
     subtitle: 'Hẹn giờ · Giờ yên lặng',
     icon: <IconBell size={16} />,
   },
+  {
+    id: 'updates',
+    label: 'Cập nhật ứng dụng',
+    subtitle: 'Phiên bản · Kiểm tra bản mới',
+    icon: <IconRefresh size={16} />,
+  },
 ];
 
 export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
@@ -278,12 +288,20 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onToggleOverlayAutoShow,
   onResetOverlayGeometry,
   proactive,
+  appUpdater,
   initialTab = 'brain',
+  tabNavNonce = 0,
   onBackToStage,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<SettingsSubTabId>(initialTab);
   const [dismissedFeedback, setDismissedFeedback] = useState<ProviderFeedback | null>(null);
   const activeFeedback = feedback && feedback !== dismissedFeedback ? feedback : null;
+
+  useEffect(() => {
+    if (tabNavNonce > 0) {
+      setActiveSubTab(initialTab);
+    }
+  }, [initialTab, tabNavNonce]);
 
   const handleSelectSubTab = (tabId: SettingsSubTabId) => {
     if (tabId !== activeSubTab && feedback) {
@@ -2564,6 +2582,17 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 </p>
               </div>
             )
+          )}
+
+          {activeSubTab === 'updates' && appUpdater && (
+            <AppUpdatePanel
+              status={appUpdater.status}
+              isBusy={appUpdater.isBusy}
+              onCheckForUpdates={appUpdater.checkForUpdates}
+              onDownloadUpdate={appUpdater.downloadUpdate}
+              onRestartToUpdate={appUpdater.restartToUpdate}
+              onToggleAutoCheck={appUpdater.toggleAutoCheck}
+            />
           )}
         </div>
       </div>

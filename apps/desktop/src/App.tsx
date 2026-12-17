@@ -9,10 +9,11 @@ import { CompanionStage } from './components/CompanionStage';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
 import { MemoryPanel } from './components/MemoryPanel';
 import { MessengerChatPanel } from './components/MessengerChatPanel';
-import { ProviderSettingsPanel } from './components/ProviderSettingsPanel';
+import { ProviderSettingsPanel, type SettingsSubTabId } from './components/ProviderSettingsPanel';
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
 import { StageSubtitleStrip } from './components/StageSubtitleStrip';
 import { TopGlassHeader } from './components/TopGlassHeader';
+import { useAppUpdater } from './hooks/useAppUpdater';
 import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
 import { useMemories } from './hooks/useMemories';
 import { useProactive } from './hooks/useProactive';
@@ -31,6 +32,8 @@ import type { DockTabId, OverlayState } from './lib/types';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<DockTabId>('stage');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsSubTabId>('brain');
+  const [settingsTabNavNonce, setSettingsTabNavNonce] = useState(0);
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [chatWidthPx, setChatWidthPx] = useState(388);
   const [isResizingChat, setIsResizingChat] = useState(false);
@@ -107,6 +110,8 @@ export function App() {
     retryConnect,
     broadcastStageSync,
   } = useSidecarSession({ enableAudioPlayback: true });
+
+  const appUpdater = useAppUpdater();
 
   const {
     handsFreeEnabled,
@@ -295,6 +300,15 @@ export function App() {
         handsFreeEnabled={handsFreeEnabled}
         voiceState={voiceState}
         overlayState={overlayState}
+        appUpdateStatus={appUpdater.status}
+        onOpenUpdatesTab={() => {
+          setSettingsInitialTab('updates');
+          setSettingsTabNavNonce((n) => n + 1);
+          setActiveTab('settings');
+        }}
+        onRestartToUpdate={() => {
+          void appUpdater.restartToUpdate();
+        }}
         onToggleOverlay={handleToggleOverlay}
         onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
         onToggleClickThrough={handleToggleClickThrough}
@@ -489,6 +503,9 @@ export function App() {
               void resetOverlayGeometry().then(setOverlayState);
             }}
             proactive={proactiveState}
+            appUpdater={appUpdater}
+            initialTab={settingsInitialTab}
+            tabNavNonce={settingsTabNavNonce}
             onBackToStage={() => {
               clearMissingKeyError();
               setActiveTab('stage');
