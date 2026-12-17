@@ -22,6 +22,7 @@ from app.domain.contracts import (
     EmotionState,
     TTSConfig,
 )
+from app.domain.songbook import parse_music_action
 from app.providers.gemini import DEFAULT_GEMINI_BASE_URL
 
 ALLOWED_EMOTIONS: frozenset[str] = frozenset(
@@ -153,6 +154,7 @@ def _parse_gemini_response_json(payload: Any) -> AssistantTurn:
 
     emotion_label = _normalize_emotion(parsed.get("emotion"))
     intensity = _normalize_intensity(parsed.get("intensity"))
+    music_action = parse_music_action(parsed.get("music_action"))
 
     return AssistantTurn(
         text=reply_ja.strip(),
@@ -163,6 +165,7 @@ def _parse_gemini_response_json(payload: Any) -> AssistantTurn:
         animation="speaking",
         effects=[],
         tts=TTSConfig(enabled=False),
+        music_action=music_action,
     )
 
 
@@ -277,6 +280,20 @@ class GeminiLLMProvider:
                         "enum": sorted(ALLOWED_EMOTIONS),
                     },
                     "intensity": {"type": "NUMBER"},
+                    "music_action": {
+                        "type": "OBJECT",
+                        "nullable": True,
+                        "properties": {
+                            "type": {"type": "STRING", "enum": ["play", "stop"]},
+                            "song_id": {"type": "STRING", "nullable": True},
+                            "trigger": {
+                                "type": "STRING",
+                                "enum": ["user_request", "comfort_accepted"],
+                                "nullable": True,
+                            },
+                        },
+                        "required": ["type"],
+                    },
                 },
                 "required": ["reply_ja", "subtitle_vi", "emotion", "intensity"],
             },

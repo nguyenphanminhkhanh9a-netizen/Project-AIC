@@ -22,6 +22,7 @@ from app.domain.contracts import (
     EmotionState,
     TTSConfig,
 )
+from app.domain.songbook import MusicAction, parse_music_action
 from app.providers.gemini import ProbeResult
 from app.providers.gemini_llm import (
     ALLOWED_EMOTIONS,
@@ -310,12 +311,14 @@ def parse_openai_compatible_json(raw_text: str) -> dict[str, Any]:
 
     emotion = _normalize_emotion(parsed.get("emotion"))
     intensity = _normalize_intensity(parsed.get("intensity"))
+    music_action = parse_music_action(parsed.get("music_action"))
 
     return {
         "reply_ja": reply_ja,
         "subtitle_vi": subtitle_vi,
         "emotion": emotion,
         "intensity": intensity,
+        "music_action": music_action,
     }
 
 
@@ -361,6 +364,17 @@ def _extract_partial_json_string_field(text: str, key: str) -> str | None:
     return result if result else None
 
 
+def _recover_partial_music_action(cleaned: str) -> MusicAction | None:
+    match = re.search(r'"music_action"\s*:\s*(\{[^{}]*\})', cleaned)
+    if match is None:
+        return None
+    try:
+        raw_obj = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return None
+    return parse_music_action(raw_obj)
+
+
 def _recover_partial_or_plain_turn(
     raw_content: str,
     finish_reason: str | None = None,
@@ -396,6 +410,7 @@ def _recover_partial_or_plain_turn(
             "subtitle_vi": final_vi,
             "emotion": emotion,
             "intensity": intensity,
+            "music_action": _recover_partial_music_action(cleaned),
         }
 
     if cleaned.startswith("["):
@@ -408,6 +423,7 @@ def _recover_partial_or_plain_turn(
             "subtitle_vi": cleaned,
             "emotion": "neutral",
             "intensity": 0.55,
+            "music_action": None,
         }
 
     return None
@@ -443,7 +459,8 @@ def _build_openai_messages(
         '"reply_ja" (Japanese speech), '
         '"subtitle_vi" (natural Vietnamese subtitle), '
         f'"emotion" (one of {sorted(ALLOWED_EMOTIONS)}), '
-        '"intensity" (float 0.0 to 1.0). '
+        '"intensity" (float 0.0 to 1.0), '
+        'optional "music_action" (null, or {"type":"play","song_id":"<exact id from Local Music Box>","trigger":"user_request"|"comfort_accepted"}, or {"type":"stop"}). '
         "Do not output any extra text outside JSON."
     )
     if system_instruction and system_instruction.strip():
@@ -521,6 +538,7 @@ def _parse_chat_completion_payload(payload: Any) -> AssistantTurn:
         animation="speaking",
         effects=[],
         tts=TTSConfig(enabled=False),
+        music_action=normalized.get("music_action"),
     )
 
 
