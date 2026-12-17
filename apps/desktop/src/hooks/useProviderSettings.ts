@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidecarApiClient } from '../lib/apiClient';
 import type {
   AccessModeDescriptor,
@@ -8,6 +8,7 @@ import type {
   OnnxBertStatus,
   OnnxCatalogEntryPublic,
   OnnxInstallStatus,
+  OnnxProsodyMode,
   OnnxVoicePackInspection,
   PreviewGptSovitsVoiceRequest,
   PreviewOnnxVoiceRequest,
@@ -63,6 +64,7 @@ export interface SaveTtsOnnxParams {
   bertModelDir?: string;
   soulEngineEnabled?: boolean;
   emotionProsodyEnabled?: boolean;
+  prosodyMode?: OnnxProsodyMode;
   lengthScale?: number;
   sdpRatio?: number;
   noiseScale?: number;
@@ -194,7 +196,9 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [onnxCatalog, setOnnxCatalog] = useState<OnnxCatalogEntryPublic[]>([]);
   const [onnxInstallStatus, setOnnxInstallStatus] = useState<OnnxInstallStatus | null>(null);
   const [onnxBertStatus, setOnnxBertStatus] = useState<OnnxBertStatus | null>(null);
+  const [onnxSoulSetupDismissed, setOnnxSoulSetupDismissed] = useState<boolean | null>(null);
   const [isOnnxBusy, setIsOnnxBusy] = useState(false);
+  const activeBertTargetDirRef = useRef<string | null>(null);
 
   const client = useMemo(
     () => (connection ? new SidecarApiClient(connection) : null),
@@ -211,6 +215,58 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       return res.items;
     } catch {
       return [];
+    }
+  }, [client]);
+
+  const refreshOnnxBertStatus = useCallback(
+    async (
+      bertModelDir?: string | null,
+      options?: { silent?: boolean },
+    ): Promise<OnnxBertStatus | null> => {
+      if (!client) {
+        return null;
+      }
+      try {
+        const status = await client.getOnnxBertStatus(bertModelDir);
+        setOnnxBertStatus(status);
+        return status;
+      } catch (err) {
+        if (!options?.silent) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Không thể kiểm tra bộ não ngữ điệu DeBERTa ONNX.';
+          setFeedback({ kind: 'error', message: msg });
+        }
+        return null;
+      }
+    },
+    [client],
+  );
+
+  const refreshOnnxSoulSetupState = useCallback(async (): Promise<boolean | null> => {
+    if (!client) {
+      return null;
+    }
+    try {
+      const state = await client.getOnnxSoulSetupState();
+      setOnnxSoulSetupDismissed(state.dismissed);
+      return state.dismissed;
+    } catch {
+      return null;
+    }
+  }, [client]);
+
+  const dismissOnnxSoulSetup = useCallback(async (): Promise<void> => {
+    setOnnxSoulSetupDismissed(true);
+    if (!client) {
+      return;
+    }
+    try {
+      const saved = await client.setOnnxSoulSetupDismissed(true);
+      setOnnxSoulSetupDismissed(saved.dismissed);
+    } catch {
+      // Keep dismissed locally in current session even if network write fails transiently.
     }
   }, [client]);
 
@@ -236,14 +292,21 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       }
       setVaultAvailable(data.vault_available);
       setVaultError(data.vault_error);
+      const onnxProfile = data.profiles.find((p) => p.profile_id === 'tts_onnx_default');
+      const savedBertDir =
+        typeof onnxProfile?.extra_config?.bert_model_dir === 'string'
+          ? onnxProfile.extra_config.bert_model_dir.trim()
+          : '';
       void refreshOnnxCatalog();
+      void refreshOnnxBertStatus(savedBertDir || null, { silent: true });
+      void refreshOnnxSoulSetupState();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể tải cấu hình AI Provider.';
       setFeedback({ kind: 'error', message: msg });
     } finally {
       setIsLoading(false);
     }
-  }, [client, refreshOnnxCatalog]);
+  }, [client, refreshOnnxBertStatus, refreshOnnxCatalog, refreshOnnxSoulSetupState]);
 
   useEffect(() => {
     void refresh();
@@ -555,6 +618,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       bertModelDir,
       soulEngineEnabled,
       emotionProsodyEnabled,
+      prosodyMode,
       lengthScale,
       sdpRatio,
       noiseScale,
@@ -567,9 +631,18 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       setIsSubmitting(true);
       setFeedback(null);
       try {
+        const effectiveProsodyMode: OnnxProsodyMode =
+          prosodyMode ??
+          (lengthScale !== undefined ||
+          sdpRatio !== undefined ||
+          noiseScale !== undefined ||
+          noiseScaleW !== undefined
+            ? 'custom'
+            : 'auto');
         const extraConfig: Record<string, unknown> = {
           tts_enabled: ttsEnabled,
           character_id: characterId,
+          prosody_mode: effectiveProsodyMode,
         };
         if (voicePackDir !== undefined) {
           extraConfig.voice_pack_dir = voicePackDir.trim();
@@ -583,17 +656,19 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         if (emotionProsodyEnabled !== undefined) {
           extraConfig.emotion_prosody_enabled = emotionProsodyEnabled;
         }
-        if (lengthScale !== undefined) {
-          extraConfig.length_scale = lengthScale;
-        }
-        if (sdpRatio !== undefined) {
-          extraConfig.sdp_ratio = sdpRatio;
-        }
-        if (noiseScale !== undefined) {
-          extraConfig.noise_scale = noiseScale;
-        }
-        if (noiseScaleW !== undefined) {
-          extraConfig.noise_scale_w = noiseScaleW;
+        if (effectiveProsodyMode === 'custom') {
+          if (lengthScale !== undefined) {
+            extraConfig.length_scale = lengthScale;
+          }
+          if (sdpRatio !== undefined) {
+            extraConfig.sdp_ratio = sdpRatio;
+          }
+          if (noiseScale !== undefined) {
+            extraConfig.noise_scale = noiseScale;
+          }
+          if (noiseScaleW !== undefined) {
+            extraConfig.noise_scale_w = noiseScaleW;
+          }
         }
 
         const saved = await client.upsertProviderProfile({
@@ -1093,27 +1168,6 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client],
   );
 
-  const refreshOnnxBertStatus = useCallback(
-    async (bertModelDir?: string | null): Promise<OnnxBertStatus | null> => {
-      if (!client) {
-        return null;
-      }
-      try {
-        const status = await client.getOnnxBertStatus(bertModelDir);
-        setOnnxBertStatus(status);
-        return status;
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Không thể kiểm tra bộ não ngữ điệu DeBERTa ONNX.';
-        setFeedback({ kind: 'error', message: msg });
-        return null;
-      }
-    },
-    [client],
-  );
-
   useEffect(() => {
     if (!client) {
       return;
@@ -1130,7 +1184,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       }
       inFlight = true;
       void client
-        .getOnnxBertStatus()
+        .getOnnxBertStatus(activeBertTargetDirRef.current)
         .then((next) => {
           if (cancelled) {
             return;
@@ -1155,6 +1209,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       if (!client) {
         return null;
       }
+      activeBertTargetDirRef.current = targetDir?.trim() || null;
       setIsOnnxBusy(true);
       try {
         const status = await client.downloadOnnxBert(targetDir);
@@ -1219,6 +1274,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     onnxCatalog,
     onnxInstallStatus,
     onnxBertStatus,
+    onnxSoulSetupDismissed,
     isOnnxBusy,
     inspectOnnxVoicePack,
     importOnnxVoicePack,
@@ -1229,5 +1285,6 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     refreshOnnxBertStatus,
     downloadOnnxBert,
     cancelOnnxBertDownload,
+    dismissOnnxSoulSetup,
   };
 }

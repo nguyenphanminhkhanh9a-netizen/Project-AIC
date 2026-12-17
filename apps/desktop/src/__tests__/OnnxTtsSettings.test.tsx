@@ -700,18 +700,213 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
     });
 
     await act(async () => {
-      await result.current.downloadOnnxBert();
+      await result.current.downloadOnnxBert('D:\\CustomBert');
     });
     expect(result.current.onnxBertStatus?.state).toBe('downloading');
+    const beforePoll = bertStatusCalls;
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1050);
     });
 
-    expect(bertStatusCalls).toBe(1);
+    expect(bertStatusCalls).toBe(beforePoll + 1);
+    expect(
+      fetchMock.mock.calls.some((call) =>
+        String(call[0]).includes('/api/v1/providers/tts/onnx/bert/status?bert_model_dir=D%3A%5CCustomBert'),
+      ),
+    ).toBe(true);
     expect(result.current.onnxBertStatus?.state).toBe('completed');
     expect(result.current.onnxBertStatus?.ready).toBe(true);
 
+    unmount();
+  });
+
+  it('supports 2-mode prosody selector (auto pack_manifest -> custom -> reset) and post-import DeBERTa prompt', async () => {
+    const onSaveAndTestTtsOnnx = vi.fn().mockResolvedValue(true);
+    const onPreviewOnnxVoice = vi.fn().mockResolvedValue(new Blob(['RIFF'], { type: 'audio/wav' }));
+    const onDownloadOnnxBert = vi.fn().mockResolvedValue({
+      ready: false,
+      source_kind: 'missing',
+      state: 'downloading',
+      progress_percent: 10,
+      downloaded_bytes: 60,
+      total_bytes: 600,
+      model_size_mb: 0,
+      active_providers: ['CPUExecutionProvider'],
+      message: 'Đang tải...',
+      error: null,
+    });
+    const onImportOnnxVoicePack = vi.fn().mockResolvedValue({
+      character_id: 'miku_nakano',
+      ready: true,
+      source_kind: 'imported',
+      pack_folder_name: 'miku_nakano_voice',
+      sampling_rate: 44100,
+      available_styles: ['Neutral', 'Happy'],
+      mapped_emotions: {},
+      has_manifest_sha256: true,
+      sha256_verified: true,
+      onnx_size_mb: 120,
+      onnxruntime_ready: true,
+      g2p_ready: true,
+      bert_ready: false,
+      bert_source_kind: 'missing',
+      soul_engine_active: false,
+      prosody_source: 'pack_manifest',
+      effective_default_prosody: {
+        length_scale: 1.08,
+        sdp_ratio: 0.62,
+        noise_scale: 0.6,
+        noise_scale_w: 0.82,
+      },
+      active_providers: ['CPUExecutionProvider'],
+      missing_files: [],
+      message: 'Đã nhập gói giọng',
+    });
+
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: vi.fn(() => 'blob:onnx-auto-preview'),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.stubGlobal(
+      'Audio',
+      vi.fn(() => ({
+        play: vi.fn(async () => undefined),
+        pause: vi.fn(),
+        currentTime: 0,
+        onended: null,
+        onerror: null,
+      })),
+    );
+
+    const { unmount } = render(
+      <ProviderSettingsPanel
+        profiles={[
+          {
+            profile_id: 'tts_onnx_default',
+            capability: 'tts',
+            provider: 'onnx_sbv2',
+            model_id: 'style-bert-vits2-onnx',
+            access_mode: 'local',
+            base_url: 'local://onnx-sbv2',
+            status: 'configured',
+            has_credential: false,
+            disclosure_accepted: true,
+            extra_config: {
+              tts_enabled: true,
+              character_id: 'miku_nakano',
+              prosody_mode: 'auto',
+            },
+            created_at: '2026-12-17T00:00:00Z',
+            updated_at: '2026-12-17T00:00:00Z',
+          },
+        ]}
+        accessModes={LLM_MODES}
+        ttsAccessModes={TTS_MODES}
+        supportedModels={{ gemini: ['gemini-2.5-flash'], onnx_sbv2: ['style-bert-vits2-onnx'] }}
+        config={CONFIG}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        characterId="miku_nakano"
+        onnxPackInspection={{
+          character_id: 'miku_nakano',
+          ready: true,
+          source_kind: 'imported',
+          pack_folder_name: 'miku_nakano_voice',
+          sampling_rate: 44100,
+          available_styles: ['Neutral', 'Happy'],
+          mapped_emotions: {},
+          has_manifest_sha256: true,
+          sha256_verified: true,
+          onnx_size_mb: 120,
+          onnxruntime_ready: true,
+          g2p_ready: true,
+          prosody_source: 'pack_manifest',
+          effective_default_prosody: {
+            length_scale: 1.08,
+            sdp_ratio: 0.62,
+            noise_scale: 0.6,
+            noise_scale_w: 0.82,
+          },
+          active_providers: ['CPUExecutionProvider'],
+          missing_files: [],
+          message: 'Sẵn sàng',
+        }}
+        onnxBertStatus={{
+          ready: false,
+          source_kind: 'missing',
+          state: 'idle',
+          progress_percent: 0,
+          downloaded_bytes: 0,
+          total_bytes: 0,
+          model_size_mb: 0,
+          active_providers: ['CPUExecutionProvider'],
+          message: 'Chưa có bộ não',
+          error: null,
+        }}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsLocal={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsOnnx={onSaveAndTestTtsOnnx}
+        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
+        onImportOnnxVoicePack={onImportOnnxVoicePack}
+        onPreviewOnnxVoice={onPreviewOnnxVoice}
+        onDownloadOnnxBert={onDownloadOnnxBert}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+
+    // Auto mode hides sliders and shows pack_manifest badge
+    expect(screen.getByText('Chuẩn từ gói mod')).toBeInTheDocument();
+    expect(screen.queryByText(/Tốc độ nói \(length_scale:/i)).toBeNull();
+
+    // Preview in auto mode sends prosody_mode: 'auto' without numeric overrides
+    fireEvent.click(screen.getByRole('button', { name: /Nghe thử giọng ONNX/i }));
+    await waitFor(() => {
+      expect(onPreviewOnnxVoice).toHaveBeenCalledWith(
+        expect.objectContaining({ prosody_mode: 'auto' }),
+      );
+      const arg = onPreviewOnnxVoice.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(arg.length_scale).toBeUndefined();
+      expect(arg.sdp_ratio).toBeUndefined();
+    });
+
+    // Save in auto mode sends prosodyMode: 'auto' without lengthScale/sdpRatio
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
+    await waitFor(() => {
+      expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith(
+        expect.objectContaining({ prosodyMode: 'auto' }),
+      );
+      const savedArg = onSaveAndTestTtsOnnx.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(savedArg.lengthScale).toBeUndefined();
+      expect(savedArg.sdpRatio).toBeUndefined();
+    });
+
+    // Switch to manual mode -> sliders seed from effective_default_prosody (1.08 / 0.62) -> reset returns to auto
+    fireEvent.click(screen.getByRole('radio', { name: /Tùy chỉnh thủ công/i }));
+    expect(screen.getByText(/Tốc độ nói \(length_scale: 1\.08\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Nhấn nhá ngữ điệu \(sdp_ratio: 0\.62\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Khôi phục chuẩn gói giọng/i }));
+    expect(screen.queryByText(/Tốc độ nói \(length_scale:/i)).toBeNull();
+
+    // Post-import 1-click DeBERTa prompt appears after importing pack when DeBERTa is missing
+    const fileInput = screen.getByLabelText(/Chọn tệp gói giọng ONNX/i);
+    const zipFile = new File(['zip'], 'miku_voice.zip', { type: 'application/zip' });
+    fireEvent.change(fileInput, { target: { files: [zipFile] } });
+    await waitFor(() => {
+      expect(screen.getByText(/Đã nhập gói giọng xong/i)).toBeInTheDocument();
+    });
+    const promptBtns = screen.getAllByRole('button', { name: /Tải bộ não ngữ điệu \(623 MB\)/i });
+    fireEvent.click(promptBtns[0]);
+    await waitFor(() => {
+      expect(onDownloadOnnxBert).toHaveBeenCalled();
+    });
     unmount();
   });
 });

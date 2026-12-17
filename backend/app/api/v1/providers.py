@@ -106,7 +106,11 @@ from app.providers.openai_compatible_llm import (
 from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
-from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
+from app.storage.repositories import (
+    AppSettingRepository,
+    ProviderProfileRecord,
+    ProviderProfileRepository,
+)
 
 router = APIRouter()
 
@@ -1199,12 +1203,24 @@ def _validate_onnx_character_id(character_id: str) -> str:
     return clean_id
 
 
+def _invalidate_onnx_tts_cache(app_state: Any, character_id: str) -> None:
+    onnx_cache = getattr(app_state, "onnx_tts_cache", None)
+    if isinstance(onnx_cache, dict):
+        cached = onnx_cache.pop(character_id, None)
+        if cached is not None and hasattr(cached, "unload"):
+            cached.unload()
+
+
 def _get_onnx_downloader(request: Request) -> OnnxVoiceCatalogDownloader:
     existing = getattr(request.app.state, "onnx_voice_downloader", None)
     if isinstance(existing, OnnxVoiceCatalogDownloader):
         return existing
-    downloader = OnnxVoiceCatalogDownloader(install_root=CustomAssetStore().root_dir)
-    request.app.state.onnx_voice_downloader = downloader
+    app_state = request.app.state
+    downloader = OnnxVoiceCatalogDownloader(
+        install_root=CustomAssetStore().root_dir,
+        on_install_complete=lambda char_id: _invalidate_onnx_tts_cache(app_state, char_id),
+    )
+    app_state.onnx_voice_downloader = downloader
     return downloader
 
 
@@ -1226,11 +1242,18 @@ class PreviewOnnxVoiceRequest(BaseModel):
         "angry",
     ] = "neutral"
     intensity: float = Field(default=0.8, ge=0.0, le=1.0)
-    length_scale: float = Field(default=1.0, ge=0.75, le=1.35)
-    sdp_ratio: float = Field(default=0.45, ge=0.0, le=0.8)
-    noise_scale: float = Field(default=0.6, ge=0.3, le=0.9)
-    noise_scale_w: float = Field(default=0.82, ge=0.4, le=1.1)
+    prosody_mode: Literal["auto", "custom"] | None = None
+    length_scale: float | None = Field(default=None, ge=0.75, le=1.35)
+    sdp_ratio: float | None = Field(default=None, ge=0.0, le=0.8)
+    noise_scale: float | None = Field(default=None, ge=0.1, le=1.0)
+    noise_scale_w: float | None = Field(default=None, ge=0.2, le=1.2)
     emotion_prosody_enabled: bool = True
+
+
+class OnnxSoulSetupState(BaseModel):
+    """Persisted dismissal state for the first-run DeBERTa Soul Engine setup prompt."""
+
+    dismissed: bool = False
 
 
 class OnnxCatalogResponse(BaseModel):
@@ -1364,13 +1387,10 @@ async def import_onnx_voice_pack_endpoint(
             with contextlib.suppress(OSError):
                 tmp_path.unlink()
 
-    onnx_cache = getattr(request.app.state, "onnx_tts_cache", None)
-    if isinstance(onnx_cache, dict):
-        cached = onnx_cache.pop(clean_id, None)
-        if cached is not None and hasattr(cached, "unload"):
-            cached.unload()
+    _invalidate_onnx_tts_cache(request.app.state, clean_id)
 
     db = _get_db_manager(request)
+    saved_bert_dir: str | None = None
     async with db.get_connection() as conn:
         await run_migrations(conn)
         repo = ProviderProfileRepository(conn)
@@ -1380,6 +1400,9 @@ async def import_onnx_voice_pack_endpoint(
         next_extra["voice_pack_dir"] = ""
         if "tts_enabled" not in next_extra:
             next_extra["tts_enabled"] = False
+        raw_bert_dir = next_extra.get("bert_model_dir")
+        if isinstance(raw_bert_dir, str) and raw_bert_dir.strip():
+            saved_bert_dir = raw_bert_dir.strip()
         await repo.upsert(
             ProviderProfileRecord(
                 profile_id="tts_onnx_default",
@@ -1407,6 +1430,8 @@ async def import_onnx_voice_pack_endpoint(
         voice_pack_dir=None,
         imported_voice_dir=dest_dir,
         phonemizer_installed_override=phonemizer_override,
+        bert_model_dir=saved_bert_dir,
+        managed_bert_dir=default_managed_deberta_dir(),
     )
 
 
@@ -1447,6 +1472,7 @@ async def preview_onnx_voice_endpoint(
             "preview",
             emotion=payload.emotion,
             intensity=payload.intensity,
+            prosody_mode=payload.prosody_mode,
             length_scale=payload.length_scale,
             sdp_ratio=payload.sdp_ratio,
             noise_scale=payload.noise_scale,
@@ -1586,3 +1612,41 @@ async def cancel_onnx_bert_download_endpoint(
 ) -> OnnxBertStatus:
     downloader = _get_onnx_bert_downloader(request)
     return await downloader.cancel_download()
+
+
+@router.get(
+    "/tts/onnx/setup-state",
+    response_model=OnnxSoulSetupState,
+    summary="Get first-run DeBERTa Soul Engine setup dismissal state",
+)
+async def get_onnx_soul_setup_state_endpoint(
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> OnnxSoulSetupState:
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = AppSettingRepository(conn)
+        raw_val = await repo.get("onnx_soul_setup_dismissed")
+    return OnnxSoulSetupState(dismissed=(raw_val == "true"))
+
+
+@router.put(
+    "/tts/onnx/setup-state",
+    response_model=OnnxSoulSetupState,
+    summary="Persist first-run DeBERTa Soul Engine setup dismissal state",
+)
+async def put_onnx_soul_setup_state_endpoint(
+    payload: OnnxSoulSetupState,
+    request: Request,
+    _token: str = Depends(verify_session_token),
+) -> OnnxSoulSetupState:
+    db = _get_db_manager(request)
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = AppSettingRepository(conn)
+        await repo.set(
+            "onnx_soul_setup_dismissed",
+            "true" if payload.dismissed else "false",
+        )
+    return OnnxSoulSetupState(dismissed=payload.dismissed)

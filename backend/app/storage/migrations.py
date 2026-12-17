@@ -6,7 +6,9 @@ Tracks applied versions in `schema_migrations` and guarantees idempotency.
 
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 import aiosqlite
@@ -239,13 +241,67 @@ CREATE TABLE IF NOT EXISTS app_settings (
 """
 
 
-MIGRATIONS: list[tuple[int, str, str]] = [
+async def _migrate_v7_onnx_voice_prosody_auto_mode(conn: aiosqlite.Connection) -> None:
+    """Migrate legacy ONNX TTS profiles to explicit `prosody_mode` (`auto` vs `custom`)."""
+    from app.providers.onnx_sbv2_tts import infer_onnx_prosody_mode
+
+    cursor = await conn.execute(
+        "SELECT profile_id, extra_config_json FROM provider_profiles "
+        "WHERE capability = 'tts' AND provider = 'onnx_sbv2';"
+    )
+    rows = await cursor.fetchall()
+    now_iso = datetime.now(UTC).isoformat()
+
+    for row in rows:
+        profile_id = str(row[0])
+        raw_json = row[1]
+        if not isinstance(raw_json, str) or not raw_json.strip():
+            extra: dict[str, object] = {}
+        else:
+            try:
+                parsed = json.loads(raw_json)
+            except ValueError:
+                logger.warning(
+                    "Skipping Migration V7 for profile '%s': invalid extra_config_json.",
+                    profile_id,
+                )
+                continue
+            if not isinstance(parsed, dict):
+                logger.warning(
+                    "Skipping Migration V7 for profile '%s': extra_config_json is not a dict.",
+                    profile_id,
+                )
+                continue
+            extra = dict(parsed)
+
+        if extra.get("prosody_mode") in ("auto", "custom"):
+            continue
+
+        mode = infer_onnx_prosody_mode(extra)
+        if mode == "auto":
+            extra["prosody_mode"] = "auto"
+            for legacy_key in ("length_scale", "sdp_ratio", "noise_scale", "noise_scale_w"):
+                extra.pop(legacy_key, None)
+        else:
+            extra["prosody_mode"] = "custom"
+
+        await conn.execute(
+            "UPDATE provider_profiles SET extra_config_json = ?, updated_at = ? "
+            "WHERE profile_id = ?;",
+            (json.dumps(extra, ensure_ascii=False), now_iso, profile_id),
+        )
+
+
+MigrationStep = str | Callable[[aiosqlite.Connection], Awaitable[None]]
+
+MIGRATIONS: list[tuple[int, str, MigrationStep]] = [
     (1, "001_initial_schema", MIGRATION_V1_SQL),
     (2, "002_provider_profiles", MIGRATION_V2_SQL),
     (3, "003_provider_profile_extra_config", MIGRATION_V3_SQL),
     (4, "004_automatic_memory_and_relationship_profiles", MIGRATION_V4_SQL),
     (5, "005_proactive_companion_tables", MIGRATION_V5_SQL),
     (6, "006_app_settings", MIGRATION_V6_SQL),
+    (7, "007_onnx_voice_prosody_auto_mode", _migrate_v7_onnx_voice_prosody_auto_mode),
 ]
 
 
@@ -285,11 +341,13 @@ async def run_migrations(conn: aiosqlite.Connection) -> int:
     await ensure_migrations_table(conn)
     applied = await get_applied_versions(conn)
 
-    for version, name, sql in MIGRATIONS:
+    for version, name, step in MIGRATIONS:
         if version not in applied:
             logger.info("Applying database migration V%d: %s", version, name)
-            # Execute migration DDL statements
-            await conn.executescript(sql)
+            if isinstance(step, str):
+                await conn.executescript(step)
+            else:
+                await step(conn)
 
             # Record migration in ledger
             now_iso = datetime.now(UTC).isoformat()

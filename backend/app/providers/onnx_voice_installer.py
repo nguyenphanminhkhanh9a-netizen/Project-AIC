@@ -368,6 +368,7 @@ class OnnxVoiceCatalogDownloader:
         transport: httpx.AsyncBaseTransport | None = None,
         min_free_disk_bytes: int = MIN_REQUIRED_FREE_DISK_BYTES,
         disk_free_fn: Callable[[Path], int] | None = None,
+        on_install_complete: Callable[[str], None] | None = None,
     ) -> None:
         self._install_root = install_root
         self._catalog: dict[str, OnnxCatalogEntry] = {
@@ -376,6 +377,7 @@ class OnnxVoiceCatalogDownloader:
         self._transport = transport
         self._min_free_disk_bytes = min_free_disk_bytes
         self._disk_free_fn = disk_free_fn
+        self._on_install_complete = on_install_complete
         self._locks: dict[str, asyncio.Lock] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._statuses: dict[str, OnnxInstallStatus] = {}
@@ -569,6 +571,9 @@ class OnnxVoiceCatalogDownloader:
                 )
                 with contextlib.suppress(OSError):
                     part_path.unlink()
+                if self._on_install_complete is not None:
+                    with contextlib.suppress(Exception):
+                        self._on_install_complete(entry.character_id)
                 self._statuses[entry.character_id] = OnnxInstallStatus(
                     character_id=entry.character_id,
                     state="completed",

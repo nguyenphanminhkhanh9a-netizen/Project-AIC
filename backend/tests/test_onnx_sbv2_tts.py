@@ -1603,3 +1603,480 @@ class TestOnnxSoulEngineG2pDebertaAndActing:
             assert prev_resp.headers["content-type"].startswith("audio/wav")
             assert len(recorded_ja_bert) == 1
             assert float(np.linalg.norm(recorded_ja_bert[0])) > 0.0
+
+
+class TestOnnxThreeTierProsodyAndSoulSetup:
+    """PR #63: 3-tier prosody, cache invalidation, bundled DeBERTa, degraded notice & setup-state."""
+
+    def test_parse_manifest_recommended_prosody_guards_and_clamps(self, tmp_path: Path) -> None:
+        from app.providers.onnx_sbv2_tts import (
+            DEFAULT_ONNX_SDP_RATIO,
+            parse_manifest_recommended_prosody,
+            resolve_effective_onnx_base_prosody,
+        )
+
+        # Missing manifest -> None -> App Default
+        assert parse_manifest_recommended_prosody(tmp_path) is None
+        assert resolve_effective_onnx_base_prosody(None, mode="auto")[1] == pytest.approx(
+            DEFAULT_ONNX_SDP_RATIO
+        )
+
+        # Reject bool/NaN/Inf-like strings when all invalid -> None
+        (tmp_path / "voice_manifest.json").write_text(
+            json.dumps({"recommended_prosody": {"sdp_ratio": True, "length_scale": "bad"}}),
+            encoding="utf-8",
+        )
+        assert parse_manifest_recommended_prosody(tmp_path) is None
+
+        # Valid + out-of-range clamped + bool ignored when mixed with valid
+        (tmp_path / "voice_manifest.json").write_text(
+            json.dumps(
+                {
+                    "recommended_prosody": {
+                        "length_scale": 2.5,
+                        "sdp_ratio": 0.62,
+                        "noise_scale": 0.01,
+                        "noise_scale_w": 0.91,
+                        "soul_engine_enabled": True,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        rec = parse_manifest_recommended_prosody(tmp_path)
+        assert rec is not None
+        assert rec.length_scale == pytest.approx(1.35)
+        assert rec.sdp_ratio == pytest.approx(0.62)
+        assert rec.noise_scale == pytest.approx(0.1)
+        assert rec.noise_scale_w == pytest.approx(0.91)
+        assert rec.soul_engine_enabled is True
+
+        # 3-tier precedence: auto ignores override, custom applies override
+        auto_res = resolve_effective_onnx_base_prosody(
+            rec, mode="auto", length_scale=0.85, sdp_ratio=0.15
+        )
+        assert auto_res == pytest.approx((1.35, 0.62, 0.1, 0.91))
+
+        custom_res = resolve_effective_onnx_base_prosody(
+            rec, mode="custom", length_scale=0.85, sdp_ratio=0.15
+        )
+        assert custom_res == pytest.approx((0.85, 0.15, 0.1, 0.91))
+
+    @pytest.mark.asyncio
+    async def test_three_tier_precedence_provider_local_strategy_and_preview_api(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from fastapi.testclient import TestClient
+
+        from app.domain.contracts import AICapability, AIExecutionRequest
+        from app.providers.local_strategy import LocalAccessStrategy
+        from app.providers.onnx_sbv2_tts import (
+            OnnxStyleBertVits2TTSProvider,
+            PhonemeFeatures,
+            inspect_onnx_voice_pack,
+        )
+        from app.storage.repositories import ProviderProfileRecord
+
+        chars_dir = tmp_path / "characters"
+        voice_dir = chars_dir / "miku_nakano" / "voice"
+        voice_dir.mkdir(parents=True, exist_ok=True)
+        (voice_dir / "voice.onnx").write_bytes(b"fake-onnx")
+        (voice_dir / "config.json").write_text(
+            json.dumps({"sampling_rate": 44100, "style2id": {"Neutral": 0}}),
+            encoding="utf-8",
+        )
+        np.save(voice_dir / "style_vectors.npy", np.zeros((1, 256), dtype=np.float32))
+        (voice_dir / "voice_manifest.json").write_text(
+            json.dumps({"recommended_prosody": {"length_scale": 1.12, "sdp_ratio": 0.62}}),
+            encoding="utf-8",
+        )
+
+        inspection = inspect_onnx_voice_pack(
+            chars_dir,
+            "miku_nakano",
+            phonemizer_installed_override=True,
+        )
+        assert inspection.prosody_source == "pack_manifest"
+        assert inspection.recommended_prosody is not None
+        assert inspection.effective_default_prosody.sdp_ratio == pytest.approx(0.62)
+
+        recorded_sdp: list[float] = []
+
+        class _FakePhonemizer:
+            def phonemize(self, text: str, symbol_to_id: dict[str, int]) -> PhonemeFeatures:
+                return PhonemeFeatures(
+                    phones=np.zeros((1, 3), dtype=np.int64),
+                    tones=np.zeros((1, 3), dtype=np.int64),
+                    language_ids=np.zeros((1, 3), dtype=np.int64),
+                    word2ph=np.array([3], dtype=np.int64),
+                )
+
+        class _FakeSession:
+            def get_inputs(self) -> list[Any]:
+                return [
+                    SimpleNamespace(name="x_tst"),
+                    SimpleNamespace(name="sdp_ratio"),
+                    SimpleNamespace(name="length_scale"),
+                ]
+
+            def run(self, _out: Any, feeds: dict[str, Any]) -> list[np.ndarray]:
+                recorded_sdp.append(float(feeds["sdp_ratio"][0]))
+                return [np.ones((1, 16), dtype=np.float32) * 0.1]
+
+        # 1. Direct provider: auto -> pack_manifest (0.62), custom -> override (0.25)
+        provider = OnnxStyleBertVits2TTSProvider(
+            characters_dir=chars_dir,
+            character_id="miku_nakano",
+            session_factory=lambda _p: _FakeSession(),
+            phonemizer=_FakePhonemizer(),
+        )
+        await provider.synthesize(
+            "テスト", "v1", emotion="neutral", intensity=0.5, prosody_mode="auto", emotion_prosody_enabled=False
+        )
+        await provider.synthesize(
+            "テスト",
+            "v1",
+            emotion="neutral",
+            intensity=0.5,
+            prosody_mode="custom",
+            sdp_ratio=0.25,
+            emotion_prosody_enabled=False,
+        )
+        assert recorded_sdp == [pytest.approx(0.62), pytest.approx(0.25)]
+
+        # 2. LocalAccessStrategy: legacy profile without prosody_mode and sdp_ratio=0.2 -> auto -> 0.62
+        from app.core.config import settings
+        from app.storage.database import DatabaseManager
+        from app.storage.migrations import run_migrations
+        from app.storage.repositories import ProviderProfileRepository
+
+        strat_db = DatabaseManager(db_path=str(tmp_path / "strat.db"))
+        async with strat_db.get_connection() as conn:
+            await run_migrations(conn)
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="tts_onnx_default",
+                    capability="tts",
+                    provider="onnx_sbv2",
+                    model_id="style-bert-vits2-onnx",
+                    access_mode="local",
+                    credential_ref="byok:onnx_sbv2:tts_onnx_default",
+                    base_url="local://onnx-sbv2",
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={
+                        "tts_enabled": True,
+                        "sdp_ratio": 0.2,
+                        "emotion_prosody_enabled": False,
+                    },
+                )
+            )
+
+        recorded_sdp.clear()
+        strategy = LocalAccessStrategy(
+            db_manager=strat_db,
+            characters_dir=chars_dir,
+            onnx_session_factory=lambda _p: _FakeSession(),
+            onnx_phonemizer=_FakePhonemizer(),
+        )
+        await strategy.execute(
+            AIExecutionRequest(
+                capability=AICapability.TTS,
+                action="synthesize",
+                locale="ja-JP",
+                payload={"text": "テスト", "character_id": "miku_nakano"},
+            )
+        )
+        assert recorded_sdp == [pytest.approx(0.62)]
+
+        # 3. Preview API: prosody_mode='auto' uses pack_manifest (0.62)
+        test_app = create_app()
+        test_app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "preview_app.db"))
+        test_app.state.auto_warmup_onnx_on_boot = False
+        test_app.state.auto_start_gpt_sovits_on_boot = False
+        test_app.state.characters_dir = chars_dir
+        test_app.state.onnx_phonemizer_installed_override = True
+        test_app.state.onnx_session_factory = lambda _p: _FakeSession()
+        test_app.state.onnx_phonemizer = _FakePhonemizer()
+        monkeypatch.setattr(settings, "session_token", "prosody-token")
+        monkeypatch.setattr(settings, "database_path", str(tmp_path / "preview_app.db"))
+        monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))
+        recorded_sdp.clear()
+        with TestClient(test_app) as client:
+            resp = client.post(
+                "/api/v1/providers/tts/onnx/preview",
+                headers={"X-AIC-Session-Token": "prosody-token"},
+                json={
+                    "character_id": "miku_nakano",
+                    "text": "テスト",
+                    "emotion": "neutral",
+                    "prosody_mode": "auto",
+                    "emotion_prosody_enabled": False,
+                },
+            )
+            assert resp.status_code == 200
+            assert recorded_sdp == [pytest.approx(0.62)]
+
+    def test_import_endpoint_invalidates_onnx_tts_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import io
+        import zipfile
+
+        from app.core.config import settings
+        from app.storage.database import DatabaseManager
+
+        test_app = create_app()
+        test_app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "import_app.db"))
+        test_app.state.auto_warmup_onnx_on_boot = False
+        test_app.state.auto_start_gpt_sovits_on_boot = False
+        test_app.state.characters_dir = tmp_path / "characters"
+        (tmp_path / "characters").mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(settings, "session_token", "cache-token")
+        monkeypatch.setattr(settings, "database_path", str(tmp_path / "import_app.db"))
+        monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))
+
+        unload_calls = 0
+
+        class _FakeCachedProvider:
+            def unload(self) -> None:
+                nonlocal unload_calls
+                unload_calls += 1
+
+        test_app.state.onnx_tts_cache = {"miku_nakano": _FakeCachedProvider()}
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("voice.onnx", b"fake-onnx")
+            zf.writestr("config.json", json.dumps({"sampling_rate": 44100, "style2id": {"Neutral": 0}}))
+            npy_buf = io.BytesIO()
+            np.save(npy_buf, np.zeros((1, 256), dtype=np.float32))
+            zf.writestr("style_vectors.npy", npy_buf.getvalue())
+
+        with TestClient(test_app) as client:
+            resp = client.post(
+                "/api/v1/providers/tts/onnx/import",
+                headers={"X-AIC-Session-Token": "cache-token"},
+                data={"character_id": "miku_nakano"},
+                files={"file": ("miku.zip", buf.getvalue(), "application/zip")},
+            )
+            assert resp.status_code == 200
+        assert unload_calls == 1
+        assert "miku_nakano" not in test_app.state.onnx_tts_cache
+
+    def test_resolve_deberta_model_dir_external_managed_bundled_missing(self, tmp_path: Path) -> None:
+        from app.providers.onnx_jp_bert import (
+            DEBERTA_ONNX_MODEL_FILENAME,
+            DEBERTA_ONNX_VOCAB_FILENAME,
+            resolve_deberta_model_dir,
+        )
+
+        ext = tmp_path / "ext"
+        mgd = tmp_path / "mgd"
+        bnd = tmp_path / "bnd"
+        for d in (ext, mgd, bnd):
+            d.mkdir(parents=True, exist_ok=True)
+            (d / DEBERTA_ONNX_MODEL_FILENAME).write_bytes(b"m")
+            (d / DEBERTA_ONNX_VOCAB_FILENAME).write_text("[CLS]\n", encoding="utf-8")
+
+        assert resolve_deberta_model_dir(ext, managed_dir=mgd, bundled_dir=bnd) == (ext.resolve(), "external")
+        assert resolve_deberta_model_dir(None, managed_dir=mgd, bundled_dir=bnd) == (mgd, "managed")
+        assert resolve_deberta_model_dir(None, managed_dir=tmp_path / "none1", bundled_dir=bnd) == (
+            bnd,
+            "bundled",
+        )
+        assert resolve_deberta_model_dir(
+            None, managed_dir=tmp_path / "none1", bundled_dir=tmp_path / "none2"
+        ) == (None, "missing")
+
+    @pytest.mark.asyncio
+    async def test_degraded_tracking_and_ws_chunk_propagation(self, tmp_path: Path) -> None:
+        from app.providers.onnx_jp_bert import OnnxJapaneseDebertaEngine
+        from app.providers.onnx_sbv2_tts import OnnxStyleBertVits2TTSProvider, PhonemeFeatures
+
+        chars_dir = tmp_path / "characters"
+        voice_dir = chars_dir / "miku_nakano" / "voice"
+        voice_dir.mkdir(parents=True, exist_ok=True)
+        (voice_dir / "voice.onnx").write_bytes(b"fake-onnx")
+        (voice_dir / "config.json").write_text(
+            json.dumps({"sampling_rate": 44100, "style2id": {"Neutral": 0}}),
+            encoding="utf-8",
+        )
+        np.save(voice_dir / "style_vectors.npy", np.zeros((1, 256), dtype=np.float32))
+
+        class _PhonemizerWithCleanText:
+            def phonemize(self, text: str, symbol_to_id: dict[str, int]) -> PhonemeFeatures:
+                return PhonemeFeatures(
+                    phones=np.zeros((1, 7), dtype=np.int64),
+                    tones=np.zeros((1, 7), dtype=np.int64),
+                    language_ids=np.zeros((1, 7), dtype=np.int64),
+                    word2ph=np.array([1, 1, 1], dtype=np.int64),
+                    clean_text="あ",
+                    char_word2ph=(1, 1, 1),
+                )
+
+        class _SessionWithJaBert:
+            def get_inputs(self) -> list[Any]:
+                return [SimpleNamespace(name="x_tst"), SimpleNamespace(name="ja_bert")]
+
+            def run(self, _o: Any, _f: dict[str, Any]) -> list[np.ndarray]:
+                return [np.ones((1, 16), dtype=np.float32) * 0.1]
+
+        missing_engine = OnnxJapaneseDebertaEngine(
+            external_dir=None,
+            managed_dir=tmp_path / "no_mgd",
+            bundled_dir=tmp_path / "no_bnd",
+        )
+        # 1. soul_engine_enabled=True with missing DeBERTa -> degraded=True, reason='missing_model'
+        p_enabled = OnnxStyleBertVits2TTSProvider(
+            characters_dir=chars_dir,
+            character_id="miku_nakano",
+            session_factory=lambda _p: _SessionWithJaBert(),
+            phonemizer=_PhonemizerWithCleanText(),
+            bert_engine=missing_engine,
+            soul_engine_enabled=True,
+        )
+        await p_enabled.synthesize("あ", "v1")
+        assert p_enabled.last_soul_engine_degraded is True
+        assert p_enabled.last_soul_engine_degraded_reason == "missing_model"
+
+        # 2. soul_engine_enabled=False -> degraded=False (no false warning)
+        p_disabled = OnnxStyleBertVits2TTSProvider(
+            characters_dir=chars_dir,
+            character_id="miku_nakano",
+            session_factory=lambda _p: _SessionWithJaBert(),
+            phonemizer=_PhonemizerWithCleanText(),
+            bert_engine=missing_engine,
+            soul_engine_enabled=False,
+        )
+        await p_disabled.synthesize("あ", "v1")
+        assert p_disabled.last_soul_engine_degraded is False
+        assert p_disabled.last_soul_engine_degraded_reason is None
+
+        # 3. Healthy DeBERTa engine -> degraded=False, reason=None
+        from app.providers.onnx_jp_bert import (
+            DEBERTA_ONNX_MODEL_FILENAME,
+            DEBERTA_ONNX_VOCAB_FILENAME,
+        )
+
+        healthy_dir = tmp_path / "healthy_bert"
+        healthy_dir.mkdir(parents=True, exist_ok=True)
+        (healthy_dir / DEBERTA_ONNX_MODEL_FILENAME).write_bytes(b"m")
+        (healthy_dir / DEBERTA_ONNX_VOCAB_FILENAME).write_text("[CLS]\nあ\n[SEP]\n", encoding="utf-8")
+        healthy_engine = OnnxJapaneseDebertaEngine(
+            external_dir=str(healthy_dir),
+            session_factory=lambda _p, _prov: SimpleNamespace(
+                get_providers=lambda: ["CPUExecutionProvider"],
+                get_inputs=lambda: [SimpleNamespace(name="input_ids")],
+                run=lambda _o, feeds: [
+                    np.ones((1, int(feeds["input_ids"].shape[1]), 1024), dtype=np.float32)
+                ],
+            ),
+        )
+        p_healthy = OnnxStyleBertVits2TTSProvider(
+            characters_dir=chars_dir,
+            character_id="miku_nakano",
+            session_factory=lambda _p: _SessionWithJaBert(),
+            phonemizer=_PhonemizerWithCleanText(),
+            bert_engine=healthy_engine,
+            soul_engine_enabled=True,
+        )
+        await p_healthy.synthesize("あ", "v1")
+        assert p_healthy.last_soul_engine_degraded is False
+        assert p_healthy.last_soul_engine_degraded_reason is None
+
+    def test_onnx_soul_setup_state_endpoint_auth_and_persistence(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from app.core.config import settings
+        from app.storage.database import DatabaseManager
+
+        test_app = create_app()
+        test_app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "setup_app.db"))
+        test_app.state.auto_warmup_onnx_on_boot = False
+        test_app.state.auto_start_gpt_sovits_on_boot = False
+        monkeypatch.setattr(settings, "session_token", "setup-token")
+        monkeypatch.setattr(settings, "database_path", str(tmp_path / "setup_app.db"))
+        monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))
+        headers = {"X-AIC-Session-Token": "setup-token"}
+
+        with TestClient(test_app) as client:
+            assert client.get("/api/v1/providers/tts/onnx/setup-state").status_code == 401
+            assert (
+                client.put("/api/v1/providers/tts/onnx/setup-state", json={"dismissed": True}).status_code
+                == 401
+            )
+
+            r0 = client.get("/api/v1/providers/tts/onnx/setup-state", headers=headers)
+            assert r0.status_code == 200
+            assert r0.json() == {"dismissed": False}
+
+            r1 = client.put(
+                "/api/v1/providers/tts/onnx/setup-state",
+                headers=headers,
+                json={"dismissed": True},
+            )
+            assert r1.status_code == 200
+            assert r1.json() == {"dismissed": True}
+
+            r2 = client.get("/api/v1/providers/tts/onnx/setup-state", headers=headers)
+            assert r2.status_code == 200
+            assert r2.json() == {"dismissed": True}
+
+    @pytest.mark.asyncio
+    async def test_deberta_downloader_preserves_custom_target_dir_in_status_polling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hashlib
+
+        import httpx
+
+        import app.providers.onnx_jp_bert as bert_mod
+        from app.providers.onnx_jp_bert import (
+            DEBERTA_ONNX_MODEL_URL,
+            DEBERTA_ONNX_VOCAB_URL,
+        )
+
+        model_bytes = b"custom-deberta-onnx"
+        vocab_bytes = b"[CLS]\n[SEP]\n"
+
+        def _handler(req: httpx.Request) -> httpx.Response:
+            url = str(req.url)
+            if url == DEBERTA_ONNX_MODEL_URL:
+                return httpx.Response(
+                    200,
+                    content=model_bytes,
+                    headers={"Content-Length": str(len(model_bytes))},
+                )
+            if url == DEBERTA_ONNX_VOCAB_URL:
+                return httpx.Response(
+                    200,
+                    content=vocab_bytes,
+                    headers={"Content-Length": str(len(vocab_bytes))},
+                )
+            return httpx.Response(404)
+
+        monkeypatch.setattr(
+            bert_mod,
+            "DEBERTA_ONNX_MODEL_SHA256",
+            hashlib.sha256(model_bytes).hexdigest(),
+        )
+        monkeypatch.setattr(
+            bert_mod,
+            "DEBERTA_ONNX_VOCAB_SHA256",
+            hashlib.sha256(vocab_bytes).hexdigest(),
+        )
+        managed_dir = tmp_path / "managed_c"
+        custom_dir = tmp_path / "custom_d"
+        downloader = OnnxDebertaDownloader(
+            managed_dir=managed_dir,
+            transport=httpx.MockTransport(_handler),
+            min_free_bytes=1,
+        )
+        await downloader.start_download(target_dir=str(custom_dir))
+        if downloader._task is not None:
+            await downloader._task
+        status = downloader.get_status()
+        assert status.ready is True
+        assert status.state == "completed"
+        assert status.source_kind == "external"

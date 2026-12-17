@@ -19,11 +19,12 @@ import importlib.util
 import io
 import json
 import logging
+import math
 import re
 import threading
 import time
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +47,10 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _HTS_PHONEME_RE = re.compile(r"-([^+]+)\+")
 _HTS_ACCENT_RE = re.compile(r"/A:(-?\d+|xx)\+(\d+|xx)\+(\d+|xx)/")
 DEFAULT_SAMPLING_RATE = 44100
+DEFAULT_ONNX_LENGTH_SCALE = 1.0
+DEFAULT_ONNX_SDP_RATIO = 0.45
+DEFAULT_ONNX_NOISE_SCALE = 0.6
+DEFAULT_ONNX_NOISE_SCALE_W = 0.82
 SBV2_JP_LANGUAGE_ID = 1
 SBV2_JP_TONE_START = 6
 DEFAULT_SBV2_SYMBOLS: tuple[str, ...] = (
@@ -95,6 +100,123 @@ _DEFAULT_STYLE_CANDIDATES: dict[str, tuple[str, ...]] = {
 }
 
 
+class OnnxVoiceRecommendedProsody(BaseModel):
+    """Recommended base prosody declared in `voice_manifest.json` or App Default."""
+
+    length_scale: float = Field(default=DEFAULT_ONNX_LENGTH_SCALE, ge=0.75, le=1.35)
+    sdp_ratio: float = Field(default=DEFAULT_ONNX_SDP_RATIO, ge=0.0, le=0.8)
+    noise_scale: float = Field(default=DEFAULT_ONNX_NOISE_SCALE, ge=0.1, le=1.0)
+    noise_scale_w: float = Field(default=DEFAULT_ONNX_NOISE_SCALE_W, ge=0.2, le=1.2)
+    soul_engine_enabled: bool | None = None
+    emotion_prosody_enabled: bool | None = None
+
+
+def _coerce_clamped_float(value: Any, *, lo: float, hi: float) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    fval = float(value)
+    if not math.isfinite(fval):
+        return None
+    return max(lo, min(hi, fval))
+
+
+def parse_manifest_recommended_prosody(voice_dir: Path) -> OnnxVoiceRecommendedProsody | None:
+    """Parse optional `recommended_prosody` from `voice_manifest.json`, returning None if absent/invalid."""
+    manifest_path = voice_dir / "voice_manifest.json"
+    if not manifest_path.is_file():
+        return None
+    try:
+        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(manifest_data, dict):
+        return None
+    raw_rec = manifest_data.get("recommended_prosody")
+    if not isinstance(raw_rec, dict) or not raw_rec:
+        return None
+
+    parsed: dict[str, Any] = {}
+    has_valid_field = False
+    bounds: dict[str, tuple[float, float]] = {
+        "length_scale": (0.75, 1.35),
+        "sdp_ratio": (0.0, 0.8),
+        "noise_scale": (0.1, 1.0),
+        "noise_scale_w": (0.2, 1.2),
+    }
+    for key, (lo, hi) in bounds.items():
+        if key in raw_rec:
+            coerced = _coerce_clamped_float(raw_rec[key], lo=lo, hi=hi)
+            if coerced is not None:
+                parsed[key] = coerced
+                has_valid_field = True
+
+    for bool_key in ("soul_engine_enabled", "emotion_prosody_enabled"):
+        if bool_key in raw_rec and isinstance(raw_rec[bool_key], bool):
+            parsed[bool_key] = raw_rec[bool_key]
+            has_valid_field = True
+
+    if not has_valid_field:
+        return None
+    return OnnxVoiceRecommendedProsody(**parsed)
+
+
+def resolve_effective_onnx_base_prosody(
+    recommended: OnnxVoiceRecommendedProsody | None,
+    *,
+    mode: Literal["auto", "custom"] = "auto",
+    length_scale: float | None = None,
+    sdp_ratio: float | None = None,
+    noise_scale: float | None = None,
+    noise_scale_w: float | None = None,
+) -> tuple[float, float, float, float]:
+    """Resolve 3-tier ONNX base prosody (`User Override` -> `Pack Manifest` -> `App Default`)."""
+    base_ls = recommended.length_scale if recommended is not None else DEFAULT_ONNX_LENGTH_SCALE
+    base_sdp = recommended.sdp_ratio if recommended is not None else DEFAULT_ONNX_SDP_RATIO
+    base_ns = recommended.noise_scale if recommended is not None else DEFAULT_ONNX_NOISE_SCALE
+    base_nsw = recommended.noise_scale_w if recommended is not None else DEFAULT_ONNX_NOISE_SCALE_W
+
+    if mode == "auto":
+        return base_ls, base_sdp, base_ns, base_nsw
+
+    eff_ls = _coerce_clamped_float(length_scale, lo=0.75, hi=1.35)
+    eff_sdp = _coerce_clamped_float(sdp_ratio, lo=0.0, hi=0.8)
+    eff_ns = _coerce_clamped_float(noise_scale, lo=0.1, hi=1.0)
+    eff_nsw = _coerce_clamped_float(noise_scale_w, lo=0.2, hi=1.2)
+    return (
+        eff_ls if eff_ls is not None else base_ls,
+        eff_sdp if eff_sdp is not None else base_sdp,
+        eff_ns if eff_ns is not None else base_ns,
+        eff_nsw if eff_nsw is not None else base_nsw,
+    )
+
+
+def infer_onnx_prosody_mode(extra: Mapping[str, Any] | None) -> Literal["auto", "custom"]:
+    """Infer `auto` vs `custom` prosody mode while keeping legacy custom profiles intact."""
+    if not extra:
+        return "auto"
+    raw_mode = extra.get("prosody_mode")
+    if raw_mode in ("auto", "custom"):
+        return cast(Literal["auto", "custom"], raw_mode)
+
+    def _is_default(key: str, allowed: tuple[float, ...]) -> bool:
+        val = extra.get(key)
+        if val is None or isinstance(val, bool) or not isinstance(val, (int, float)):
+            return True
+        fval = float(val)
+        if not math.isfinite(fval):
+            return True
+        return any(abs(fval - target) <= 1e-6 for target in allowed)
+
+    if (
+        _is_default("length_scale", (DEFAULT_ONNX_LENGTH_SCALE,))
+        and _is_default("sdp_ratio", (0.2, DEFAULT_ONNX_SDP_RATIO))
+        and _is_default("noise_scale", (DEFAULT_ONNX_NOISE_SCALE,))
+        and _is_default("noise_scale_w", (DEFAULT_ONNX_NOISE_SCALE_W,))
+    ):
+        return "auto"
+    return "custom"
+
+
 class OnnxVoicePackInspection(BaseModel):
     """Sanitized public metadata & readiness report for an ONNX Voice Pack."""
 
@@ -111,8 +233,13 @@ class OnnxVoicePackInspection(BaseModel):
     onnxruntime_ready: bool = False
     g2p_ready: bool = False
     bert_ready: bool = False
-    bert_source_kind: Literal["external", "managed", "missing"] = "missing"
+    bert_source_kind: Literal["external", "managed", "bundled", "missing"] = "missing"
     soul_engine_active: bool = False
+    recommended_prosody: OnnxVoiceRecommendedProsody | None = None
+    effective_default_prosody: OnnxVoiceRecommendedProsody = Field(
+        default_factory=OnnxVoiceRecommendedProsody
+    )
+    prosody_source: Literal["pack_manifest", "app_default"] = "app_default"
     active_providers: list[str] = Field(default_factory=list)
     missing_files: list[str] = Field(default_factory=list)
     message: str
@@ -709,6 +836,15 @@ def inspect_onnx_voice_pack(
         pass
 
     onnx_size_mb = round((voice_dir / "voice.onnx").stat().st_size / (1024 * 1024), 2)
+    recommended_prosody = parse_manifest_recommended_prosody(voice_dir)
+    effective_default_prosody = (
+        recommended_prosody
+        if recommended_prosody is not None
+        else OnnxVoiceRecommendedProsody()
+    )
+    prosody_source: Literal["pack_manifest", "app_default"] = (
+        "pack_manifest" if recommended_prosody is not None else "app_default"
+    )
     ready = onnxruntime_ready and g2p_ready
     soul_engine_active = ready and bert_ready
     if not onnxruntime_ready:
@@ -737,6 +873,9 @@ def inspect_onnx_voice_pack(
         bert_ready=bert_ready,
         bert_source_kind=bert_source_kind,
         soul_engine_active=soul_engine_active,
+        recommended_prosody=recommended_prosody,
+        effective_default_prosody=effective_default_prosody,
+        prosody_source=prosody_source,
         active_providers=active_providers,
         missing_files=[],
         message=msg,
@@ -818,6 +957,9 @@ class OnnxStyleBertVits2TTSProvider:
         self._style2id: dict[str, int] = {}
         self._emotion_to_style: dict[str, str] = {}
         self._style_vectors: np.ndarray | None = None
+        self._pack_recommended_prosody: OnnxVoiceRecommendedProsody | None = None
+        self._last_soul_engine_degraded: bool = False
+        self._last_soul_engine_degraded_reason: str | None = None
         self._last_used_at: float = 0.0
 
     def configure_soul_engine(
@@ -843,11 +985,24 @@ class OnnxStyleBertVits2TTSProvider:
         """Return whether the ONNX session is currently resident in memory."""
         return self._session is not None
 
+    @property
+    def last_soul_engine_degraded(self) -> bool:
+        """Return whether the most recent synthesis degraded DeBERTa `ja_bert` to zeros."""
+        with self._lock:
+            return self._last_soul_engine_degraded
+
+    @property
+    def last_soul_engine_degraded_reason(self) -> str | None:
+        """Return the reason the most recent synthesis degraded Soul Engine, if any."""
+        with self._lock:
+            return self._last_soul_engine_degraded_reason
+
     def unload(self) -> None:
         """Release ONNX session and style vectors from RAM/VRAM."""
         with self._lock:
             self._session = None
             self._style_vectors = None
+            self._pack_recommended_prosody = None
             self._last_used_at = 0.0
             if self._owns_bert_engine and self._bert_engine is not None:
                 self._bert_engine.unload()
@@ -861,6 +1016,7 @@ class OnnxStyleBertVits2TTSProvider:
             if current - self._last_used_at >= self._idle_timeout_seconds:
                 self._session = None
                 self._style_vectors = None
+                self._pack_recommended_prosody = None
                 self._last_used_at = 0.0
                 if self._owns_bert_engine and self._bert_engine is not None:
                     self._bert_engine.unload()
@@ -898,6 +1054,7 @@ class OnnxStyleBertVits2TTSProvider:
             )
 
         verify_voice_pack_integrity(voice_dir)
+        self._pack_recommended_prosody = parse_manifest_recommended_prosody(voice_dir)
 
         try:
             cfg = json.loads(config_path.read_text(encoding="utf-8"))
@@ -984,26 +1141,47 @@ class OnnxStyleBertVits2TTSProvider:
         emotion: str,
         intensity: float,
         *,
-        length_scale: float = 1.0,
-        sdp_ratio: float = 0.45,
-        noise_scale: float = 0.6,
-        noise_scale_w: float = 0.82,
+        prosody_mode: Literal["auto", "custom"] | None = None,
+        length_scale: float | None = None,
+        sdp_ratio: float | None = None,
+        noise_scale: float | None = None,
+        noise_scale_w: float | None = None,
         emotion_prosody_enabled: bool = True,
     ) -> bytes:
-        eff_ls, eff_sdp, eff_ns, eff_nsw = resolve_onnx_emotion_prosody(
-            emotion,
-            intensity,
-            base_length_scale=length_scale,
-            base_sdp_ratio=sdp_ratio,
-            base_noise_scale=noise_scale,
-            base_noise_scale_w=noise_scale_w,
-            enabled=emotion_prosody_enabled,
-        )
         _, eff_assist_w = resolve_onnx_acting_weights(
             emotion, intensity, enabled=emotion_prosody_enabled
         )
         with self._lock:
             self._ensure_loaded_locked()
+            effective_mode: Literal["auto", "custom"] = (
+                prosody_mode
+                if prosody_mode in ("auto", "custom")
+                else (
+                    "custom"
+                    if any(
+                        v is not None
+                        for v in (length_scale, sdp_ratio, noise_scale, noise_scale_w)
+                    )
+                    else "auto"
+                )
+            )
+            base_ls, base_sdp, base_ns, base_nsw = resolve_effective_onnx_base_prosody(
+                self._pack_recommended_prosody,
+                mode=effective_mode,
+                length_scale=length_scale,
+                sdp_ratio=sdp_ratio,
+                noise_scale=noise_scale,
+                noise_scale_w=noise_scale_w,
+            )
+            eff_ls, eff_sdp, eff_ns, eff_nsw = resolve_onnx_emotion_prosody(
+                emotion,
+                intensity,
+                base_length_scale=base_ls,
+                base_sdp_ratio=base_sdp,
+                base_noise_scale=base_ns,
+                base_noise_scale_w=base_nsw,
+                enabled=emotion_prosody_enabled,
+            )
             if isinstance(self._phonemizer, OpenJTalkPhonemizer):
                 features = self._phonemizer.phonemize(
                     text, self._symbol_to_id, add_blank=self._add_blank
@@ -1020,10 +1198,11 @@ class OnnxStyleBertVits2TTSProvider:
                 getattr(inp, "name", "")
                 for inp in (session.get_inputs() if hasattr(session, "get_inputs") else [])
             }
+            expects_ja_bert = not input_names or "ja_bert" in input_names
             t_ph = features.phones.shape[1]
             ja_bert: np.ndarray | None = None
             if (
-                (not input_names or "ja_bert" in input_names)
+                expects_ja_bert
                 and self._soul_engine_enabled
                 and self._bert_engine is not None
                 and features.clean_text
@@ -1038,6 +1217,20 @@ class OnnxStyleBertVits2TTSProvider:
                 )
                 if candidate_bert is not None and candidate_bert.shape == (1, 1024, t_ph):
                     ja_bert = candidate_bert
+            if expects_ja_bert and self._soul_engine_enabled:
+                if ja_bert is None:
+                    self._last_soul_engine_degraded = True
+                    self._last_soul_engine_degraded_reason = (
+                        self._bert_engine.last_degraded_reason
+                        if self._bert_engine is not None
+                        else None
+                    ) or "missing_model"
+                else:
+                    self._last_soul_engine_degraded = False
+                    self._last_soul_engine_degraded_reason = None
+            else:
+                self._last_soul_engine_degraded = False
+                self._last_soul_engine_degraded_reason = None
             if ja_bert is None:
                 ja_bert = np.zeros((1, 1024, t_ph), dtype=np.float32)
 
@@ -1081,6 +1274,7 @@ class OnnxStyleBertVits2TTSProvider:
         *,
         emotion: str = "neutral",
         intensity: float = 0.5,
+        prosody_mode: Literal["auto", "custom"] | None = None,
         length_scale: float | None = None,
         sdp_ratio: float | None = None,
         noise_scale: float | None = None,
@@ -1096,10 +1290,11 @@ class OnnxStyleBertVits2TTSProvider:
             clean_text,
             emotion,
             intensity,
-            length_scale=1.0 if length_scale is None else float(length_scale),
-            sdp_ratio=0.45 if sdp_ratio is None else float(sdp_ratio),
-            noise_scale=0.6 if noise_scale is None else float(noise_scale),
-            noise_scale_w=0.82 if noise_scale_w is None else float(noise_scale_w),
+            prosody_mode=prosody_mode,
+            length_scale=None if length_scale is None else float(length_scale),
+            sdp_ratio=None if sdp_ratio is None else float(sdp_ratio),
+            noise_scale=None if noise_scale is None else float(noise_scale),
+            noise_scale_w=None if noise_scale_w is None else float(noise_scale_w),
             emotion_prosody_enabled=(
                 True if emotion_prosody_enabled is None else bool(emotion_prosody_enabled)
             ),

@@ -134,8 +134,8 @@ class TestMigrations:
     async def test_run_migrations_creates_tables(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             version = await run_migrations(conn)
-            assert version == 6
-            assert await get_current_version(conn) == 6
+            assert version == 7
+            assert await get_current_version(conn) == 7
 
             cursor = await conn.execute(
                 """
@@ -176,12 +176,126 @@ class TestMigrations:
             v1 = await run_migrations(conn)
             v2 = await run_migrations(conn)
             v3 = await run_migrations(conn)
-            assert v1 == 6
-            assert v2 == 6
-            assert v3 == 6
+            assert v1 == 7
+            assert v2 == 7
+            assert v3 == 7
 
             versions = await get_applied_versions(conn)
-            assert versions == {1, 2, 3, 4, 5, 6}
+            assert versions == {1, 2, 3, 4, 5, 6, 7}
+
+    async def test_migration_v7_onnx_prosody_auto_mode_and_corrupt_json(
+        self, memory_db: DatabaseManager
+    ) -> None:
+        from app.storage.migrations import MIGRATIONS, ensure_migrations_table
+
+        async with memory_db.get_connection() as conn:
+            await ensure_migrations_table(conn)
+            for version, name, step in MIGRATIONS:
+                if version <= 6:
+                    assert isinstance(step, str)
+                    await conn.executescript(step)
+                    await conn.execute(
+                        "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?);",
+                        (version, name, "2026-12-17T00:00:00Z"),
+                    )
+            await conn.commit()
+
+            # Insert 3 ONNX TTS rows: legacy defaults, custom user numbers, and corrupt JSON
+            await conn.execute(
+                """
+                INSERT INTO provider_profiles (
+                    profile_id, capability, provider, model_id, access_mode,
+                    credential_ref, base_url, status, disclosure_accepted,
+                    extra_config_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "tts_onnx_default",
+                    "tts",
+                    "onnx_sbv2",
+                    "style-bert-vits2-onnx",
+                    "local",
+                    "byok:onnx_sbv2:tts_onnx_default",
+                    "local://onnx-sbv2",
+                    "configured",
+                    1,
+                    '{"tts_enabled": true, "length_scale": 1, "sdp_ratio": 0.2, "noise_scale": 0.6, "noise_scale_w": 0.82}',
+                    "2026-12-17T00:00:00Z",
+                    "2026-12-17T00:00:00Z",
+                ),
+            )
+            await conn.execute(
+                """
+                INSERT INTO provider_profiles (
+                    profile_id, capability, provider, model_id, access_mode,
+                    credential_ref, base_url, status, disclosure_accepted,
+                    extra_config_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "tts_onnx_custom",
+                    "tts",
+                    "onnx_sbv2",
+                    "style-bert-vits2-onnx",
+                    "local",
+                    "byok:onnx_sbv2:tts_onnx_custom",
+                    "local://onnx-sbv2",
+                    "configured",
+                    1,
+                    '{"tts_enabled": true, "length_scale": 1.15, "sdp_ratio": 0.35}',
+                    "2026-12-17T00:00:00Z",
+                    "2026-12-17T00:00:00Z",
+                ),
+            )
+            await conn.execute(
+                """
+                INSERT INTO provider_profiles (
+                    profile_id, capability, provider, model_id, access_mode,
+                    credential_ref, base_url, status, disclosure_accepted,
+                    extra_config_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "tts_onnx_corrupt",
+                    "tts",
+                    "onnx_sbv2",
+                    "style-bert-vits2-onnx",
+                    "local",
+                    "byok:onnx_sbv2:tts_onnx_corrupt",
+                    "local://onnx-sbv2",
+                    "configured",
+                    1,
+                    "{not-valid-json",
+                    "2026-12-17T00:00:00Z",
+                    "2026-12-17T00:00:00Z",
+                ),
+            )
+            await conn.commit()
+
+            v = await run_migrations(conn)
+            assert v == 7
+            # Idempotent re-run
+            assert await run_migrations(conn) == 7
+
+            import json as _json
+
+            cur = await conn.execute(
+                "SELECT profile_id, extra_config_json FROM provider_profiles ORDER BY profile_id ASC;"
+            )
+            rows = {r[0]: r[1] for r in await cur.fetchall()}
+
+            auto_extra = _json.loads(rows["tts_onnx_default"])
+            assert auto_extra["prosody_mode"] == "auto"
+            assert auto_extra["tts_enabled"] is True
+            for k in ("length_scale", "sdp_ratio", "noise_scale", "noise_scale_w"):
+                assert k not in auto_extra
+
+            custom_extra = _json.loads(rows["tts_onnx_custom"])
+            assert custom_extra["prosody_mode"] == "custom"
+            assert custom_extra["length_scale"] == pytest.approx(1.15)
+            assert custom_extra["sdp_ratio"] == pytest.approx(0.35)
+
+            assert rows["tts_onnx_corrupt"] == "{not-valid-json"
 
 
 class TestRepositoriesCRUD:

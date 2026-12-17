@@ -38,6 +38,7 @@ from app.providers.onnx_jp_bert import (
 from app.providers.onnx_sbv2_tts import (
     JapanesePhonemizer,
     OnnxStyleBertVits2TTSProvider,
+    infer_onnx_prosody_mode,
 )
 from app.providers.openai_compatible_llm import (
     OLLAMA_DEFAULT_BASE_URL,
@@ -294,15 +295,16 @@ class LocalAccessStrategy:
             effective_ext_dir = voice_pack_dir or None
             imported_voice_dir = CustomAssetStore().root_dir / character_id / "onnx_voice"
 
-            def _read_float(key: str, default: float) -> float:
-                val = extra.get(key, default)
-                return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else default
+            def _read_optional_float(key: str) -> float | None:
+                val = extra.get(key)
+                return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
 
             emotion_prosody_enabled = bool(extra.get("emotion_prosody_enabled", True))
-            length_scale = _read_float("length_scale", 1.0)
-            sdp_ratio = _read_float("sdp_ratio", 0.45)
-            noise_scale = _read_float("noise_scale", 0.6)
-            noise_scale_w = _read_float("noise_scale_w", 0.82)
+            prosody_mode = infer_onnx_prosody_mode(extra)
+            length_scale = _read_optional_float("length_scale") if prosody_mode == "custom" else None
+            sdp_ratio = _read_optional_float("sdp_ratio") if prosody_mode == "custom" else None
+            noise_scale = _read_optional_float("noise_scale") if prosody_mode == "custom" else None
+            noise_scale_w = _read_optional_float("noise_scale_w") if prosody_mode == "custom" else None
             raw_bert_dir = extra.get("bert_model_dir")
             bert_model_dir = (
                 str(raw_bert_dir).strip() if isinstance(raw_bert_dir, str) else ""
@@ -344,6 +346,7 @@ class LocalAccessStrategy:
                     voice_profile_id,
                     emotion=emotion,
                     intensity=intensity,
+                    prosody_mode=prosody_mode,
                     length_scale=length_scale,
                     sdp_ratio=sdp_ratio,
                     noise_scale=noise_scale,
@@ -361,6 +364,12 @@ class LocalAccessStrategy:
                     "mime_type": provider.mime_type,
                     "provider": profile.provider,
                     "model_id": profile.model_id,
+                    "soul_engine_degraded": bool(
+                        getattr(provider, "last_soul_engine_degraded", False)
+                    ),
+                    "soul_engine_degraded_reason": getattr(
+                        provider, "last_soul_engine_degraded_reason", None
+                    ),
                 },
                 route_used=AIAccessMode.LOCAL,
             )

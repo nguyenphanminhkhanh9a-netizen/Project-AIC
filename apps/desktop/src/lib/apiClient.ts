@@ -21,6 +21,7 @@ import type {
   OnnxBertStatus,
   OnnxCatalogResponse,
   OnnxInstallStatus,
+  OnnxSoulSetupStateResponse,
   OnnxVoicePackInspection,
   SongbookListResponse,
   SongbookSettings,
@@ -1119,6 +1120,36 @@ export class SidecarApiClient {
       );
     }
     return (await res.json()) as OnnxBertStatus;
+  }
+
+  async getOnnxSoulSetupState(): Promise<OnnxSoulSetupStateResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/onnx/setup-state`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(
+        await this.extractErrorMessage(res, 'Không thể đọc trạng thái thiết lập DeBERTa ONNX'),
+      );
+    }
+    return (await res.json()) as OnnxSoulSetupStateResponse;
+  }
+
+  async setOnnxSoulSetupDismissed(dismissed: boolean): Promise<OnnxSoulSetupStateResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/providers/tts/onnx/setup-state`, {
+      method: 'PUT',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ dismissed }),
+    });
+    if (!res.ok) {
+      throw new Error(
+        await this.extractErrorMessage(res, 'Không thể lưu trạng thái thiết lập DeBERTa ONNX'),
+      );
+    }
+    return (await res.json()) as OnnxSoulSetupStateResponse;
   }
 
   async getCharacterSongs(characterId: string): Promise<SongbookListResponse> {

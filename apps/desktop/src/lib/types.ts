@@ -417,6 +417,8 @@ export interface TtsAudioChunkPayload {
   chunk_index?: number;
   total_chunks?: number;
   is_final?: boolean;
+  soul_engine_degraded?: boolean;
+  soul_engine_degraded_reason?: string | null;
 }
 
 export interface TtsAudioCompletedPayload {
@@ -780,6 +782,21 @@ export interface PreviewGptSovitsVoiceRequest {
   emotion_prosody_enabled?: boolean;
 }
 
+export type OnnxProsodyMode = 'auto' | 'custom';
+
+export interface OnnxVoiceRecommendedProsody {
+  length_scale: number;
+  sdp_ratio: number;
+  noise_scale: number;
+  noise_scale_w: number;
+  soul_engine_enabled?: boolean | null;
+  emotion_prosody_enabled?: boolean | null;
+}
+
+export interface OnnxSoulSetupStateResponse {
+  dismissed: boolean;
+}
+
 export interface OnnxVoicePackInspection {
   character_id: string;
   ready: boolean;
@@ -794,8 +811,11 @@ export interface OnnxVoicePackInspection {
   onnxruntime_ready: boolean;
   g2p_ready: boolean;
   bert_ready?: boolean;
-  bert_source_kind?: 'external' | 'managed' | 'missing';
+  bert_source_kind?: 'external' | 'managed' | 'bundled' | 'missing';
   soul_engine_active?: boolean;
+  recommended_prosody?: OnnxVoiceRecommendedProsody | null;
+  effective_default_prosody?: OnnxVoiceRecommendedProsody;
+  prosody_source?: 'pack_manifest' | 'app_default';
   active_providers: string[];
   missing_files: string[];
   message: string;
@@ -809,6 +829,7 @@ export interface PreviewOnnxVoiceRequest {
   text?: string;
   emotion?: EmotionKey;
   intensity?: number;
+  prosody_mode?: OnnxProsodyMode;
   length_scale?: number;
   sdp_ratio?: number;
   noise_scale?: number;
@@ -818,7 +839,7 @@ export interface PreviewOnnxVoiceRequest {
 
 export interface OnnxBertStatus {
   ready: boolean;
-  source_kind: 'external' | 'managed' | 'missing';
+  source_kind: 'external' | 'managed' | 'bundled' | 'missing';
   state: 'idle' | 'downloading' | 'verifying' | 'completed' | 'failed' | 'cancelled';
   progress_percent: number;
   downloaded_bytes: number;
