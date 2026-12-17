@@ -7,6 +7,8 @@ import type {
   MouthLevel,
   MusicPlaybackState,
   ScenePresetId,
+  SidecarConnectionInfo,
+  SongEntry,
   VnRenderState,
 } from '../lib/types';
 import { AvatarStage } from './AvatarStage';
@@ -34,6 +36,9 @@ interface CompanionStageProps {
   onPreviousUrlReleased?: (url: string) => void;
   activeMusic?: ActiveMusicState | null;
   musicPlaybackState?: MusicPlaybackState;
+  connection?: SidecarConnectionInfo | null;
+  showMusicWidget?: boolean;
+  onPlayMusicEntry?: (song: SongEntry) => void | Promise<void>;
   onToggleMusicPause?: () => void | Promise<void>;
   onStopMusic?: () => void;
   onNextMusic?: () => void | Promise<void>;
@@ -66,6 +71,9 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   onPreviousUrlReleased,
   activeMusic = null,
   musicPlaybackState,
+  connection = null,
+  showMusicWidget = false,
+  onPlayMusicEntry,
   onToggleMusicPause,
   onStopMusic,
   onNextMusic,
@@ -104,10 +112,13 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
         {stageKanji}
       </p>
 
-      {activeMusic && musicPlaybackState && onToggleMusicPause && onStopMusic && (
+      {showMusicWidget && musicPlaybackState && onToggleMusicPause && onStopMusic && (
         <MusicDiscWidget
           activeMusic={activeMusic}
           playbackState={musicPlaybackState}
+          characterId={characterId}
+          connection={connection}
+          onPlayMusicEntry={onPlayMusicEntry}
           onTogglePause={onToggleMusicPause}
           onStop={onStopMusic}
           onNext={onNextMusic}

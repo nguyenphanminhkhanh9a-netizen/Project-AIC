@@ -23,7 +23,7 @@ class SongEntry(BaseModel):
     aliases: list[str] = Field(default_factory=list)
     mood: MusicMood = "chill"
     mood_source: MusicMoodSource = "auto"
-    duration_s: float | None = Field(default=None, ge=0.0)
+    duration_s: float | None = Field(default=None, ge=0.0, le=86400.0, allow_inf_nan=False)
     source: MusicSource = "uploaded"
     file_name: str
 
@@ -43,7 +43,7 @@ class SongbookSettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     comfort_offer_enabled: bool = True
-    music_volume: float = Field(default=0.75, ge=0.0, le=1.0)
+    music_volume: float = Field(default=0.75, ge=0.0, le=1.0, allow_inf_nan=False)
     local_music_dir: str | None = Field(default=None, exclude=True)
     has_local_music_dir: bool = False
     local_music_folder_name: str | None = None
@@ -53,7 +53,7 @@ class SongbookSettingsUpdate(BaseModel):
     """Partial update payload for companion music settings."""
 
     comfort_offer_enabled: bool | None = None
-    music_volume: float | None = Field(default=None, ge=0.0, le=1.0)
+    music_volume: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     local_music_dir: str | None = None
 
 

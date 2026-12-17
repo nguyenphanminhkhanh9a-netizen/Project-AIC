@@ -1,17 +1,19 @@
 """Director for the Companion Music Player (Hộp Nhạc Đồng Hành).
 
 Parent Layer: Explicit user commands to play/stop music from disk (by mood, title,
-artist, or alias) with negation and trivia guards.
+artist, or alias) with negation, trivia, and specific-nonexistent-song guards.
 Child Layer: Consent-based comfort music offer on deep distress or sustained
-distress (>= 2 consecutive turns), strictly selecting soothing/melancholy tracks
-(never upbeat) when accepted.
+distress (>= 2 consecutive turns) with per-character LRU isolation & cooldown,
+strictly selecting soothing/melancholy/chill tracks (never upbeat) when accepted.
 """
 
 from __future__ import annotations
 
 import random
 import re
+import time
 import unicodedata
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -19,6 +21,11 @@ from app.domain.songbook import MusicMood, MusicTrigger, SongbookSettings, SongE
 
 _WHITESPACE_RE = re.compile(r"\s+")
 _PUNCT_STRIP_RE = re.compile(r"[^\w\s]+", flags=re.UNICODE)
+_DIRECTIVE_UNSAFE_RE = re.compile(r"[\x00-\x1f\x7f'\"`{}\[\]<>]+")
+
+_COMFORT_COOLDOWN_TURNS = 8
+_COMFORT_COOLDOWN_SECONDS = 900.0
+_MAX_TRACKED_SESSIONS = 256
 
 
 def _strip_accents(text: str) -> str:
@@ -44,13 +51,20 @@ def _contains_norm_phrase(norm_text: str, norm_phrase: str) -> bool:
     return f" {norm_phrase} " in f" {norm_text} "
 
 
+def _sanitize_directive_label(text: str, *, max_length: int = 80) -> str:
+    cleaned = _DIRECTIVE_UNSAFE_RE.sub(" ", text)
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
+    return cleaned[:max_length].strip() or "track"
+
+
 _STOP_MUSIC_PHRASES = (
     "tat nhac",
     "dung nhac",
     "ngung nhac",
     "dung phat nhac",
     "ngung phat nhac",
-    "im lang di",
+    "tat bai nhac",
+    "dung bai nhac",
     "stop music",
     "stop playing",
     "pause music",
@@ -69,6 +83,7 @@ _PLAY_MUSIC_PHRASES = (
     "bat bai",
     "mo bai",
     "phat bai",
+    "nghe bai",
     "cho nghe nhac",
     "doi bai",
     "chuyen bai",
@@ -79,6 +94,54 @@ _PLAY_MUSIC_PHRASES = (
     "音楽かけて",
     "音楽流して",
     "曲かけて",
+)
+
+_SPECIFIC_SONG_PREFIXES = (
+    "bat bai",
+    "mo bai",
+    "phat bai",
+    "nghe bai",
+    "cho nghe bai",
+    "play song",
+    "play the song",
+    "play track",
+)
+
+_GENERIC_FILLER_TOKENS = frozenset(
+    {
+        "nhac",
+        "bai",
+        "mot",
+        "1",
+        "nay",
+        "nao",
+        "do",
+        "gi",
+        "bat",
+        "ky",
+        "random",
+        "ngau",
+        "nhien",
+        "khac",
+        "moi",
+        "tiep",
+        "theo",
+        "di",
+        "nhe",
+        "nha",
+        "giup",
+        "cho",
+        "minh",
+        "to",
+        "em",
+        "anh",
+        "voi",
+        "oi",
+        "a",
+        "please",
+        "miku",
+        "sora",
+    }
 )
 
 _NEGATION_GUARDS = (
@@ -108,6 +171,22 @@ _MOOD_KEYWORDS: dict[MusicMood, tuple[str, ...]] = {
     "upbeat": ("soi dong", "vui tuoi", "vui ve", "nhanh", "nhay", "nang dong", "upbeat", "happy", "energetic"),
 }
 
+_ALL_MOOD_TOKENS = frozenset(
+    token
+    for kw_tuple in _MOOD_KEYWORDS.values()
+    for kw in kw_tuple
+    for token in kw.split()
+)
+
+_DISTRESS_FALSE_POSITIVE_PHRASES = (
+    "buon cuoi",
+    "mac cuoi",
+    "buon ngu",
+    "chan an",
+    "khong sao dau",
+    "dua thoi",
+)
+
 _DISTRESS_PHRASES = (
     "buon qua",
     "met moi",
@@ -120,7 +199,10 @@ _DISTRESS_PHRASES = (
     "chan nan",
     "dau long",
     "that vong",
-    "khong on",
+    "minh khong on",
+    "to khong on",
+    "em khong on",
+    "tam trang khong on",
     "tuyet vong",
     "lonely",
     "exhausted",
@@ -189,7 +271,6 @@ _EXPLICIT_ACCEPT_PHRASES = (
     "お願い",
 )
 
-# Tone-aware exact short accepts so "cố" or "cô" is never misread as "có".
 _EXACT_SHORT_ACCEPTS_TONED = frozenset(
     {
         "có",
@@ -218,6 +299,9 @@ class _ConversationMusicState:
     pending_comfort_offer: bool = False
     distress_streak: int = 0
     last_played_song_id: str | None = None
+    turn_count: int = 0
+    last_comfort_offer_turn: int = -100
+    last_comfort_offer_ts: float = -10000.0
 
 
 @dataclass
@@ -235,16 +319,36 @@ class SongbookTurnPlan:
 class SongbookDirector:
     """Coordinates Companion Music playback directives and consent-based comfort offers."""
 
-    def __init__(self, *, rng: Callable[[], float] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        rng: Callable[[], float] | None = None,
+        clock: Callable[[], float] | None = None,
+        max_sessions: int = _MAX_TRACKED_SESSIONS,
+    ) -> None:
         self._rng: Callable[[], float] = rng if rng is not None else random.random
-        self._states: dict[str, _ConversationMusicState] = {}
+        self._clock: Callable[[], float] = clock if clock is not None else time.monotonic
+        self._max_sessions = max(1, max_sessions)
+        self._states: OrderedDict[tuple[str, str], _ConversationMusicState] = OrderedDict()
 
-    def _state_for(self, conversation_id: str) -> _ConversationMusicState:
-        state = self._states.get(conversation_id)
-        if state is None:
-            state = _ConversationMusicState()
-            self._states[conversation_id] = state
+    def _state_for(self, conversation_id: str, character_id: str) -> _ConversationMusicState:
+        key = (conversation_id, character_id)
+        state = self._states.get(key)
+        if state is not None:
+            self._states.move_to_end(key)
+            return state
+        state = _ConversationMusicState()
+        self._states[key] = state
+        while len(self._states) > self._max_sessions:
+            self._states.popitem(last=False)
         return state
+
+    @staticmethod
+    def _mask_false_positives(norm: str) -> str:
+        masked = f" {norm} "
+        for phrase in _DISTRESS_FALSE_POSITIVE_PHRASES:
+            masked = masked.replace(f" {phrase} ", " ")
+        return _WHITESPACE_RE.sub(" ", masked).strip()
 
     @staticmethod
     def detect_stop_music_request(user_text: str) -> bool:
@@ -276,13 +380,17 @@ class SongbookDirector:
     @staticmethod
     def detect_distress_signal(user_text: str) -> bool:
         """Return True if the message expresses tiredness, sadness, or emotional distress."""
-        norm = _normalize_for_match(user_text)
+        norm = SongbookDirector._mask_false_positives(_normalize_for_match(user_text))
+        if not norm:
+            return False
         return any(_contains_norm_phrase(norm, phrase) for phrase in _DISTRESS_PHRASES)
 
     @staticmethod
     def detect_deep_distress_signal(user_text: str) -> bool:
         """Return True if the message expresses acute/deep distress warranting an immediate offer."""
-        norm = _normalize_for_match(user_text)
+        norm = SongbookDirector._mask_false_positives(_normalize_for_match(user_text))
+        if not norm:
+            return False
         return any(_contains_norm_phrase(norm, phrase) for phrase in _DEEP_DISTRESS_PHRASES)
 
     @staticmethod
@@ -293,7 +401,6 @@ class SongbookDirector:
         if not norm:
             return "other"
 
-        # Decline always wins first to avoid false accepts on phrases like "không, cảm ơn".
         if norm in _EXACT_SHORT_DECLINES or any(
             _contains_norm_phrase(norm, phrase) for phrase in _EXPLICIT_DECLINE_PHRASES
         ):
@@ -306,6 +413,28 @@ class SongbookDirector:
             return "accept"
 
         return "other"
+
+    @staticmethod
+    def _extract_specific_song_query(norm_text: str) -> str | None:
+        """Return extracted song query if user named a specific track, else None."""
+        for prefix in _SPECIFIC_SONG_PREFIXES:
+            marker = f" {prefix} "
+            padded = f" {norm_text} "
+            idx = padded.find(marker)
+            if idx == -1:
+                continue
+            rest = padded[idx + len(marker) :].strip()
+            if not rest:
+                return None
+            # Strip trailing "cua <artist>" clause for cleaner query check, or keep meaningful tokens
+            tokens = [
+                tok
+                for tok in rest.split()
+                if tok not in _GENERIC_FILLER_TOKENS and tok not in _ALL_MOOD_TOKENS
+            ]
+            if tokens:
+                return " ".join(tokens)
+        return None
 
     def _pick_non_repeating(
         self,
@@ -329,12 +458,13 @@ class SongbookDirector:
         user_text: str,
         songs: list[SongEntry],
         state: _ConversationMusicState,
-    ) -> SongEntry | None:
+    ) -> tuple[SongEntry | None, str | None]:
+        """Return `(picked_song, unmatched_specific_query)`."""
         if not songs:
-            return None
+            return None, None
         norm = _normalize_for_match(user_text)
 
-        # 1. Match by title, artist, or alias
+        # 1. Exact/substring match by title, artist, or alias
         matched: list[SongEntry] = []
         for song in songs:
             candidates = [song.title, *(song.aliases or [])]
@@ -346,17 +476,22 @@ class SongbookDirector:
                     matched.append(song)
                     break
         if matched:
-            return self._pick_non_repeating(matched, state)
+            return self._pick_non_repeating(matched, state), None
 
-        # 2. Match by requested mood
+        # 2. If user named a specific song title that wasn't matched, do NOT play random track
+        specific_query = self._extract_specific_song_query(norm)
+        if specific_query is not None:
+            return None, specific_query
+
+        # 3. Match by requested mood
         requested_mood = self.detect_requested_mood(user_text)
         if requested_mood is not None:
             mood_songs = [s for s in songs if s.mood == requested_mood]
             if mood_songs:
-                return self._pick_non_repeating(mood_songs, state)
+                return self._pick_non_repeating(mood_songs, state), None
 
-        # 3. Fallback: pick any available track without immediate repeat
-        return self._pick_non_repeating(songs, state)
+        # 4. Generic play request fallback: pick any available track without immediate repeat
+        return self._pick_non_repeating(songs, state), None
 
     def _pick_comfort_song(
         self,
@@ -364,15 +499,10 @@ class SongbookDirector:
         state: _ConversationMusicState,
     ) -> SongEntry | None:
         """Select a comfort track: soothing -> melancholy -> chill, NEVER upbeat."""
-        soothing = [s for s in songs if s.mood == "soothing"]
-        if soothing:
-            return self._pick_non_repeating(soothing, state)
-        melancholy = [s for s in songs if s.mood == "melancholy"]
-        if melancholy:
-            return self._pick_non_repeating(melancholy, state)
-        chill = [s for s in songs if s.mood == "chill"]
-        if chill:
-            return self._pick_non_repeating(chill, state)
+        for target_mood in ("soothing", "melancholy", "chill"):
+            pool = [s for s in songs if s.mood == target_mood]
+            if pool:
+                return self._pick_non_repeating(pool, state)
         return None
 
     def prepare_turn(
@@ -385,8 +515,9 @@ class SongbookDirector:
         settings: SongbookSettings,
     ) -> SongbookTurnPlan:
         """Evaluate user message and produce playback actions + LLM directives."""
-        _ = character_id
-        state = self._state_for(conversation_id)
+        state = self._state_for(conversation_id, character_id)
+        state.turn_count += 1
+        now = self._clock()
         plan = SongbookTurnPlan(volume=settings.music_volume)
 
         # 1. Explicit stop always wins
@@ -410,11 +541,13 @@ class SongbookDirector:
                     plan.music_to_play = comfort_song
                     plan.trigger = "comfort_accepted"
                     plan.emotion = "comforting"
+                    safe_title = _sanitize_directive_label(comfort_song.title)
                     plan.extra_directives.append(
-                        f"The user accepted your offer to play comforting music. Tell them warmly that you are putting on '{comfort_song.title}' to listen together. Do NOT sing or write song lyrics."
+                        f"The user accepted your offer to play comforting music. Tell them warmly that you are putting on [{safe_title}] to listen together. Do NOT sing or write song lyrics."
                     )
                     return plan
             elif verdict == "decline":
+                state.distress_streak = 0
                 plan.extra_directives.append(
                     "The user declined music right now. Respect their choice warmly and continue listening."
                 )
@@ -422,13 +555,22 @@ class SongbookDirector:
 
         # 3. Explicit user play request
         if self.detect_play_music_request(user_text):
-            picked = self._match_song_for_request(user_text, songs, state)
+            picked, missing_query = self._match_song_for_request(user_text, songs, state)
             if picked is not None:
                 plan.music_to_play = picked
                 plan.trigger = "user_request"
                 plan.emotion = "happy" if picked.mood == "upbeat" else "calm"
+                safe_title = _sanitize_directive_label(picked.title)
                 plan.extra_directives.append(
-                    f"You are playing the track '{picked.title}' from the user's music library to listen together. Mention the track naturally; do NOT sing or write lyrics."
+                    f"You are playing the track [{safe_title}] from the user's music library to listen together. Mention the track naturally; do NOT sing or write lyrics."
+                )
+                return plan
+            if missing_query is not None:
+                available = ", ".join(_sanitize_directive_label(s.title) for s in songs[:5])
+                safe_query = _sanitize_directive_label(missing_query)
+                plan.emotion = "calm"
+                plan.extra_directives.append(
+                    f"The user asked for a specific track [{safe_query}], which is NOT in the music library. Politely let them know it is not available and mention the available tracks instead: {available}."
                 )
                 return plan
             plan.extra_directives.append(
@@ -445,12 +587,19 @@ class SongbookDirector:
             state.distress_streak = 0
 
         comfort_candidates = [s for s in songs if s.mood in ("soothing", "melancholy", "chill")]
+        cooldown_elapsed = (
+            (state.turn_count - state.last_comfort_offer_turn >= _COMFORT_COOLDOWN_TURNS)
+            or (now - state.last_comfort_offer_ts >= _COMFORT_COOLDOWN_SECONDS)
+        )
         if (
             settings.comfort_offer_enabled
             and comfort_candidates
+            and cooldown_elapsed
             and (is_deep or state.distress_streak >= 2)
         ):
             state.pending_comfort_offer = True
+            state.last_comfort_offer_turn = state.turn_count
+            state.last_comfort_offer_ts = now
             plan.emotion = "comforting"
             plan.extra_directives.append(
                 "The user seems deeply tired or sad. Comfort them empathetically and gently ask if they would like you to put on a soothing track to listen together — wait for their consent before playing."

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidecarApiClient } from '../lib/apiClient';
 import { analyzeAudioDsp } from '../lib/audioAnalyzer';
 import type {
@@ -16,6 +16,7 @@ export interface SongbookSectionProps {
   activeMusic?: ActiveMusicState | null;
   onPlayMusicEntry?: (song: SongEntry) => void | Promise<void>;
   onStopMusic?: () => void;
+  onMusicVolumeSync?: (volume: number) => void;
   onNotify?: (notice: {
     variant: 'info' | 'success' | 'error';
     title: string;
@@ -46,6 +47,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
   activeMusic = null,
   onPlayMusicEntry,
   onStopMusic,
+  onMusicVolumeSync,
   onNotify,
 }) => {
   const api = useMemo(
@@ -55,6 +57,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
 
   const [songs, setSongs] = useState<SongEntry[]>([]);
   const [settings, setSettings] = useState<SongbookSettings>(DEFAULT_SETTINGS);
+  const [volumeDraft, setVolumeDraft] = useState<number>(DEFAULT_SETTINGS.music_volume);
   const [loading, setLoading] = useState<boolean>(false);
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
@@ -65,6 +68,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
   const [artistInput, setArtistInput] = useState<string>('');
   const [moodInput, setMoodInput] = useState<string>('');
   const [aliasesInput, setAliasesInput] = useState<string>('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadMusicLibrary = useCallback(async () => {
     if (!api) {
@@ -75,6 +79,8 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       const res = await api.getCharacterSongs(characterId);
       setSongs(res.songs);
       setSettings(res.settings);
+      setVolumeDraft(res.settings.music_volume);
+      onMusicVolumeSync?.(res.settings.music_volume);
     } catch (err: unknown) {
       onNotify?.({
         variant: 'error',
@@ -84,7 +90,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [api, characterId, onNotify]);
+  }, [api, characterId, onMusicVolumeSync, onNotify]);
 
   useEffect(() => {
     void loadMusicLibrary();
@@ -100,6 +106,8 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
     try {
       const updated = await api.updateSongbookSettings(characterId, patch);
       setSettings(updated);
+      setVolumeDraft(updated.music_volume);
+      onMusicVolumeSync?.(updated.music_volume);
       if ('local_music_dir' in patch) {
         setLocalDirInput('');
         await loadMusicLibrary();
@@ -116,6 +124,24 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       });
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const commitVolumeDraft = () => {
+    if (!api || Math.abs(volumeDraft - settings.music_volume) < 0.001) {
+      return;
+    }
+    void handleSaveSettings({ music_volume: volumeDraft });
+  };
+
+  const handleScanLocalDir = () => {
+    const trimmed = localDirInput.trim();
+    if (trimmed) {
+      void handleSaveSettings({ local_music_dir: trimmed });
+      return;
+    }
+    if (settings.has_local_music_dir) {
+      void loadMusicLibrary();
     }
   };
 
@@ -140,6 +166,9 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       });
       setSongs((prev) => [...prev, created]);
       setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
       setTitleInput('');
       setArtistInput('');
       setMoodInput('');
@@ -203,6 +232,8 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
     }
   };
 
+  const canScanLocalDir = Boolean(localDirInput.trim()) || settings.has_local_music_dir;
+
   return (
     <section className="wardrobe-top-card songbook-section" aria-label="Hộp Nhạc Đồng Hành">
       <div className="songbook-header">
@@ -213,7 +244,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
         <span className="songbook-stats-pill">{songs.length} bài nhạc</span>
       </div>
 
-      <div className="songbook-easter-egg-box">
+      <div className="songbook-settings-box">
         <div className="settings-toggle-row">
           <div>
             <strong>Đề xuất nhạc an ủi khi buồn sâu hoặc mệt mỏi</strong>
@@ -239,9 +270,9 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
           </label>
         </div>
 
-        <label className="settings-field songbook-prob-field">
+        <label className="settings-field songbook-volume-field">
           <span className="settings-field-label">
-            Âm lượng nhạc nền mặc định: {Math.round(settings.music_volume * 100)}%
+            Âm lượng nhạc nền mặc định: {Math.round(volumeDraft * 100)}%
           </span>
           <input
             type="range"
@@ -250,11 +281,16 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
             min={0}
             max={100}
             step={5}
-            value={Math.round(settings.music_volume * 100)}
-            disabled={savingSettings || !api}
-            onChange={(e) =>
-              void handleSaveSettings({ music_volume: Number(e.target.value) / 100 })
-            }
+            value={Math.round(volumeDraft * 100)}
+            disabled={!api}
+            onChange={(e) => {
+              const nextVol = Number(e.target.value) / 100;
+              setVolumeDraft(nextVol);
+              onMusicVolumeSync?.(nextVol);
+            }}
+            onPointerUp={commitVolumeDraft}
+            onKeyUp={commitVolumeDraft}
+            onBlur={commitVolumeDraft}
           />
         </label>
 
@@ -277,10 +313,8 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
             <button
               type="button"
               className="btn-glass-subtle"
-              disabled={savingSettings || !api}
-              onClick={() =>
-                void handleSaveSettings({ local_music_dir: localDirInput.trim() || '' })
-              }
+              disabled={savingSettings || !api || !canScanLocalDir}
+              onClick={handleScanLocalDir}
             >
               Quét thư mục
             </button>
@@ -301,6 +335,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       <form className="songbook-upload-form" onSubmit={(e) => void handleUpload(e)}>
         <div className="songbook-upload-row">
           <input
+            ref={fileInputRef}
             type="file"
             accept=".wav,.mp3,.ogg,.flac,audio/wav,audio/mpeg,audio/ogg,audio/flac"
             aria-label="Chọn tệp nhạc (.wav, .mp3, .ogg, .flac)"
@@ -363,6 +398,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
         <ul className="songbook-list" aria-label="Danh sách bài nhạc trong hộp nhạc">
           {songs.map((song) => {
             const isPlayingThis = activeMusic?.songId === song.id;
+            const isReadOnly = song.source === 'builtin' || song.source === 'vn_pack';
             return (
               <li key={song.id} className="songbook-item">
                 <div className="songbook-item-info">
@@ -380,6 +416,9 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                     {song.source === 'local_dir' && (
                       <span className="wardrobe-source-badge">Thư mục máy</span>
                     )}
+                    {isReadOnly && (
+                      <span className="wardrobe-source-badge">Mặc định</span>
+                    )}
                   </div>
                 </div>
                 <div className="songbook-item-actions">
@@ -387,7 +426,8 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                     className="settings-select songbook-mood-select"
                     aria-label={`Đổi tâm trạng cho ${song.title}`}
                     value={song.mood}
-                    disabled={!api}
+                    disabled={!api || isReadOnly}
+                    title={isReadOnly ? 'Bài nhạc tích hợp sẵn chỉ đọc' : undefined}
                     onChange={(e) => void handleChangeMood(song, e.target.value as MusicMood)}
                   >
                     {MOOD_OPTIONS.map((m) => (

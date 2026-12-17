@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -23,7 +24,9 @@ from app.domain.songbook import (
 )
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
-from app.storage.songbook_store import SongbookStore, validate_safe_identifier
+from app.storage.songbook_store import MAX_SONG_BYTES, SongbookStore, validate_safe_identifier
+
+_UPLOAD_CHUNK_BYTES = 64 * 1024
 
 router = APIRouter()
 
@@ -154,7 +157,32 @@ async def upload_character_song(
         else:
             parsed_aliases = [part.strip() for part in stripped.split(",") if part.strip()]
 
-    audio_bytes = await file.read()
+    for name, val, lo, hi, strict_lo in (
+        ("dsp_bpm", dsp_bpm, 0.0, 300.0, True),
+        ("dsp_rms", dsp_rms, 0.0, 2.0, False),
+        ("dsp_brightness_hz", dsp_brightness_hz, 0.0, 24000.0, False),
+        ("dsp_duration_s", dsp_duration_s, 0.0, 86400.0, False),
+    ):
+        if val is not None and (
+            not math.isfinite(val) or (val <= lo if strict_lo else val < lo) or val > hi
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Thông số phân tích âm thanh '{name}' không hợp lệ.",
+            )
+
+    chunks = bytearray()
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        chunks.extend(chunk)
+        if len(chunks) > MAX_SONG_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Tệp âm thanh vượt quá giới hạn 50 MB.",
+            )
+    audio_bytes = bytes(chunks)
     try:
         return await store.save_uploaded_song(
             character_id=safe_id,
@@ -270,4 +298,8 @@ async def get_character_song_audio(
             detail="Không tìm thấy tệp âm thanh.",
         ) from exc
 
-    return FileResponse(path=file_path, media_type=media_type)
+    return FileResponse(
+        path=file_path,
+        media_type=media_type,
+        headers={"Cache-Control": "no-store"},
+    )

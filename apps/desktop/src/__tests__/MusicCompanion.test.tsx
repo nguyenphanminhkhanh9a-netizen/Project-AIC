@@ -31,11 +31,23 @@ describe('MusicDiscWidget', () => {
     source: 'uploaded',
   };
 
-  it('is completely hidden when activeMusic is null', () => {
-    const { container } = render(
+  it('renders only compact mini-disc trigger when activeMusic is null (and hides when showIdleTrigger=false)', () => {
+    const { container, rerender } = render(
       <MusicDiscWidget
         activeMusic={null}
         playbackState={basePlayback}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('music-disc-mini-trigger')).toBeInTheDocument();
+    expect(screen.queryByTestId('music-disc-widget')).toBeNull();
+
+    rerender(
+      <MusicDiscWidget
+        activeMusic={null}
+        playbackState={basePlayback}
+        showIdleTrigger={false}
         onTogglePause={vi.fn()}
         onStop={vi.fn()}
       />,
@@ -241,5 +253,223 @@ describe('CompanionMusicPlayer', () => {
 
     player.stop(0);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-music');
+  });
+
+  it('supports loop option in play() and setLoop()', async () => {
+    const mockAudio = {
+      preload: 'auto',
+      volume: 1,
+      loop: false,
+      paused: false,
+      ended: false,
+      currentTime: 0,
+      duration: 60,
+      src: '',
+      play: vi.fn(async () => {}),
+      pause: vi.fn(),
+      ontimeupdate: null,
+      onended: null,
+      onerror: null,
+      onplay: null,
+      onpause: null,
+    };
+
+    globalThis.Audio = vi.fn(() => mockAudio) as unknown as typeof Audio;
+    globalThis.fetch = vi.fn(
+      async () => new Response(new Blob(['RIFF'], { type: 'audio/wav' }), { status: 200 }),
+    ) as unknown as typeof fetch;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-loop');
+    URL.revokeObjectURL = vi.fn();
+
+    const player = new CompanionMusicPlayer();
+    await player.play('http://127.0.0.1:8000/bgm.wav', 'tok', {
+      volume: 0.5,
+      fadeInMs: 0,
+      loop: true,
+    });
+    expect(mockAudio.loop).toBe(true);
+
+    player.setLoop(false);
+    expect(mockAudio.loop).toBe(false);
+    player.dispose();
+  });
+});
+
+describe('Round 2 UI Regression Guards', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    cleanup();
+  });
+
+  it('Quét thư mục rescans existing folder without wiping local_music_dir, volume commits on pointerUp, and builtin select is disabled', async () => {
+    const builtinSong: SongEntry = {
+      id: 'builtin_1',
+      title: 'Default Theme',
+      aliases: [],
+      mood: 'soothing',
+      mood_source: 'auto',
+      duration_s: 90,
+      source: 'builtin',
+      file_name: 'theme.wav',
+    };
+
+    let getCalls = 0;
+    const putBodies: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/songs') && method === 'GET') {
+        getCalls += 1;
+        return new Response(
+          JSON.stringify({
+            character_id: 'miku_nakano',
+            songs: [builtinSong],
+            mood_counts: { soothing: 1, melancholy: 0, chill: 0, upbeat: 0 },
+            settings: {
+              comfort_offer_enabled: true,
+              music_volume: 0.75,
+              has_local_music_dir: true,
+              local_music_folder_name: 'SavedMusic',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/songs/settings') && method === 'PUT') {
+        putBodies.push(String(init?.body ?? ''));
+        return new Response(
+          JSON.stringify({
+            comfort_offer_enabled: true,
+            music_volume: 0.5,
+            has_local_music_dir: true,
+            local_music_folder_name: 'SavedMusic',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    render(
+      <SongbookSection
+        characterId="miku_nakano"
+        connection={{ host: '127.0.0.1', port: 8000, sessionToken: 'tok' }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Default Theme')).toBeInTheDocument();
+    });
+
+    // Builtin track mood select must be disabled
+    expect(screen.getByLabelText('Đổi tâm trạng cho Default Theme')).toBeDisabled();
+
+    // Clicking "Quét thư mục" with empty input rescans via GET without wiping local_music_dir
+    const callsBefore = getCalls;
+    fireEvent.click(screen.getByRole('button', { name: 'Quét thư mục' }));
+    await waitFor(() => {
+      expect(getCalls).toBeGreaterThan(callsBefore);
+    });
+    expect(putBodies.some((b) => b.includes('local_music_dir'))).toBe(false);
+
+    // Volume slider updates smoothly on change without PUT, then commits once on pointerUp
+    const slider = screen.getByLabelText('Âm lượng nhạc nền mặc định');
+    fireEvent.change(slider, { target: { value: '50' } });
+    expect(putBodies.length).toBe(0);
+    fireEvent.pointerUp(slider);
+    await waitFor(() => {
+      expect(putBodies.length).toBe(1);
+    });
+    expect(putBodies[0]).toContain('"music_volume":0.5');
+  });
+
+  it('MusicDiscWidget supports idle mini-disc quick drawer and collapse/expand badge', async () => {
+    const quickSong: SongEntry = {
+      id: 's_quick',
+      title: 'Night Walk',
+      aliases: [],
+      mood: 'chill',
+      mood_source: 'auto',
+      duration_s: 120,
+      source: 'uploaded',
+      file_name: 'night.wav',
+    };
+
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          character_id: 'miku_nakano',
+          songs: [quickSong],
+          mood_counts: { soothing: 0, melancholy: 0, chill: 1, upbeat: 0 },
+          settings: {
+            comfort_offer_enabled: true,
+            music_volume: 0.75,
+            has_local_music_dir: false,
+            local_music_folder_name: null,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const onPlayMusicEntry = vi.fn();
+    const playback: MusicPlaybackState = {
+      isPlaying: true,
+      currentTimeS: 10,
+      durationS: 120,
+      volume: 0.75,
+      isDucked: false,
+    };
+
+    const { rerender, container } = render(
+      <MusicDiscWidget
+        activeMusic={null}
+        playbackState={playback}
+        connection={{ host: '127.0.0.1', port: 8000, sessionToken: 'tok' }}
+        onPlayMusicEntry={onPlayMusicEntry}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('music-disc-mini-trigger')).toBeInTheDocument();
+    expect(screen.queryByTestId('music-quick-drawer')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('music-disc-mini-trigger'));
+    await waitFor(() => {
+      expect(screen.getByTestId('music-quick-drawer')).toBeInTheDocument();
+      expect(screen.getByText('Night Walk')).toBeInTheDocument();
+    });
+    expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
+
+    fireEvent.click(screen.getByText('Night Walk'));
+    expect(onPlayMusicEntry).toHaveBeenCalledWith(quickSong);
+
+    // Active state collapse -> spinning badge -> expand back
+    rerender(
+      <MusicDiscWidget
+        activeMusic={{
+          songId: 's_quick',
+          title: 'Night Walk',
+          mood: 'chill',
+          durationS: 120,
+          trigger: 'manual',
+          audioUrl: '/audio',
+        }}
+        playbackState={playback}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText('Thu gọn trình phát nhạc'));
+    expect(screen.getByTestId('music-disc-collapsed-badge')).toBeInTheDocument();
+    expect(screen.queryByTestId('music-disc-widget')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('music-disc-collapsed-badge'));
+    expect(screen.getByTestId('music-disc-widget')).toBeInTheDocument();
   });
 });

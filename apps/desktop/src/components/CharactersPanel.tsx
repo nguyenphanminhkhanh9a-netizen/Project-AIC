@@ -52,6 +52,7 @@ export interface CharactersPanelProps {
   activeMusic?: ActiveMusicState | null;
   onPlayMusicEntry?: (song: SongEntry) => void | Promise<void>;
   onStopMusic?: () => void;
+  onMusicVolumeSync?: (volume: number) => void;
   onOpenSettings: () => void;
   onBackToStage: () => void;
 }
@@ -146,6 +147,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   activeMusic = null,
   onPlayMusicEntry,
   onStopMusic,
+  onMusicVolumeSync,
   onOpenSettings,
   onBackToStage,
 }) => {
@@ -410,6 +412,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
             activeMusic={activeMusic}
             onPlayMusicEntry={onPlayMusicEntry}
             onStopMusic={onStopMusic}
+            onMusicVolumeSync={onMusicVolumeSync}
             onNotify={(notice) => {
               if (notice.variant === 'error') {
                 setErrorMessage(notice.subtitle ?? notice.title);

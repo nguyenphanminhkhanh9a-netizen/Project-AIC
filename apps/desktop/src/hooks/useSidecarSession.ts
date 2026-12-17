@@ -762,6 +762,7 @@ export function useSidecarSession(
   const ttsActiveTurnsRef = useRef<Set<string>>(new Set());
   const musicPlayTokenRef = useRef<number>(0);
   const activeMusicRef = useRef<ActiveMusicState | null>(null);
+  const musicVolumeRef = useRef<number>(0.75);
   const activeVnRigRef = useRef<VnRigManifestPublic | null>(null);
   const activeVnStateRef = useRef<VnRenderState | null>(null);
   const activeTurnIdRef = useRef<string | null>(null);
@@ -1074,6 +1075,7 @@ export function useSidecarSession(
 
   const setMusicVolume = useCallback((volume: number) => {
     const clamped = Math.max(0, Math.min(1, volume));
+    musicVolumeRef.current = clamped;
     musicPlayerRef.current?.setVolume(clamped);
     setMusicPlaybackState((prev) => ({ ...prev, volume: clamped }));
   }, []);
@@ -1713,6 +1715,24 @@ export function useSidecarSession(
         connectSessionWs(conn, effectiveConversationId, charDisplayName);
       }
 
+      if (api && typeof api.getCharacterSongs === 'function') {
+        void api
+          .getCharacterSongs(resolvedCharId)
+          .then((songRes) => {
+            if (!isMountedRef.current || activeCharacterIdRef.current !== resolvedCharId) {
+              return;
+            }
+            const vol = songRes?.settings?.music_volume;
+            if (typeof vol === 'number' && Number.isFinite(vol)) {
+              const clamped = Math.max(0, Math.min(1, vol));
+              musicVolumeRef.current = clamped;
+              musicPlayerRef.current?.setVolume(clamped);
+              setMusicPlaybackState((prev) => ({ ...prev, volume: clamped }));
+            }
+          })
+          .catch(() => {});
+      }
+
       if (
         api &&
         primaryCharacter?.render_mode === 'vn_layered' &&
@@ -1995,6 +2015,24 @@ export function useSidecarSession(
         notifyPlaceholder(`Không thể đồng bộ chuyển nhân vật: ${switchErrorMessage}`);
       } else {
         notifyPlaceholder(`Đã chuyển sang nhân vật ${charDisplayName}.`);
+      }
+
+      if (api && typeof api.getCharacterSongs === 'function') {
+        void api
+          .getCharacterSongs(characterId)
+          .then((songRes) => {
+            if (!isMountedRef.current || activeCharacterIdRef.current !== characterId) {
+              return;
+            }
+            const vol = songRes?.settings?.music_volume;
+            if (typeof vol === 'number' && Number.isFinite(vol)) {
+              const clamped = Math.max(0, Math.min(1, vol));
+              musicVolumeRef.current = clamped;
+              musicPlayerRef.current?.setVolume(clamped);
+              setMusicPlaybackState((prev) => ({ ...prev, volume: clamped }));
+            }
+          })
+          .catch(() => {});
       }
 
       if (

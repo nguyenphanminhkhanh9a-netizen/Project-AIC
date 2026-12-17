@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import os
 import re
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 import aiosqlite
 
-from app.core.config import settings as app_settings
 from app.domain.songbook import (
     MUSIC_MOODS,
     MusicMood,
@@ -28,13 +30,17 @@ from app.storage.audio_classifier import (
     analyze_wav_dsp,
     classify_music_mood,
     extract_embedded_audio_metadata,
+    sanitize_finite_float,
     sanitize_music_text,
 )
+from app.storage.custom_asset_store import resolve_custom_characters_dir
 
 _SONGBOOK_SETTINGS_PREFIX = "songbook_settings:"
 logger = logging.getLogger("project_aic.storage.songbook_store")
+
 _ALLOWED_AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".ogg", ".flac"})
-_MAX_SONG_BYTES = 50 * 1024 * 1024  # 50 MiB
+MAX_SONG_BYTES = 50 * 1024 * 1024  # 50 MiB
+_MAX_SONG_BYTES = MAX_SONG_BYTES
 _MAX_LOCAL_DIR_SONGS = 200
 _HEADER_READ_BYTES = 65536
 _TAIL_READ_BYTES = 128
@@ -69,7 +75,6 @@ def validate_audio_magic_bytes(data: bytes, ext: str) -> bool:
     if normalized_ext == ".mp3":
         if data[:3] == b"ID3":
             return True
-        # MPEG audio frame sync (11 set bits: 0xFF 0xE0..0xFF)
         return data[0] == 0xFF and (data[1] & 0xE0) == 0xE0
     return False
 
@@ -99,6 +104,31 @@ def _read_bounded_audio_bytes(file_path: Path, ext: str, size: int) -> bytes:
         return head
 
 
+def _atomic_write_bytes(target_path: Path, data: bytes) -> None:
+    """Write bytes to a unique sibling temp file, fsync, and atomically replace."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with NamedTemporaryFile(
+            mode="wb",
+            dir=target_path.parent,
+            prefix=f".{target_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_file.write(data)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+            tmp_path = Path(tmp_file.name)
+        os.replace(tmp_path, target_path)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 class SongbookStore:
     """Manages uploaded, local-folder, VN-pack, and built-in companion music."""
 
@@ -111,6 +141,7 @@ class SongbookStore:
         self._explicit_custom_dir = (
             custom_characters_dir if custom_characters_dir is not None else custom_root
         )
+        self._io_lock = threading.Lock()
         # Cache keyed by (resolved_path_str, mtime_ns, size) -> (title, artist, duration_s, mood)
         self._scan_cache: dict[
             tuple[str, int, int],
@@ -121,7 +152,7 @@ class SongbookStore:
     def _custom_characters_dir(self) -> Path:
         if self._explicit_custom_dir is not None:
             return self._explicit_custom_dir
-        return Path(app_settings.custom_characters_dir or "data/custom_characters")
+        return resolve_custom_characters_dir()
 
     def _character_songs_dir(self, character_id: str) -> Path:
         safe_char = validate_safe_identifier(character_id, "character_id")
@@ -164,13 +195,10 @@ class SongbookStore:
                 logger.debug("Skipping malformed song entry: %s", exc)
         return songs
 
-    def _write_uploaded_manifest(self, character_id: str, songs: list[SongEntry]) -> None:
-        songs_dir = self._character_songs_dir(character_id)
-        songs_dir.mkdir(parents=True, exist_ok=True)
+    def _write_uploaded_manifest_locked(self, character_id: str, songs: list[SongEntry]) -> None:
         payload = {"songs": [song.model_dump(mode="json") for song in songs]}
-        tmp_path = songs_dir / f".manifest.{os.getpid()}.tmp"
-        tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp_path.replace(self._manifest_path(character_id))
+        encoded = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+        _atomic_write_bytes(self._manifest_path(character_id), encoded)
 
     def _read_local_overrides(self, character_id: str) -> dict[str, dict[str, object]]:
         raw = self._read_json_dict(self._local_overrides_path(character_id))
@@ -180,16 +208,13 @@ class SongbookStore:
                 result[k] = v
         return result
 
-    def _write_local_overrides(
+    def _write_local_overrides_locked(
         self,
         character_id: str,
         overrides: dict[str, dict[str, object]],
     ) -> None:
-        songs_dir = self._character_songs_dir(character_id)
-        songs_dir.mkdir(parents=True, exist_ok=True)
-        tmp_path = songs_dir / f".local_overrides.{os.getpid()}.tmp"
-        tmp_path.write_text(json.dumps(overrides, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp_path.replace(self._local_overrides_path(character_id))
+        encoded = json.dumps(overrides, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+        _atomic_write_bytes(self._local_overrides_path(character_id), encoded)
 
     def _scan_source_dir(
         self,
@@ -219,7 +244,7 @@ class SongbookStore:
             try:
                 stat = file_path.stat()
                 size = stat.st_size
-                if size <= 0 or size > _MAX_SONG_BYTES:
+                if size <= 0 or size > MAX_SONG_BYTES:
                     continue
                 resolved_str = str(file_path.resolve())
                 cache_key = (resolved_str, stat.st_mtime_ns, size)
@@ -229,17 +254,22 @@ class SongbookStore:
                     if not validate_audio_magic_bytes(audio_bytes, ext):
                         continue
                     embedded = extract_embedded_audio_metadata(audio_bytes, ext)
-                    duration_s = embedded.duration_s
-                    mood: MusicMood = "chill"
+                    duration_s = sanitize_finite_float(embedded.duration_s, 0.0, 86400.0)
                     if ext == ".wav":
                         dsp = analyze_wav_dsp(audio_bytes)
                         if duration_s is None:
-                            duration_s = dsp.duration_s
+                            duration_s = sanitize_finite_float(dsp.duration_s, 0.0, 86400.0)
                         mood = classify_music_mood(
                             bpm=dsp.bpm,
                             rms=dsp.rms,
                             brightness_hz=dsp.brightness_hz,
                             duration_s=duration_s,
+                            genre=embedded.genre,
+                        )
+                    else:
+                        mood = classify_music_mood(
+                            duration_s=duration_s,
+                            genre=embedded.genre,
                         )
                     cached = (embedded.title, embedded.artist, duration_s, mood)
                     self._scan_cache[cache_key] = cached
@@ -354,9 +384,8 @@ class SongbookStore:
         merged = current.model_copy(update=patch)
         key = f"{_SONGBOOK_SETTINGS_PREFIX}{safe_char}"
         persisted_dict = merged.model_dump(mode="json")
-        # Explicitly include local_music_dir in SQLite JSON (excluded from public API JSON).
         persisted_dict["local_music_dir"] = merged.local_music_dir
-        serialized = json.dumps(persisted_dict, ensure_ascii=False)
+        serialized = json.dumps(persisted_dict, ensure_ascii=False, allow_nan=False)
         now_iso = datetime.now(UTC).isoformat()
         await conn.execute(
             """
@@ -368,21 +397,23 @@ class SongbookStore:
         await conn.commit()
         return merged
 
-    async def list_songs_with_paths(
+    def _collect_all_songs_sync(
         self,
-        conn: aiosqlite.Connection,
-        character_id: str,
-        *,
-        characters_dir: Path | None = None,
+        safe_char: str,
+        local_music_dir: str | None,
+        vn_pack_dir: str | None,
+        characters_dir: Path | None,
     ) -> list[tuple[SongEntry, Path]]:
-        """List all valid playable tracks for `character_id` with resolved disk paths."""
-        safe_char = validate_safe_identifier(character_id, "character_id")
+        """Synchronous helper offloaded to a worker thread."""
         results: list[tuple[SongEntry, Path]] = []
         seen_ids: set[str] = set()
 
-        # 1. Uploaded songs in custom_characters_dir/<id>/songs/
+        with self._io_lock:
+            uploaded_entries = self._read_uploaded_manifest(safe_char)
+            overrides = self._read_local_overrides(safe_char)
+
         uploaded_dir = self._character_songs_dir(safe_char)
-        for entry in self._read_uploaded_manifest(safe_char):
+        for entry in uploaded_entries:
             try:
                 safe_file = validate_safe_identifier(entry.file_name, "file_name")
             except ValueError:
@@ -394,12 +425,9 @@ class SongbookStore:
                 seen_ids.add(entry.id)
                 results.append((entry, file_path))
 
-        # 2. Local music folder configured by user (1-level scan, max 200)
-        settings = await self.get_settings(conn, safe_char)
-        if settings.local_music_dir:
-            local_path = Path(settings.local_music_dir)
+        if local_music_dir:
+            local_path = Path(local_music_dir)
             if local_path.is_dir():
-                overrides = self._read_local_overrides(safe_char)
                 for entry, file_path in self._scan_source_dir(
                     local_path,
                     source="local_dir",
@@ -410,18 +438,13 @@ class SongbookStore:
                         seen_ids.add(entry.id)
                         results.append((entry, file_path))
 
-        # 3. External VN pack songs (optional)
-        vn_pack_key = f"vn_pack_path:{safe_char}"
-        async with conn.execute("SELECT value FROM app_settings WHERE key = ?", (vn_pack_key,)) as cursor:
-            row = await cursor.fetchone()
-        if row and row[0]:
-            pack_dir = Path(str(row[0]))
+        if vn_pack_dir:
+            pack_dir = Path(vn_pack_dir)
             for entry, file_path in self._scan_source_dir(pack_dir / "songs", source="vn_pack"):
                 if entry.id not in seen_ids:
                     seen_ids.add(entry.id)
                     results.append((entry, file_path))
 
-        # 4. Built-in character pack songs (optional)
         if characters_dir is not None:
             builtin_songs_dir = characters_dir / safe_char / "songs"
             for entry, file_path in self._scan_source_dir(builtin_songs_dir, source="builtin"):
@@ -430,6 +453,29 @@ class SongbookStore:
                     results.append((entry, file_path))
 
         return results
+
+    async def list_songs_with_paths(
+        self,
+        conn: aiosqlite.Connection,
+        character_id: str,
+        *,
+        characters_dir: Path | None = None,
+    ) -> list[tuple[SongEntry, Path]]:
+        """List all valid playable tracks for `character_id` with resolved disk paths."""
+        safe_char = validate_safe_identifier(character_id, "character_id")
+        settings = await self.get_settings(conn, safe_char)
+        vn_pack_key = f"vn_pack_path:{safe_char}"
+        async with conn.execute("SELECT value FROM app_settings WHERE key = ?", (vn_pack_key,)) as cursor:
+            row = await cursor.fetchone()
+        vn_pack_dir = str(row[0]) if row and row[0] else None
+
+        return await asyncio.to_thread(
+            self._collect_all_songs_sync,
+            safe_char,
+            settings.local_music_dir,
+            vn_pack_dir,
+            characters_dir,
+        )
 
     async def list_songs(
         self,
@@ -459,6 +505,121 @@ class SongbookStore:
                 return entry, file_path, media_type
         raise FileNotFoundError(f"Song '{safe_song_id}' not found.")
 
+    def _save_uploaded_song_sync(
+        self,
+        *,
+        safe_char: str,
+        filename: str,
+        audio_bytes: bytes,
+        title: str | None,
+        artist: str | None,
+        mood: MusicMood | None,
+        aliases: list[str] | None,
+        dsp_bpm: float | None,
+        dsp_rms: float | None,
+        dsp_brightness_hz: float | None,
+        dsp_duration_s: float | None,
+    ) -> SongEntry:
+        ext = Path(filename).suffix.lower()
+        if ext not in _ALLOWED_AUDIO_EXTENSIONS:
+            raise ValueError("Định dạng âm thanh không được hỗ trợ (chỉ nhận .wav, .mp3, .ogg, .flac).")
+        if len(audio_bytes) == 0:
+            raise ValueError("Tệp âm thanh rỗng.")
+        if len(audio_bytes) > MAX_SONG_BYTES:
+            raise ValueError("Tệp âm thanh vượt quá giới hạn 50 MB.")
+        if not validate_audio_magic_bytes(audio_bytes, ext):
+            raise ValueError("Nội dung tệp không khớp định dạng âm thanh đã chọn.")
+
+        embedded = extract_embedded_audio_metadata(audio_bytes, ext)
+        wav_dsp = analyze_wav_dsp(audio_bytes) if ext == ".wav" else None
+
+        safe_client_bpm = sanitize_finite_float(dsp_bpm, 0.0, 300.0, strict_lo=True)
+        safe_client_rms = sanitize_finite_float(dsp_rms, 0.0, 2.0)
+        safe_client_brightness = sanitize_finite_float(dsp_brightness_hz, 0.0, 24000.0)
+        safe_client_duration = sanitize_finite_float(dsp_duration_s, 0.0, 86400.0)
+
+        if wav_dsp is not None:
+            resolved_duration = (
+                sanitize_finite_float(wav_dsp.duration_s, 0.0, 86400.0)
+                or sanitize_finite_float(embedded.duration_s, 0.0, 86400.0)
+                or safe_client_duration
+            )
+        else:
+            resolved_duration = (
+                sanitize_finite_float(embedded.duration_s, 0.0, 86400.0)
+                or safe_client_duration
+            )
+
+        resolved_title = (
+            sanitize_music_text(title)
+            or embedded.title
+            or _clean_title_from_filename(filename)
+        )
+        resolved_artist = sanitize_music_text(artist) or embedded.artist
+
+        if mood is not None:
+            resolved_mood: MusicMood = mood
+            mood_source: MusicMoodSource = "user"
+        elif wav_dsp is not None:
+            # Always prefer server-verified acoustic DSP on WAV over untrusted client DSP.
+            resolved_mood = classify_music_mood(
+                bpm=wav_dsp.bpm,
+                rms=wav_dsp.rms,
+                brightness_hz=wav_dsp.brightness_hz,
+                duration_s=resolved_duration,
+                genre=embedded.genre,
+            )
+            mood_source = "auto"
+        elif (
+            safe_client_bpm is not None
+            or safe_client_rms is not None
+            or safe_client_brightness is not None
+        ):
+            resolved_mood = classify_music_mood(
+                bpm=safe_client_bpm,
+                rms=safe_client_rms,
+                brightness_hz=safe_client_brightness,
+                duration_s=resolved_duration,
+                genre=embedded.genre,
+            )
+            mood_source = "auto"
+        else:
+            resolved_mood = classify_music_mood(
+                duration_s=resolved_duration,
+                genre=embedded.genre,
+            )
+            mood_source = "auto"
+
+        cleaned_aliases = [
+            cleaned
+            for a in (aliases or [])
+            if (cleaned := sanitize_music_text(a, max_length=80)) is not None
+        ]
+
+        song_id = f"song_{uuid4().hex[:12]}"
+        stored_file_name = f"{song_id}{ext}"
+        songs_dir = self._character_songs_dir(safe_char)
+
+        entry = SongEntry(
+            id=song_id,
+            title=resolved_title,
+            artist=resolved_artist,
+            aliases=cleaned_aliases,
+            mood=resolved_mood,
+            mood_source=mood_source,
+            duration_s=resolved_duration,
+            source="uploaded",
+            file_name=stored_file_name,
+        )
+
+        with self._io_lock:
+            _atomic_write_bytes(songs_dir / stored_file_name, audio_bytes)
+            existing = self._read_uploaded_manifest(safe_char)
+            existing.append(entry)
+            self._write_uploaded_manifest_locked(safe_char, existing)
+
+        return entry
+
     async def save_uploaded_song(
         self,
         *,
@@ -474,85 +635,98 @@ class SongbookStore:
         dsp_brightness_hz: float | None = None,
         dsp_duration_s: float | None = None,
     ) -> SongEntry:
-        """Validate, classify by audio DSP/metadata, and store an uploaded track."""
+        """Validate, classify by audio DSP/metadata, and atomically store an uploaded track."""
         safe_char = validate_safe_identifier(character_id, "character_id")
-        ext = Path(filename).suffix.lower()
-        if ext not in _ALLOWED_AUDIO_EXTENSIONS:
-            raise ValueError("Định dạng âm thanh không được hỗ trợ (chỉ nhận .wav, .mp3, .ogg, .flac).")
-        if len(audio_bytes) == 0:
-            raise ValueError("Tệp âm thanh rỗng.")
-        if len(audio_bytes) > _MAX_SONG_BYTES:
-            raise ValueError("Tệp âm thanh vượt quá giới hạn 50 MB.")
-        if not validate_audio_magic_bytes(audio_bytes, ext):
-            raise ValueError("Nội dung tệp không khớp định dạng âm thanh đã chọn.")
-
-        embedded = extract_embedded_audio_metadata(audio_bytes, ext)
-        wav_dsp = analyze_wav_dsp(audio_bytes) if ext == ".wav" else None
-
-        resolved_duration = dsp_duration_s if dsp_duration_s is not None else embedded.duration_s
-        if resolved_duration is None and wav_dsp is not None:
-            resolved_duration = wav_dsp.duration_s
-        if resolved_duration is not None and resolved_duration < 0:
-            resolved_duration = None
-
-        resolved_title = (
-            sanitize_music_text(title)
-            or embedded.title
-            or _clean_title_from_filename(filename)
-        )
-        resolved_artist = sanitize_music_text(artist) or embedded.artist
-
-        if mood is not None:
-            resolved_mood: MusicMood = mood
-            mood_source: MusicMoodSource = "user"
-        elif dsp_bpm is not None or dsp_rms is not None or dsp_brightness_hz is not None:
-            resolved_mood = classify_music_mood(
-                bpm=dsp_bpm,
-                rms=dsp_rms,
-                brightness_hz=dsp_brightness_hz,
-                duration_s=resolved_duration,
-            )
-            mood_source = "auto"
-        elif wav_dsp is not None:
-            resolved_mood = classify_music_mood(
-                bpm=wav_dsp.bpm,
-                rms=wav_dsp.rms,
-                brightness_hz=wav_dsp.brightness_hz,
-                duration_s=resolved_duration,
-            )
-            mood_source = "auto"
-        else:
-            resolved_mood = "chill"
-            mood_source = "auto"
-
-        cleaned_aliases = [
-            cleaned
-            for a in (aliases or [])
-            if (cleaned := sanitize_music_text(a, max_length=80)) is not None
-        ]
-
-        song_id = f"song_{uuid4().hex[:12]}"
-        stored_file_name = f"{song_id}{ext}"
-        songs_dir = self._character_songs_dir(safe_char)
-        songs_dir.mkdir(parents=True, exist_ok=True)
-        (songs_dir / stored_file_name).write_bytes(audio_bytes)
-
-        entry = SongEntry(
-            id=song_id,
-            title=resolved_title,
-            artist=resolved_artist,
-            aliases=cleaned_aliases,
-            mood=resolved_mood,
-            mood_source=mood_source,
-            duration_s=resolved_duration,
-            source="uploaded",
-            file_name=stored_file_name,
+        return await asyncio.to_thread(
+            self._save_uploaded_song_sync,
+            safe_char=safe_char,
+            filename=filename,
+            audio_bytes=audio_bytes,
+            title=title,
+            artist=artist,
+            mood=mood,
+            aliases=aliases,
+            dsp_bpm=dsp_bpm,
+            dsp_rms=dsp_rms,
+            dsp_brightness_hz=dsp_brightness_hz,
+            dsp_duration_s=dsp_duration_s,
         )
 
-        existing = self._read_uploaded_manifest(safe_char)
-        existing.append(entry)
-        self._write_uploaded_manifest(safe_char, existing)
-        return entry
+    def _update_uploaded_or_local_sync(
+        self,
+        safe_char: str,
+        safe_song_id: str,
+        patch: dict[str, object],
+        target_entry: SongEntry | None,
+    ) -> SongEntry:
+        with self._io_lock:
+            uploaded = self._read_uploaded_manifest(safe_char)
+            for idx, item in enumerate(uploaded):
+                if item.id == safe_song_id:
+                    updated_fields: dict[str, object] = {}
+                    if "title" in patch and patch["title"] is not None:
+                        cleaned_t = sanitize_music_text(str(patch["title"]))
+                        if not cleaned_t:
+                            raise ValueError("Tiêu đề bài nhạc không được để trống.")
+                        updated_fields["title"] = cleaned_t
+                    if "artist" in patch:
+                        updated_fields["artist"] = sanitize_music_text(
+                            str(patch["artist"]) if patch["artist"] is not None else None
+                        )
+                    if "mood" in patch and patch["mood"] is not None:
+                        updated_fields["mood"] = patch["mood"]
+                        updated_fields["mood_source"] = "user"
+                    if "aliases" in patch and patch["aliases"] is not None:
+                        raw_aliases = patch["aliases"]
+                        if isinstance(raw_aliases, list):
+                            updated_fields["aliases"] = [
+                                cleaned
+                                for a in raw_aliases
+                                if (cleaned := sanitize_music_text(str(a), max_length=80)) is not None
+                            ]
+                    updated_entry = item.model_copy(update=updated_fields)
+                    uploaded[idx] = updated_entry
+                    self._write_uploaded_manifest_locked(safe_char, uploaded)
+                    return updated_entry
+
+            if target_entry is None:
+                raise FileNotFoundError(f"Song '{safe_song_id}' not found.")
+            if target_entry.source in ("vn_pack", "builtin"):
+                raise ValueError("Bài nhạc tích hợp sẵn chỉ đọc, không thể chỉnh sửa.")
+
+            overrides = self._read_local_overrides(safe_char)
+            ov = dict(overrides.get(safe_song_id, {}))
+            updated_fields = {}
+            if "title" in patch and patch["title"] is not None:
+                cleaned_t = sanitize_music_text(str(patch["title"]))
+                if not cleaned_t:
+                    raise ValueError("Tiêu đề bài nhạc không được để trống.")
+                ov["title"] = cleaned_t
+                updated_fields["title"] = cleaned_t
+            if "artist" in patch:
+                cleaned_a = sanitize_music_text(
+                    str(patch["artist"]) if patch["artist"] is not None else None
+                )
+                ov["artist"] = cleaned_a
+                updated_fields["artist"] = cleaned_a
+            if "mood" in patch and patch["mood"] is not None:
+                ov["mood"] = patch["mood"]
+                updated_fields["mood"] = patch["mood"]
+                updated_fields["mood_source"] = "user"
+            if "aliases" in patch and patch["aliases"] is not None:
+                raw_aliases = patch["aliases"]
+                if isinstance(raw_aliases, list):
+                    cleaned_aliases = [
+                        cleaned
+                        for a in raw_aliases
+                        if (cleaned := sanitize_music_text(str(a), max_length=80)) is not None
+                    ]
+                    ov["aliases"] = cleaned_aliases
+                    updated_fields["aliases"] = cleaned_aliases
+
+            overrides[safe_song_id] = ov
+            self._write_local_overrides_locked(safe_char, overrides)
+            return target_entry.model_copy(update=updated_fields)
 
     async def update_song_entry(
         self,
@@ -568,97 +742,43 @@ class SongbookStore:
         safe_song_id = validate_safe_identifier(song_id, "song_id")
         patch = update.model_dump(exclude_unset=True)
 
-        # Check uploaded manifest first
-        uploaded = self._read_uploaded_manifest(safe_char)
-        for idx, item in enumerate(uploaded):
-            if item.id == safe_song_id:
-                updated_fields: dict[str, object] = {}
-                if "title" in patch and patch["title"] is not None:
-                    cleaned_t = sanitize_music_text(str(patch["title"]))
-                    if not cleaned_t:
-                        raise ValueError("Tiêu đề bài nhạc không được để trống.")
-                    updated_fields["title"] = cleaned_t
-                if "artist" in patch:
-                    updated_fields["artist"] = sanitize_music_text(
-                        str(patch["artist"]) if patch["artist"] is not None else None
-                    )
-                if "mood" in patch and patch["mood"] is not None:
-                    updated_fields["mood"] = patch["mood"]
-                    updated_fields["mood_source"] = "user"
-                if "aliases" in patch and patch["aliases"] is not None:
-                    updated_fields["aliases"] = [
-                        cleaned
-                        for a in patch["aliases"]
-                        if (cleaned := sanitize_music_text(str(a), max_length=80)) is not None
-                    ]
-                updated_entry = item.model_copy(update=updated_fields)
-                uploaded[idx] = updated_entry
-                self._write_uploaded_manifest(safe_char, uploaded)
-                return updated_entry
-
-        # Otherwise check active local_dir / vn_pack / builtin tracks
         pairs = await self.list_songs_with_paths(conn, safe_char, characters_dir=characters_dir)
         target_entry: SongEntry | None = None
         for entry, _ in pairs:
             if entry.id == safe_song_id:
                 target_entry = entry
                 break
-        if target_entry is None:
-            raise FileNotFoundError(f"Song '{safe_song_id}' not found.")
 
-        overrides = self._read_local_overrides(safe_char)
-        ov = dict(overrides.get(safe_song_id, {}))
-        updated_fields = {}
-        if "title" in patch and patch["title"] is not None:
-            cleaned_t = sanitize_music_text(str(patch["title"]))
-            if not cleaned_t:
-                raise ValueError("Tiêu đề bài nhạc không được để trống.")
-            ov["title"] = cleaned_t
-            updated_fields["title"] = cleaned_t
-        if "artist" in patch:
-            cleaned_a = sanitize_music_text(
-                str(patch["artist"]) if patch["artist"] is not None else None
-            )
-            ov["artist"] = cleaned_a
-            updated_fields["artist"] = cleaned_a
-        if "mood" in patch and patch["mood"] is not None:
-            ov["mood"] = patch["mood"]
-            updated_fields["mood"] = patch["mood"]
-            updated_fields["mood_source"] = "user"
-        if "aliases" in patch and patch["aliases"] is not None:
-            cleaned_aliases = [
-                cleaned
-                for a in patch["aliases"]
-                if (cleaned := sanitize_music_text(str(a), max_length=80)) is not None
-            ]
-            ov["aliases"] = cleaned_aliases
-            updated_fields["aliases"] = cleaned_aliases
-
-        overrides[safe_song_id] = ov
-        self._write_local_overrides(safe_char, overrides)
-        return target_entry.model_copy(update=updated_fields)
+        return await asyncio.to_thread(
+            self._update_uploaded_or_local_sync,
+            safe_char,
+            safe_song_id,
+            patch,
+            target_entry,
+        )
 
     def delete_uploaded_song(self, character_id: str, song_id: str) -> bool:
         """Delete an uploaded song and its audio file. Returns True if deleted."""
         safe_char = validate_safe_identifier(character_id, "character_id")
         safe_song_id = validate_safe_identifier(song_id, "song_id")
-        existing = self._read_uploaded_manifest(safe_char)
-        remaining: list[SongEntry] = []
-        removed: SongEntry | None = None
-        for entry in existing:
-            if entry.id == safe_song_id:
-                removed = entry
-            else:
-                remaining.append(entry)
-        if removed is None:
-            return False
+        with self._io_lock:
+            existing = self._read_uploaded_manifest(safe_char)
+            remaining: list[SongEntry] = []
+            removed: SongEntry | None = None
+            for entry in existing:
+                if entry.id == safe_song_id:
+                    removed = entry
+                else:
+                    remaining.append(entry)
+            if removed is None:
+                return False
 
-        self._write_uploaded_manifest(safe_char, remaining)
-        try:
-            safe_file = validate_safe_identifier(removed.file_name, "file_name")
-            file_path = self._character_songs_dir(safe_char) / safe_file
-            if file_path.is_file():
-                file_path.unlink()
-        except OSError:
-            return True
+            self._write_uploaded_manifest_locked(safe_char, remaining)
+            try:
+                safe_file = validate_safe_identifier(removed.file_name, "file_name")
+                file_path = self._character_songs_dir(safe_char) / safe_file
+                if file_path.is_file():
+                    file_path.unlink()
+            except OSError:
+                return True
         return True

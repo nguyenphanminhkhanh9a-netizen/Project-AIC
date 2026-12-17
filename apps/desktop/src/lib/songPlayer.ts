@@ -19,6 +19,7 @@ export class CompanionMusicPlayer {
   private generation = 0;
   private baseVolume = 0.75;
   private ducked = false;
+  private loopEnabled = false;
   private readonly callbacks: CompanionMusicPlayerCallbacks;
 
   constructor(callbacks: CompanionMusicPlayerCallbacks = {}) {
@@ -78,6 +79,13 @@ export class CompanionMusicPlayer {
     }
   }
 
+  setLoop(loop: boolean): void {
+    this.loopEnabled = loop;
+    if (this.audioEl) {
+      this.audioEl.loop = loop;
+    }
+  }
+
   seek(timeS: number): void {
     if (!this.audioEl || !Number.isFinite(timeS)) {
       return;
@@ -121,7 +129,7 @@ export class CompanionMusicPlayer {
   async play(
     audioUrl: string,
     sessionToken: string,
-    options: { volume?: number; fadeInMs?: number } = {},
+    options: { volume?: number; fadeInMs?: number; loop?: boolean } = {},
   ): Promise<void> {
     const myGen = ++this.generation;
     this.cleanupElement();
@@ -129,6 +137,7 @@ export class CompanionMusicPlayer {
     if (typeof options.volume === 'number') {
       this.baseVolume = Math.max(0, Math.min(1, options.volume));
     }
+    this.loopEnabled = Boolean(options.loop);
     const targetVolume = this.effectiveVolume();
     const fadeInMs = options.fadeInMs ?? 300;
 
@@ -154,6 +163,7 @@ export class CompanionMusicPlayer {
       const objUrl = URL.createObjectURL(blob);
       const audio = new Audio(objUrl);
       audio.preload = 'auto';
+      audio.loop = this.loopEnabled;
       audio.volume = fadeInMs > 0 ? 0.01 : targetVolume;
 
       this.objectUrl = objUrl;

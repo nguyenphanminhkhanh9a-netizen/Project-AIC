@@ -447,6 +447,9 @@ export function App() {
           onPreviousUrlReleased={releaseSpriteUrl}
           activeMusic={activeTab === 'stage' ? activeMusic : null}
           musicPlaybackState={musicPlaybackState}
+          connection={connection}
+          showMusicWidget={activeTab === 'stage'}
+          onPlayMusicEntry={(song) => playMusicEntry(song, 'manual')}
           onToggleMusicPause={toggleMusicPause}
           onStopMusic={() => stopMusic(260)}
           onNextMusic={playNextMusic}
@@ -634,6 +637,7 @@ export function App() {
             activeMusic={activeMusic}
             onPlayMusicEntry={(song) => playMusicEntry(song, 'manual')}
             onStopMusic={() => stopMusic(260)}
+            onMusicVolumeSync={setMusicVolume}
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}
           />

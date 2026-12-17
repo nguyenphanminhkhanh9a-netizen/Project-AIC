@@ -2,12 +2,13 @@
 
 This module intentionally uses only the Python standard library and NumPy.
 Mood classification is strictly acoustic (BPM, RMS energy, spectral brightness, duration)
-and NEVER inspects filenames or song titles.
+with embedded container genre fallback, and NEVER inspects filenames or song titles.
 """
 
 from __future__ import annotations
 
 import io
+import math
 import re
 import struct
 import wave
@@ -19,6 +20,100 @@ from app.domain.songbook import MusicMood
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _MULTI_SPACE_RE = re.compile(r"\s+")
+_ID3_NUM_PREFIX_RE = re.compile(r"^\((\d+)\)\s*(.*)$")
+
+# Standard ID3v1 genre table (subset of common genres + full fallback safety).
+_ID3V1_GENRES: dict[int, str] = {
+    0: "Blues",
+    1: "Classic Rock",
+    2: "Country",
+    3: "Dance",
+    4: "Disco",
+    5: "Funk",
+    7: "Hip-Hop",
+    8: "Jazz",
+    9: "Metal",
+    10: "New Age",
+    13: "Pop",
+    14: "R&B",
+    15: "Rap",
+    17: "Rock",
+    18: "Techno",
+    20: "Alternative",
+    26: "Ambient",
+    32: "Classical",
+    33: "Instrumental",
+    35: "House",
+    43: "Punk",
+    52: "Electronic",
+    53: "Pop-Folk",
+    80: "Folk",
+    99: "Acoustic",
+    116: "Ballad",
+    145: "Anime",
+    146: "JPop",
+    147: "Synthpop",
+}
+
+_SOOTHING_GENRE_HINTS = (
+    "acoustic",
+    "ambient",
+    "ballad",
+    "classical",
+    "piano",
+    "sleep",
+    "lullaby",
+    "new age",
+    "meditation",
+    "instrumental",
+    "folk",
+)
+_MELANCHOLY_GENRE_HINTS = (
+    "blues",
+    "sad",
+    "melancholy",
+    "emo",
+    "dark",
+    "tragic",
+    "doom",
+    "goth",
+    "post-rock",
+)
+_CHILL_GENRE_HINTS = (
+    "lofi",
+    "lo-fi",
+    "chill",
+    "jazz",
+    "study",
+    "downtempo",
+    "bossa",
+    "soul",
+    "r&b",
+    "rnb",
+    "trip-hop",
+)
+_UPBEAT_GENRE_HINTS = (
+    "pop",
+    "rock",
+    "edm",
+    "dance",
+    "anime",
+    "electronic",
+    "hip-hop",
+    "hip hop",
+    "rap",
+    "j-pop",
+    "jpop",
+    "k-pop",
+    "kpop",
+    "disco",
+    "funk",
+    "house",
+    "techno",
+    "metal",
+    "punk",
+    "synthpop",
+)
 
 
 @dataclass(frozen=True)
@@ -27,6 +122,7 @@ class EmbeddedAudioMetadata:
 
     title: str | None = None
     artist: str | None = None
+    genre: str | None = None
     duration_s: float | None = None
 
 
@@ -51,6 +147,27 @@ def sanitize_music_text(value: str | None, *, max_length: int = 120) -> str | No
     return cleaned[:max_length].strip() or None
 
 
+def sanitize_finite_float(
+    value: float | None,
+    lo: float,
+    hi: float,
+    *,
+    strict_lo: bool = False,
+) -> float | None:
+    """Return `value` if finite and within `[lo, hi]` (or `(lo, hi]`), else None."""
+    if value is None or not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    fval = float(value)
+    if not math.isfinite(fval):
+        return None
+    if strict_lo:
+        if not (lo < fval <= hi):
+            return None
+    elif not (lo <= fval <= hi):
+        return None
+    return fval
+
+
 def _decode_id3_text(payload: bytes) -> str | None:
     """Decode an ID3v2 text frame payload (after the 1-byte encoding byte)."""
     if len(payload) < 2:
@@ -73,6 +190,23 @@ def _decode_id3_text(payload: bytes) -> str | None:
     return sanitize_music_text(text.split("\x00", 1)[0])
 
 
+def _normalize_id3_genre(raw_genre: str | None) -> str | None:
+    """Normalize ID3v2 `TCON` strings like `(13)` or `(13)Pop` into readable genre text."""
+    cleaned = sanitize_music_text(raw_genre, max_length=80)
+    if not cleaned:
+        return None
+    match = _ID3_NUM_PREFIX_RE.match(cleaned)
+    if match:
+        idx = int(match.group(1))
+        rest = match.group(2).strip()
+        if rest:
+            return rest
+        return _ID3V1_GENRES.get(idx)
+    if cleaned.isdigit():
+        return _ID3V1_GENRES.get(int(cleaned))
+    return cleaned
+
+
 def _syncsafe_int(data: bytes) -> int:
     """Decode a 4-byte ID3v2 syncsafe integer."""
     if len(data) != 4:
@@ -81,9 +215,10 @@ def _syncsafe_int(data: bytes) -> int:
 
 
 def _extract_mp3_metadata(audio_bytes: bytes) -> EmbeddedAudioMetadata:
-    """Extract title/artist/duration from ID3v2 or ID3v1 tags in MP3 bytes."""
+    """Extract title/artist/genre/duration from ID3v2 or ID3v1 tags in MP3 bytes."""
     title: str | None = None
     artist: str | None = None
+    genre: str | None = None
     duration_s: float | None = None
 
     if len(audio_bytes) >= 10 and audio_bytes[:3] == b"ID3":
@@ -121,6 +256,8 @@ def _extract_mp3_metadata(audio_bytes: bytes) -> EmbeddedAudioMetadata:
                 title = _decode_id3_text(frame_payload)
             elif frame_id == "TPE1" and artist is None:
                 artist = _decode_id3_text(frame_payload)
+            elif frame_id == "TCON" and genre is None:
+                genre = _normalize_id3_genre(_decode_id3_text(frame_payload))
             elif frame_id == "TLEN" and duration_s is None:
                 tlen_str = _decode_id3_text(frame_payload)
                 if tlen_str and tlen_str.isdigit():
@@ -128,32 +265,35 @@ def _extract_mp3_metadata(audio_bytes: bytes) -> EmbeddedAudioMetadata:
                     if ms > 0:
                         duration_s = round(ms / 1000.0, 2)
 
-    if (title is None or artist is None) and len(audio_bytes) >= 128:
+    if (title is None or artist is None or genre is None) and len(audio_bytes) >= 128:
         tail = audio_bytes[-128:]
         if tail[:3] == b"TAG":
             if title is None:
                 title = sanitize_music_text(tail[3:33].decode("latin-1", errors="ignore").rstrip("\x00 "))
             if artist is None:
                 artist = sanitize_music_text(tail[33:63].decode("latin-1", errors="ignore").rstrip("\x00 "))
+            if genre is None:
+                genre = _ID3V1_GENRES.get(tail[127])
 
-    return EmbeddedAudioMetadata(title=title, artist=artist, duration_s=duration_s)
+    return EmbeddedAudioMetadata(title=title, artist=artist, genre=genre, duration_s=duration_s)
 
 
-def _parse_vorbis_comment_block(block: bytes) -> tuple[str | None, str | None]:
-    """Parse a Vorbis comment payload for TITLE and ARTIST fields."""
+def _parse_vorbis_comment_block(block: bytes) -> tuple[str | None, str | None, str | None]:
+    """Parse a Vorbis comment payload for TITLE, ARTIST, and GENRE fields."""
     if len(block) < 8:
-        return None, None
+        return None, None, None
     pos = 0
     vendor_len = struct.unpack("<I", block[pos : pos + 4])[0]
     pos += 4
     if pos + vendor_len + 4 > len(block):
-        return None, None
+        return None, None, None
     pos += vendor_len
     comment_count = struct.unpack("<I", block[pos : pos + 4])[0]
     pos += 4
 
     title: str | None = None
     artist: str | None = None
+    genre: str | None = None
     for _ in range(min(comment_count, 256)):
         if pos + 4 > len(block):
             break
@@ -171,17 +311,20 @@ def _parse_vorbis_comment_block(block: bytes) -> tuple[str | None, str | None]:
             title = sanitize_music_text(val)
         elif upper_key == "ARTIST" and artist is None:
             artist = sanitize_music_text(val)
-    return title, artist
+        elif upper_key == "GENRE" and genre is None:
+            genre = sanitize_music_text(val, max_length=80)
+    return title, artist, genre
 
 
 def _extract_flac_metadata(audio_bytes: bytes) -> EmbeddedAudioMetadata:
-    """Extract STREAMINFO duration and VORBIS_COMMENT title/artist from FLAC."""
+    """Extract STREAMINFO duration and VORBIS_COMMENT title/artist/genre from FLAC."""
     if len(audio_bytes) < 8 or audio_bytes[:4] != b"fLaC":
         return EmbeddedAudioMetadata()
 
     pos = 4
     title: str | None = None
     artist: str | None = None
+    genre: str | None = None
     duration_s: float | None = None
     is_last = False
 
@@ -197,45 +340,46 @@ def _extract_flac_metadata(audio_bytes: bytes) -> EmbeddedAudioMetadata:
         pos += block_len
 
         if block_type == 0 and len(block) >= 18 and duration_s is None:
-            # STREAMINFO bytes 10..17 contain 20-bit sample_rate, 3-bit channels, 5-bit bps, 36-bit total_samples
             packed = int.from_bytes(block[10:18], "big")
             sample_rate = (packed >> 44) & 0xFFFFF
             total_samples = packed & 0xFFFFFFFFF
             if sample_rate > 0 and total_samples > 0:
                 duration_s = round(total_samples / float(sample_rate), 2)
-        elif block_type == 4 and (title is None or artist is None):
-            t, a = _parse_vorbis_comment_block(block)
+        elif block_type == 4 and (title is None or artist is None or genre is None):
+            t, a, g = _parse_vorbis_comment_block(block)
             if title is None:
                 title = t
             if artist is None:
                 artist = a
+            if genre is None:
+                genre = g
 
-    return EmbeddedAudioMetadata(title=title, artist=artist, duration_s=duration_s)
+    return EmbeddedAudioMetadata(title=title, artist=artist, genre=genre, duration_s=duration_s)
 
 
 def _extract_ogg_metadata(audio_bytes: bytes) -> EmbeddedAudioMetadata:
-    """Extract Vorbis comment title/artist (and sample rate) from Ogg pages."""
+    """Extract Vorbis comment title/artist/genre from Ogg pages."""
     if len(audio_bytes) < 28 or audio_bytes[:4] != b"OggS":
         return EmbeddedAudioMetadata()
 
     title: str | None = None
     artist: str | None = None
+    genre: str | None = None
 
     marker = b"\x03vorbis"
     idx = audio_bytes.find(marker)
     if idx != -1:
-        t, a = _parse_vorbis_comment_block(audio_bytes[idx + len(marker) :])
-        title = t
-        artist = a
+        title, artist, genre = _parse_vorbis_comment_block(audio_bytes[idx + len(marker) :])
 
-    return EmbeddedAudioMetadata(title=title, artist=artist, duration_s=None)
+    return EmbeddedAudioMetadata(title=title, artist=artist, genre=genre, duration_s=None)
 
 
 def _extract_wav_metadata(audio_bytes: bytes) -> EmbeddedAudioMetadata:
-    """Extract WAV duration via wave module and RIFF LIST/INFO INAM/IART chunks."""
+    """Extract WAV duration via wave module and RIFF LIST/INFO INAM/IART/IGNR chunks."""
     duration_s: float | None = None
     title: str | None = None
     artist: str | None = None
+    genre: str | None = None
 
     try:
         with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
@@ -270,10 +414,12 @@ def _extract_wav_metadata(audio_bytes: bytes) -> EmbeddedAudioMetadata:
                         title = val
                     elif sub_id == b"IART" and artist is None:
                         artist = val
+                    elif sub_id == b"IGNR" and genre is None:
+                        genre = val
                     sub_pos += sub_size + (sub_size % 2)
             pos += chunk_size + (chunk_size % 2)
 
-    return EmbeddedAudioMetadata(title=title, artist=artist, duration_s=duration_s)
+    return EmbeddedAudioMetadata(title=title, artist=artist, genre=genre, duration_s=duration_s)
 
 
 def extract_embedded_audio_metadata(audio_bytes: bytes, ext: str) -> EmbeddedAudioMetadata:
@@ -304,7 +450,6 @@ def analyze_wav_dsp(audio_bytes: bytes) -> AudioDspFeatures:
             if framerate <= 0 or n_frames <= 0 or channels <= 0:
                 return AudioDspFeatures()
             duration_s = round(n_frames / float(framerate), 2)
-            # Analyze up to first 30 seconds for fast, bounded CPU cost
             max_frames = min(n_frames, framerate * 30)
             raw_frames = wf.readframes(max_frames)
     except (wave.Error, OSError, EOFError, ValueError, struct.error):
@@ -333,7 +478,6 @@ def analyze_wav_dsp(audio_bytes: bytes) -> AudioDspFeatures:
 
     rms = float(np.sqrt(np.mean(arr * arr)))
 
-    # Spectral centroid (Hz)
     fft_len = min(len(arr), 131072)
     spectrum = np.abs(np.fft.rfft(arr[:fft_len]))
     mag_sum = float(np.sum(spectrum))
@@ -343,9 +487,8 @@ def analyze_wav_dsp(audio_bytes: bytes) -> AudioDspFeatures:
     else:
         brightness_hz = 0.0
 
-    # Tempo estimation via short-window energy envelope autocorrelation (60..180 BPM)
     bpm: float | None = None
-    hop = max(1, int(framerate * 0.02))  # 20ms frames -> 50 Hz envelope
+    hop = max(1, int(framerate * 0.02))
     n_hops = len(arr) // hop
     if n_hops >= 100 and rms > 1e-4:
         env = np.sqrt(np.mean(arr[: n_hops * hop].reshape(n_hops, hop) ** 2, axis=1))
@@ -375,46 +518,68 @@ def analyze_wav_dsp(audio_bytes: bytes) -> AudioDspFeatures:
     )
 
 
+def _classify_from_genre_tag(genre: str | None) -> MusicMood:
+    """Secondary fallback from embedded container genre tag (never filename/title)."""
+    if not genre:
+        return "chill"
+    lowered = genre.strip().lower()
+    if not lowered:
+        return "chill"
+    if any(hint in lowered for hint in _MELANCHOLY_GENRE_HINTS):
+        return "melancholy"
+    if any(hint in lowered for hint in _SOOTHING_GENRE_HINTS):
+        return "soothing"
+    if any(hint in lowered for hint in _UPBEAT_GENRE_HINTS):
+        return "upbeat"
+    if any(hint in lowered for hint in _CHILL_GENRE_HINTS):
+        return "chill"
+    return "chill"
+
+
 def classify_music_mood(
     *,
     bpm: float | None = None,
     rms: float | None = None,
     brightness_hz: float | None = None,
     duration_s: float | None = None,
+    genre: str | None = None,
 ) -> MusicMood:
-    """Classify a track into one of the 4 fixed moods strictly from acoustic DSP features.
+    """Classify a track into one of 4 fixed moods from acoustic DSP features (with genre fallback).
 
     Never inspects filenames or titles.
     """
-    _ = duration_s  # Reserved for future acoustic phrasing heuristics; intentionally unused if None.
+    _ = sanitize_finite_float(duration_s, 0.0, 86400.0)
+    safe_bpm = sanitize_finite_float(bpm, 0.0, 300.0, strict_lo=True)
+    safe_rms = sanitize_finite_float(rms, 0.0, 2.0)
+    safe_brightness = sanitize_finite_float(brightness_hz, 0.0, 24000.0)
 
-    if bpm is None and rms is None and brightness_hz is None:
-        return "chill"
+    if safe_bpm is None and safe_rms is None and safe_brightness is None:
+        return _classify_from_genre_tag(genre)
 
     # 1. Upbeat: fast tempo / high energy / bright energetic sound
     if (
-        (bpm is not None and bpm >= 118.0 and (rms is None or rms >= 0.08))
-        or (rms is not None and rms >= 0.20 and (bpm is None or bpm >= 105.0))
+        (safe_bpm is not None and safe_bpm >= 118.0 and (safe_rms is None or safe_rms >= 0.08))
+        or (safe_rms is not None and safe_rms >= 0.20 and (safe_bpm is None or safe_bpm >= 105.0))
         or (
-            brightness_hz is not None
-            and brightness_hz >= 2600.0
-            and (bpm is None or bpm >= 110.0)
-            and (rms is None or rms >= 0.12)
+            safe_brightness is not None
+            and safe_brightness >= 2600.0
+            and (safe_bpm is None or safe_bpm >= 110.0)
+            and (safe_rms is None or safe_rms >= 0.12)
         )
     ):
         return "upbeat"
 
     # 2. Melancholy: dark spectral tone or very slow subdued tempo
     if (
-        (brightness_hz is not None and brightness_hz < 1050.0 and (rms is None or rms < 0.16))
-        or (bpm is not None and bpm < 78.0 and (brightness_hz is None or brightness_hz < 1750.0))
+        (safe_brightness is not None and safe_brightness < 1050.0 and (safe_rms is None or safe_rms < 0.16))
+        or (safe_bpm is not None and safe_bpm < 78.0 and (safe_brightness is None or safe_brightness < 1750.0))
     ):
         return "melancholy"
 
     # 3. Soothing: gentle volume and relaxed tempo
     if (
-        (rms is not None and rms <= 0.11 and (bpm is None or bpm <= 98.0))
-        or (bpm is not None and bpm <= 94.0 and (rms is None or rms < 0.15))
+        (safe_rms is not None and safe_rms <= 0.11 and (safe_bpm is None or safe_bpm <= 98.0))
+        or (safe_bpm is not None and safe_bpm <= 94.0 and (safe_rms is None or safe_rms < 0.15))
     ):
         return "soothing"
 
