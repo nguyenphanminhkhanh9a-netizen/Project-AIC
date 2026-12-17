@@ -74,6 +74,8 @@ export function App() {
     journalEntries,
     conversations,
     activeProactiveNotice,
+    activeSinging,
+    activeSongLyric,
     toastMessage,
     isLoading,
     dismissProactiveNotice,
@@ -97,6 +99,8 @@ export function App() {
     switchConversation,
     deleteConversation,
     toggleMute,
+    stopSinging,
+    playSongPreview,
     clearMissingKeyError,
     notifyPlaceholder,
     clearToastMessage,
@@ -111,7 +115,7 @@ export function App() {
     voiceError,
     toggleHandsFree,
   } = useHandsFreeVoice({
-    isSpeakingAudio,
+    isSpeakingAudio: isSpeakingAudio || activeSinging !== null,
     isThinking,
     echoGuardEnabled: true,
     autoStart: true,
@@ -329,7 +333,7 @@ export function App() {
           characterName={characterName}
           spriteUrl={spriteUrl}
           vnState={activeVnState}
-          isSpeaking={isSpeakingAudio}
+          isSpeaking={isSpeakingAudio || activeSinging !== null}
           mouthLevel={mouthLevel}
           emotionLabel={activePreset.labelVi}
           scene={activeScene}
@@ -337,6 +341,9 @@ export function App() {
           transitionMs={transitionMs}
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={releaseSpriteUrl}
+          activeSinging={activeTab === 'stage' ? activeSinging : null}
+          activeSongLyric={activeTab === 'stage' ? activeSongLyric : null}
+          onStopSinging={() => stopSinging(260)}
         />
 
         {activeTab === 'stage' && (
@@ -508,10 +515,14 @@ export function App() {
             onSelectVnOutfit={selectVnOutfit}
             activeVnState={activeVnState}
             spriteUrl={spriteUrl}
-            isSpeaking={isSpeakingAudio}
+            isSpeaking={isSpeakingAudio || activeSinging !== null}
             mouthLevel={mouthLevel}
             loadVnAssetBlob={loadVnAssetBlob}
             onCycleVnVariant={cycleVnVariant}
+            connection={connection}
+            activeSinging={activeSinging}
+            onPlaySongPreview={playSongPreview}
+            onStopSinging={() => stopSinging(260)}
             onOpenSettings={() => setActiveTab('settings')}
             onBackToStage={() => setActiveTab('stage')}
           />

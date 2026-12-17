@@ -22,6 +22,10 @@ import type {
   OnnxCatalogResponse,
   OnnxInstallStatus,
   OnnxVoicePackInspection,
+  SongbookListResponse,
+  SongbookSettings,
+  SongEntry,
+  SongKind,
   PreviewGptSovitsVoiceRequest,
   PreviewOnnxVoiceRequest,
   ProactiveDecisionKind,
@@ -1115,5 +1119,99 @@ export class SidecarApiClient {
       );
     }
     return (await res.json()) as OnnxBertStatus;
+  }
+
+  async getCharacterSongs(characterId: string): Promise<SongbookListResponse> {
+    const encodedId = encodeURIComponent(characterId);
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedId}/songs`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải Sổ Nhạc nhân vật');
+    }
+    return (await res.json()) as SongbookListResponse;
+  }
+
+  async updateSongbookSettings(
+    characterId: string,
+    patch: Partial<SongbookSettings>,
+  ): Promise<SongbookSettings> {
+    const encodedId = encodeURIComponent(characterId);
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedId}/songs/settings`, {
+      method: 'PUT',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể lưu cài đặt Sổ Nhạc');
+    }
+    return (await res.json()) as SongbookSettings;
+  }
+
+  async uploadCharacterSong(
+    characterId: string,
+    payload: {
+      file: File;
+      title: string;
+      kind: SongKind;
+      aliases?: string;
+      moods?: string;
+    },
+  ): Promise<SongEntry> {
+    const encodedId = encodeURIComponent(characterId);
+    const form = new FormData();
+    form.append('file', payload.file);
+    form.append('title', payload.title);
+    form.append('kind', payload.kind);
+    if (payload.aliases) {
+      form.append('aliases', payload.aliases);
+    }
+    if (payload.moods) {
+      form.append('moods', payload.moods);
+    }
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedId}/songs/upload`, {
+      method: 'POST',
+      headers: this.authHeaders(),
+      body: form,
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải bài hát lên Sổ Nhạc');
+    }
+    return (await res.json()) as SongEntry;
+  }
+
+  async deleteCharacterSong(characterId: string, songId: string): Promise<void> {
+    const encodedChar = encodeURIComponent(characterId);
+    const encodedSong = encodeURIComponent(songId);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/songs/${encodedSong}`,
+      {
+        method: 'DELETE',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể xóa bài hát khỏi Sổ Nhạc');
+    }
+  }
+
+  async fetchCharacterSongAudioBlob(characterId: string, songId: string): Promise<Blob> {
+    const encodedChar = encodeURIComponent(characterId);
+    const encodedSong = encodeURIComponent(songId);
+    const res = await fetch(
+      `${this.baseUrl}/api/v1/characters/${encodedChar}/songs/${encodedSong}/audio`,
+      {
+        method: 'GET',
+        headers: this.authHeaders(),
+      },
+    );
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải âm thanh bài hát');
+    }
+    return res.blob();
   }
 }

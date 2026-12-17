@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { resolveCharacterShortKanji } from '../lib/characterDisplay';
 import type {
+  ActiveSingingState,
   CharacterAssetSummary,
   CharacterSummary,
   EmotionKey,
@@ -8,10 +9,13 @@ import type {
   MouthLevel,
   RelationshipProfilePublic,
   ScenePresetId,
+  SidecarConnectionInfo,
+  SongEntry,
   VnRenderState,
 } from '../lib/types';
 import { FloatingToastBanner } from './FloatingToast';
 import { IconArrowLeft } from './Icons';
+import { SongbookSection } from './SongbookSection';
 import { VnLivePreviewCard } from './VnLivePreviewCard';
 import { VnModPackSection } from './VnModPackSection';
 
@@ -44,6 +48,10 @@ export interface CharactersPanelProps {
   mouthLevel?: MouthLevel;
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onCycleVnVariant?: () => void;
+  connection?: SidecarConnectionInfo | null;
+  activeSinging?: ActiveSingingState | null;
+  onPlaySongPreview?: (song: SongEntry) => void | Promise<void>;
+  onStopSinging?: () => void;
   onOpenSettings: () => void;
   onBackToStage: () => void;
 }
@@ -134,6 +142,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   mouthLevel = 0,
   loadVnAssetBlob,
   onCycleVnVariant,
+  connection = null,
+  activeSinging = null,
+  onPlaySongPreview,
+  onStopSinging,
   onOpenSettings,
   onBackToStage,
 }) => {
@@ -391,6 +403,26 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
               }}
             />
           )}
+
+          <SongbookSection
+            characterId={currentCharacterId}
+            connection={connection}
+            activeSinging={activeSinging}
+            onPlaySongPreview={onPlaySongPreview}
+            onStopSinging={onStopSinging}
+            onNotify={(notice) => {
+              if (notice.variant === 'error') {
+                setErrorMessage(notice.subtitle ?? notice.title);
+              } else {
+                setErrorMessage(null);
+                setStatusToast({
+                  variant: notice.variant,
+                  title: notice.title,
+                  subtitle: notice.subtitle,
+                });
+              }
+            }}
+          />
 
           <div className="wardrobe-top-card wardrobe-controls-card">
             <div className="wardrobe-control-col">

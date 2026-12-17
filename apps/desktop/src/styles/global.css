@@ -6049,3 +6049,171 @@ body.overlay-mode #root {
   line-height: 1.45;
   color: var(--text-secondary, rgba(235, 228, 242, 0.72));
 }
+
+.stage-singing-bar {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, 86vw);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--bg-surface, rgba(20, 18, 28, 0.84));
+  border: 1px solid rgba(255, 138, 180, 0.34);
+  backdrop-filter: blur(14px);
+  color: var(--text-primary, #f6f2fa);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.stage-singing-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-sakura, #ff8ab4);
+  flex-shrink: 0;
+}
+
+.stage-singing-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stage-singing-meta {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-singing-lyric {
+  font-size: 11.5px;
+  color: var(--text-secondary, rgba(235, 228, 242, 0.8));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-singing-stop-btn {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.songbook-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.songbook-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.songbook-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-sakura, #ff8ab4);
+}
+
+.songbook-stats-pill {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 138, 180, 0.12);
+  border: 1px solid rgba(255, 138, 180, 0.25);
+  color: var(--text-primary, #f6f2fa);
+}
+
+.songbook-easter-egg-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated, rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.songbook-prob-field {
+  margin: 0;
+}
+
+.songbook-upload-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.songbook-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.songbook-file-input {
+  max-width: 240px;
+  font-size: 12px;
+  color: var(--text-secondary, rgba(235, 228, 242, 0.8));
+}
+
+.songbook-title-input {
+  flex: 1 1 180px;
+}
+
+.songbook-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.songbook-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated, rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+}
+
+.songbook-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.songbook-item-title {
+  font-size: 13.5px;
+  color: var(--text-primary, #f6f2fa);
+}
+
+.songbook-item-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.songbook-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

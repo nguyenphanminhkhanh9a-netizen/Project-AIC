@@ -829,6 +829,68 @@ export interface OnnxBertStatus {
   error?: string | null;
 }
 
+export type SongKind = 'humming' | 'full_song';
+export type SongTrigger = 'idle_humming' | 'user_request' | 'comfort_accepted' | 'preview';
+export type SongSource = 'uploaded' | 'vn_pack' | 'builtin';
+
+export interface SongLyricLine {
+  time_s: number;
+  text_ja: string;
+  text_vi: string;
+}
+
+export interface SongEntry {
+  id: string;
+  title: string;
+  aliases: string[];
+  kind: SongKind;
+  moods: string[];
+  source: SongSource;
+  mime_type: string;
+  file_size_bytes: number;
+  lyrics: SongLyricLine[];
+}
+
+export interface SongbookSettings {
+  humming_easter_egg_enabled: boolean;
+  humming_probability: number;
+  humming_volume: number;
+  song_volume: number;
+}
+
+export interface SongbookListResponse {
+  character_id: string;
+  songs: SongEntry[];
+  humming_count: number;
+  full_song_count: number;
+  settings: SongbookSettings;
+}
+
+export interface CharacterSingingPayload {
+  song_id: string;
+  character_id: string;
+  title: string;
+  kind: SongKind;
+  trigger: Exclude<SongTrigger, 'preview'>;
+  audio_url: string;
+  volume: number;
+  emotion: string;
+  lyrics?: SongLyricLine[];
+  turn_id?: string | null;
+}
+
+export interface CharacterSingingStopPayload {
+  character_id?: string;
+  reason?: string;
+}
+
+export interface ActiveSingingState {
+  songId: string;
+  title: string;
+  kind: SongKind;
+  trigger: SongTrigger;
+}
+
 export interface OnnxInstallStatus {
   character_id: string;
   state: 'idle' | 'downloading' | 'verifying' | 'extracting' | 'completed' | 'cancelled' | 'error';
