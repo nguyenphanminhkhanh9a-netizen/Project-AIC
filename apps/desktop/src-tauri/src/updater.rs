@@ -757,4 +757,22 @@ mod tests {
             Some("compile-key".to_string())
         );
     }
+
+    #[test]
+    fn tauri_conf_updater_plugin_block_deserializes_cleanly() {
+        let raw = include_str!("../tauri.conf.json");
+        let root: serde_json::Value = serde_json::from_str(raw).expect("parse tauri.conf.json");
+        let updater_val = root
+            .get("plugins")
+            .and_then(|p| p.get("updater"))
+            .expect("tauri.conf.json must define plugins.updater")
+            .clone();
+        let cfg: tauri_plugin_updater::Config = serde_json::from_value(updater_val)
+            .expect("plugins.updater must deserialize into tauri_plugin_updater::Config");
+        assert!(cfg.pubkey.trim().is_empty());
+        assert!(cfg
+            .endpoints
+            .iter()
+            .any(|u| u.as_str() == DEFAULT_UPDATER_ENDPOINT));
+    }
 }
