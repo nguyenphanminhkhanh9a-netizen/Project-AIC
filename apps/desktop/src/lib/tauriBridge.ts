@@ -1,6 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { OverlayGeometry, OverlayState, SidecarConnectionInfo, SidecarStatus } from './types';
+import type {
+  AppUpdateStatus,
+  OverlayGeometry,
+  OverlayState,
+  SidecarConnectionInfo,
+  SidecarStatus,
+} from './types';
 
 declare global {
   interface Window {
@@ -15,6 +21,23 @@ const DEFAULT_OVERLAY_STATE: OverlayState = {
   autoShowOnMinimize: true,
   width: 420,
   height: 640,
+};
+
+export const DEFAULT_APP_UPDATE_STATUS: AppUpdateStatus = {
+  state: 'unconfigured',
+  currentVersion: '0.5.0',
+  latestVersion: null,
+  releaseNotes: null,
+  publishedAt: null,
+  downloadedBytes: 0,
+  totalBytes: null,
+  percent: 0,
+  autoCheckOnStartup: true,
+  signingConfigured: false,
+  lastCheckedAt: null,
+  message:
+    'Chức năng tự cập nhật chỉ khả dụng khi chạy trong ứng dụng desktop đã ký số.',
+  errorMessage: null,
 };
 
 export function isTauriRuntime(): boolean {
@@ -178,5 +201,51 @@ export async function listenOverlayDismissHover(
   }
   return listen<{ hovered?: boolean }>('overlay-dismiss-hover', (event) => {
     handler(Boolean(event.payload?.hovered));
+  });
+}
+
+export async function getAppUpdateStatus(): Promise<AppUpdateStatus> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_APP_UPDATE_STATUS };
+  }
+  return invoke<AppUpdateStatus>('get_app_update_status');
+}
+
+export async function setUpdaterAutoCheck(enabled: boolean): Promise<AppUpdateStatus> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_APP_UPDATE_STATUS, autoCheckOnStartup: enabled };
+  }
+  return invoke<AppUpdateStatus>('set_updater_auto_check', { enabled });
+}
+
+export async function checkForAppUpdate(): Promise<AppUpdateStatus> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_APP_UPDATE_STATUS };
+  }
+  return invoke<AppUpdateStatus>('check_for_app_update');
+}
+
+export async function downloadAppUpdate(): Promise<AppUpdateStatus> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_APP_UPDATE_STATUS };
+  }
+  return invoke<AppUpdateStatus>('download_app_update');
+}
+
+export async function restartToApplyUpdate(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('restart_to_apply_update');
+}
+
+export async function listenAppUpdateStateChanged(
+  handler: (status: AppUpdateStatus) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<AppUpdateStatus>('app-update-state-changed', (event) => {
+    handler(event.payload);
   });
 }

@@ -1,13 +1,14 @@
 import React from 'react';
 import type {
   AIAccessMode,
+  AppUpdateStatus,
   HealthResponse,
   OverlayState,
   PublicConfigResponse,
   SidecarLifecycleState,
   VoicePipelineState,
 } from '../lib/types';
-import { IconMouseLock, IconPin, IconSpark, IconSticker } from './Icons';
+import { IconDownload, IconMouseLock, IconPin, IconRefresh, IconSpark, IconSticker } from './Icons';
 
 interface TopGlassHeaderProps {
   characterName: string;
@@ -22,6 +23,9 @@ interface TopGlassHeaderProps {
   handsFreeEnabled?: boolean;
   voiceState?: VoicePipelineState;
   overlayState: OverlayState;
+  appUpdateStatus?: AppUpdateStatus | null;
+  onOpenUpdatesTab?: () => void;
+  onRestartToUpdate?: () => void;
   onToggleOverlay: () => void;
   onToggleAlwaysOnTop: () => void;
   onToggleClickThrough: () => void;
@@ -45,6 +49,9 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   activeLlmAccessMode = null,
   wsConnected,
   overlayState,
+  appUpdateStatus = null,
+  onOpenUpdatesTab,
+  onRestartToUpdate,
   onToggleOverlay,
   onToggleAlwaysOnTop,
   onToggleClickThrough,
@@ -93,6 +100,37 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
       </div>
 
       <div className="header-pills">
+        {appUpdateStatus?.state === 'ready_to_restart' && (
+          <button
+            type="button"
+            className="header-update-pill header-update-pill--ready"
+            onClick={() => {
+              onRestartToUpdate?.();
+            }}
+          >
+            <IconRefresh size={13} />
+            <span>Khởi động lại để cập nhật</span>
+          </button>
+        )}
+        {appUpdateStatus?.state === 'available' && appUpdateStatus.latestVersion && (
+          <button
+            type="button"
+            className="header-update-pill header-update-pill--available"
+            onClick={() => {
+              onOpenUpdatesTab?.();
+            }}
+          >
+            <IconDownload size={13} />
+            <span>Có bản mới v{appUpdateStatus.latestVersion}</span>
+          </button>
+        )}
+        {appUpdateStatus?.state === 'downloading' && (
+          <span className="header-update-pill header-update-pill--downloading" role="status">
+            <IconRefresh size={13} />
+            <span>Đang tải cập nhật {appUpdateStatus.percent}%</span>
+          </span>
+        )}
+
         <div className={pillClass} role="status" aria-live="polite" title={technicalTooltip}>
           <span className="status-dot" aria-hidden="true" />
           <span>{statusText}</span>
