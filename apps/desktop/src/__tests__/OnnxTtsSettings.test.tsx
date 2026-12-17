@@ -700,7 +700,7 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
     });
 
     await act(async () => {
-      await result.current.downloadOnnxBert();
+      await result.current.downloadOnnxBert('D:\\CustomBert');
     });
     expect(result.current.onnxBertStatus?.state).toBe('downloading');
     const beforePoll = bertStatusCalls;
@@ -710,6 +710,11 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
     });
 
     expect(bertStatusCalls).toBe(beforePoll + 1);
+    expect(
+      fetchMock.mock.calls.some((call) =>
+        String(call[0]).includes('/api/v1/providers/tts/onnx/bert/status?bert_model_dir=D%3A%5CCustomBert'),
+      ),
+    ).toBe(true);
     expect(result.current.onnxBertStatus?.state).toBe('completed');
     expect(result.current.onnxBertStatus?.ready).toBe(true);
 
@@ -883,9 +888,10 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
       expect(savedArg.sdpRatio).toBeUndefined();
     });
 
-    // Switch to manual mode -> sliders appear -> reset returns to auto
+    // Switch to manual mode -> sliders seed from effective_default_prosody (1.08 / 0.62) -> reset returns to auto
     fireEvent.click(screen.getByRole('radio', { name: /Tùy chỉnh thủ công/i }));
-    expect(screen.getByText(/Tốc độ nói \(length_scale:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Tốc độ nói \(length_scale: 1\.08\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Nhấn nhá ngữ điệu \(sdp_ratio: 0\.62\)/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Khôi phục chuẩn gói giọng/i }));
     expect(screen.queryByText(/Tốc độ nói \(length_scale:/i)).toBeNull();
 

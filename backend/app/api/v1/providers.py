@@ -1203,8 +1203,8 @@ def _validate_onnx_character_id(character_id: str) -> str:
     return clean_id
 
 
-def _invalidate_onnx_tts_cache(request: Request, character_id: str) -> None:
-    onnx_cache = getattr(request.app.state, "onnx_tts_cache", None)
+def _invalidate_onnx_tts_cache(app_state: Any, character_id: str) -> None:
+    onnx_cache = getattr(app_state, "onnx_tts_cache", None)
     if isinstance(onnx_cache, dict):
         cached = onnx_cache.pop(character_id, None)
         if cached is not None and hasattr(cached, "unload"):
@@ -1215,11 +1215,12 @@ def _get_onnx_downloader(request: Request) -> OnnxVoiceCatalogDownloader:
     existing = getattr(request.app.state, "onnx_voice_downloader", None)
     if isinstance(existing, OnnxVoiceCatalogDownloader):
         return existing
+    app_state = request.app.state
     downloader = OnnxVoiceCatalogDownloader(
         install_root=CustomAssetStore().root_dir,
-        on_install_complete=lambda char_id: _invalidate_onnx_tts_cache(request, char_id),
+        on_install_complete=lambda char_id: _invalidate_onnx_tts_cache(app_state, char_id),
     )
-    request.app.state.onnx_voice_downloader = downloader
+    app_state.onnx_voice_downloader = downloader
     return downloader
 
 
@@ -1386,7 +1387,7 @@ async def import_onnx_voice_pack_endpoint(
             with contextlib.suppress(OSError):
                 tmp_path.unlink()
 
-    _invalidate_onnx_tts_cache(request, clean_id)
+    _invalidate_onnx_tts_cache(request.app.state, clean_id)
 
     db = _get_db_manager(request)
     saved_bert_dir: str | None = None

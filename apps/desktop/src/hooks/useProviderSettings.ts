@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidecarApiClient } from '../lib/apiClient';
 import type {
   AccessModeDescriptor,
@@ -198,6 +198,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [onnxBertStatus, setOnnxBertStatus] = useState<OnnxBertStatus | null>(null);
   const [onnxSoulSetupDismissed, setOnnxSoulSetupDismissed] = useState<boolean | null>(null);
   const [isOnnxBusy, setIsOnnxBusy] = useState(false);
+  const activeBertTargetDirRef = useRef<string | null>(null);
 
   const client = useMemo(
     () => (connection ? new SidecarApiClient(connection) : null),
@@ -1183,7 +1184,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       }
       inFlight = true;
       void client
-        .getOnnxBertStatus()
+        .getOnnxBertStatus(activeBertTargetDirRef.current)
         .then((next) => {
           if (cancelled) {
             return;
@@ -1208,6 +1209,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       if (!client) {
         return null;
       }
+      activeBertTargetDirRef.current = targetDir?.trim() || null;
       setIsOnnxBusy(true);
       try {
         const status = await client.downloadOnnxBert(targetDir);

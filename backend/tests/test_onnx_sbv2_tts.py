@@ -1669,7 +1669,6 @@ class TestOnnxThreeTierProsodyAndSoulSetup:
         from fastapi.testclient import TestClient
 
         from app.domain.contracts import AICapability, AIExecutionRequest
-        from app.main import app as test_app
         from app.providers.local_strategy import LocalAccessStrategy
         from app.providers.onnx_sbv2_tts import (
             OnnxStyleBertVits2TTSProvider,
@@ -1791,14 +1790,18 @@ class TestOnnxThreeTierProsodyAndSoulSetup:
         assert recorded_sdp == [pytest.approx(0.62)]
 
         # 3. Preview API: prosody_mode='auto' uses pack_manifest (0.62)
-        monkeypatch.setattr(settings, "session_token", "prosody-token")
-        monkeypatch.setenv("AIC_DATABASE_PATH", str(tmp_path / "app.db"))
-        monkeypatch.setenv("AIC_CUSTOM_CHARACTERS_DIR", str(tmp_path / "custom_chars"))
-        recorded_sdp.clear()
+        test_app = create_app()
+        test_app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "preview_app.db"))
+        test_app.state.auto_warmup_onnx_on_boot = False
+        test_app.state.auto_start_gpt_sovits_on_boot = False
         test_app.state.characters_dir = chars_dir
         test_app.state.onnx_phonemizer_installed_override = True
         test_app.state.onnx_session_factory = lambda _p: _FakeSession()
         test_app.state.onnx_phonemizer = _FakePhonemizer()
+        monkeypatch.setattr(settings, "session_token", "prosody-token")
+        monkeypatch.setattr(settings, "database_path", str(tmp_path / "preview_app.db"))
+        monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))
+        recorded_sdp.clear()
         with TestClient(test_app) as client:
             resp = client.post(
                 "/api/v1/providers/tts/onnx/preview",
@@ -1820,16 +1823,18 @@ class TestOnnxThreeTierProsodyAndSoulSetup:
         import io
         import zipfile
 
-        from fastapi.testclient import TestClient
-
         from app.core.config import settings
-        from app.main import app as test_app
+        from app.storage.database import DatabaseManager
 
-        monkeypatch.setattr(settings, "session_token", "cache-token")
-        monkeypatch.setenv("AIC_DATABASE_PATH", str(tmp_path / "app.db"))
-        monkeypatch.setenv("AIC_CUSTOM_CHARACTERS_DIR", str(tmp_path / "custom_chars"))
+        test_app = create_app()
+        test_app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "import_app.db"))
+        test_app.state.auto_warmup_onnx_on_boot = False
+        test_app.state.auto_start_gpt_sovits_on_boot = False
         test_app.state.characters_dir = tmp_path / "characters"
         (tmp_path / "characters").mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(settings, "session_token", "cache-token")
+        monkeypatch.setattr(settings, "database_path", str(tmp_path / "import_app.db"))
+        monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))
 
         unload_calls = 0
 
@@ -1983,14 +1988,16 @@ class TestOnnxThreeTierProsodyAndSoulSetup:
     def test_onnx_soul_setup_state_endpoint_auth_and_persistence(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from fastapi.testclient import TestClient
-
         from app.core.config import settings
-        from app.main import app as test_app
+        from app.storage.database import DatabaseManager
 
+        test_app = create_app()
+        test_app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "setup_app.db"))
+        test_app.state.auto_warmup_onnx_on_boot = False
+        test_app.state.auto_start_gpt_sovits_on_boot = False
         monkeypatch.setattr(settings, "session_token", "setup-token")
-        monkeypatch.setenv("AIC_DATABASE_PATH", str(tmp_path / "app.db"))
-        monkeypatch.setenv("AIC_CUSTOM_CHARACTERS_DIR", str(tmp_path / "custom_chars"))
+        monkeypatch.setattr(settings, "database_path", str(tmp_path / "setup_app.db"))
+        monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))
         headers = {"X-AIC-Session-Token": "setup-token"}
 
         with TestClient(test_app) as client:
@@ -2015,3 +2022,61 @@ class TestOnnxThreeTierProsodyAndSoulSetup:
             r2 = client.get("/api/v1/providers/tts/onnx/setup-state", headers=headers)
             assert r2.status_code == 200
             assert r2.json() == {"dismissed": True}
+
+    @pytest.mark.asyncio
+    async def test_deberta_downloader_preserves_custom_target_dir_in_status_polling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hashlib
+
+        import httpx
+
+        import app.providers.onnx_jp_bert as bert_mod
+        from app.providers.onnx_jp_bert import (
+            DEBERTA_ONNX_MODEL_URL,
+            DEBERTA_ONNX_VOCAB_URL,
+        )
+
+        model_bytes = b"custom-deberta-onnx"
+        vocab_bytes = b"[CLS]\n[SEP]\n"
+
+        def _handler(req: httpx.Request) -> httpx.Response:
+            url = str(req.url)
+            if url == DEBERTA_ONNX_MODEL_URL:
+                return httpx.Response(
+                    200,
+                    content=model_bytes,
+                    headers={"Content-Length": str(len(model_bytes))},
+                )
+            if url == DEBERTA_ONNX_VOCAB_URL:
+                return httpx.Response(
+                    200,
+                    content=vocab_bytes,
+                    headers={"Content-Length": str(len(vocab_bytes))},
+                )
+            return httpx.Response(404)
+
+        monkeypatch.setattr(
+            bert_mod,
+            "DEBERTA_ONNX_MODEL_SHA256",
+            hashlib.sha256(model_bytes).hexdigest(),
+        )
+        monkeypatch.setattr(
+            bert_mod,
+            "DEBERTA_ONNX_VOCAB_SHA256",
+            hashlib.sha256(vocab_bytes).hexdigest(),
+        )
+        managed_dir = tmp_path / "managed_c"
+        custom_dir = tmp_path / "custom_d"
+        downloader = OnnxDebertaDownloader(
+            managed_dir=managed_dir,
+            transport=httpx.MockTransport(_handler),
+            min_free_bytes=1,
+        )
+        await downloader.start_download(target_dir=str(custom_dir))
+        if downloader._task is not None:
+            await downloader._task
+        status = downloader.get_status()
+        assert status.ready is True
+        assert status.state == "completed"
+        assert status.source_kind == "external"

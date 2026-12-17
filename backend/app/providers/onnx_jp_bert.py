@@ -538,6 +538,7 @@ class OnnxDebertaDownloader:
         self._task: asyncio.Task[None] | None = None
         self._status = OnnxBertStatus()
         self._part_paths: list[Path] = []
+        self._active_target_dir: Path | None = None
 
     def get_status(
         self,
@@ -548,9 +549,19 @@ class OnnxDebertaDownloader:
     ) -> OnnxBertStatus:
         """Return sanitized DeBERTa status combining active download state & disk readiness."""
         eff_managed = managed_dir if managed_dir is not None else self._default_managed_dir
+        clean_ext = str(external_dir).strip() if external_dir is not None else ""
+        eff_external: str | Path | None = (
+            external_dir
+            if clean_ext
+            else (
+                self._active_target_dir
+                if self._active_target_dir is not None and self._active_target_dir != eff_managed
+                else None
+            )
+        )
         try:
             resolved, source_kind = resolve_deberta_model_dir(
-                external_dir, managed_dir=eff_managed, bundled_dir=bundled_dir
+                eff_external, managed_dir=eff_managed, bundled_dir=bundled_dir
             )
         except ValueError:
             resolved, source_kind = None, "missing"
@@ -622,6 +633,7 @@ class OnnxDebertaDownloader:
                 return self.get_status()
 
             dest_dir = self._resolve_target_dir(target_dir)
+            self._active_target_dir = dest_dir
             if _has_deberta_files(dest_dir):
                 self._status = OnnxBertStatus(
                     ready=True,

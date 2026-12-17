@@ -1707,7 +1707,21 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                 className={`onnx-prosody-mode-btn ${
                                   onnxProsodyMode === 'custom' ? 'is-active' : ''
                                 }`}
-                                onClick={() => setOnnxProsodyMode('custom')}
+                                onClick={() => {
+                                  if (
+                                    onnxProsodyMode === 'auto' &&
+                                    inferFrontendProsodyMode(onnxExtra) === 'auto' &&
+                                    onnxPackInspection?.effective_default_prosody
+                                  ) {
+                                    setOnnxLengthScale(
+                                      onnxPackInspection.effective_default_prosody.length_scale,
+                                    );
+                                    setOnnxSdpRatio(
+                                      onnxPackInspection.effective_default_prosody.sdp_ratio,
+                                    );
+                                  }
+                                  setOnnxProsodyMode('custom');
+                                }}
                               >
                                 Tùy chỉnh thủ công
                               </button>

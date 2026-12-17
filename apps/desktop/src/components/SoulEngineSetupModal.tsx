@@ -28,6 +28,45 @@ export const SoulEngineSetupModal: React.FC<SoulEngineSetupModalProps> = ({
   const pct = Math.max(0, Math.min(100, Math.round(bertStatus.progress_percent || 0)));
   const hasError = bertStatus.state === 'failed' || Boolean(bertStatus.error);
 
+  if (isDownloading) {
+    return (
+      <div className="soul-setup-floating-card" role="status" aria-live="polite">
+        <div className="soul-setup-modal-header">
+          <span className="soul-setup-modal-icon" aria-hidden="true">
+            <IconSpark size={16} />
+          </span>
+          <h2 className="soul-setup-modal-title">Đang cài Bộ não Ngữ điệu (DeBERTa)</h2>
+        </div>
+
+        <div className="soul-setup-progress-box">
+          <div className="updater-progress-header">
+            <span>
+              {bertStatus.state === 'verifying'
+                ? 'Đang xác minh toàn vẹn SHA-256…'
+                : 'Đang tải bộ não ngữ điệu…'}
+            </span>
+            <span>
+              {pct}% · {formatMb(bertStatus.downloaded_bytes)} /{' '}
+              {bertStatus.total_bytes > 0 ? formatMb(bertStatus.total_bytes) : '623 MB'}
+            </span>
+          </div>
+          <div className="updater-progress-track">
+            <div className="updater-progress-fill" style={{ width: `${pct}%` }} />
+          </div>
+          <div className="soul-setup-modal-actions">
+            <button
+              type="button"
+              className="overlay-btn-secondary"
+              onClick={onCancelDownload}
+            >
+              Hủy tải ({pct}%)
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="soul-setup-modal-backdrop"
@@ -50,7 +89,7 @@ export const SoulEngineSetupModal: React.FC<SoulEngineSetupModalProps> = ({
           mọi bản cập nhật ứng dụng.
         </p>
 
-        {hasError && !isDownloading && (
+        {hasError && (
           <div className="soul-setup-modal-error" role="alert">
             <IconAlert size={15} />
             <span>
@@ -59,53 +98,25 @@ export const SoulEngineSetupModal: React.FC<SoulEngineSetupModalProps> = ({
           </div>
         )}
 
-        {isDownloading ? (
-          <div className="soul-setup-progress-box">
-            <div className="updater-progress-header">
-              <span>
-                {bertStatus.state === 'verifying'
-                  ? 'Đang xác minh toàn vẹn SHA-256…'
-                  : 'Đang tải bộ não ngữ điệu…'}
-              </span>
-              <span>
-                {pct}% · {formatMb(bertStatus.downloaded_bytes)} /{' '}
-                {bertStatus.total_bytes > 0 ? formatMb(bertStatus.total_bytes) : '623 MB'}
-              </span>
-            </div>
-            <div className="updater-progress-track">
-              <div className="updater-progress-fill" style={{ width: `${pct}%` }} />
-            </div>
-            <div className="soul-setup-modal-actions">
-              <button
-                type="button"
-                className="overlay-btn-secondary"
-                onClick={onCancelDownload}
-              >
-                Hủy tải ({pct}%)
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="soul-setup-modal-actions">
-            <button
-              type="button"
-              className="settings-primary-btn"
-              disabled={isBusy}
-              onClick={onDownload}
-            >
-              <IconDownload size={14} />
-              <span>{hasError ? 'Thử lại tải ngay' : 'Tải ngay (Khuyên dùng)'}</span>
-            </button>
-            <button
-              type="button"
-              className="overlay-btn-secondary"
-              disabled={isBusy}
-              onClick={onDismiss}
-            >
-              Để sau
-            </button>
-          </div>
-        )}
+        <div className="soul-setup-modal-actions">
+          <button
+            type="button"
+            className="settings-primary-btn"
+            disabled={isBusy}
+            onClick={onDownload}
+          >
+            <IconDownload size={14} />
+            <span>{hasError ? 'Thử lại tải ngay' : 'Tải ngay (Khuyên dùng)'}</span>
+          </button>
+          <button
+            type="button"
+            className="overlay-btn-secondary"
+            disabled={isBusy}
+            onClick={onDismiss}
+          >
+            Để sau
+          </button>
+        </div>
       </div>
     </div>
   );

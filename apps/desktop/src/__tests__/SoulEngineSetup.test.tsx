@@ -273,6 +273,9 @@ describe('SoulEngineSetupModal & Degraded-Mode Notice', () => {
       />,
     );
 
+    // Non-blocking floating card during download (no blocking dialog backdrop)
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('status')).toBeInTheDocument();
     expect(screen.getByText(/45%\s*·\s*280 MB/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Hủy tải \(45%\)/i }));
     expect(onCancelDownload).toHaveBeenCalledTimes(1);
