@@ -1,61 +1,75 @@
-"""Character Songbook domain contracts (PR #61 / ADR-008 / ADR-009 / ADR-015)."""
+"""Domain contracts for the Companion Music Player (Hộp Nhạc Đồng Hành)."""
 
 from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-SongKind = Literal["humming", "full_song"]
-SongTrigger = Literal["idle_humming", "user_request", "comfort_accepted"]
-SongSource = Literal["uploaded", "vn_pack", "builtin"]
+MusicMood = Literal["soothing", "melancholy", "chill", "upbeat"]
+MusicMoodSource = Literal["auto", "user"]
+MusicTrigger = Literal["user_request", "comfort_accepted"]
+MusicSource = Literal["uploaded", "local_dir", "vn_pack", "builtin"]
 
-
-class SongLyricLine(BaseModel):
-    """Single timestamped lyric line (strictly optional, never contains host paths)."""
-
-    time_s: float = Field(ge=0.0)
-    text_ja: str = ""
-    text_vi: str = ""
+MUSIC_MOODS: tuple[MusicMood, ...] = ("soothing", "melancholy", "chill", "upbeat")
 
 
 class SongEntry(BaseModel):
-    """Public character songbook entry (zero host filesystem paths)."""
+    """Metadata for one playable companion music track."""
 
     id: str
     title: str
+    artist: str | None = None
     aliases: list[str] = Field(default_factory=list)
-    kind: SongKind
-    moods: list[str] = Field(default_factory=list)
-    source: SongSource
-    mime_type: str
-    file_size_bytes: int = Field(ge=0)
-    lyrics: list[SongLyricLine] = Field(default_factory=list)
+    mood: MusicMood = "chill"
+    mood_source: MusicMoodSource = "auto"
+    duration_s: float | None = Field(default=None, ge=0.0, le=86400.0, allow_inf_nan=False)
+    source: MusicSource = "uploaded"
+    file_name: str
+
+
+class SongEntryUpdate(BaseModel):
+    """Partial update payload for editing a music track's metadata/mood."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    artist: str | None = Field(default=None, max_length=120)
+    mood: MusicMood | None = None
+    aliases: list[str] | None = None
 
 
 class SongbookSettings(BaseModel):
-    """Per-character songbook & idle humming easter egg preferences."""
+    """Per-character settings for the Companion Music Player."""
 
-    humming_easter_egg_enabled: bool = True
-    humming_probability: float = Field(default=0.25, ge=0.0, le=1.0)
-    humming_volume: float = Field(default=0.65, ge=0.05, le=1.0)
-    song_volume: float = Field(default=0.85, ge=0.05, le=1.0)
+    model_config = ConfigDict(extra="ignore")
+
+    comfort_offer_enabled: bool = True
+    music_volume: float = Field(default=0.75, ge=0.0, le=1.0, allow_inf_nan=False)
+    local_music_dir: str | None = Field(default=None, exclude=True)
+    has_local_music_dir: bool = False
+    local_music_folder_name: str | None = None
 
 
 class SongbookSettingsUpdate(BaseModel):
-    """Partial update payload for per-character songbook settings."""
+    """Partial update payload for companion music settings."""
 
-    humming_easter_egg_enabled: bool | None = None
-    humming_probability: float | None = Field(default=None, ge=0.0, le=1.0)
-    humming_volume: float | None = Field(default=None, ge=0.05, le=1.0)
-    song_volume: float | None = Field(default=None, ge=0.05, le=1.0)
+    comfort_offer_enabled: bool | None = None
+    music_volume: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    local_music_dir: str | None = None
+
+
+def _default_mood_counts() -> dict[MusicMood, int]:
+    return {
+        "soothing": 0,
+        "melancholy": 0,
+        "chill": 0,
+        "upbeat": 0,
+    }
 
 
 class SongbookListResponse(BaseModel):
-    """Response payload for `GET /api/v1/characters/{character_id}/songs`."""
+    """API response listing a character's music tracks and settings."""
 
     character_id: str
+    settings: SongbookSettings
     songs: list[SongEntry] = Field(default_factory=list)
-    humming_count: int = 0
-    full_song_count: int = 0
-    settings: SongbookSettings = Field(default_factory=SongbookSettings)
+    mood_counts: dict[MusicMood, int] = Field(default_factory=_default_mood_counts)

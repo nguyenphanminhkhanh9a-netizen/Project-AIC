@@ -344,11 +344,11 @@ class ConversationOrchestrator:
                 type(exc).__name__,
             )
 
-        if turn_plan.stop_singing:
+        if turn_plan.stop_music:
             await self._session_hub.broadcast(
                 conversation_id,
                 EventEnvelope.create(
-                    event_type=EventType.CHARACTER_SINGING_STOP,
+                    event_type=EventType.MUSIC_STOP,
                     conversation_id=conversation_id,
                     turn_id=resolved_turn_id,
                     payload={"character_id": character_id, "reason": "user_request"},
@@ -846,26 +846,28 @@ class ConversationOrchestrator:
                 )
 
         if (
-            turn_plan.song_to_play is not None
+            turn_plan.music_to_play is not None
             and not self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id)
         ):
-            song = turn_plan.song_to_play
+            song = turn_plan.music_to_play
             await self._session_hub.broadcast(
                 conversation_id,
                 EventEnvelope.create(
-                    event_type=EventType.CHARACTER_SINGING,
+                    event_type=EventType.MUSIC_PLAY,
                     conversation_id=conversation_id,
                     turn_id=resolved_turn_id,
                     payload={
                         "song_id": song.id,
                         "character_id": character_id,
                         "title": song.title,
-                        "kind": song.kind,
+                        "artist": song.artist,
+                        "mood": song.mood,
+                        "duration_s": song.duration_s,
+                        "source": song.source,
                         "trigger": turn_plan.trigger,
                         "audio_url": f"/api/v1/characters/{character_id}/songs/{song.id}/audio",
                         "volume": turn_plan.volume,
                         "emotion": turn_plan.emotion,
-                        "lyrics": [line.model_dump(mode="json") for line in song.lyrics],
                         "turn_id": resolved_turn_id,
                     },
                 ),

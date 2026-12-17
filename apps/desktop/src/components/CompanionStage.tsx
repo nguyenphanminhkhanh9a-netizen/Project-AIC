@@ -2,10 +2,18 @@ import React from 'react';
 import cozyStudyScene from '../assets/scenes/cozy-study.svg';
 import sakuraNightScene from '../assets/scenes/sakura-night.svg';
 import sunsetWarmScene from '../assets/scenes/sunset-warm.svg';
-import type { ActiveSingingState, MouthLevel, ScenePresetId, VnRenderState } from '../lib/types';
+import type {
+  ActiveMusicState,
+  MouthLevel,
+  MusicPlaybackState,
+  ScenePresetId,
+  SidecarConnectionInfo,
+  SongEntry,
+  VnRenderState,
+} from '../lib/types';
 import { AvatarStage } from './AvatarStage';
 import { EmotionEffectsLayer } from './EmotionEffectsLayer';
-import { IconMusicNote } from './Icons';
+import { MusicDiscWidget } from './MusicDiscWidget';
 
 const SCENE_BACKGROUNDS: Record<ScenePresetId, { url: string; label: string }> = {
   default: { url: sakuraNightScene, label: 'Đêm Anh Đào' },
@@ -26,9 +34,16 @@ interface CompanionStageProps {
   transitionMs?: number;
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onPreviousUrlReleased?: (url: string) => void;
-  activeSinging?: ActiveSingingState | null;
-  activeSongLyric?: string | null;
-  onStopSinging?: () => void;
+  activeMusic?: ActiveMusicState | null;
+  musicPlaybackState?: MusicPlaybackState;
+  connection?: SidecarConnectionInfo | null;
+  showMusicWidget?: boolean;
+  onPlayMusicEntry?: (song: SongEntry) => void | Promise<void>;
+  onToggleMusicPause?: () => void | Promise<void>;
+  onStopMusic?: () => void;
+  onNextMusic?: () => void | Promise<void>;
+  onSeekMusic?: (timeS: number) => void;
+  onMusicVolumeChange?: (volume: number) => void;
 }
 
 function resolveStageKanji(characterName: string): string {
@@ -54,9 +69,16 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   transitionMs = 260,
   loadVnAssetBlob,
   onPreviousUrlReleased,
-  activeSinging = null,
-  activeSongLyric = null,
-  onStopSinging,
+  activeMusic = null,
+  musicPlaybackState,
+  connection = null,
+  showMusicWidget = false,
+  onPlayMusicEntry,
+  onToggleMusicPause,
+  onStopMusic,
+  onNextMusic,
+  onSeekMusic,
+  onMusicVolumeChange,
 }) => {
   const stageKanji = resolveStageKanji(characterName);
 
@@ -90,32 +112,19 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
         {stageKanji}
       </p>
 
-      {activeSinging && (
-        <div
-          className="stage-singing-bar"
-          role="status"
-          aria-label="Trạng thái phát nhạc nhân vật"
-        >
-          <span className="stage-singing-icon">
-            <IconMusicNote size={15} />
-          </span>
-          <div className="stage-singing-copy">
-            <span className="stage-singing-meta">
-              {activeSinging.kind === 'humming' ? 'Đang khẽ ngân nga' : 'Đang hát'} ·{' '}
-              <strong>{activeSinging.title}</strong>
-            </span>
-            {activeSongLyric && <span className="stage-singing-lyric">{activeSongLyric}</span>}
-          </div>
-          {onStopSinging && (
-            <button
-              type="button"
-              className="btn-glass-subtle stage-singing-stop-btn"
-              onClick={onStopSinging}
-            >
-              Dừng hát
-            </button>
-          )}
-        </div>
+      {showMusicWidget && musicPlaybackState && onToggleMusicPause && onStopMusic && (
+        <MusicDiscWidget
+          activeMusic={activeMusic}
+          playbackState={musicPlaybackState}
+          characterId={characterId}
+          connection={connection}
+          onPlayMusicEntry={onPlayMusicEntry}
+          onTogglePause={onToggleMusicPause}
+          onStop={onStopMusic}
+          onNext={onNextMusic}
+          onSeek={onSeekMusic}
+          onVolumeChange={onMusicVolumeChange}
+        />
       )}
 
       <div className="character-stage-slot">

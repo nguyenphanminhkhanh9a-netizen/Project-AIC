@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { resolveCharacterShortKanji } from '../lib/characterDisplay';
 import type {
-  ActiveSingingState,
+  ActiveMusicState,
   CharacterAssetSummary,
   CharacterSummary,
   EmotionKey,
@@ -49,9 +49,10 @@ export interface CharactersPanelProps {
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onCycleVnVariant?: () => void;
   connection?: SidecarConnectionInfo | null;
-  activeSinging?: ActiveSingingState | null;
-  onPlaySongPreview?: (song: SongEntry) => void | Promise<void>;
-  onStopSinging?: () => void;
+  activeMusic?: ActiveMusicState | null;
+  onPlayMusicEntry?: (song: SongEntry) => void | Promise<void>;
+  onStopMusic?: () => void;
+  onMusicVolumeSync?: (volume: number) => void;
   onOpenSettings: () => void;
   onBackToStage: () => void;
 }
@@ -143,9 +144,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   loadVnAssetBlob,
   onCycleVnVariant,
   connection = null,
-  activeSinging = null,
-  onPlaySongPreview,
-  onStopSinging,
+  activeMusic = null,
+  onPlayMusicEntry,
+  onStopMusic,
+  onMusicVolumeSync,
   onOpenSettings,
   onBackToStage,
 }) => {
@@ -167,6 +169,22 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     setStatusToast(null);
     setErrorMessage(null);
   }, [character?.character_id]);
+
+  const handleSongbookNotify = useCallback(
+    (notice: { variant: 'info' | 'success' | 'error'; title: string; subtitle?: string }) => {
+      if (notice.variant === 'error') {
+        setErrorMessage(notice.subtitle ?? notice.title);
+      } else {
+        setErrorMessage(null);
+        setStatusToast({
+          variant: notice.variant,
+          title: notice.title,
+          subtitle: notice.subtitle,
+        });
+      }
+    },
+    [],
+  );
 
   // Dynamically combine core emotion list with any extra emotions present in assets
   const dynamicEmotionList = useMemo(() => {
@@ -407,21 +425,11 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           <SongbookSection
             characterId={currentCharacterId}
             connection={connection}
-            activeSinging={activeSinging}
-            onPlaySongPreview={onPlaySongPreview}
-            onStopSinging={onStopSinging}
-            onNotify={(notice) => {
-              if (notice.variant === 'error') {
-                setErrorMessage(notice.subtitle ?? notice.title);
-              } else {
-                setErrorMessage(null);
-                setStatusToast({
-                  variant: notice.variant,
-                  title: notice.title,
-                  subtitle: notice.subtitle,
-                });
-              }
-            }}
+            activeMusic={activeMusic}
+            onPlayMusicEntry={onPlayMusicEntry}
+            onStopMusic={onStopMusic}
+            onMusicVolumeSync={onMusicVolumeSync}
+            onNotify={handleSongbookNotify}
           />
 
           <div className="wardrobe-top-card wardrobe-controls-card">
