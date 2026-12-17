@@ -69,6 +69,13 @@ export const IconArrowLeft: React.FC<IconProps> = ({ size = 16, className }) => 
   </svg>
 );
 
+export const IconArrowRight: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <path d="M5 12h14" />
+    <path d="m12 5 7 7-7 7" />
+  </svg>
+);
+
 export const IconCpu: React.FC<IconProps> = ({ size = 16, className }) => (
   <svg {...baseSvgProps(size, className)}>
     <rect x="4" y="4" width="16" height="16" rx="2" />
