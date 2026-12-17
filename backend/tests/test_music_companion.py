@@ -1165,6 +1165,147 @@ class TestPR65PolishVoiceKatakanaAndDirector:
         assert "[Companion Music Context]" in instruction
         assert "[Singing & Songbook Context]" not in instruction
 
+    def test_director_round1_review_fixes_comfort_2turn_negation_id128_and_terms(self) -> None:
+        now = [500.0]
+        director = SongbookDirector(rng=lambda: 0.0, clock=lambda: now[0])
+        long_id = "local_" + ("a" * 74)  # 80 chars total (> 64, <= 128)
+        songs = [
+            SongEntry(
+                id="s_upbeat",
+                title="Party Jump",
+                mood="upbeat",
+                source="uploaded",
+                file_name="upbeat.wav",
+            ),
+            SongEntry(
+                id=long_id,
+                title="Warm Evening",
+                mood="soothing",
+                source="uploaded",
+                file_name="warm.wav",
+            ),
+        ]
+        cfg = SongbookSettings(comfort_offer_enabled=True)
+
+        # 1. [M-2] Fast-stop negation guards
+        for non_stop in (
+            "Đừng tắt nhạc nhé",
+            "Không cần tắt nhạc đâu",
+            "Không tắt nhạc",
+            "Don't stop music",
+            "音楽を止めないで",
+        ):
+            assert SongbookDirector.detect_fast_stop_request(non_stop) is False, non_stop
+        assert SongbookDirector.detect_fast_stop_request("Tắt nhạc đi") is True
+
+        # 2. [L-2] Asking about "bài tập?" with comforting emotion must NOT trigger music cooldown
+        ctx_hw = director.build_turn_context(
+            conversation_id="c-hw",
+            character_id="miku_nakano",
+            user_text="Mình hơi mệt",
+            songs=songs,
+            settings=cfg,
+        )
+        director.resolve_post_llm_action(
+            conversation_id="c-hw",
+            character_id="miku_nakano",
+            user_text="Mình hơi mệt",
+            turn=AssistantTurn(
+                text="宿題は終わった？",
+                subtitle_translations={"vi-VN": "Cậu làm bài tập xong chưa?"},
+                emotion=EmotionState(label="comforting", intensity=0.7),
+            ),
+            songs=songs,
+            settings=cfg,
+            pre_context=ctx_hw,
+        )
+        ctx_after_hw = director.build_turn_context(
+            conversation_id="c-hw",
+            character_id="miku_nakano",
+            user_text="Mình vẫn buồn lắm",
+            songs=songs,
+            settings=cfg,
+        )
+        assert ctx_after_hw.comfort_offer_allowed is True
+
+        # 3. [M-1] Two-turn comfort offer acceptance flow
+        ctx_offer = director.build_turn_context(
+            conversation_id="c-2turn",
+            character_id="miku_nakano",
+            user_text="Hôm nay mình áp lực quá",
+            songs=songs,
+            settings=cfg,
+        )
+        assert ctx_offer.comfort_offer_allowed is True
+        director.resolve_post_llm_action(
+            conversation_id="c-2turn",
+            character_id="miku_nakano",
+            user_text="Hôm nay mình áp lực quá",
+            turn=AssistantTurn(
+                text="落ち着いた音楽を流そうか？",
+                subtitle_translations={"vi-VN": "Cậu có muốn nghe một bản nhạc dịu nhẹ không?"},
+                emotion=EmotionState(label="comforting", intensity=0.8),
+            ),
+            songs=songs,
+            settings=cfg,
+            pre_context=ctx_offer,
+        )
+        ctx_accept = director.build_turn_context(
+            conversation_id="c-2turn",
+            character_id="miku_nakano",
+            user_text="Ừ, bật giúp mình đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert ctx_accept.comfort_offer_allowed is False
+        assert ctx_accept.recent_comfort_offer is True
+        joined_accept = "\n".join(ctx_accept.extra_directives)
+        assert "Do NOT proactively offer comfort music" in joined_accept
+        assert "If the user is accepting your previous offer for comforting music" in joined_accept
+
+        # Even if LLM emits emotion="shy" + trigger="user_request" + upbeat song, Phase 2 guards it!
+        plan_accept = director.resolve_post_llm_action(
+            conversation_id="c-2turn",
+            character_id="miku_nakano",
+            user_text="Ừ, bật giúp mình đi",
+            turn=AssistantTurn(
+                text="うん、わかった。",
+                subtitle_translations={"vi-VN": "Ừ, mình hiểu rồi."},
+                emotion=EmotionState(label="shy", intensity=0.6),
+                music_action=MusicAction(type="play", song_id="s_upbeat", trigger="user_request"),
+            ),
+            songs=songs,
+            settings=cfg,
+            pre_context=ctx_accept,
+        )
+        assert plan_accept.music_to_play is not None
+        assert plan_accept.music_to_play.id == long_id
+        assert plan_accept.music_to_play.mood != "upbeat"
+        assert plan_accept.trigger == "comfort_accepted"
+
+        # 4. [L-1] 80-char song.id is NOT truncated in prompt and matches cleanly in Phase 2
+        assert f"id={long_id}" in joined_accept
+
+        # 5. [L-2] Capped library (> 30 tracks) clarifies representative slice in header
+        many = [
+            SongEntry(
+                id=f"s_{i}",
+                title=f"Track {i}",
+                mood=("soothing", "melancholy", "chill", "upbeat")[i % 4],
+                source="uploaded",
+                file_name=f"t{i}.wav",
+            )
+            for i in range(35)
+        ]
+        capped_ctx = director.build_turn_context(
+            conversation_id="c-cap-hdr",
+            character_id="miku_nakano",
+            user_text="Có bài gì?",
+            songs=many,
+            settings=cfg,
+        )
+        assert "showing 30 representative tracks across moods" in "\n".join(capped_ctx.extra_directives)
+
     def test_katakana_middle_dot_uses_space_and_preserves_ellipsis(self) -> None:
         import re
 
