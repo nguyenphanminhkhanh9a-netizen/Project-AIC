@@ -191,6 +191,32 @@ _GENERIC_FILLER_TOKENS = frozenset(
     }
 )
 
+_NOISE_TITLE_TOKENS = frozenset(
+    {
+        "slowed",
+        "reverb",
+        "official",
+        "mv",
+        "video",
+        "audio",
+        "lyrics",
+        "lyric",
+        "hd",
+        "4k",
+        "visualizer",
+        "sped",
+        "nightcore",
+        "version",
+        "ver",
+        "remix",
+        "feat",
+        "ft",
+    }
+)
+
+_SUGGESTION_ORDINAL_TTL_TURNS = 3
+_SUGGESTION_CONFIRM_TTL_TURNS = 2
+
 _NEGATION_GUARDS = (
     "khong muon nghe nhac",
     "dung bat nhac",
@@ -200,6 +226,165 @@ _NEGATION_GUARDS = (
     "dont play music",
     "do not play music",
     "not now",
+)
+
+_ORDINAL_NEGATION_GUARDS = (
+    *_NEGATION_GUARDS,
+    "dung bat",
+    "dung mo",
+    "khong bat",
+    "khong mo",
+    "khong nghe",
+    "khong can",
+    "thoi khoi",
+    "thoi khong",
+)
+
+_ORDINAL_PLAY_CUES = (
+    "bat",
+    "mo",
+    "phat",
+    "nghe",
+    "choi",
+    "play",
+    "nhac",
+    "bai hat",
+    "song",
+    "track",
+)
+
+_ORDINAL_INDEX_PHRASES: tuple[tuple[int, tuple[str, ...]], ...] = (
+    (
+        0,
+        (
+            "bai dau tien",
+            "bai hat dau tien",
+            "bai dau",
+            "bai hat dau",
+            "bai thu nhat",
+            "bai hat thu nhat",
+            "bai thu 1",
+            "bai hat thu 1",
+            "bai so 1",
+            "bai hat so 1",
+            "bai 1",
+            "cai dau tien",
+            "cai thu nhat",
+            "cai thu 1",
+            "cai so 1",
+            "first song",
+            "first one",
+            "first track",
+        ),
+    ),
+    (
+        1,
+        (
+            "bai thu hai",
+            "bai hat thu hai",
+            "bai thu 2",
+            "bai hat thu 2",
+            "bai so 2",
+            "bai hat so 2",
+            "bai 2",
+            "cai thu hai",
+            "cai thu 2",
+            "cai so 2",
+            "second song",
+            "second one",
+            "second track",
+        ),
+    ),
+    (
+        2,
+        (
+            "bai thu ba",
+            "bai hat thu ba",
+            "bai thu 3",
+            "bai hat thu 3",
+            "bai so 3",
+            "bai hat so 3",
+            "bai 3",
+            "cai thu ba",
+            "cai thu 3",
+            "cai so 3",
+            "third song",
+            "third one",
+            "third track",
+        ),
+    ),
+    (
+        3,
+        (
+            "bai thu tu",
+            "bai hat thu tu",
+            "bai thu bon",
+            "bai hat thu bon",
+            "bai thu 4",
+            "bai hat thu 4",
+            "bai so 4",
+            "bai hat so 4",
+            "bai 4",
+            "cai thu tu",
+            "cai thu bon",
+            "cai thu 4",
+            "cai so 4",
+            "fourth song",
+            "fourth one",
+            "fourth track",
+        ),
+    ),
+    (
+        4,
+        (
+            "bai thu nam",
+            "bai hat thu nam",
+            "bai thu 5",
+            "bai hat thu 5",
+            "bai so 5",
+            "bai hat so 5",
+            "bai 5",
+            "cai thu nam",
+            "cai thu 5",
+            "cai so 5",
+            "fifth song",
+            "fifth one",
+            "fifth track",
+        ),
+    ),
+    (
+        -1,
+        (
+            "bai cuoi cung",
+            "bai hat cuoi cung",
+            "bai cuoi",
+            "bai hat cuoi",
+            "cai cuoi cung",
+            "cai cuoi",
+            "last song",
+            "last one",
+            "last track",
+        ),
+    ),
+)
+
+_RECENT_SUGGESTION_CONFIRM_PHRASES = (
+    "bat di",
+    "mo di",
+    "phat di",
+    "bat bai do di",
+    "mo bai do di",
+    "phat bai do di",
+    "nghe bai do di",
+    "bat luon di",
+    "mo luon di",
+    "phat luon di",
+    "bat bai do",
+    "mo bai do",
+    "nghe bai do",
+    "play it",
+    "play that",
+    "play that one",
 )
 
 _TRIVIA_GUARDS = (
@@ -349,6 +534,8 @@ class _ConversationMusicState:
     turn_count: int = 0
     last_comfort_offer_turn: int = -100
     last_comfort_offer_ts: float = -10000.0
+    last_suggested_song_ids: list[str] = field(default_factory=list)
+    last_suggested_turn: int = -100
 
 
 @dataclass
@@ -416,19 +603,44 @@ class SongbookDirector:
         return any(_contains_norm_phrase(norm, phrase) for phrase in _PLAY_MUSIC_PHRASES)
 
     @staticmethod
-    def detect_requested_mood(user_text: str) -> MusicMood | None:
-        """Extract an explicitly requested mood from user text, if any."""
-        norm = _normalize_for_match(user_text)
+    def _detect_mood_in_segment(norm_segment: str) -> MusicMood | None:
+        if not norm_segment:
+            return None
         # Strip negated upbeat expressions so "không vui" is not treated as requesting upbeat.
-        padded = f" {norm} "
+        padded = f" {norm_segment} "
         for neg in ("khong vui", "chua vui", "het vui"):
             padded = padded.replace(f" {neg} ", " ")
         cleaned_norm = _WHITESPACE_RE.sub(" ", padded).strip()
+        upbeat_matched = any(_contains_norm_phrase(cleaned_norm, kw) for kw in _MOOD_KEYWORDS["upbeat"])
         for mood, keywords in _MOOD_KEYWORDS.items():
-            target = cleaned_norm if mood == "upbeat" else norm
+            target = cleaned_norm if mood == "upbeat" else norm_segment
+            if mood == "melancholy" and upbeat_matched:
+                non_generic_kws = tuple(kw for kw in keywords if kw != "tam trang")
+                if any(_contains_norm_phrase(target, kw) for kw in non_generic_kws):
+                    return mood
+                continue
             if any(_contains_norm_phrase(target, kw) for kw in keywords):
                 return mood
         return None
+
+    @staticmethod
+    def detect_requested_mood(user_text: str) -> MusicMood | None:
+        """Extract an explicitly requested mood from user text, if any."""
+        norm = _normalize_for_match(user_text)
+        if not norm:
+            return None
+        padded = f" {norm} "
+        earliest_idx: int | None = None
+        for phrase in _PLAY_MUSIC_PHRASES:
+            idx = padded.find(f" {phrase} ")
+            if idx != -1 and (earliest_idx is None or idx < earliest_idx):
+                earliest_idx = idx
+        if earliest_idx is not None:
+            post_play_segment = padded[earliest_idx:].strip()
+            post_mood = SongbookDirector._detect_mood_in_segment(post_play_segment)
+            if post_mood is not None:
+                return post_mood
+        return SongbookDirector._detect_mood_in_segment(norm)
 
     @staticmethod
     def detect_distress_signal(user_text: str) -> bool:
@@ -506,6 +718,92 @@ class SongbookDirector:
         state.last_played_song_id = picked.id
         return picked
 
+    @staticmethod
+    def _detect_ordinal_selection(user_text: str, *, has_recent_suggestion: bool) -> int | None:
+        norm = _normalize_for_match(user_text)
+        if not norm:
+            return None
+        if any(_contains_norm_phrase(norm, guard) for guard in _ORDINAL_NEGATION_GUARDS):
+            return None
+        if any(_contains_norm_phrase(norm, trivia) for trivia in _TRIVIA_GUARDS):
+            return None
+        for index, phrases in _ORDINAL_INDEX_PHRASES:
+            if any(_contains_norm_phrase(norm, phrase) for phrase in phrases) and (
+                has_recent_suggestion or any(_contains_norm_phrase(norm, cue) for cue in _ORDINAL_PLAY_CUES)
+            ):
+                return index
+        return None
+
+    @staticmethod
+    def _detect_recent_suggestion_confirm(user_text: str) -> bool:
+        norm = _normalize_for_match(user_text)
+        if not norm:
+            return False
+        if any(_contains_norm_phrase(norm, guard) for guard in _ORDINAL_NEGATION_GUARDS):
+            return False
+        if any(_contains_norm_phrase(norm, trivia) for trivia in _TRIVIA_GUARDS):
+            return False
+        return any(_contains_norm_phrase(norm, phrase) for phrase in _RECENT_SUGGESTION_CONFIRM_PHRASES)
+
+    @staticmethod
+    def _song_candidate_labels(song: SongEntry) -> list[str]:
+        raw_labels = [song.title, _clean_spoken_song_title(song.title), *(song.aliases or [])]
+        if song.artist:
+            raw_labels.append(song.artist)
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for label in raw_labels:
+            norm_label = _normalize_for_match(label)
+            if len(norm_label) >= 2 and norm_label not in seen:
+                seen.add(norm_label)
+                deduped.append(norm_label)
+        return deduped
+
+    def _resolve_ordinal_song(
+        self,
+        index: int,
+        songs: list[SongEntry],
+        state: _ConversationMusicState,
+    ) -> SongEntry | None:
+        if not songs:
+            return None
+        by_id = {song.id: song for song in songs}
+        pool: list[SongEntry] = []
+        if (
+            state.last_suggested_song_ids
+            and state.turn_count - state.last_suggested_turn <= _SUGGESTION_ORDINAL_TTL_TURNS
+        ):
+            pool = [by_id[sid] for sid in state.last_suggested_song_ids if sid in by_id]
+        if not pool:
+            pool = songs
+        if index == -1:
+            picked = pool[-1]
+        elif 0 <= index < len(pool):
+            picked = pool[index]
+        else:
+            return None
+        state.last_played_song_id = picked.id
+        return picked
+
+    def _resolve_recent_suggested_first_song(
+        self,
+        songs: list[SongEntry],
+        state: _ConversationMusicState,
+    ) -> SongEntry | None:
+        if (
+            not songs
+            or not state.last_suggested_song_ids
+            or state.turn_count - state.last_suggested_turn > _SUGGESTION_CONFIRM_TTL_TURNS
+        ):
+            return None
+        by_id = {song.id: song for song in songs}
+        for sid in state.last_suggested_song_ids:
+            picked = by_id.get(sid)
+            if picked is not None:
+                state.last_played_song_id = picked.id
+                return picked
+        return None
+
     def _match_song_for_request(
         self,
         user_text: str,
@@ -517,23 +815,61 @@ class SongbookDirector:
             return None, None
         norm = _normalize_for_match(user_text)
 
-        # 1. Exact/substring match by title, artist, or alias
+        # 1. Exact/full-label match by title, spoken title, artist, or alias
         matched: list[SongEntry] = []
         for song in songs:
-            candidates = [song.title, *(song.aliases or [])]
-            if song.artist:
-                candidates.append(song.artist)
-            for label in candidates:
-                norm_label = _normalize_for_match(label)
-                if len(norm_label) >= 2 and _contains_norm_phrase(norm, norm_label):
+            for norm_label in self._song_candidate_labels(song):
+                if _contains_norm_phrase(norm, norm_label):
                     matched.append(song)
                     break
         if matched:
             return self._pick_non_repeating(matched, state), None
 
-        # 2. If user named a specific song title that wasn't matched, do NOT play random track
+        # 2. Partial phrase & token-overlap matching when user named a specific track
         specific_query = self._extract_specific_song_query(norm)
         if specific_query is not None:
+            if len(specific_query) >= 3:
+                partial_matched = [
+                    song
+                    for song in songs
+                    if any(specific_query in norm_label for norm_label in self._song_candidate_labels(song))
+                ]
+                if partial_matched:
+                    return self._pick_non_repeating(partial_matched, state), None
+
+            query_tokens = {
+                tok
+                for tok in specific_query.split()
+                if len(tok) >= 2 and tok not in _NOISE_TITLE_TOKENS
+            }
+            if query_tokens:
+                scored: list[tuple[float, int, SongEntry]] = []
+                for song in songs:
+                    song_tokens = {
+                        tok
+                        for norm_label in self._song_candidate_labels(song)
+                        for tok in norm_label.split()
+                        if len(tok) >= 2 and tok not in _NOISE_TITLE_TOKENS
+                    }
+                    overlap = len(query_tokens & song_tokens)
+                    if overlap == 0:
+                        continue
+                    coverage = overlap / len(query_tokens)
+                    is_match = (
+                        len(query_tokens) == 1
+                        and overlap == 1
+                        and len(next(iter(query_tokens))) >= 3
+                    ) or (
+                        len(query_tokens) >= 2
+                        and (overlap == len(query_tokens) or (overlap >= 2 and coverage >= 0.6))
+                    )
+                    if is_match:
+                        scored.append((coverage, overlap, song))
+                if scored:
+                    best_score = max((cov, ov) for cov, ov, _ in scored)
+                    best_songs = [song for cov, ov, song in scored if (cov, ov) == best_score]
+                    return self._pick_non_repeating(best_songs, state), None
+
             return None, specific_query
 
         # 3. Match by requested mood
@@ -557,6 +893,17 @@ class SongbookDirector:
             if pool:
                 return self._pick_non_repeating(pool, state)
         return None
+
+    @staticmethod
+    def _build_play_plan(plan: SongbookTurnPlan, picked: SongEntry) -> SongbookTurnPlan:
+        plan.music_to_play = picked
+        plan.trigger = "user_request"
+        plan.emotion = "happy" if picked.mood == "upbeat" else "calm"
+        safe_title = _sanitize_directive_label(_clean_spoken_song_title(picked.title))
+        plan.extra_directives.append(
+            f"You are playing the track [{safe_title}] from the user's music library to listen together. Mention the track naturally; do NOT sing or write lyrics."
+        )
+        return plan
 
     def prepare_turn(
         self,
@@ -606,30 +953,67 @@ class SongbookDirector:
                 )
                 return plan
 
+        # 2.5. Ordinal selection or short confirmation after recent track suggestion
+        has_recent_ordinal_ctx = bool(state.last_suggested_song_ids) and (
+            state.turn_count - state.last_suggested_turn <= _SUGGESTION_ORDINAL_TTL_TURNS
+        )
+        ordinal_idx = self._detect_ordinal_selection(
+            user_text,
+            has_recent_suggestion=has_recent_ordinal_ctx,
+        )
+        if ordinal_idx is not None:
+            picked_ordinal = self._resolve_ordinal_song(ordinal_idx, songs, state)
+            if picked_ordinal is not None:
+                return self._build_play_plan(plan, picked_ordinal)
+            if songs:
+                state.last_suggested_song_ids = [s.id for s in songs[:5]]
+                state.last_suggested_turn = state.turn_count
+                available = ", ".join(
+                    _sanitize_directive_label(_clean_spoken_song_title(s.title)) for s in songs[:5]
+                )
+                plan.emotion = "calm"
+                plan.extra_directives.append(
+                    f"The requested track number is out of range. Playback has NOT started. "
+                    f"ONLY tell the user politely which tracks are available ({len(songs)} total): {available}. "
+                    "NEVER claim, promise, or pretend that you are playing or starting a song right now."
+                )
+                return plan
+            plan.extra_directives.append(
+                "The user asked to play a track, but the music box currently has no tracks. Playback has NOT started. "
+                "NEVER claim or pretend that music is playing."
+            )
+            return plan
+
+        has_recent_confirm_ctx = bool(state.last_suggested_song_ids) and (
+            state.turn_count - state.last_suggested_turn <= _SUGGESTION_CONFIRM_TTL_TURNS
+        )
+        if has_recent_confirm_ctx and self._detect_recent_suggestion_confirm(user_text):
+            picked_confirm = self._resolve_recent_suggested_first_song(songs, state)
+            if picked_confirm is not None:
+                return self._build_play_plan(plan, picked_confirm)
+
         # 3. Explicit user play request
         if self.detect_play_music_request(user_text):
             picked, missing_query = self._match_song_for_request(user_text, songs, state)
             if picked is not None:
-                plan.music_to_play = picked
-                plan.trigger = "user_request"
-                plan.emotion = "happy" if picked.mood == "upbeat" else "calm"
-                safe_title = _sanitize_directive_label(_clean_spoken_song_title(picked.title))
-                plan.extra_directives.append(
-                    f"You are playing the track [{safe_title}] from the user's music library to listen together. Mention the track naturally; do NOT sing or write lyrics."
-                )
-                return plan
+                return self._build_play_plan(plan, picked)
             if missing_query is not None:
+                state.last_suggested_song_ids = [s.id for s in songs[:5]]
+                state.last_suggested_turn = state.turn_count
                 available = ", ".join(
                     _sanitize_directive_label(_clean_spoken_song_title(s.title)) for s in songs[:5]
                 )
                 safe_query = _sanitize_directive_label(missing_query)
                 plan.emotion = "calm"
                 plan.extra_directives.append(
-                    f"The user asked for a specific track [{safe_query}], which is NOT in the music library. Politely let them know it is not available and mention the available tracks instead: {available}."
+                    f"The user asked for a specific track [{safe_query}], which is NOT in the music library. "
+                    f"Playback has NOT started. ONLY tell them politely that it is not available and list the available tracks instead: {available}. "
+                    "NEVER claim, promise, or pretend that you are playing or starting a song right now."
                 )
                 return plan
             plan.extra_directives.append(
-                "The user asked to play music, but their music box currently has no tracks. Gently let them know they can upload audio files or select a local music folder in the Character tab."
+                "The user asked to play music, but their music box currently has no tracks. Playback has NOT started. "
+                "Gently let them know they can upload audio files or select a local music folder in the Character tab, and NEVER claim or pretend that music is playing."
             )
             return plan
 

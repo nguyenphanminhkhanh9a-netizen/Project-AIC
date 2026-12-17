@@ -1050,5 +1050,243 @@ class TestPR65PolishVoiceKatakanaAndDirector:
             settings=cfg,
         )
         assert missing.music_to_play is None
+        assert "'" not in missing.extra_directives[0]
+        assert "NEVER claim" in missing.extra_directives[0]
+
+    def test_director_mood_priority_tam_trang_vui_picks_upbeat(self) -> None:
+        director = SongbookDirector(rng=lambda: 0.0)
+        songs = [
+            SongEntry(
+                id="s_mel",
+                title="Rainy Night",
+                mood="melancholy",
+                source="uploaded",
+                file_name="mel.wav",
+            ),
+            SongEntry(
+                id="s_up",
+                title="Sunny Beat",
+                mood="upbeat",
+                source="uploaded",
+                file_name="up.wav",
+            ),
+        ]
+        cfg = SongbookSettings()
+
+        plan_happy = director.prepare_turn(
+            conversation_id="c-mood-prio",
+            character_id="miku_nakano",
+            user_text="tâm trạng tôi đang vui . bạn bật bài hát nào vui vui được không",
+            songs=songs,
+            settings=cfg,
+        )
+        assert plan_happy.music_to_play is not None
+        assert plan_happy.music_to_play.id == "s_up"
+
+        plan_mel = director.prepare_turn(
+            conversation_id="c-mood-mel",
+            character_id="miku_nakano",
+            user_text="bật nhạc tâm trạng đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert plan_mel.music_to_play is not None
+        assert plan_mel.music_to_play.id == "s_mel"
+
+        assert SongbookDirector.detect_requested_mood("Hôm nay không vui, bật nhạc đi") is None
+
+    def test_director_partial_and_token_overlap_matching(self) -> None:
+        director = SongbookDirector(rng=lambda: 0.0)
+        songs = [
+            SongEntry(
+                id="s_spell",
+                title="Under your spell Snow Strippers",
+                mood="upbeat",
+                source="uploaded",
+                file_name="spell.wav",
+            ),
+            SongEntry(
+                id="s_step",
+                title="fadinglight step by step (slowed + reverb)",
+                mood="chill",
+                source="uploaded",
+                file_name="step.wav",
+            ),
+        ]
+        cfg = SongbookSettings()
+
+        p_spell = director.prepare_turn(
+            conversation_id="c-part-1",
+            character_id="miku_nakano",
+            user_text="bật bài Under your spell đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p_spell.music_to_play is not None
+        assert p_spell.music_to_play.id == "s_spell"
+        assert p_spell.trigger == "user_request"
+
+        p_step = director.prepare_turn(
+            conversation_id="c-part-2",
+            character_id="miku_nakano",
+            user_text="bật bài step by step",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p_step.music_to_play is not None
+        assert p_step.music_to_play.id == "s_step"
+        assert p_step.trigger == "user_request"
+
+        # Token-overlap with reordered keywords
+        p_overlap = director.prepare_turn(
+            conversation_id="c-part-3",
+            character_id="miku_nakano",
+            user_text="bật bài step fadinglight",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p_overlap.music_to_play is not None
+        assert p_overlap.music_to_play.id == "s_step"
+
+        # Completely unrelated missing track must still refuse and forbid pretending
+        p_miss = director.prepare_turn(
+            conversation_id="c-part-4",
+            character_id="miku_nakano",
+            user_text="bật bài Lạc Trôi của Sơn Tùng đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert p_miss.music_to_play is None
+        assert "NOT started" in p_miss.extra_directives[0]
+        assert "NEVER claim" in p_miss.extra_directives[0]
+
+    def test_director_ordinal_and_short_confirm_context_selection(self) -> None:
+        director = SongbookDirector(rng=lambda: 0.0)
+        songs = [
+            SongEntry(
+                id="s_1",
+                title="Under your spell Snow Strippers",
+                mood="upbeat",
+                source="uploaded",
+                file_name="spell.wav",
+            ),
+            SongEntry(
+                id="s_2",
+                title="fadinglight step by step (slowed + reverb)",
+                mood="chill",
+                source="uploaded",
+                file_name="step.wav",
+            ),
+        ]
+        cfg = SongbookSettings()
+
+        # Turn 1: ask for missing song -> lists 2 songs in context
+        t1 = director.prepare_turn(
+            conversation_id="c-ord",
+            character_id="miku_nakano",
+            user_text="bật bài Lạc Trôi đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert t1.music_to_play is None
+
+        # Turn 2: "bật bài đầu tiên bạn bảo đi" -> plays #1
+        t2 = director.prepare_turn(
+            conversation_id="c-ord",
+            character_id="miku_nakano",
+            user_text="bật bài đầu tiên bạn bảo đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert t2.music_to_play is not None
+        assert t2.music_to_play.id == "s_1"
+        assert t2.trigger == "user_request"
+
+        # Turn 3: "bài thứ hai đi" (without "bật") -> plays #2
+        t3 = director.prepare_turn(
+            conversation_id="c-ord",
+            character_id="miku_nakano",
+            user_text="bài thứ hai đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert t3.music_to_play is not None
+        assert t3.music_to_play.id == "s_2"
+        assert t3.trigger == "user_request"
+
+        # Turn 4: "bài cuối cùng đi" -> plays #2
+        t4 = director.prepare_turn(
+            conversation_id="c-ord",
+            character_id="miku_nakano",
+            user_text="bài cuối cùng đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert t4.music_to_play is not None
+        assert t4.music_to_play.id == "s_2"
+
+        # Fresh conversation: missing song -> short confirm "bật đi" -> plays #1
+        director.prepare_turn(
+            conversation_id="c-confirm",
+            character_id="miku_nakano",
+            user_text="bật bài Lạc Trôi đi",
+            songs=songs,
+            settings=cfg,
+        )
+        t_confirm = director.prepare_turn(
+            conversation_id="c-confirm",
+            character_id="miku_nakano",
+            user_text="bật đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert t_confirm.music_to_play is not None
+        assert t_confirm.music_to_play.id == "s_1"
+
+        # Guards: homework "bài 1" without recent suggestion or play cue must NOT play
+        t_homework = director.prepare_turn(
+            conversation_id="c-guard",
+            character_id="miku_nakano",
+            user_text="mình mới làm xong bài 1 môn toán",
+            songs=songs,
+            settings=cfg,
+        )
+        assert t_homework.music_to_play is None
+
+        # Negation guard on ordinal
+        t_neg = director.prepare_turn(
+            conversation_id="c-guard",
+            character_id="miku_nakano",
+            user_text="đừng bật bài đầu tiên",
+            songs=songs,
+            settings=cfg,
+        )
+        assert t_neg.music_to_play is None
+
+        # Expired suggestion (> 2 turns for short confirm) must NOT play on "bật đi"
+        director.prepare_turn(
+            conversation_id="c-expire",
+            character_id="miku_nakano",
+            user_text="bật bài Lạc Trôi đi",
+            songs=songs,
+            settings=cfg,
+        )
+        for filler in ("hôm nay trời đẹp nhỉ", "ừ đúng rồi", "cậu ăn cơm chưa"):
+            director.prepare_turn(
+                conversation_id="c-expire",
+                character_id="miku_nakano",
+                user_text=filler,
+                songs=songs,
+                settings=cfg,
+            )
+        t_expired_confirm = director.prepare_turn(
+            conversation_id="c-expire",
+            character_id="miku_nakano",
+            user_text="bật đi",
+            songs=songs,
+            settings=cfg,
+        )
+        assert t_expired_confirm.music_to_play is None
+
 
 
