@@ -699,7 +699,9 @@ class TestRound2RegressionGuards:
         (miku_songs / "theme.wav").write_bytes(
             _make_wav_bytes(duration_s=1.0, freq_hz=400.0, amplitude=0.06)
         )
-        client.app.state.characters_dir = fake_chars  # type: ignore[union-attr]
+        from typing import Any, cast
+
+        cast(Any, client.app).state.characters_dir = fake_chars
 
         with client:
             list_res = client.get("/api/v1/characters/miku_nakano/songs", headers=headers)
