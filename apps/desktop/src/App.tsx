@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CharactersPanel, type OnnxVoicePackStatus } from './components/CharactersPanel';
 import {
   FloatingToastBanner,
@@ -7,10 +7,12 @@ import {
 } from './components/FloatingToast';
 import { CompanionStage } from './components/CompanionStage';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
+import { IconAlert, IconX } from './components/Icons';
 import { MemoryPanel } from './components/MemoryPanel';
 import { MessengerChatPanel } from './components/MessengerChatPanel';
 import { ProviderSettingsPanel, type SettingsSubTabId } from './components/ProviderSettingsPanel';
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
+import { SoulEngineSetupModal } from './components/SoulEngineSetupModal';
 import { StageSubtitleStrip } from './components/StageSubtitleStrip';
 import { TopGlassHeader } from './components/TopGlassHeader';
 import { useAppUpdater } from './hooks/useAppUpdater';
@@ -80,6 +82,7 @@ export function App() {
     activeSinging,
     activeSongLyric,
     toastMessage,
+    soulEngineDegradedReason,
     isLoading,
     dismissProactiveNotice,
     selectEmotion,
@@ -107,6 +110,7 @@ export function App() {
     clearMissingKeyError,
     notifyPlaceholder,
     clearToastMessage,
+    clearSoulEngineDegraded,
     retryConnect,
     broadcastStageSync,
   } = useSidecarSession({ enableAudioPlayback: true });
@@ -263,6 +267,37 @@ export function App() {
     onnxProfile.extra_config.character_id.trim().length > 0
       ? onnxProfile.extra_config.character_id.trim()
       : null;
+  const onnxExtra = (onnxProfile?.extra_config as Record<string, unknown> | undefined) ?? {};
+  const onnxTtsNotDisabled = onnxExtra.tts_enabled !== false;
+  const onnxSoulNotDisabled = onnxExtra.soul_engine_enabled !== false;
+  const onnxBertReady = providerSettings.onnxBertStatus?.ready === true;
+
+  const prevBertReadyRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (providerSettings.onnxBertStatus === null) {
+      return;
+    }
+    const currentReady = providerSettings.onnxBertStatus.ready;
+    if (prevBertReadyRef.current === false && currentReady) {
+      notifyPlaceholder('Đã kích hoạt Bộ não Ngữ điệu DeBERTa — giọng nói sẵn sàng!');
+      clearSoulEngineDegraded();
+    }
+    prevBertReadyRef.current = currentReady;
+  }, [providerSettings.onnxBertStatus, notifyPlaceholder, clearSoulEngineDegraded]);
+
+  const showSoulSetupModal =
+    !isLoading &&
+    sidecarStatus.state === 'ready' &&
+    providerSettings.onnxSoulSetupDismissed === false &&
+    providerSettings.onnxBertStatus !== null &&
+    !providerSettings.onnxBertStatus.ready &&
+    onnxTtsNotDisabled &&
+    onnxSoulNotDisabled &&
+    activeTab !== 'settings';
+
+  const showDegradedNotice =
+    soulEngineDegradedReason !== null &&
+    (!onnxBertReady || soulEngineDegradedReason !== 'missing_model');
   const onnxMatchesActiveCharacter =
     !onnxAssignedCharacterId || onnxAssignedCharacterId === currentCharacterId;
   const onnxVoicePackStatus: OnnxVoicePackStatus =
@@ -329,6 +364,57 @@ export function App() {
           title={toastMessage}
           durationMs={4000}
           onDismiss={clearToastMessage}
+        />
+      )}
+
+      {showDegradedNotice && (
+        <div className="soul-degraded-banner" role="status" aria-live="polite">
+          <div className="soul-degraded-banner-copy">
+            <IconAlert size={15} />
+            <span>Bộ thổi hồn ngữ điệu tạm ngưng — giọng nói đang chạy ở chế độ cơ bản.</span>
+          </div>
+          <div className="soul-degraded-banner-actions">
+            <button
+              type="button"
+              className="overlay-btn-secondary"
+              onClick={() => {
+                setSettingsInitialTab('voice');
+                setSettingsTabNavNonce((n) => n + 1);
+                setActiveTab('settings');
+                clearSoulEngineDegraded();
+              }}
+            >
+              Khôi phục trong Cài đặt
+            </button>
+            <button
+              type="button"
+              className="btn-glass-subtle"
+              aria-label="Đóng cảnh báo giọng nói"
+              onClick={clearSoulEngineDegraded}
+            >
+              <IconX size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showSoulSetupModal && providerSettings.onnxBertStatus && (
+        <SoulEngineSetupModal
+          bertStatus={providerSettings.onnxBertStatus}
+          isBusy={providerSettings.isOnnxBusy}
+          onDownload={() => {
+            void providerSettings.downloadOnnxBert(
+              typeof onnxExtra.bert_model_dir === 'string' && onnxExtra.bert_model_dir.trim()
+                ? onnxExtra.bert_model_dir.trim()
+                : null,
+            );
+          }}
+          onCancelDownload={() => {
+            void providerSettings.cancelOnnxBertDownload();
+          }}
+          onDismiss={() => {
+            void providerSettings.dismissOnnxSoulSetup();
+          }}
         />
       )}
 

@@ -534,6 +534,7 @@ export interface UseSidecarSessionResult {
   activeSinging: ActiveSingingState | null;
   activeSongLyric: string | null;
   toastMessage: string | null;
+  soulEngineDegradedReason: string | null;
   isLoading: boolean;
   dismissProactiveNotice: () => void;
   selectEmotion: (emotion: EmotionKey) => void;
@@ -566,6 +567,7 @@ export interface UseSidecarSessionResult {
   clearMissingKeyError: () => void;
   notifyPlaceholder: (message: string) => void;
   clearToastMessage: () => void;
+  clearSoulEngineDegraded: () => void;
   retryConnect: () => Promise<void>;
   broadcastStageSync: () => void;
   requestStageSync: () => void;
@@ -615,6 +617,7 @@ export function useSidecarSession(
   const [activeSinging, setActiveSinging] = useState<ActiveSingingState | null>(null);
   const [activeSongLyric, setActiveSongLyric] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [soulEngineDegradedReason, setSoulEngineDegradedReason] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [history, setHistory] = useState<DialogueHistoryEntry[]>([
     {
@@ -1055,6 +1058,10 @@ export function useSidecarSession(
     setToastMessage(null);
   }, []);
 
+  const clearSoulEngineDegraded = useCallback(() => {
+    setSoulEngineDegradedReason(null);
+  }, []);
+
   const refreshCharacters = useCallback(async () => {
     const api = apiRef.current;
     if (!api) {
@@ -1397,6 +1404,11 @@ export function useSidecarSession(
           }
         },
         onTtsAudioChunk: (payload, envelope) => {
+          if (payload.soul_engine_degraded === true) {
+            setSoulEngineDegradedReason(payload.soul_engine_degraded_reason ?? 'missing_model');
+          } else if (payload.soul_engine_degraded === false) {
+            setSoulEngineDegradedReason(null);
+          }
           if (payload.audio_id) {
             const turnId = payload.turn_id || envelope.turn_id || 'default-turn';
             if (
@@ -2775,6 +2787,7 @@ export function useSidecarSession(
     activeSinging,
     activeSongLyric,
     toastMessage,
+    soulEngineDegradedReason,
     isLoading,
     dismissProactiveNotice,
     selectEmotion,
@@ -2804,6 +2817,7 @@ export function useSidecarSession(
     clearMissingKeyError,
     notifyPlaceholder,
     clearToastMessage,
+    clearSoulEngineDegraded,
     retryConnect,
     broadcastStageSync,
     requestStageSync,

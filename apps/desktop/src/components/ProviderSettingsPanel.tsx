@@ -20,6 +20,7 @@ import type {
   OnnxBertStatus,
   OnnxCatalogEntryPublic,
   OnnxInstallStatus,
+  OnnxProsodyMode,
   OnnxVoicePackInspection,
   PreviewGptSovitsVoiceRequest,
   PreviewOnnxVoiceRequest,
@@ -242,6 +243,19 @@ const SUB_TABS: Array<{
     icon: <IconRefresh size={16} />,
   },
 ];
+
+function inferFrontendProsodyMode(extra: Record<string, unknown>): OnnxProsodyMode {
+  if (extra.prosody_mode === 'auto' || extra.prosody_mode === 'custom') {
+    return extra.prosody_mode;
+  }
+  const hasCustomLength =
+    typeof extra.length_scale === 'number' && Math.abs(extra.length_scale - 1.0) > 1e-6;
+  const hasCustomSdp =
+    typeof extra.sdp_ratio === 'number' &&
+    Math.abs(extra.sdp_ratio - 0.2) > 1e-6 &&
+    Math.abs(extra.sdp_ratio - 0.45) > 1e-6;
+  return hasCustomLength || hasCustomSdp ? 'custom' : 'auto';
+}
 
 export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   profiles,
@@ -494,12 +508,16 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       ? onnxExtra.emotion_prosody_enabled
       : true,
   );
+  const [onnxProsodyMode, setOnnxProsodyMode] = useState<OnnxProsodyMode>(() =>
+    inferFrontendProsodyMode(onnxExtra),
+  );
   const [onnxLengthScale, setOnnxLengthScale] = useState<number>(
     typeof onnxExtra.length_scale === 'number' ? onnxExtra.length_scale : 1.0,
   );
   const [onnxSdpRatio, setOnnxSdpRatio] = useState<number>(
     typeof onnxExtra.sdp_ratio === 'number' ? onnxExtra.sdp_ratio : 0.45,
   );
+  const [lastImportedOnnxOk, setLastImportedOnnxOk] = useState<boolean>(false);
   const [onnxPreviewEmotion, setOnnxPreviewEmotion] = useState<EmotionKey>('happy');
   const [onnxPreviewText, setOnnxPreviewText] = useState<string>(
     'こんにちは！今日も一緒に頑張ろうね！',
@@ -666,8 +684,13 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       text: onnxPreviewText.trim() || 'こんにちは！今日も一緒に頑張ろうね！',
       emotion: onnxPreviewEmotion,
       intensity: 0.8,
-      length_scale: onnxLengthScale,
-      sdp_ratio: onnxSdpRatio,
+      prosody_mode: onnxProsodyMode,
+      ...(onnxProsodyMode === 'custom'
+        ? {
+            length_scale: onnxLengthScale,
+            sdp_ratio: onnxSdpRatio,
+          }
+        : {}),
       emotion_prosody_enabled: onnxEmotionProsodyEnabled,
     });
     if (!blob) {
@@ -694,13 +717,27 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     }
     const trimmedDir = onnxVoicePackDir.trim();
     const trimmedBertDir = onnxBertDir.trim();
-    const isDefaultProsody =
+    const isUntouchedDefault =
+      !ttsOnnxProfile &&
+      onnxProsodyMode === 'auto' &&
+      !trimmedDir &&
+      !trimmedBertDir &&
       onnxEmotionProsodyEnabled === true &&
-      onnxLengthScale === 1.0 &&
-      onnxSdpRatio === 0.45 &&
       onnxSoulEngineEnabled === true;
-    if (!trimmedDir && !trimmedBertDir && isDefaultProsody) {
+    if (isUntouchedDefault) {
       await onSaveAndTestTtsOnnx({ ttsEnabled, characterId });
+      return;
+    }
+    if (onnxProsodyMode === 'auto') {
+      await onSaveAndTestTtsOnnx({
+        ttsEnabled,
+        characterId,
+        voicePackDir: trimmedDir,
+        bertModelDir: trimmedBertDir,
+        soulEngineEnabled: onnxSoulEngineEnabled,
+        emotionProsodyEnabled: onnxEmotionProsodyEnabled,
+        prosodyMode: 'auto',
+      });
       return;
     }
     await onSaveAndTestTtsOnnx({
@@ -710,6 +747,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       bertModelDir: trimmedBertDir,
       soulEngineEnabled: onnxSoulEngineEnabled,
       emotionProsodyEnabled: onnxEmotionProsodyEnabled,
+      prosodyMode: 'custom',
       lengthScale: onnxLengthScale,
       sdpRatio: onnxSdpRatio,
     });
@@ -818,6 +856,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       setOnnxBertDir(String(onnxExtra.bert_model_dir ?? ''));
       setOnnxSoulEngineEnabled(onnxExtra.soul_engine_enabled !== false);
       setOnnxEmotionProsodyEnabled(onnxExtra.emotion_prosody_enabled !== false);
+      setOnnxProsodyMode(inferFrontendProsodyMode(onnxExtra));
       setOnnxLengthScale(
         typeof onnxExtra.length_scale === 'number' ? onnxExtra.length_scale : 1.0,
       );
@@ -1434,7 +1473,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                     const picked = e.target.files?.[0];
                                     e.target.value = '';
                                     if (picked && onImportOnnxVoicePack) {
-                                      void onImportOnnxVoicePack(characterId, picked);
+                                      void onImportOnnxVoicePack(characterId, picked).then((res) => {
+                                        if (res?.ready) {
+                                          setLastImportedOnnxOk(true);
+                                        }
+                                      });
                                     }
                                   }}
                                 />
@@ -1476,6 +1519,38 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   <span className="onnx-status-pill">
                                     Phong cách: {onnxPackInspection.available_styles.join(', ')}
                                   </span>
+                                )}
+                              </div>
+                            )}
+
+                            {lastImportedOnnxOk && onnxBertStatus && !onnxBertStatus.ready && (
+                              <div className="onnx-post-import-hint" role="status">
+                                <span className="onnx-post-import-copy">
+                                  Đã nhập gói giọng xong. Tải thêm bộ não ngữ điệu DeBERTa để nhân
+                                  vật nói có hồn và nhấn nhá tự nhiên nhất.
+                                </span>
+                                {onnxBertStatus.state === 'downloading' ||
+                                onnxBertStatus.state === 'verifying' ? (
+                                  <button
+                                    type="button"
+                                    className="overlay-btn-secondary"
+                                    onClick={() => {
+                                      void onCancelOnnxBertDownload?.();
+                                    }}
+                                  >
+                                    Hủy tải ({Math.round(onnxBertStatus.progress_percent)}%)
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="settings-primary-btn"
+                                    disabled={isOnnxBusy || !onDownloadOnnxBert}
+                                    onClick={() => {
+                                      void onDownloadOnnxBert?.(onnxBertDir.trim() || null);
+                                    }}
+                                  >
+                                    Tải bộ não ngữ điệu (623 MB)
+                                  </button>
                                 )}
                               </div>
                             )}
@@ -1609,34 +1684,100 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                               </span>
                             </label>
 
-                            <div className="onnx-slider-grid">
-                              <label className="settings-field">
-                                <span className="settings-field-label">
-                                  Tốc độ nói (length_scale: {onnxLengthScale.toFixed(2)})
-                                </span>
-                                <input
-                                  type="range"
-                                  min={0.75}
-                                  max={1.35}
-                                  step={0.05}
-                                  value={onnxLengthScale}
-                                  onChange={(e) => setOnnxLengthScale(Number(e.target.value))}
-                                />
-                              </label>
-                              <label className="settings-field">
-                                <span className="settings-field-label">
-                                  Nhấn nhá ngữ điệu (sdp_ratio: {onnxSdpRatio.toFixed(2)})
-                                </span>
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={0.8}
-                                  step={0.05}
-                                  value={onnxSdpRatio}
-                                  onChange={(e) => setOnnxSdpRatio(Number(e.target.value))}
-                                />
-                              </label>
+                            <div
+                              className="onnx-prosody-mode-group"
+                              role="radiogroup"
+                              aria-label="Chế độ tinh chỉnh ngữ điệu ONNX"
+                            >
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={onnxProsodyMode === 'auto'}
+                                className={`onnx-prosody-mode-btn ${
+                                  onnxProsodyMode === 'auto' ? 'is-active' : ''
+                                }`}
+                                onClick={() => setOnnxProsodyMode('auto')}
+                              >
+                                Chuẩn gói giọng (Tự động)
+                              </button>
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={onnxProsodyMode === 'custom'}
+                                className={`onnx-prosody-mode-btn ${
+                                  onnxProsodyMode === 'custom' ? 'is-active' : ''
+                                }`}
+                                onClick={() => setOnnxProsodyMode('custom')}
+                              >
+                                Tùy chỉnh thủ công
+                              </button>
                             </div>
+
+                            {onnxProsodyMode === 'auto' ? (
+                              <div className="onnx-prosody-auto-summary">
+                                <span className="onnx-status-pill onnx-status-pill--ok">
+                                  {onnxPackInspection?.prosody_source === 'pack_manifest'
+                                    ? 'Chuẩn từ gói mod'
+                                    : 'Chuẩn ứng dụng'}
+                                </span>
+                                <span className="settings-hint">
+                                  Tốc độ:{' '}
+                                  {(
+                                    onnxPackInspection?.effective_default_prosody?.length_scale ??
+                                    1.0
+                                  ).toFixed(2)}{' '}
+                                  · Ngữ điệu:{' '}
+                                  {(
+                                    onnxPackInspection?.effective_default_prosody?.sdp_ratio ?? 0.45
+                                  ).toFixed(2)}
+                                </span>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="onnx-slider-grid">
+                                  <label className="settings-field">
+                                    <span className="settings-field-label">
+                                      Tốc độ nói (length_scale: {onnxLengthScale.toFixed(2)})
+                                    </span>
+                                    <input
+                                      type="range"
+                                      min={0.75}
+                                      max={1.35}
+                                      step={0.05}
+                                      value={onnxLengthScale}
+                                      onChange={(e) => setOnnxLengthScale(Number(e.target.value))}
+                                    />
+                                  </label>
+                                  <label className="settings-field">
+                                    <span className="settings-field-label">
+                                      Nhấn nhá ngữ điệu (sdp_ratio: {onnxSdpRatio.toFixed(2)})
+                                    </span>
+                                    <input
+                                      type="range"
+                                      min={0}
+                                      max={0.8}
+                                      step={0.05}
+                                      value={onnxSdpRatio}
+                                      onChange={(e) => setOnnxSdpRatio(Number(e.target.value))}
+                                    />
+                                  </label>
+                                </div>
+                                <div className="onnx-prosody-reset-row">
+                                  <button
+                                    type="button"
+                                    className="overlay-btn-secondary"
+                                    onClick={() => {
+                                      const eff = onnxPackInspection?.effective_default_prosody;
+                                      setOnnxLengthScale(eff?.length_scale ?? 1.0);
+                                      setOnnxSdpRatio(eff?.sdp_ratio ?? 0.45);
+                                      setOnnxProsodyMode('auto');
+                                    }}
+                                  >
+                                    Khôi phục chuẩn gói giọng
+                                  </button>
+                                </div>
+                              </>
+                            )}
                           </div>
 
                           <div className="gpt-sovits-card">

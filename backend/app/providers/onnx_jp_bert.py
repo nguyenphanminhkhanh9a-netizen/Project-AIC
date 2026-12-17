@@ -101,6 +101,11 @@ def default_managed_deberta_dir() -> Path:
     return CustomAssetStore().root_dir / "_shared" / "deberta-jp-onnx"
 
 
+def default_bundled_deberta_dir() -> Path:
+    """Return bundled offline DeBERTa ONNX directory shipped with app resources."""
+    return Path(__file__).resolve().parent.parent / "resources" / "_shared" / "deberta-jp-onnx"
+
+
 def _has_deberta_files(directory: Path) -> bool:
     return (
         (directory / DEBERTA_ONNX_MODEL_FILENAME).is_file()
@@ -112,8 +117,9 @@ def resolve_deberta_model_dir(
     external_dir: str | Path | None = None,
     *,
     managed_dir: Path | None = None,
-) -> tuple[Path | None, Literal["external", "managed", "missing"]]:
-    """Resolve DeBERTa model directory (external priority 1 -> shared managed priority 2)."""
+    bundled_dir: Path | None = None,
+) -> tuple[Path | None, Literal["external", "managed", "bundled", "missing"]]:
+    """Resolve DeBERTa model directory (`external` -> `managed` -> `bundled` -> `missing`)."""
     clean_ext = str(external_dir).strip() if external_dir is not None else ""
     if clean_ext:
         if "\x00" in clean_ext:
@@ -128,6 +134,12 @@ def resolve_deberta_model_dir(
     if _has_deberta_files(resolved_managed):
         return resolved_managed, "managed"
 
+    resolved_bundled = (
+        bundled_dir if bundled_dir is not None else default_bundled_deberta_dir()
+    )
+    if _has_deberta_files(resolved_bundled):
+        return resolved_bundled, "bundled"
+
     return None, "missing"
 
 
@@ -135,7 +147,7 @@ class OnnxBertStatus(BaseModel):
     """Sanitized status & download progress for shared DeBERTa ONNX Soul Engine."""
 
     ready: bool = False
-    source_kind: Literal["external", "managed", "missing"] = "missing"
+    source_kind: Literal["external", "managed", "bundled", "missing"] = "missing"
     state: Literal[
         "idle",
         "downloading",
@@ -190,6 +202,7 @@ class OnnxJapaneseDebertaEngine:
         *,
         external_dir: str | Path | None = None,
         managed_dir: Path | None = None,
+        bundled_dir: Path | None = None,
         idle_timeout_seconds: float = 600.0,
         session_factory: Callable[[Path, list[str]], Any] | None = None,
     ) -> None:
@@ -197,6 +210,7 @@ class OnnxJapaneseDebertaEngine:
             str(external_dir).strip() if external_dir is not None else None
         ) or None
         self._managed_dir = managed_dir
+        self._bundled_dir = bundled_dir
         self._idle_timeout_seconds = max(0.0, float(idle_timeout_seconds))
         self._session_factory = session_factory
 
@@ -207,6 +221,9 @@ class OnnxJapaneseDebertaEngine:
         self._active_providers: list[str] = []
         self._assist_means: dict[str, np.ndarray] = {}
         self._last_used_at: float = 0.0
+        self._last_degraded_reason: Literal["missing_model", "load_error", "inference_error"] | None = (
+            None
+        )
 
     @property
     def is_loaded(self) -> bool:
@@ -218,11 +235,20 @@ class OnnxJapaneseDebertaEngine:
         """Return active ONNX Runtime execution providers."""
         return list(self._active_providers)
 
+    @property
+    def last_degraded_reason(
+        self,
+    ) -> Literal["missing_model", "load_error", "inference_error"] | None:
+        """Return the last reason DeBERTa Soul Engine degraded, or None when healthy."""
+        with self._lock:
+            return self._last_degraded_reason
+
     def configure_dir(
         self,
         external_dir: str | Path | None = None,
         *,
         managed_dir: Path | None = None,
+        bundled_dir: Path | None = None,
     ) -> None:
         """Update configured DeBERTa directories and unload if the resolved path changed."""
         clean_ext = str(external_dir).strip() if external_dir is not None else ""
@@ -231,10 +257,13 @@ class OnnxJapaneseDebertaEngine:
             self._external_dir = next_ext
             if managed_dir is not None:
                 self._managed_dir = managed_dir
+            if bundled_dir is not None:
+                self._bundled_dir = bundled_dir
             try:
                 resolved, _ = resolve_deberta_model_dir(
                     self._external_dir,
                     managed_dir=self._managed_dir,
+                    bundled_dir=self._bundled_dir,
                 )
             except ValueError:
                 resolved = None
@@ -270,12 +299,16 @@ class OnnxJapaneseDebertaEngine:
         external_dir: str | Path | None = None,
         *,
         managed_dir: Path | None = None,
-    ) -> tuple[bool, Literal["external", "managed", "missing"], float, list[str]]:
+        bundled_dir: Path | None = None,
+    ) -> tuple[bool, Literal["external", "managed", "bundled", "missing"], float, list[str]]:
         """Inspect DeBERTa availability without exposing host filesystem paths."""
         ext = external_dir if external_dir is not None else self._external_dir
         mgd = managed_dir if managed_dir is not None else self._managed_dir
+        bnd = bundled_dir if bundled_dir is not None else self._bundled_dir
         try:
-            resolved, source_kind = resolve_deberta_model_dir(ext, managed_dir=mgd)
+            resolved, source_kind = resolve_deberta_model_dir(
+                ext, managed_dir=mgd, bundled_dir=bnd
+            )
         except ValueError:
             return False, "missing", 0.0, _select_bert_providers()
         if resolved is None:
@@ -294,10 +327,13 @@ class OnnxJapaneseDebertaEngine:
             resolved_dir, _ = resolve_deberta_model_dir(
                 self._external_dir,
                 managed_dir=self._managed_dir,
+                bundled_dir=self._bundled_dir,
             )
         except ValueError:
+            self._last_degraded_reason = "missing_model"
             return False
         if resolved_dir is None:
+            self._last_degraded_reason = "missing_model"
             return False
 
         if self._session is not None and self._loaded_dir == resolved_dir:
@@ -307,30 +343,34 @@ class OnnxJapaneseDebertaEngine:
         self._unload_locked()
         model_path = resolved_dir / DEBERTA_ONNX_MODEL_FILENAME
         vocab_path = resolved_dir / DEBERTA_ONNX_VOCAB_FILENAME
-        self._tokenizer = CharVocabTokenizer(vocab_path)
+        try:
+            self._tokenizer = CharVocabTokenizer(vocab_path)
 
-        providers = _select_bert_providers()
-        if self._session_factory is not None:
-            session = self._session_factory(model_path, providers)
-            active = (
-                list(session.get_providers())
-                if hasattr(session, "get_providers")
-                else list(providers)
-            )
-        else:
-            try:
-                session, active = _create_deberta_session(model_path, providers)
-            except (RuntimeError, ValueError, OSError) as exc:
-                if "DmlExecutionProvider" in providers:
-                    logger.warning(
-                        "DirectML init failed for DeBERTa ONNX; falling back to CPUExecutionProvider: %s",
-                        exc,
-                    )
-                    session, active = _create_deberta_session(
-                        model_path, ["CPUExecutionProvider"]
-                    )
-                else:
-                    raise
+            providers = _select_bert_providers()
+            if self._session_factory is not None:
+                session = self._session_factory(model_path, providers)
+                active = (
+                    list(session.get_providers())
+                    if hasattr(session, "get_providers")
+                    else list(providers)
+                )
+            else:
+                try:
+                    session, active = _create_deberta_session(model_path, providers)
+                except (RuntimeError, ValueError, OSError) as exc:
+                    if "DmlExecutionProvider" in providers:
+                        logger.warning(
+                            "DirectML init failed for DeBERTa ONNX; falling back to CPUExecutionProvider: %s",
+                            exc,
+                        )
+                        session, active = _create_deberta_session(
+                            model_path, ["CPUExecutionProvider"]
+                        )
+                    else:
+                        raise
+        except Exception:
+            self._last_degraded_reason = "load_error"
+            raise
 
         self._session = session
         self._loaded_dir = resolved_dir
@@ -425,8 +465,11 @@ class OnnxJapaneseDebertaEngine:
                 loaded = self._ensure_loaded_locked()
             except (RuntimeError, ValueError, OSError, ImportError) as exc:
                 logger.warning("Failed to load DeBERTa ONNX session: %s", exc)
+                self._last_degraded_reason = "load_error"
                 return None
             if not loaded or self._tokenizer is None:
+                if self._last_degraded_reason is None:
+                    self._last_degraded_reason = "missing_model"
                 return None
 
             token_ids = self._tokenizer.encode(clean_text)
@@ -434,10 +477,12 @@ class OnnxJapaneseDebertaEngine:
                 hidden = self._run_bert_tokens_locked(token_ids)
             except (RuntimeError, ValueError, OSError) as exc:
                 logger.warning("DeBERTa ONNX inference failed; falling back to zeros: %s", exc)
+                self._last_degraded_reason = "inference_error"
                 return None
 
             n_tok = int(hidden.shape[0])
             if n_tok <= 0:
+                self._last_degraded_reason = "inference_error"
                 return None
 
             w2p = [int(v) for v in word2ph]
@@ -461,6 +506,7 @@ class OnnxJapaneseDebertaEngine:
             repeated = np.repeat(hidden, w2p_eff, axis=0)
             ja_bert = np.ascontiguousarray(repeated.T[None, :, :], dtype=np.float32)
             self._last_used_at = time.monotonic()
+            self._last_degraded_reason = None
             return ja_bert
 
 
@@ -498,12 +544,13 @@ class OnnxDebertaDownloader:
         *,
         external_dir: str | Path | None = None,
         managed_dir: Path | None = None,
+        bundled_dir: Path | None = None,
     ) -> OnnxBertStatus:
         """Return sanitized DeBERTa status combining active download state & disk readiness."""
         eff_managed = managed_dir if managed_dir is not None else self._default_managed_dir
         try:
             resolved, source_kind = resolve_deberta_model_dir(
-                external_dir, managed_dir=eff_managed
+                external_dir, managed_dir=eff_managed, bundled_dir=bundled_dir
             )
         except ValueError:
             resolved, source_kind = None, "missing"
@@ -527,11 +574,12 @@ class OnnxDebertaDownloader:
             )
 
         if ready and self._status.state in ("idle", "completed"):
-            msg = (
-                "Bộ não ngữ điệu DeBERTa ONNX đã sẵn sàng (thư mục ngoài)."
-                if source_kind == "external"
-                else "Bộ não ngữ điệu DeBERTa ONNX đã sẵn sàng (dùng chung)."
-            )
+            if source_kind == "external":
+                msg = "Bộ não ngữ điệu DeBERTa ONNX đã sẵn sàng (thư mục ngoài)."
+            elif source_kind == "bundled":
+                msg = "Bộ não ngữ điệu DeBERTa ONNX đã sẵn sàng (tích hợp sẵn)."
+            else:
+                msg = "Bộ não ngữ điệu DeBERTa ONNX đã sẵn sàng (dùng chung)."
             return OnnxBertStatus(
                 ready=True,
                 source_kind=source_kind,

@@ -521,11 +521,13 @@ class ConversationOrchestrator:
         emitted_chunks = 0
         tts_voice = turn.tts.voice_profile_id
         remaining_start_index = 0
-        first_chunk_outcome: tuple[str, str, int] | None = None
+        first_chunk_outcome: tuple[str, str, int, bool | None, str | None] | None = None
         first_chunk_error: str | None = None
-        first_task: asyncio.Task[tuple[str | None, str, str | None]] | None = None
+        first_task: asyncio.Task[tuple[str | None, str, str | None, bool | None, str | None]] | None = None
 
-        async def _synthesize_sentence(sentence_ja: str) -> tuple[str | None, str, str | None]:
+        async def _synthesize_sentence(
+            sentence_ja: str,
+        ) -> tuple[str | None, str, str | None, bool | None, str | None]:
             if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
                 raise asyncio.CancelledError
             tts_request = AIExecutionRequest(
@@ -546,13 +548,27 @@ class ConversationOrchestrator:
             if tts_result.success:
                 raw_b64 = tts_result.data.get("audio_bytes_b64")
                 mime_type = str(tts_result.data.get("mime_type", "audio/wav"))
+                raw_degraded = tts_result.data.get("soul_engine_degraded")
+                degraded_flag = bool(raw_degraded) if isinstance(raw_degraded, bool) else None
+                raw_reason = tts_result.data.get("soul_engine_degraded_reason")
+                degraded_reason = str(raw_reason) if isinstance(raw_reason, str) else None
                 if isinstance(raw_b64, str) and raw_b64:
                     audio_bytes = base64.b64decode(raw_b64)
                     assert self._audio_store is not None
-                    return self._audio_store.put(audio_bytes, mime_type=mime_type), mime_type, None
-                return None, mime_type, "Dữ liệu âm thanh TTS trống."
-            return None, "audio/wav", (
-                tts_result.error_message or "Không thể tạo giọng nói TTS ở lượt này."
+                    return (
+                        self._audio_store.put(audio_bytes, mime_type=mime_type),
+                        mime_type,
+                        None,
+                        degraded_flag,
+                        degraded_reason,
+                    )
+                return None, mime_type, "Dữ liệu âm thanh TTS trống.", degraded_flag, degraded_reason
+            return (
+                None,
+                "audio/wav",
+                tts_result.error_message or "Không thể tạo giọng nói TTS ở lượt này.",
+                None,
+                None,
             )
 
         if active_tts_profile is not None and self._audio_store is not None:
@@ -585,10 +601,16 @@ class ConversationOrchestrator:
                 try:
                     done, _ = await asyncio.wait({pending_first}, timeout=sync_timeout_s)
                     if pending_first in done:
-                        c_audio_id, c_mime, c_err = await pending_first
+                        c_audio_id, c_mime, c_err, c_degraded, c_degraded_reason = await pending_first
                         chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
                         if c_audio_id is not None:
-                            first_chunk_outcome = (c_audio_id, c_mime, chunk_elapsed_ms)
+                            first_chunk_outcome = (
+                                c_audio_id,
+                                c_mime,
+                                chunk_elapsed_ms,
+                                c_degraded,
+                                c_degraded_reason,
+                            )
                         else:
                             first_chunk_error = c_err or "Không thể tạo giọng nói TTS ở lượt này."
                     else:
@@ -659,10 +681,16 @@ class ConversationOrchestrator:
                         first_task = None
                         raise asyncio.CancelledError
                     try:
-                        c_audio_id, c_mime, c_err = await first_task
+                        c_audio_id, c_mime, c_err, c_degraded, c_degraded_reason = await first_task
                         chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
                         if c_audio_id is not None:
-                            first_chunk_outcome = (c_audio_id, c_mime, chunk_elapsed_ms)
+                            first_chunk_outcome = (
+                                c_audio_id,
+                                c_mime,
+                                chunk_elapsed_ms,
+                                c_degraded,
+                                c_degraded_reason,
+                            )
                         else:
                             first_chunk_error = (
                                 c_err or "Không thể tạo giọng nói TTS ở lượt này."
@@ -684,27 +712,33 @@ class ConversationOrchestrator:
             if tts_start is None:
                 tts_start = time.monotonic()
             if first_chunk_outcome is not None:
-                c_audio_id, c_mime, chunk_elapsed_ms = first_chunk_outcome
+                c_audio_id, c_mime, chunk_elapsed_ms, c_degraded, c_degraded_reason = (
+                    first_chunk_outcome
+                )
                 audio_id = c_audio_id
                 tts_first_audio_ms = chunk_elapsed_ms
                 emit_index = emitted_chunks
                 emitted_chunks += 1
+                chunk_payload: dict[str, Any] = {
+                    "turn_id": resolved_turn_id,
+                    "audio_id": c_audio_id,
+                    "mime_type": c_mime,
+                    "tts_latency_ms": chunk_elapsed_ms,
+                    "tts_first_audio_ms": tts_first_audio_ms,
+                    "chunk_index": emit_index,
+                    "total_chunks": total_chunks,
+                    "is_final": total_chunks == 1,
+                }
+                if c_degraded is not None:
+                    chunk_payload["soul_engine_degraded"] = c_degraded
+                    chunk_payload["soul_engine_degraded_reason"] = c_degraded_reason
                 await self._session_hub.broadcast(
                     conversation_id,
                     EventEnvelope.create(
                         event_type=EventType.TTS_AUDIO_CHUNK,
                         conversation_id=conversation_id,
                         turn_id=resolved_turn_id,
-                        payload={
-                            "turn_id": resolved_turn_id,
-                            "audio_id": c_audio_id,
-                            "mime_type": c_mime,
-                            "tts_latency_ms": chunk_elapsed_ms,
-                            "tts_first_audio_ms": tts_first_audio_ms,
-                            "chunk_index": emit_index,
-                            "total_chunks": total_chunks,
-                            "is_final": total_chunks == 1,
-                        },
+                        payload=chunk_payload,
                     ),
                 )
             elif first_chunk_error is not None:
@@ -725,7 +759,9 @@ class ConversationOrchestrator:
             for chunk_index in range(remaining_start_index, total_chunks):
                 sentence_ja = sentences[chunk_index]
                 try:
-                    c_audio_id, c_mime, c_err = await _synthesize_sentence(sentence_ja)
+                    c_audio_id, c_mime, c_err, c_degraded, c_degraded_reason = (
+                        await _synthesize_sentence(sentence_ja)
+                    )
                 except asyncio.CancelledError:
                     raise
                 except (RuntimeError, ValueError, OSError) as exc:
@@ -753,22 +789,26 @@ class ConversationOrchestrator:
                         tts_first_audio_ms = chunk_elapsed_ms
                     emit_index = emitted_chunks
                     emitted_chunks += 1
+                    loop_chunk_payload: dict[str, Any] = {
+                        "turn_id": resolved_turn_id,
+                        "audio_id": c_audio_id,
+                        "mime_type": c_mime,
+                        "tts_latency_ms": chunk_elapsed_ms,
+                        "tts_first_audio_ms": tts_first_audio_ms,
+                        "chunk_index": emit_index,
+                        "total_chunks": total_chunks,
+                        "is_final": chunk_index == total_chunks - 1,
+                    }
+                    if c_degraded is not None:
+                        loop_chunk_payload["soul_engine_degraded"] = c_degraded
+                        loop_chunk_payload["soul_engine_degraded_reason"] = c_degraded_reason
                     await self._session_hub.broadcast(
                         conversation_id,
                         EventEnvelope.create(
                             event_type=EventType.TTS_AUDIO_CHUNK,
                             conversation_id=conversation_id,
                             turn_id=resolved_turn_id,
-                            payload={
-                                "turn_id": resolved_turn_id,
-                                "audio_id": c_audio_id,
-                                "mime_type": c_mime,
-                                "tts_latency_ms": chunk_elapsed_ms,
-                                "tts_first_audio_ms": tts_first_audio_ms,
-                                "chunk_index": emit_index,
-                                "total_chunks": total_chunks,
-                                "is_final": chunk_index == total_chunks - 1,
-                            },
+                            payload=loop_chunk_payload,
                         ),
                     )
                 else:
