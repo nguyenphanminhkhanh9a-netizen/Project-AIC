@@ -1288,5 +1288,71 @@ class TestPR65PolishVoiceKatakanaAndDirector:
         )
         assert t_expired_confirm.music_to_play is None
 
+    def test_katakana_middle_dot_uses_space_and_preserves_ellipsis(self) -> None:
+        import re
+
+        from app.providers.onnx_jp_g2p import (
+            PUNCTUATION_SET,
+            g2p_jp_sbv2,
+            replace_japanese_punctuation,
+        )
+
+        assert replace_japanese_punctuation("アンダー・ユア・スペル") == "アンダー ユア スペル"
+        assert replace_japanese_punctuation("アンダー·ユア·スペル") == "アンダー ユア スペル"
+        assert replace_japanese_punctuation("えっと・・・ありがとう、ね！") == "えっと...ありがとう,ね!"
+
+        def _hira_to_kata(text: str) -> str:
+            return "".join(
+                chr(ord(ch) + 0x60) if 0x3041 <= ord(ch) <= 0x3096 else ch
+                for ch in text
+            )
+
+        class _FakeOpenJTalk:
+            def run_frontend(self, text: str) -> list[dict[str, str]]:
+                tokens = re.findall(r"[!?,.']+|[^\s!?,.']+", text)
+                return [
+                    {
+                        "string": tok,
+                        "pron": tok if set(tok).issubset(PUNCTUATION_SET) else _hira_to_kata(tok),
+                    }
+                    for tok in tokens
+                ]
+
+            def make_label(self, parsed: list[dict[str, str]]) -> list[str]:
+                labels = ["sil"]
+                for part in parsed:
+                    pron = part["pron"]
+                    if set(pron).issubset(PUNCTUATION_SET):
+                        continue
+                    for ch in pron:
+                        if ch in ("ア", "イ", "ウ", "エ", "オ"):
+                            labels.append(f"xx-a+{ch}/A:0+1+2/F:1_1")
+                        else:
+                            labels.append(f"xx-k+{ch}/A:0+1+2/F:1_1")
+                labels.append("sil")
+                return labels
+
+        fake_ojt = _FakeOpenJTalk()
+
+        clean_text, phones, tones, word2ph = g2p_jp_sbv2(
+            "『アンダー・ユア・スペル』と『ステップ・バイ・ステップ』です。",
+            fake_ojt,
+        )
+        assert "," not in clean_text
+        assert "," not in phones
+        assert len(phones) == len(tones) == sum(word2ph)
+        assert len(word2ph) == len(clean_text) + 2
+
+        clean_hes, phones_hes, tones_hes, word2ph_hes = g2p_jp_sbv2(
+            "えっと・・・ありがとう、ね！",
+            fake_ojt,
+        )
+        assert "..." in clean_hes
+        assert "," in clean_hes
+        assert "," in phones_hes
+        assert "." in phones_hes
+        assert len(phones_hes) == len(tones_hes) == sum(word2ph_hes)
+        assert len(word2ph_hes) == len(clean_hes) + 2
+
 
 

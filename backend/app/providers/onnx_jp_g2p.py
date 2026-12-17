@@ -225,9 +225,11 @@ def replace_japanese_punctuation(text: str) -> str:
     out = out.replace("~", "ー").replace("～", "ー").replace("〜", "ー")
     # Ellipsis -> 3 ASCII dots (matches JP-Extra training tokenization)
     out = out.replace("…", "...").replace("···", "...").replace("・・・", "...")
-    # Commas / colons / semicolons / middle dots -> comma
-    for ch in ("、", "，", ":", "：", ";", "；", "・", "·"):
+    # Commas / colons / semicolons -> comma
+    for ch in ("、", "，", ":", "：", ";", "；"):
         out = out.replace(ch, ",")
+    # Middle dots -> space (keeps Katakana word accent separation without comma pause)
+    out = out.replace("・", " ").replace("·", " ")
     # Periods -> dot
     for ch in ("。", "．"):
         out = out.replace(ch, ".")
