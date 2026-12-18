@@ -472,6 +472,77 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     expect(onInspectOnnxVoicePack).toHaveBeenCalledTimes(1);
   });
 
+  it('resets isAutoInspecting cleanly when switching away from Voice tab mid-flight (M-1) and hides stale cross-character inspection (M-2)', async () => {
+    let resolveInspect: ((value: null) => void) | null = null;
+    const onInspectOnnxVoicePack = vi.fn(
+      () =>
+        new Promise<null>((resolve) => {
+          resolveInspect = resolve;
+        }),
+    );
+
+    const mikuInspection = {
+      character_id: 'miku_nakano',
+      ready: true,
+      source_kind: 'imported' as const,
+      pack_folder_name: 'miku_pack',
+      sampling_rate: 44100,
+      available_styles: ['Neutral', 'Happy'],
+      mapped_emotions: {},
+      has_manifest_sha256: true,
+      sha256_verified: true,
+      onnx_size_mb: 120,
+      onnxruntime_ready: true,
+      g2p_ready: true,
+      active_providers: ['CPUExecutionProvider'],
+      missing_files: [],
+      message: 'Sẵn sàng',
+    };
+
+    render(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={LLM_MODES}
+        ttsAccessModes={TTS_MODES}
+        supportedModels={{ gemini: ['gemini-2.5-flash'], onnx_sbv2: ['style-bert-vits2-onnx'] }}
+        config={CONFIG}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        characterId="sora_kurosaki"
+        onnxPackInspection={mikuInspection}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onSaveAndTestTtsOnnx={vi.fn().mockResolvedValue(true)}
+        onInspectOnnxVoicePack={onInspectOnnxVoicePack}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    // Opening Voice tab for sora_kurosaki while onnxPackInspection belongs to miku_nakano:
+    // MUST NOT display Miku's "Sẵn sàng" or "miku_pack", and MUST start silent auto-inspect for Sora
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    expect(screen.queryByText('Sẵn sàng')).toBeNull();
+    expect(screen.queryByText(/miku_pack/i)).toBeNull();
+    expect(screen.getByText('Đang kiểm tra…')).toBeInTheDocument();
+    expect(onInspectOnnxVoicePack).toHaveBeenCalledWith('sora_kurosaki', null, null, {
+      silent: true,
+    });
+
+    // Switch away mid-flight, resolve pending promise to null, then return to Voice tab:
+    // Badge MUST show "Chưa kiểm tra" (NEVER stuck forever on "Đang kiểm tra…")
+    fireEvent.click(screen.getByRole('tab', { name: /Bộ não AI/i }));
+    await act(async () => {
+      resolveInspect?.(null);
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    expect(screen.getByText('Chưa kiểm tra')).toBeInTheDocument();
+    expect(screen.queryByText('Đang kiểm tra…')).toBeNull();
+  });
+
   it('renders DeBERTa Soul Engine card, supports scan/download/cancel, and forwards bertModelDir & soulEngineEnabled', async () => {
     const onRefreshOnnxBertStatus = vi.fn().mockResolvedValue({
       ready: false,
@@ -798,6 +869,136 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
       await Promise.resolve();
     });
     expect(result.current.onnxPackInspection?.ready).toBe(true);
+
+    unmount();
+  });
+
+  it('triggers silent inspect after saveAndTestTtsOnnx probe succeeds without overwriting feedback (L-2)', async () => {
+    let inspectCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/providers/profiles') && init?.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            profiles: [],
+            access_modes: [],
+            capability_access_modes: {},
+            supported_models: {},
+            vault_available: true,
+            vault_error: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/v1/providers/tts/onnx/catalog')) {
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/v1/providers/profiles') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            profile_id: 'tts_onnx_default',
+            capability: 'tts',
+            provider: 'onnx_sbv2',
+            model_id: 'style-bert-vits2-onnx',
+            access_mode: 'local',
+            base_url: 'local://onnx-sbv2',
+            status: 'missing',
+            has_credential: false,
+            disclosure_accepted: true,
+            extra_config: { tts_enabled: true, character_id: 'miku_nakano' },
+            created_at: '2026-12-18T00:00:00Z',
+            updated_at: '2026-12-18T00:00:00Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/v1/providers/profiles/tts_onnx_default/test')) {
+        return new Response(
+          JSON.stringify({
+            profile: {
+              profile_id: 'tts_onnx_default',
+              capability: 'tts',
+              provider: 'onnx_sbv2',
+              model_id: 'style-bert-vits2-onnx',
+              access_mode: 'local',
+              base_url: 'local://onnx-sbv2',
+              status: 'configured',
+              has_credential: false,
+              disclosure_accepted: true,
+              extra_config: { tts_enabled: true, character_id: 'miku_nakano' },
+              created_at: '2026-12-18T00:00:00Z',
+              updated_at: '2026-12-18T00:00:00Z',
+            },
+            probe: {
+              ok: true,
+              status: 'configured',
+              error_code: null,
+              message: 'Đã kích hoạt gói giọng ONNX.',
+              checked_at: '2026-12-18T00:00:01Z',
+              available_models: [],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/v1/providers/tts/onnx/inspect')) {
+        inspectCalls += 1;
+        return new Response(
+          JSON.stringify({
+            character_id: 'miku_nakano',
+            ready: true,
+            source_kind: 'imported',
+            pack_folder_name: 'miku_nakano_voice',
+            sampling_rate: 44100,
+            available_styles: ['Neutral', 'Happy'],
+            mapped_emotions: {},
+            has_manifest_sha256: true,
+            sha256_verified: true,
+            onnx_size_mb: 120,
+            onnxruntime_ready: true,
+            g2p_ready: true,
+            active_providers: ['CPUExecutionProvider'],
+            missing_files: [],
+            message: 'Sẵn sàng',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    const conn: SidecarConnectionInfo = {
+      baseUrl: 'http://127.0.0.1:18421',
+      sessionToken: 'test-token',
+      wsUrl: 'ws://127.0.0.1:18421/ws/v1',
+    };
+
+    const { result, unmount } = renderHook(() => useProviderSettings(conn));
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    await act(async () => {
+      const ok = await result.current.saveAndTestTtsOnnx({
+        ttsEnabled: true,
+        characterId: 'miku_nakano',
+      });
+      expect(ok).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(inspectCalls).toBe(1);
+      expect(result.current.onnxPackInspection?.ready).toBe(true);
+    });
+    expect(result.current.feedback).toEqual({
+      kind: 'success',
+      message: 'Đã kích hoạt gói giọng ONNX.',
+    });
+    expect(result.current.isOnnxBusy).toBe(false);
 
     unmount();
   });

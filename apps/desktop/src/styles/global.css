@@ -6031,6 +6031,10 @@ body.overlay-mode #root {
     flex-direction: column;
     align-items: stretch;
   }
+
+  .onnx-preview-row > select {
+    flex: 0 0 auto;
+  }
 }
 
 @keyframes music-disc-spin {

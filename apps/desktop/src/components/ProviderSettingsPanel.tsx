@@ -622,6 +622,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       });
     return () => {
       cancelled = true;
+      setIsAutoInspecting(false);
     };
   }, [
     activeSubTab,
@@ -632,31 +633,35 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     onInspectOnnxVoicePack,
   ]);
 
+  const activeOnnxPackInspection =
+    onnxPackInspection?.character_id === characterId ? onnxPackInspection : null;
+
   const hasCustomAdvancedOnnx =
     onnxProsodyMode === 'custom' ||
     onnxVoicePackDir.trim().length > 0 ||
     onnxBertDir.trim().length > 0 ||
     !onnxEmotionProsodyEnabled;
 
-  const onnxPackStatusLabel = onnxPackInspection
-    ? onnxPackInspection.ready
+  const onnxPackStatusLabel = activeOnnxPackInspection
+    ? activeOnnxPackInspection.ready
       ? 'Sẵn sàng'
-      : onnxPackInspection.source_kind === 'missing'
+      : activeOnnxPackInspection.source_kind === 'missing'
         ? 'Cần cài gói giọng'
         : 'Cần bổ sung'
     : isAutoInspecting
       ? 'Đang kiểm tra…'
       : 'Chưa kiểm tra';
 
-  const onnxPackSummaryText = onnxPackInspection?.ready
-    ? onnxPackInspection.pack_folder_name && onnxPackInspection.available_styles.length > 0
-      ? `Gói "${onnxPackInspection.pack_folder_name}" đã sẵn sàng (${onnxPackInspection.available_styles.length} sắc thái cảm xúc).`
-      : onnxPackInspection.pack_folder_name
-        ? `Gói "${onnxPackInspection.pack_folder_name}" đã sẵn sàng sử dụng.`
-        : onnxPackInspection.available_styles.length > 0
-          ? `Gói giọng đã sẵn sàng (${onnxPackInspection.available_styles.length} sắc thái cảm xúc).`
+  const onnxPackSummaryText = activeOnnxPackInspection?.ready
+    ? activeOnnxPackInspection.pack_folder_name &&
+      activeOnnxPackInspection.available_styles.length > 0
+      ? `Gói "${activeOnnxPackInspection.pack_folder_name}" đã sẵn sàng (${activeOnnxPackInspection.available_styles.length} sắc thái cảm xúc).`
+      : activeOnnxPackInspection.pack_folder_name
+        ? `Gói "${activeOnnxPackInspection.pack_folder_name}" đã sẵn sàng sử dụng.`
+        : activeOnnxPackInspection.available_styles.length > 0
+          ? `Gói giọng đã sẵn sàng (${activeOnnxPackInspection.available_styles.length} sắc thái cảm xúc).`
           : 'Gói giọng đã sẵn sàng sử dụng.'
-    : !onnxPackInspection || onnxPackInspection.source_kind === 'missing'
+    : !activeOnnxPackInspection || activeOnnxPackInspection.source_kind === 'missing'
       ? 'Chọn tệp gói giọng (.zip / .aicvoice) hoặc tải gói mặc định bên dưới.'
       : 'Gói giọng đang thiếu thành phần cần thiết — hãy nhập lại tệp gói chuẩn hoặc mở Tùy chỉnh nâng cao để xem chi tiết.';
 
@@ -1109,9 +1114,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                           </span>
                           <span
                             className={`onnx-status-pill ${
-                              onnxPackInspection?.ready
+                              activeOnnxPackInspection?.ready
                                 ? 'onnx-status-pill--ok'
-                                : onnxPackInspection
+                                : activeOnnxPackInspection
                                   ? 'onnx-status-pill--warn'
                                   : ''
                             }`}
@@ -1144,7 +1149,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                           <button
                             type="button"
                             className={
-                              onnxPackInspection?.ready
+                              activeOnnxPackInspection?.ready
                                 ? 'overlay-btn-secondary'
                                 : 'settings-primary-btn'
                             }
@@ -1483,42 +1488,43 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                 </div>
                               </div>
 
-                              {onnxPackInspection && (
+                              {activeOnnxPackInspection && (
                                 <div className="onnx-status-pills">
                                   <span className="onnx-status-pill">
-                                    Nguồn: {onnxPackInspection.source_kind}
+                                    Nguồn: {activeOnnxPackInspection.source_kind}
                                   </span>
                                   <span className="onnx-status-pill">
                                     Runtime:{' '}
-                                    {onnxPackInspection.active_providers.join(' / ') || 'CPU'}
+                                    {activeOnnxPackInspection.active_providers.join(' / ') || 'CPU'}
                                   </span>
                                   <span
                                     className={`onnx-status-pill ${
-                                      onnxPackInspection.g2p_ready
+                                      activeOnnxPackInspection.g2p_ready
                                         ? 'onnx-status-pill--ok'
                                         : 'onnx-status-pill--warn'
                                     }`}
                                   >
-                                    G2P: {onnxPackInspection.g2p_ready ? 'Sẵn sàng' : 'Thiếu'}
+                                    G2P: {activeOnnxPackInspection.g2p_ready ? 'Sẵn sàng' : 'Thiếu'}
                                   </span>
                                   <span className="onnx-status-pill">
                                     SHA-256:{' '}
-                                    {onnxPackInspection.sha256_verified
+                                    {activeOnnxPackInspection.sha256_verified
                                       ? 'Đã xác minh'
                                       : 'Chưa có manifest'}
                                   </span>
-                                  {onnxPackInspection.available_styles.length > 0 && (
+                                  {activeOnnxPackInspection.available_styles.length > 0 && (
                                     <span className="onnx-status-pill">
-                                      Phong cách: {onnxPackInspection.available_styles.join(', ')}
+                                      Phong cách:{' '}
+                                      {activeOnnxPackInspection.available_styles.join(', ')}
                                     </span>
                                   )}
                                 </div>
                               )}
-                              {onnxPackInspection &&
-                                !onnxPackInspection.ready &&
-                                onnxPackInspection.message && (
+                              {activeOnnxPackInspection &&
+                                !activeOnnxPackInspection.ready &&
+                                activeOnnxPackInspection.message && (
                                   <p className="settings-hint onnx-diagnostic-note">
-                                    {onnxPackInspection.message}
+                                    {activeOnnxPackInspection.message}
                                   </p>
                                 )}
                             </div>
@@ -1581,13 +1587,15 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                     if (
                                       onnxProsodyMode === 'auto' &&
                                       inferFrontendProsodyMode(onnxExtra) === 'auto' &&
-                                      onnxPackInspection?.effective_default_prosody
+                                      activeOnnxPackInspection?.effective_default_prosody
                                     ) {
                                       setOnnxLengthScale(
-                                        onnxPackInspection.effective_default_prosody.length_scale,
+                                        activeOnnxPackInspection.effective_default_prosody
+                                          .length_scale,
                                       );
                                       setOnnxSdpRatio(
-                                        onnxPackInspection.effective_default_prosody.sdp_ratio,
+                                        activeOnnxPackInspection.effective_default_prosody
+                                          .sdp_ratio,
                                       );
                                     }
                                     setOnnxProsodyMode('custom');
@@ -1600,20 +1608,20 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                               {onnxProsodyMode === 'auto' ? (
                                 <div className="onnx-prosody-auto-summary">
                                   <span className="onnx-status-pill onnx-status-pill--ok">
-                                    {onnxPackInspection?.prosody_source === 'pack_manifest'
+                                    {activeOnnxPackInspection?.prosody_source === 'pack_manifest'
                                       ? 'Chuẩn từ gói mod'
                                       : 'Chuẩn ứng dụng'}
                                   </span>
                                   <span className="settings-hint">
                                     Tốc độ:{' '}
                                     {(
-                                      onnxPackInspection?.effective_default_prosody?.length_scale ??
-                                      1.0
+                                      activeOnnxPackInspection?.effective_default_prosody
+                                        ?.length_scale ?? 1.0
                                     ).toFixed(2)}{' '}
                                     · Ngữ điệu:{' '}
                                     {(
-                                      onnxPackInspection?.effective_default_prosody?.sdp_ratio ??
-                                      0.45
+                                      activeOnnxPackInspection?.effective_default_prosody
+                                        ?.sdp_ratio ?? 0.45
                                     ).toFixed(2)}
                                   </span>
                                 </div>
@@ -1652,7 +1660,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                       type="button"
                                       className="overlay-btn-secondary"
                                       onClick={() => {
-                                        const eff = onnxPackInspection?.effective_default_prosody;
+                                        const eff =
+                                          activeOnnxPackInspection?.effective_default_prosody;
                                         setOnnxLengthScale(eff?.length_scale ?? 1.0);
                                         setOnnxSdpRatio(eff?.sdp_ratio ?? 0.45);
                                         setOnnxProsodyMode('auto');
