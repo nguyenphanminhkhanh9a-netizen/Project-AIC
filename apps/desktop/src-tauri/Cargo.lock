@@ -2328,6 +2328,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-updater",
  "url",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

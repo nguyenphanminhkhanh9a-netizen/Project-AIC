@@ -145,6 +145,20 @@ export class VoiceActivityDetector {
     return this.noiseFloor;
   }
 
+  getBaseStartThreshold(): number {
+    return this.adaptiveNoiseFloor
+      ? Math.max(this.startThreshold, this.noiseFloor * 2.2 + 0.006)
+      : this.startThreshold;
+  }
+
+  forceSpeechStart(startedAtMs: number, nowMs: number): void {
+    this.speaking = true;
+    this.speechStartMs = Math.min(startedAtMs, nowMs);
+    this.lastVoiceMs = nowMs;
+    this.confirmCount = 0;
+    this.pendingStartMs = 0;
+  }
+
   reset(): void {
     this.speaking = false;
     this.speechStartMs = 0;
@@ -201,9 +215,7 @@ export class VoiceActivityDetector {
     thresholdMultiplier = 1.0,
     spectral?: SpectralFrameFeatures,
   ): VadStepResult {
-    const baseStart = this.adaptiveNoiseFloor
-      ? Math.max(this.startThreshold, this.noiseFloor * 2.2 + 0.006)
-      : this.startThreshold;
+    const baseStart = this.getBaseStartThreshold();
     const baseStop = this.adaptiveNoiseFloor
       ? Math.max(this.stopThreshold, this.noiseFloor * 1.45 + 0.003)
       : this.stopThreshold;

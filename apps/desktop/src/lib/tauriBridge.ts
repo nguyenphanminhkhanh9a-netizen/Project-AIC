@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
   AppUpdateStatus,
+  AudioOutputRouteInfo,
+  AudioVoicePreferences,
   OverlayGeometry,
   OverlayState,
   SidecarConnectionInfo,
@@ -239,6 +241,19 @@ export async function restartToApplyUpdate(): Promise<void> {
   await invoke<void>('restart_to_apply_update');
 }
 
+export const DEFAULT_AUDIO_OUTPUT_ROUTE: AudioOutputRouteInfo = {
+  route: 'unknown',
+  deviceName: null,
+  formFactor: null,
+  source: 'fallback',
+};
+
+export const DEFAULT_AUDIO_VOICE_PREFERENCES: AudioVoicePreferences = {
+  outputMode: 'auto',
+  smartBargeInEnabled: true,
+  musicDuckMode: 'auto',
+};
+
 export async function listenAppUpdateStateChanged(
   handler: (status: AppUpdateStatus) => void,
 ): Promise<() => void> {
@@ -248,4 +263,38 @@ export async function listenAppUpdateStateChanged(
   return listen<AppUpdateStatus>('app-update-state-changed', (event) => {
     handler(event.payload);
   });
+}
+
+export async function getAudioOutputRoute(): Promise<AudioOutputRouteInfo> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_AUDIO_OUTPUT_ROUTE };
+  }
+  return invoke<AudioOutputRouteInfo>('get_audio_output_route');
+}
+
+export async function listenAudioOutputRouteChanged(
+  handler: (routeInfo: AudioOutputRouteInfo) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<AudioOutputRouteInfo>('audio-output-route-changed', (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function getAudioPreferences(): Promise<AudioVoicePreferences> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_AUDIO_VOICE_PREFERENCES };
+  }
+  return invoke<AudioVoicePreferences>('get_audio_preferences');
+}
+
+export async function setAudioPreferences(
+  preferences: AudioVoicePreferences,
+): Promise<AudioVoicePreferences> {
+  if (!isTauriRuntime()) {
+    return { ...preferences };
+  }
+  return invoke<AudioVoicePreferences>('set_audio_preferences', { preferences });
 }

@@ -1,6 +1,11 @@
+pub mod audio_device;
 pub mod sidecar;
 pub mod updater;
 
+use audio_device::{
+    detect_default_audio_output_route, load_audio_prefs, save_audio_prefs, AudioOutputRouteInfo,
+    AudioRouteWatcher, AudioVoicePreferences,
+};
 use serde::{Deserialize, Serialize};
 use sidecar::{SidecarConnectionInfo, SidecarManager, SidecarStatus};
 use std::fs;
@@ -746,18 +751,55 @@ async fn restart_to_apply_update(
         .await
 }
 
+#[tauri::command]
+fn get_audio_output_route() -> AudioOutputRouteInfo {
+    detect_default_audio_output_route()
+}
+
+#[tauri::command]
+fn get_audio_preferences(
+    prefs_state: tauri::State<'_, Arc<Mutex<AudioVoicePreferences>>>,
+) -> Result<AudioVoicePreferences, String> {
+    prefs_state
+        .lock()
+        .map(|p| p.clone())
+        .map_err(|_| "Audio preferences lock poisoned".to_string())
+}
+
+#[tauri::command]
+fn set_audio_preferences(
+    app: AppHandle,
+    window: WebviewWindow,
+    prefs_state: tauri::State<'_, Arc<Mutex<AudioVoicePreferences>>>,
+    preferences: AudioVoicePreferences,
+) -> Result<AudioVoicePreferences, String> {
+    ensure_main_window(&window)?;
+    let mut guard = prefs_state
+        .lock()
+        .map_err(|_| "Audio preferences lock poisoned".to_string())?;
+    *guard = preferences;
+    save_audio_prefs(&app, &guard);
+    let _ = app.emit("audio-preferences-changed", &*guard);
+    Ok(guard.clone())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let sidecar_manager = Arc::new(SidecarManager::new());
     let updater_manager = Arc::new(AppUpdaterManager::new());
+    let audio_route_watcher = Arc::new(AudioRouteWatcher::new());
+    let audio_prefs_state = Arc::new(Mutex::new(AudioVoicePreferences::default()));
     let overlay_state = Arc::new(Mutex::new(OverlayState::default()));
     let overlay_drag_ctx = Arc::new(Mutex::new(OverlayDragContext::default()));
     let app_exiting = Arc::new(AtomicBool::new(false));
     let main_was_minimized = Arc::new(AtomicBool::new(false));
     let setup_manager = Arc::clone(&sidecar_manager);
     let setup_updater = Arc::clone(&updater_manager);
+    let setup_audio_watcher = Arc::clone(&audio_route_watcher);
+    let setup_audio_prefs = Arc::clone(&audio_prefs_state);
     let setup_overlay_state = Arc::clone(&overlay_state);
     let event_manager = Arc::clone(&sidecar_manager);
+    let event_audio_watcher = Arc::clone(&audio_route_watcher);
     let window_overlay_state = Arc::clone(&overlay_state);
     let window_app_exiting = Arc::clone(&app_exiting);
     let exit_app_flag = Arc::clone(&app_exiting);
@@ -766,6 +808,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(sidecar_manager)
         .manage(updater_manager)
+        .manage(audio_route_watcher)
+        .manage(audio_prefs_state)
         .manage(Arc::clone(&app_exiting))
         .manage(overlay_state)
         .manage(overlay_drag_ctx)
@@ -774,6 +818,12 @@ pub fn run() {
             // Non-fatal on startup error so Main Window opens with a diagnostic banner.
             let _ = setup_manager.start();
             setup_updater.init_from_app(app.handle());
+
+            let loaded_audio_prefs = load_audio_prefs(app.handle());
+            if let Ok(mut guard) = setup_audio_prefs.lock() {
+                *guard = loaded_audio_prefs;
+            }
+            setup_audio_watcher.start(app.handle().clone());
 
             let prefs = load_overlay_prefs(app.handle());
             if let Ok(mut guard) = setup_overlay_state.lock() {
@@ -866,6 +916,9 @@ pub fn run() {
                         {
                             let _ = dismiss_win.destroy();
                         }
+                        if let Some(watcher) = window.try_state::<Arc<AudioRouteWatcher>>() {
+                            watcher.shutdown();
+                        }
                         if let Some(manager) = window.try_state::<Arc<SidecarManager>>() {
                             manager.shutdown();
                         }
@@ -895,7 +948,10 @@ pub fn run() {
             set_updater_auto_check,
             check_for_app_update,
             download_app_update,
-            restart_to_apply_update
+            restart_to_apply_update,
+            get_audio_output_route,
+            get_audio_preferences,
+            set_audio_preferences
         ])
         .build(tauri::generate_context!())
         .expect("error while building Project AIC desktop application");
@@ -903,6 +959,7 @@ pub fn run() {
     app.run(move |_app_handle, event| {
         if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
             exit_app_flag.store(true, Ordering::SeqCst);
+            event_audio_watcher.shutdown();
             event_manager.shutdown();
         }
     });

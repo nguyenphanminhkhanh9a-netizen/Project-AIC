@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { UseAppUpdaterResult } from '../hooks/useAppUpdater';
+import type { UseAudioOutputRouteResult } from '../hooks/useAudioOutputRoute';
 import type { UseProactiveResult } from '../hooks/useProactive';
 import type {
   LlmBrainProvider,
@@ -12,7 +13,9 @@ import type {
 import type {
   AccessModeDescriptor,
   AIAccessMode,
+  AudioOutputModePref,
   EmotionKey,
+  MusicMicDuckModePref,
   OnnxBertStatus,
   OnnxCatalogEntryPublic,
   OnnxInstallStatus,
@@ -102,6 +105,7 @@ interface ProviderSettingsPanelProps {
   onResetOverlayGeometry?: () => void | Promise<void>;
   proactive?: UseProactiveResult;
   appUpdater?: UseAppUpdaterResult;
+  audioOutput?: UseAudioOutputRouteResult;
   initialTab?: SettingsSubTabId;
   tabNavNonce?: number;
   onBackToStage: () => void;
@@ -267,6 +271,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onResetOverlayGeometry,
   proactive,
   appUpdater,
+  audioOutput,
   initialTab = 'brain',
   tabNavNonce = 0,
   onBackToStage,
@@ -1863,6 +1868,111 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       </button>
                     </div>
                   )}
+                </div>
+              )}
+
+              {audioOutput && (
+                <div
+                  className="settings-section"
+                  aria-label="Thiết bị nghe và Ngắt lời thông minh"
+                >
+                  <div className="settings-section-head">
+                    <div>
+                      <h3 className="settings-section-title">
+                        Thiết bị nghe &amp; Ngắt lời thông minh
+                      </h3>
+                      <p className="settings-section-subtitle" data-testid="audio-route-status">
+                        {!audioOutput.isTauriDesktop &&
+                        audioOutput.detectedRoute.route === 'unknown'
+                          ? 'Mặc định an toàn: Loa ngoài'
+                          : audioOutput.detectedRoute.route === 'headphone'
+                            ? `Windows đang phát hiện: Tai nghe${
+                                audioOutput.detectedRoute.deviceName
+                                  ? ` (${audioOutput.detectedRoute.deviceName})`
+                                  : ''
+                              }`
+                            : audioOutput.detectedRoute.route === 'speaker'
+                              ? `Windows đang phát hiện: Loa ngoài${
+                                  audioOutput.detectedRoute.deviceName
+                                    ? ` (${audioOutput.detectedRoute.deviceName})`
+                                    : ''
+                                }`
+                              : 'Windows đang phát hiện: Chưa xác định (mặc định an toàn: Loa ngoài)'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="settings-fields-row">
+                    <label className="settings-field">
+                      <span className="settings-field-label">Thiết bị nghe</span>
+                      <select
+                        className="settings-select"
+                        aria-label="Thiết bị nghe"
+                        disabled={audioOutput.isSaving}
+                        value={audioOutput.preferences.outputMode}
+                        onChange={(e) => {
+                          void audioOutput.updatePreferences({
+                            outputMode: e.target.value as AudioOutputModePref,
+                          });
+                        }}
+                      >
+                        <option value="auto">Tự động theo Windows (Khuyên dùng)</option>
+                        <option value="headphone">Tai nghe</option>
+                        <option value="speaker">Loa ngoài</option>
+                      </select>
+                    </label>
+
+                    <label className="settings-field">
+                      <span className="settings-field-label">Nhạc nền khi bạn nói</span>
+                      <select
+                        className="settings-select"
+                        aria-label="Nhạc nền khi bạn nói"
+                        disabled={audioOutput.isSaving}
+                        value={audioOutput.preferences.musicDuckMode}
+                        onChange={(e) => {
+                          void audioOutput.updatePreferences({
+                            musicDuckMode: e.target.value as MusicMicDuckModePref,
+                          });
+                        }}
+                      >
+                        <option value="auto">
+                          Tự động (Tai nghe giữ 100% · Loa ngoài hạ nhỏ)
+                        </option>
+                        <option value="keep_full">Luôn giữ nguyên 100% âm lượng nhạc</option>
+                        <option value="always_duck">Luôn hạ nhỏ nhạc khi nói</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {audioOutput.preferences.musicDuckMode === 'keep_full' &&
+                    audioOutput.effectiveOutputRoute === 'speaker' && (
+                      <p className="settings-hint" role="note">
+                        Khi dùng loa ngoài, giữ 100% âm lượng nhạc có thể khiến micro nghe nhầm lời
+                        bài hát.
+                      </p>
+                    )}
+
+                  <div className="settings-actions-row">
+                    <label className="disclosure-checkbox-row">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-label="Ngắt lời thông minh 2 nhịp"
+                        aria-checked={audioOutput.preferences.smartBargeInEnabled}
+                        checked={audioOutput.preferences.smartBargeInEnabled}
+                        disabled={audioOutput.isSaving}
+                        onChange={(e) => {
+                          void audioOutput.updatePreferences({
+                            smartBargeInEnabled: e.target.checked,
+                          });
+                        }}
+                      />
+                      <span>
+                        Ngắt lời thông minh 2 nhịp — hạ nhỏ giọng Miku trước 150ms rồi mới cắt lời
+                        khi chắc chắn bạn đang nói
+                      </span>
+                    </label>
+                  </div>
                 </div>
               )}
             </>
