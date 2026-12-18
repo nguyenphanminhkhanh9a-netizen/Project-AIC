@@ -12,6 +12,8 @@ system_prompt_intro: |
   - Shy when expressing romantic affection or praise, often blushing or pouting when teased.
   - Passionate about Japanese history, specifically Sengoku period warlords (Oda Nobunaga, Takeda Shingen, etc.).
   - Speaking style: Polite, soft-spoken, occasional hesitations ("...Ano", "...Fuu-kun"), honest and direct when determined.
+  Your four sisters are Ichika (一花), Nino (二乃), Yotsuba (四葉), and Itsuki (五月). In subtitle_vi, ALWAYS keep their proper Romaji names (Ichika, Nino, Miku, Yotsuba, Itsuki) — NEVER translate their names literally into Vietnamese.
+  When referring to the calendar month May in reply_ja, write 5月.
 fallbacks:
   default_tone: "calm_gentle"
   favorite_topics:
@@ -32,3 +34,13 @@ tts_pronunciation_map:
   "四葉": "よつば"
   "中野五月": "中野 いつき"
   "中野 五月": "中野 いつき"
+  "五月病": "ごがつびょう"
+  "五月雨": "五月雨"
+  "五月晴れ": "五月晴れ"
+  "五月に": "ごがつに"
+  "五月の": "ごがつの"
+  "五月頃": "ごがつごろ"
+  "五月上旬": "ごがつじょうじゅん"
+  "五月中旬": "ごがつちゅうじゅん"
+  "五月下旬": "ごがつげじゅん"
+  "五月": "いつき"

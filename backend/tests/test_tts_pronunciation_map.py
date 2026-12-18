@@ -99,7 +99,7 @@ class TestPersonaTTSPronunciationMap:
         miku = PromptComposer.load_persona(chars_dir / "miku_nakano")
         sora = PromptComposer.load_persona(chars_dir / "sora_kurosaki")
 
-        assert len(miku.tts_pronunciation_map) == 13
+        assert len(miku.tts_pronunciation_map) == 23
         assert dict(miku.tts_pronunciation_map)["中野 三玖"] == "中野 みく"
         assert dict(miku.tts_pronunciation_map)["三玖"] == "みく"
         # Longest keys must come before shorter suffixes
@@ -169,11 +169,18 @@ class TestPersonaTTSPronunciationMap:
             apply_tts_pronunciation_map("あの…私の名前は中野三玖です。", miku_map)
             == "あの…私の名前は中野 みくです。"
         )
-        # Standalone 五月 ("May") must NOT be altered
+        # Standalone 五月 ("Itsuki") vs calendar May exceptions ("五月に", "五月の", "五月病")
         assert (
             apply_tts_pronunciation_map("中野五月は五月に生まれた", miku_map)
-            == "中野 いつきは五月に生まれた"
+            == "中野 いつきはごがつに生まれた"
         )
+        assert (
+            apply_tts_pronunciation_map("他の四人は、一花、二乃、五月、四葉です。", miku_map)
+            == "他の四人は、いちか、二乃、いつき、よつばです。"
+        )
+        assert apply_tts_pronunciation_map("五月の風", miku_map) == "ごがつの風"
+        assert apply_tts_pronunciation_map("五月病", miku_map) == "ごがつびょう"
+        assert apply_tts_pronunciation_map("5月に会おう", miku_map) == "5月に会おう"
 
         # Sora Kurosaki
         assert apply_tts_pronunciation_map("黒崎 蒼です。", sora_map) == "黒崎 そらです。"
@@ -197,10 +204,42 @@ class TestPersonaTTSPronunciationMap:
         assert "ナカノミク" in miku_kana
         assert "サンク" not in miku_kana
 
+        sisters_spoken = apply_tts_pronunciation_map(
+            "他の四人は、一花、二乃、五月、四葉です。", miku_map
+        )
+        sisters_kana = str(pyopenjtalk.g2p(sisters_spoken, kana=True))
+        for expected in ("イチカ", "ニノ", "イツキ", "ヨツバ"):
+            assert expected in sisters_kana, sisters_kana
+        assert "ゴガツ" not in sisters_kana
+
+        may_vs_itsuki_spoken = apply_tts_pronunciation_map(
+            "中野五月は五月に生まれた", miku_map
+        )
+        may_vs_itsuki_kana = str(pyopenjtalk.g2p(may_vs_itsuki_spoken, kana=True))
+        assert "ナカノイツキ" in may_vs_itsuki_kana
+        assert "ゴガツ" in may_vs_itsuki_kana
+
+        assert "ゴガツノ" in str(
+            pyopenjtalk.g2p(apply_tts_pronunciation_map("五月の風", miku_map), kana=True)
+        )
+        assert "ゴガツビョー" in str(
+            pyopenjtalk.g2p(apply_tts_pronunciation_map("五月病", miku_map), kana=True)
+        )
+        assert "ゴガツ" in str(
+            pyopenjtalk.g2p(apply_tts_pronunciation_map("5月に会おう", miku_map), kana=True)
+        )
+
         sora_spoken = apply_tts_pronunciation_map("こんにちは、黒崎 蒼です。", sora_map)
         sora_kana = str(pyopenjtalk.g2p(sora_spoken, kana=True))
         assert "クロサキソラ" in sora_kana
         assert "アオ" not in sora_kana
+
+    def test_prompt_composer_forbids_literal_vietnamese_name_translation(self) -> None:
+        chars_dir = resolve_characters_dir()
+        miku = PromptComposer.load_persona(chars_dir / "miku_nakano")
+        instruction = PromptComposer.build_system_instruction(miku)
+        assert "NEVER translate Kanji character names literally into Vietnamese" in instruction
+        assert "Ichika, Nino, Miku, Yotsuba, Itsuki" in instruction
 
     @pytest.mark.asyncio
     async def test_orchestrator_applies_map_to_tts_only_preserving_kanji_chat_and_db(
