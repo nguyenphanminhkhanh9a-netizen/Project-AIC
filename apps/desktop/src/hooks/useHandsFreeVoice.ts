@@ -626,6 +626,7 @@ export function useHandsFreeVoice(
           }
           const now = Date.now();
           const withinRelease =
+            effectiveOutputRouteRef.current === 'speaker' &&
             lastSpeakingEndedMsRef.current > 0 &&
             now - lastSpeakingEndedMsRef.current < echoGuardReleaseMsRef.current;
 
@@ -690,9 +691,9 @@ export function useHandsFreeVoice(
               return;
             }
 
+            smartBargeInRef.current.reset();
+            setTtsSoftDucked(false);
             if (echoGuardEnabledRef.current) {
-              smartBargeInRef.current.reset();
-              setTtsSoftDucked(false);
               setMicLevel(0);
               setUserSpeechActive(false);
               pcmRingBufferRef.current?.clear();

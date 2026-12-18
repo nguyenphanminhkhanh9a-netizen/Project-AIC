@@ -597,14 +597,35 @@ describe('Windows Audio Output Detection, Music Policy & 2-Stage Smart Barge-In 
       close = vi.fn().mockResolvedValue(undefined);
     }
     vi.stubGlobal('AudioContext', MinimalAudioContext);
+    class MinimalMediaRecorder {
+      static isTypeSupported = vi.fn(() => true);
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start(): void {
+        this.state = 'recording';
+      }
+      stop(): void {
+        this.state = 'inactive';
+        this.ondataavailable?.({
+          data: new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/webm' }),
+        });
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal('MediaRecorder', MinimalMediaRecorder);
 
     const onBargeIn = vi.fn();
     const onTtsSoftDuckChange = vi.fn();
     const onUtteranceReady = vi.fn(async () => {});
 
-    const Harness: React.FC<{ smartBargeInEnabled: boolean }> = ({ smartBargeInEnabled }) => {
+    const Harness: React.FC<{ smartBargeInEnabled: boolean; isSpeakingAudio: boolean }> = ({
+      smartBargeInEnabled,
+      isSpeakingAudio,
+    }) => {
       const voice = useHandsFreeVoice({
-        isSpeakingAudio: true,
+        isSpeakingAudio,
         isThinking: false,
         effectiveOutputRoute: 'headphone',
         smartBargeInEnabled,
@@ -618,7 +639,9 @@ describe('Windows Audio Output Detection, Music Policy & 2-Stage Smart Barge-In 
       return <span data-testid="hp-state">{voice.voiceState}</span>;
     };
 
-    const { rerender } = render(<Harness smartBargeInEnabled={false} />);
+    const { rerender } = render(
+      <Harness smartBargeInEnabled={false} isSpeakingAudio={true} />,
+    );
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -633,17 +656,35 @@ describe('Windows Audio Output Detection, Music Policy & 2-Stage Smart Barge-In 
     expect(onTtsSoftDuckChange).not.toHaveBeenCalledWith(true);
 
     // If user starts Stage-1 soft-duck then toggles Smart Barge-In OFF mid-TTS -> soft-duck clears immediately
-    rerender(<Harness smartBargeInEnabled={true} />);
+    rerender(<Harness smartBargeInEnabled={true} isSpeakingAudio={true} />);
     await act(async () => {
       vi.advanceTimersByTime(200);
     });
     expect(onTtsSoftDuckChange).toHaveBeenLastCalledWith(true);
 
-    rerender(<Harness smartBargeInEnabled={false} />);
+    rerender(<Harness smartBargeInEnabled={false} isSpeakingAudio={true} />);
     await act(async () => {
       vi.advanceTimersByTime(50);
     });
     expect(onTtsSoftDuckChange).toHaveBeenLastCalledWith(false);
     expect(onBargeIn).not.toHaveBeenCalled();
+
+    // Post-TTS 0ms headphone release: speaking 50ms after TTS ends stays in hearing_speech (< 250ms) and emits utterance
+    rerender(<Harness smartBargeInEnabled={false} isSpeakingAudio={false} />);
+    currentRms = 0.15;
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(screen.getByTestId('hp-state').textContent).toBe('hearing_speech');
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(screen.getByTestId('hp-state').textContent).toBe('hearing_speech');
+
+    currentRms = 0.0;
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+    });
+    expect(onUtteranceReady).toHaveBeenCalledTimes(1);
   });
 });
