@@ -244,7 +244,7 @@ describe('v0.5.0 UI Polish regressions (PR #29)', () => {
               mode: 'local',
               label: 'Local GPU (Chạy trên máy)',
               status: 'opt_in_planned',
-              description: 'Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.',
+              description: 'Local AI (Ollama / ONNX / Whisper).',
             },
           ]}
           supportedModels={{ gemini: ['gemini-2.5-flash'] }}

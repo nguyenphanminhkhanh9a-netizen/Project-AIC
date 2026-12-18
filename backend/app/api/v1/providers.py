@@ -42,33 +42,13 @@ from app.core.credential_store import (
 from app.core.security import verify_session_token
 from app.domain.contracts import AIAccessMode, AICapability
 from app.orchestrator.prompt_composer import PromptComposer, apply_tts_pronunciation_map
-from app.pipeline.security.ssrf_guard import SSRFSecurityError
-from app.providers.cloud_tts import (
-    CLOUD_TTS_DEFAULT_BASE_URLS,
-    CLOUD_TTS_DEFAULT_MODELS,
-    probe_cloud_tts_connection,
-)
+from app.pipeline.security.ssrf_guard import SSRFSecurityError, validate_local_loopback_url
 from app.providers.gemini import (
     DEFAULT_GEMINI_BASE_URL,
     SUPPORTED_GEMINI_MODELS,
     ProbeResult,
     probe_gemini_connection,
     validate_provider_base_url,
-)
-from app.providers.gpt_sovits_manager import (
-    GPTSoVitsServerManager,
-    GptSovitsServerStatus,
-    VoicePackError,
-    VoicePackInspectionResult,
-    inspect_voice_pack,
-)
-from app.providers.gpt_sovits_tts import (
-    DEFAULT_GPT_SOVITS_BASE_URL,
-    LocalGPTSoVitsTTSProvider,
-    TTSProviderError,
-    probe_gpt_sovits_connection,
-    resolve_emotion_prosody,
-    validate_local_loopback_url,
 )
 from app.providers.groq_stt import SUPPORTED_GROQ_STT_MODELS
 from app.providers.local_whisper_stt import (
@@ -104,6 +84,7 @@ from app.providers.openai_compatible_llm import (
     SUPPORTED_OPENROUTER_MODELS,
     probe_openai_compatible_connection,
 )
+from app.providers.tts_errors import TTSProviderError
 from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
@@ -202,7 +183,7 @@ ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
         status="available",
         description=(
             "Chạy hoàn toàn trên máy bạn qua Ollama Local LLM (127.0.0.1), "
-            "Local TTS (ONNX / GPT-SoVITS) và Local STT (faster-whisper)."
+            "Local TTS (Character Pack ONNX) và Local STT (faster-whisper)."
         ),
     ),
     AccessModeDescriptor(
@@ -216,25 +197,11 @@ ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
 TTS_ACCESS_MODE_DESCRIPTORS: list[AccessModeDescriptor] = [
     AccessModeDescriptor(
         mode=AIAccessMode.LOCAL,
-        label="Local GPU (GPT-SoVITS)",
+        label="Character Pack ONNX (Style-Bert-VITS2)",
         status="available",
         description=(
-            "Chạy GPT-SoVITS trên GPU máy bạn qua loopback (127.0.0.1), không gửi audio ra ngoài."
+            "Chạy giọng nói ONNX Style-Bert-VITS2 + DeBERTa Soul Engine 100% cục bộ trên máy bạn, không gửi audio ra ngoài."
         ),
-    ),
-    AccessModeDescriptor(
-        mode=AIAccessMode.BYOK_DIRECT,
-        label="Cloud TTS (BYOK)",
-        status="available",
-        description=(
-            "Gọi Cloud TTS trực tiếp bằng API key riêng lưu trong Windows Credential Vault."
-        ),
-    ),
-    AccessModeDescriptor(
-        mode=AIAccessMode.MANAGED_GATEWAY,
-        label="Managed Gateway (Gói đám mây)",
-        status="disabled",
-        description="Tương lai · Chưa mở ở Milestone M0/M1 (ADR-014).",
     ),
 ]
 
@@ -278,10 +245,6 @@ def _get_credential_store(request: Request) -> CredentialStore:
 
 def _get_probe_transport(request: Request) -> httpx.AsyncBaseTransport | None:
     return getattr(request.app.state, "gemini_probe_transport", None)
-
-
-def _get_tts_transport(request: Request) -> httpx.AsyncBaseTransport | None:
-    return getattr(request.app.state, "tts_transport", None)
 
 
 def _should_resolve_dns(request: Request) -> bool:
@@ -331,6 +294,14 @@ def _enforce_supported_access_mode(
             detail={
                 "error": "managed_gateway_disabled",
                 "message": "Managed Gateway (gói đám mây) chưa được mở theo ADR-014.",
+            },
+        )
+    if capability == AICapability.TTS and access_mode != AIAccessMode.LOCAL:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "unsupported_access_mode",
+                "message": "Giọng nói TTS hiện chỉ hỗ trợ chế độ Local với Character Pack ONNX ('onnx_sbv2').",
             },
         )
     if access_mode == AIAccessMode.LOCAL and capability not in (
@@ -392,12 +363,9 @@ async def list_provider_profiles(
         "openrouter": list(SUPPORTED_OPENROUTER_MODELS),
         "ollama": list(SUPPORTED_OLLAMA_MODELS),
         "groq_stt": list(SUPPORTED_GROQ_STT_MODELS),
-        "gpt_sovits": ["gpt-sovits-v2"],
         "onnx_sbv2": ["style-bert-vits2-onnx"],
         "faster_whisper": list(ALLOWED_WHISPER_MODELS),
     }
-    for provider_id, default_model in CLOUD_TTS_DEFAULT_MODELS.items():
-        supported_models[provider_id] = [default_model]
 
     return ProviderProfilesResponse(
         profiles=public_profiles,
@@ -469,26 +437,12 @@ async def upsert_provider_profile(
                 },
             )
     elif payload.capability == AICapability.TTS:
-        if payload.access_mode == AIAccessMode.LOCAL and payload.provider not in (
-            "gpt_sovits",
-            "onnx_sbv2",
-        ):
+        if payload.access_mode != AIAccessMode.LOCAL or payload.provider != "onnx_sbv2":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
                     "error": "unsupported_provider",
-                    "message": "Chế độ Local TTS chỉ hỗ trợ provider 'onnx_sbv2' hoặc 'gpt_sovits'.",
-                },
-            )
-        if (
-            payload.access_mode == AIAccessMode.BYOK_DIRECT
-            and payload.provider not in CLOUD_TTS_DEFAULT_BASE_URLS
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "unsupported_provider",
-                    "message": f"Provider '{payload.provider}' chưa được hỗ trợ cho Cloud TTS.",
+                    "message": "Giọng nói TTS hiện chỉ hỗ trợ chế độ Local với provider 'onnx_sbv2' (Character Pack ONNX).",
                 },
             )
     else:
@@ -528,9 +482,6 @@ async def upsert_provider_profile(
             and payload.provider == "onnx_sbv2"
         ):
             normalized_base_url = "local://onnx-sbv2"
-        elif payload.access_mode == AIAccessMode.LOCAL:
-            raw_local_url = payload.base_url.strip() or DEFAULT_GPT_SOVITS_BASE_URL
-            normalized_base_url = validate_local_loopback_url(raw_local_url)
         else:
             raw_cloud_url = payload.base_url.strip()
             if (
@@ -824,25 +775,12 @@ async def test_provider_profile(
                 probe=probe,
             )
 
-        try:
-            normalized_local = validate_local_loopback_url(record.base_url)
-        except SSRFSecurityError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"error": "invalid_base_url", "message": str(exc)},
-            ) from exc
-
-        probe = await probe_gpt_sovits_connection(
-            normalized_local,
-            transport=_get_tts_transport(request),
-        )
-        async with db.get_connection() as conn:
-            repo = ProviderProfileRepository(conn)
-            updated = await repo.update_status(profile_id, probe.status)
-        assert updated is not None
-        return ProviderTestResponse(
-            profile=_to_public_profile(updated, has_credential=False),
-            probe=probe,
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": "unsupported_provider",
+                "message": f"Provider '{record.provider}' không còn được hỗ trợ ở chế độ Local.",
+            },
         )
 
     try:
@@ -898,16 +836,7 @@ async def test_provider_profile(
         )
 
     try:
-        if capability == AICapability.TTS:
-            probe = await probe_cloud_tts_connection(
-                provider_id=record.provider,
-                api_key=secret,
-                model_id=record.model_id,
-                base_url=normalized_base_url,
-                transport=_get_tts_transport(request),
-                resolve_dns=_should_resolve_dns(request),
-            )
-        elif record.provider in ("groq", "openrouter"):
+        if record.provider in ("groq", "openrouter"):
             probe = await probe_openai_compatible_connection(
                 record.provider,
                 normalized_base_url,
@@ -979,208 +908,6 @@ async def delete_provider_credential(
 
     assert updated is not None
     return _to_public_profile(updated, has_credential=False)
-
-
-class InspectGptSovitsPackRequest(BaseModel):
-    """Request payload for inspecting a local BYOV GPT-SoVITS voice pack."""
-
-    pack_dir: str = Field(min_length=1, max_length=1024)
-
-
-class StartGptSovitsServerRequest(BaseModel):
-    """Request payload for starting/reconfiguring the managed GPT-SoVITS server."""
-
-    pack_dir: str = Field(min_length=1, max_length=1024)
-    variant: str | None = Field(default=None, max_length=64)
-    precision: Literal["fp32", "fp16"] = "fp32"
-    device: Literal["cuda", "cpu"] = "cuda"
-    port: int = Field(default=9880, ge=1024, le=65535)
-
-
-class StopGptSovitsServerRequest(BaseModel):
-    """Request payload for stopping the managed GPT-SoVITS server."""
-
-    port: int | None = Field(default=None, ge=1024, le=65535)
-
-
-class PreviewGptSovitsVoiceRequest(BaseModel):
-    """Request payload for synthesizing a short Japanese voice preview."""
-
-    base_url: str = Field(default=DEFAULT_GPT_SOVITS_BASE_URL, min_length=1, max_length=512)
-    text: str = Field(
-        default="こんにちは、中野三玖です。今日もよろしくね。",
-        min_length=1,
-        max_length=300,
-    )
-    ref_audio_path: str = Field(default="", max_length=1024)
-    prompt_text: str = Field(default="", max_length=512)
-    top_k: int = Field(default=20, ge=1, le=100)
-    top_p: float = Field(default=0.85, ge=0.1, le=1.0)
-    temperature: float = Field(default=0.75, ge=0.1, le=1.5)
-    repetition_penalty: float = Field(default=1.35, ge=1.0, le=2.0)
-    speed_factor: float = Field(default=1.0, ge=0.5, le=2.0)
-    text_split_method: str = Field(default="cut0", pattern=r"^cut[0-5]$")
-    emotion: Literal["neutral", "happy", "shy", "pout", "comforting"] = "neutral"
-    intensity: float = Field(default=0.8, ge=0.0, le=1.0)
-    emotion_prosody_enabled: bool = True
-
-
-def _get_gpt_sovits_manager(request: Request) -> GPTSoVitsServerManager:
-    manager = getattr(request.app.state, "gpt_sovits_manager", None)
-    if isinstance(manager, GPTSoVitsServerManager):
-        return manager
-    manager = GPTSoVitsServerManager()
-    request.app.state.gpt_sovits_manager = manager
-    return manager
-
-
-@router.post(
-    "/tts/gpt-sovits/inspect-pack",
-    response_model=VoicePackInspectionResult,
-    summary="Inspect a local BYOV GPT-SoVITS voice pack directory",
-)
-async def inspect_gpt_sovits_voice_pack(
-    payload: InspectGptSovitsPackRequest,
-    _token: str = Depends(verify_session_token),
-) -> VoicePackInspectionResult:
-    """Validate and parse `manifest.json` inside a user-provided GPT-SoVITS voice pack."""
-    try:
-        return inspect_voice_pack(payload.pack_dir)
-    except VoicePackError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail={"error": exc.error_code, "message": exc.message},
-        ) from exc
-
-
-@router.get(
-    "/tts/gpt-sovits/server/status",
-    response_model=GptSovitsServerStatus,
-    summary="Get managed local GPT-SoVITS server status",
-)
-async def get_gpt_sovits_server_status(
-    request: Request,
-    base_url: str | None = None,
-    _token: str = Depends(verify_session_token),
-) -> GptSovitsServerStatus:
-    """Return runtime status of the managed or external GPT-SoVITS loopback server."""
-    manager = _get_gpt_sovits_manager(request)
-    try:
-        return await manager.get_status(base_url=base_url)
-    except SSRFSecurityError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"error": "invalid_base_url", "message": str(exc)},
-        ) from exc
-
-
-@router.post(
-    "/tts/gpt-sovits/server/start",
-    response_model=GptSovitsServerStatus,
-    summary="Start or reconfigure local GPT-SoVITS loopback server",
-)
-async def start_gpt_sovits_server(
-    payload: StartGptSovitsServerRequest,
-    request: Request,
-    _token: str = Depends(verify_session_token),
-) -> GptSovitsServerStatus:
-    """Launch or switch weights on the managed local GPT-SoVITS loopback server."""
-    manager = _get_gpt_sovits_manager(request)
-    try:
-        return await manager.start_server(
-            pack_dir=payload.pack_dir,
-            variant=payload.variant,
-            precision=payload.precision,
-            device=payload.device,
-            port=payload.port,
-        )
-    except VoicePackError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail={"error": exc.error_code, "message": exc.message},
-        ) from exc
-
-
-@router.post(
-    "/tts/gpt-sovits/server/stop",
-    response_model=GptSovitsServerStatus,
-    summary="Stop managed local GPT-SoVITS loopback server",
-)
-async def stop_gpt_sovits_server(
-    request: Request,
-    payload: StopGptSovitsServerRequest | None = None,
-    _token: str = Depends(verify_session_token),
-) -> GptSovitsServerStatus:
-    """Gracefully stop the managed local GPT-SoVITS loopback server and free VRAM."""
-    manager = _get_gpt_sovits_manager(request)
-    try:
-        return await manager.stop_server(port=payload.port if payload else None)
-    except VoicePackError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail={"error": exc.error_code, "message": exc.message},
-        ) from exc
-
-
-@router.post(
-    "/tts/gpt-sovits/preview",
-    summary="Synthesize a quick WAV preview using local GPT-SoVITS settings",
-)
-async def preview_gpt_sovits_voice(
-    payload: PreviewGptSovitsVoiceRequest,
-    request: Request,
-    _token: str = Depends(verify_session_token),
-) -> Response:
-    """Synthesize a short Japanese sample via local GPT-SoVITS and return WAV audio."""
-    try:
-        safe_base_url = validate_local_loopback_url(payload.base_url)
-    except SSRFSecurityError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"error": "invalid_base_url", "message": str(exc)},
-        ) from exc
-
-    http_client = getattr(request.app.state, "provider_http_client", None)
-    tts_transport = _get_tts_transport(request)
-    effective_speed, effective_temp, effective_top_p = resolve_emotion_prosody(
-        emotion=payload.emotion,
-        intensity=payload.intensity,
-        base_speed_factor=payload.speed_factor,
-        base_temperature=payload.temperature,
-        base_top_p=payload.top_p,
-        enabled=payload.emotion_prosody_enabled,
-    )
-    try:
-        provider = LocalGPTSoVitsTTSProvider(
-            base_url=safe_base_url,
-            ref_audio_path=payload.ref_audio_path,
-            prompt_text=payload.prompt_text,
-            top_k=payload.top_k,
-            top_p=effective_top_p,
-            temperature=effective_temp,
-            repetition_penalty=payload.repetition_penalty,
-            speed_factor=effective_speed,
-            text_split_method=payload.text_split_method,
-            client=http_client if tts_transport is None and isinstance(http_client, httpx.AsyncClient) else None,
-            transport=tts_transport,
-        )
-        audio_bytes = await provider.synthesize(payload.text, "preview")
-    except TTSProviderError as exc:
-        status_code = (
-            status.HTTP_400_BAD_REQUEST
-            if exc.error_code == "invalid_config"
-            else status.HTTP_502_BAD_GATEWAY
-        )
-        raise HTTPException(
-            status_code=status_code,
-            detail={"error": exc.error_code, "message": exc.message},
-        ) from exc
-
-    return Response(
-        content=audio_bytes,
-        media_type="audio/wav",
-        headers={"Cache-Control": "no-store"},
-    )
 
 
 _ONNX_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")

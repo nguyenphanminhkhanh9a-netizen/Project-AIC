@@ -561,17 +561,7 @@ export function App() {
             isSubmitting={providerSettings.isSubmitting}
             feedback={providerSettings.feedback}
             onSaveAndTest={providerSettings.saveAndTestProfile}
-            onSaveAndTestTtsLocal={providerSettings.saveAndTestTtsLocal}
             onSaveAndTestTtsOnnx={providerSettings.saveAndTestTtsOnnx}
-            onSaveAndTestTtsCloud={providerSettings.saveAndTestTtsCloud}
-            gptSovitsPack={providerSettings.gptSovitsPack}
-            gptSovitsServerStatus={providerSettings.gptSovitsServerStatus}
-            isGptSovitsBusy={providerSettings.isGptSovitsBusy}
-            onInspectGptSovitsPack={providerSettings.inspectGptSovitsPack}
-            onRefreshGptSovitsServerStatus={providerSettings.refreshGptSovitsServerStatus}
-            onStartGptSovitsServer={providerSettings.startGptSovitsServer}
-            onStopGptSovitsServer={providerSettings.stopGptSovitsServer}
-            onPreviewGptSovitsVoice={providerSettings.previewGptSovitsVoice}
             onnxPackInspection={providerSettings.onnxPackInspection}
             onnxCatalog={providerSettings.onnxCatalog}
             onnxInstallStatus={providerSettings.onnxInstallStatus}

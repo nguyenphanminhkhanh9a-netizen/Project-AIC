@@ -35,8 +35,8 @@ from pydantic import BaseModel, Field
 
 from app.orchestrator.visual_engine import normalize_emotion
 from app.providers.gemini import ProbeResult
-from app.providers.gpt_sovits_tts import TTSProviderError
 from app.providers.onnx_jp_g2p import g2p_jp_sbv2
+from app.providers.tts_errors import TTSProviderError
 from app.storage.character_pack import CharacterPackLoader
 
 if TYPE_CHECKING:

@@ -35,7 +35,7 @@ from app.orchestrator.visual_engine import (
     normalize_emotion,
     resolve_vn_render_state,
 )
-from app.providers.gpt_sovits_tts import resolve_emotion_prosody
+from app.providers.onnx_sbv2_tts import resolve_onnx_emotion_prosody
 from app.storage.database import DatabaseManager
 from app.storage.vn_pack_loader import load_vn_rig
 
@@ -307,10 +307,13 @@ def test_prompt_composer_and_tts_prosody_support_nine_emotions() -> None:
     assert "sad, surprised, thinking, angry" in instruction
 
     for emo in KNOWN_EMOTIONS:
-        speed, temp, top_p = resolve_emotion_prosody(emo, intensity=0.9, enabled=True)
-        assert 0.80 <= speed <= 1.25
-        assert 0.55 <= temp <= 1.05
-        assert 0.70 <= top_p <= 0.95
+        length_scale, sdp_ratio, noise_scale, noise_scale_w = resolve_onnx_emotion_prosody(
+            emo, intensity=0.9, enabled=True
+        )
+        assert 0.75 <= length_scale <= 1.35
+        assert 0.0 <= sdp_ratio <= 0.8
+        assert 0.3 <= noise_scale <= 0.9
+        assert 0.4 <= noise_scale_w <= 1.1
 
 
 def test_vn_character_api_endpoints_and_fifo_guard(

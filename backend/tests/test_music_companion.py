@@ -144,7 +144,6 @@ def _build_isolated_test_app(
     app.state.db_manager = test_db
     app.state.session_token = "test-music-token"
     app.state.auto_warmup_onnx_on_boot = False
-    app.state.auto_start_gpt_sovits_on_boot = False
     app.state.songbook_store = SongbookStore(custom_characters_dir=custom_dir)
 
     headers = {"X-AIC-Session-Token": "test-music-token"}

@@ -89,7 +89,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
                 mode: 'local',
                 label: 'Local GPU (Chạy trên máy)',
                 status: 'opt_in_planned',
-                description: 'Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.',
+                description: 'Local AI (Ollama / ONNX / Whisper).',
               },
             ],
             supported_models: { gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'] },

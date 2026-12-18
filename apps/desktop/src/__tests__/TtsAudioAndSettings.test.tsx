@@ -80,8 +80,7 @@ function TtsSettingsHarness({ connection }: { connection: SidecarConnectionInfo 
       isSubmitting={settings.isSubmitting}
       feedback={settings.feedback}
       onSaveAndTest={settings.saveAndTestProfile}
-      onSaveAndTestTtsLocal={settings.saveAndTestTtsLocal}
-      onSaveAndTestTtsCloud={settings.saveAndTestTtsCloud}
+      onSaveAndTestTtsOnnx={settings.saveAndTestTtsOnnx}
       onDeleteCredential={settings.deleteCredential}
       onBackToStage={() => {}}
     />
@@ -246,7 +245,7 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
     });
   });
 
-  it('allows configuring Local GPU (GPT-SoVITS) and Cloud TTS (BYOK) independently without WebStorage', async () => {
+  it('allows configuring Local ONNX TTS directly without legacy engine switchers or WebStorage', async () => {
     const postBodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal(
       'fetch',
@@ -262,27 +261,38 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
                 tts: [
                   {
                     mode: 'local',
-                    label: 'Local GPU (GPT-SoVITS)',
+                    label: 'Character Pack ONNX (Style-Bert-VITS2)',
                     status: 'available',
-                    description: 'Loopback local GPU',
-                  },
-                  {
-                    mode: 'byok_direct',
-                    label: 'Cloud TTS (BYOK)',
-                    status: 'available',
-                    description: 'Cloud BYOK',
-                  },
-                  {
-                    mode: 'managed_gateway',
-                    label: 'Managed Gateway (Gói đám mây)',
-                    status: 'disabled',
-                    description: 'Tương lai · Chưa mở.',
+                    description: 'Local ONNX TTS',
                   },
                 ],
               },
-              supported_models: { gemini: ['gemini-2.5-flash'] },
+              supported_models: {
+                gemini: ['gemini-2.5-flash'],
+                onnx_sbv2: ['style-bert-vits2-onnx'],
+              },
               vault_available: true,
               vault_error: null,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/v1/providers/tts/onnx/catalog')) {
+          return new Response(JSON.stringify({ items: [] }), { status: 200 });
+        }
+        if (url.endsWith('/api/v1/providers/tts/onnx/bert/status')) {
+          return new Response(
+            JSON.stringify({
+              ready: true,
+              source_kind: 'managed',
+              state: 'completed',
+              progress_percent: 100,
+              downloaded_bytes: 0,
+              total_bytes: 0,
+              model_size_mb: 623,
+              active_providers: ['CPUExecutionProvider'],
+              message: 'Sẵn sàng',
+              error: null,
             }),
             { status: 200 },
           );
@@ -297,10 +307,10 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
               provider: parsed.provider,
               model_id: parsed.model_id,
               access_mode: parsed.access_mode,
-              credential_ref: 'project-aic:byok:test',
-              base_url: parsed.base_url ?? 'http://127.0.0.1:9880',
+              credential_ref: 'byok:onnx_sbv2:tts_onnx_default',
+              base_url: parsed.base_url ?? 'local://onnx-sbv2',
               status: 'missing',
-              has_credential: parsed.access_mode === 'byok_direct',
+              has_credential: false,
               disclosure_accepted: true,
               extra_config: parsed.extra_config ?? {},
               created_at: '2026-12-08T00:00:00Z',
@@ -313,17 +323,17 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
           return new Response(
             JSON.stringify({
               profile: {
-                profile_id: 'tts_local_default',
+                profile_id: 'tts_onnx_default',
                 capability: 'tts',
-                provider: 'gpt_sovits',
-                model_id: 'gpt-sovits-v2',
+                provider: 'onnx_sbv2',
+                model_id: 'style-bert-vits2-onnx',
                 access_mode: 'local',
-                credential_ref: 'project-aic:byok:gpt_sovits:tts_local_default',
-                base_url: 'http://127.0.0.1:9880',
+                credential_ref: 'byok:onnx_sbv2:tts_onnx_default',
+                base_url: 'local://onnx-sbv2',
                 status: 'configured',
                 has_credential: false,
                 disclosure_accepted: true,
-                extra_config: { tts_enabled: true },
+                extra_config: { tts_enabled: true, character_id: 'miku_nakano' },
                 created_at: '2026-12-08T00:00:00Z',
                 updated_at: '2026-12-08T00:00:00Z',
               },
@@ -331,7 +341,7 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
                 ok: true,
                 status: 'configured',
                 error_code: null,
-                message: 'Đã kết nối thành công tới Local GPT-SoVITS.',
+                message: 'Gói giọng ONNX sẵn sàng.',
                 checked_at: '2026-12-08T00:00:01Z',
                 available_models: [],
               },
@@ -358,28 +368,19 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
     await user.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('GPT-SoVITS Cao cấp')).toBeInTheDocument();
+      expect(screen.getByText(/Gói giọng ONNX \(Style-Bert-VITS2\)/i)).toBeInTheDocument();
     });
+    expect(screen.queryByText(/GPT-SoVITS/i)).toBeNull();
+    expect(screen.queryByText(/Dịch vụ đám mây/i)).toBeNull();
 
     await user.click(screen.getByLabelText('Bật giọng nói tiếng Nhật (TTS)'));
-    await user.click(screen.getByRole('button', { name: /Lưu & Kiểm tra kết nối/i }));
+    await user.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
 
     await waitFor(() => {
-      expect(postBodies[0]?.profile_id).toBe('tts_local_default');
+      expect(postBodies[0]?.profile_id).toBe('tts_onnx_default');
+      expect(postBodies[0]?.provider).toBe('onnx_sbv2');
     });
 
-    // Switch TTS mode to Cloud TTS and verify key clears & WebStorage untouched
-    await user.click(screen.getByRole('radio', { name: /Dịch vụ đám mây/i }));
-    const ttsKeyInput = screen.getByPlaceholderText('Nhập khóa API Cloud TTS...') as HTMLInputElement;
-    await user.type(ttsKeyInput, 'sk-proj-TestCloudTtsKey1234567890');
-    await user.click(
-      screen.getByLabelText(/Đồng ý gửi văn bản tiếng Nhật tới Cloud TTS/i),
-    );
-    await user.click(screen.getByRole('button', { name: /Lưu & Kiểm tra Cloud TTS/i }));
-
-    await waitFor(() => {
-      expect(ttsKeyInput.value).toBe('');
-    });
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(sessionSetSpy).not.toHaveBeenCalled();
   });

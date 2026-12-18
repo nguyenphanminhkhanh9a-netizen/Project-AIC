@@ -27,11 +27,11 @@ import httpx
 import numpy as np
 from pydantic import BaseModel, Field
 
-from app.providers.gpt_sovits_tts import TTSProviderError
 from app.providers.onnx_sbv2_tts import (
     _compute_file_sha256,
     verify_voice_pack_integrity,
 )
+from app.providers.tts_errors import TTSProviderError
 
 MAX_ONNX_ARCHIVE_UPLOAD_BYTES = 350 * 1024 * 1024
 MAX_ONNX_ARCHIVE_UNCOMPRESSED_BYTES = 600 * 1024 * 1024

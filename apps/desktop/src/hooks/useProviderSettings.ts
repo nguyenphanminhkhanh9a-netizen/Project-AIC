@@ -3,19 +3,14 @@ import { SidecarApiClient } from '../lib/apiClient';
 import type {
   AccessModeDescriptor,
   AIAccessMode,
-  GptSovitsEmotionRefEntry,
-  GptSovitsServerStatus,
   OnnxBertStatus,
   OnnxCatalogEntryPublic,
   OnnxInstallStatus,
   OnnxProsodyMode,
   OnnxVoicePackInspection,
-  PreviewGptSovitsVoiceRequest,
   PreviewOnnxVoiceRequest,
   ProviderProfilePublic,
   SidecarConnectionInfo,
-  StartGptSovitsServerRequest,
-  VoicePackInspectionResult,
 } from '../lib/types';
 
 export type LlmBrainProvider = 'gemini' | 'groq' | 'openrouter' | 'ollama';
@@ -37,26 +32,6 @@ export interface SaveAndTestParams {
   extraConfig?: Record<string, unknown>;
 }
 
-export interface SaveTtsLocalParams {
-  ttsEnabled: boolean;
-  baseUrl: string;
-  refAudioPath: string;
-  promptText: string;
-  packDir?: string;
-  variant?: string;
-  precision?: 'fp32' | 'fp16';
-  topK?: number;
-  topP?: number;
-  temperature?: number;
-  repetitionPenalty?: number;
-  speedFactor?: number;
-  textSplitMethod?: string;
-  syncFirstAudioWithText?: boolean;
-  autoStartServer?: boolean;
-  emotionProsodyEnabled?: boolean;
-  emotionRefs?: Record<string, GptSovitsEmotionRefEntry>;
-}
-
 export interface SaveTtsOnnxParams {
   ttsEnabled: boolean;
   characterId: string;
@@ -69,13 +44,6 @@ export interface SaveTtsOnnxParams {
   sdpRatio?: number;
   noiseScale?: number;
   noiseScaleW?: number;
-}
-
-export interface SaveTtsCloudParams {
-  ttsEnabled: boolean;
-  provider: 'openai_tts' | 'fish_audio' | 'gemini_tts';
-  apiKey: string;
-  disclosureAccepted: boolean;
 }
 
 export interface SaveSttLocalParams {
@@ -110,23 +78,10 @@ const DEFAULT_ACCESS_MODES: AccessModeDescriptor[] = [
 const DEFAULT_TTS_ACCESS_MODES: AccessModeDescriptor[] = [
   {
     mode: 'local',
-    label: 'Local GPU (GPT-SoVITS)',
+    label: 'Character Pack ONNX (Style-Bert-VITS2)',
     status: 'available',
     description:
-      'Chạy GPT-SoVITS trên GPU máy bạn qua loopback (127.0.0.1), không gửi audio ra ngoài.',
-  },
-  {
-    mode: 'byok_direct',
-    label: 'Cloud TTS (BYOK)',
-    status: 'available',
-    description:
-      'Gọi Cloud TTS trực tiếp bằng API key riêng lưu trong Windows Credential Vault.',
-  },
-  {
-    mode: 'managed_gateway',
-    label: 'Managed Gateway (Gói đám mây)',
-    status: 'disabled',
-    description: 'Tương lai · Chưa mở ở Milestone M0/M1 (ADR-014).',
+      'Chạy trực tiếp voice.onnx trong gói nhân vật ngay trên máy, tự đổi sắc thái 9 cảm xúc và hỗ trợ bộ não ngữ điệu DeBERTa.',
   },
 ];
 
@@ -152,15 +107,6 @@ const DEFAULT_STT_ACCESS_MODES: AccessModeDescriptor[] = [
   },
 ];
 
-const CLOUD_TTS_MODELS: Record<string, { modelId: string; baseUrl: string }> = {
-  openai_tts: { modelId: 'gpt-4o-mini-tts', baseUrl: 'https://api.openai.com' },
-  fish_audio: { modelId: 'speech-1.5', baseUrl: 'https://api.fish.audio' },
-  gemini_tts: {
-    modelId: 'gemini-2.5-flash-preview-tts',
-    baseUrl: 'https://generativelanguage.googleapis.com',
-  },
-};
-
 export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [profiles, setProfiles] = useState<ProviderProfilePublic[]>([]);
   const [accessModes, setAccessModes] = useState<AccessModeDescriptor[]>(DEFAULT_ACCESS_MODES);
@@ -185,11 +131,6 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<ProviderFeedback | null>(null);
-  const [gptSovitsPack, setGptSovitsPack] = useState<VoicePackInspectionResult | null>(null);
-  const [gptSovitsServerStatus, setGptSovitsServerStatus] = useState<GptSovitsServerStatus | null>(
-    null,
-  );
-  const [isGptSovitsBusy, setIsGptSovitsBusy] = useState(false);
   const [onnxPackInspection, setOnnxPackInspection] = useState<OnnxVoicePackInspection | null>(
     null,
   );
@@ -523,93 +464,6 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client, upsertLocalProfile],
   );
 
-  const saveAndTestTtsLocal = useCallback(
-    async ({
-      ttsEnabled,
-      baseUrl,
-      refAudioPath,
-      promptText,
-      packDir,
-      variant,
-      precision,
-      topK,
-      topP,
-      temperature,
-      repetitionPenalty,
-      speedFactor,
-      textSplitMethod,
-      syncFirstAudioWithText,
-      autoStartServer,
-      emotionProsodyEnabled,
-      emotionRefs,
-    }: SaveTtsLocalParams): Promise<boolean> => {
-      if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
-        return false;
-      }
-      setIsSubmitting(true);
-      setFeedback(null);
-      try {
-        const extraConfig: Record<string, unknown> = {
-          tts_enabled: ttsEnabled,
-          ref_audio_path: refAudioPath.trim(),
-          prompt_text: promptText.trim(),
-          top_k: topK ?? 20,
-          top_p: topP ?? 0.85,
-          temperature: temperature ?? 0.75,
-          repetition_penalty: repetitionPenalty ?? 1.35,
-          speed_factor: speedFactor ?? 1.0,
-          text_split_method: textSplitMethod?.trim() || 'cut0',
-          sync_first_audio_with_text: syncFirstAudioWithText ?? true,
-          auto_start_server: autoStartServer ?? true,
-          emotion_prosody_enabled: emotionProsodyEnabled ?? true,
-        };
-        if (packDir !== undefined && packDir.trim()) {
-          extraConfig.pack_dir = packDir.trim();
-        }
-        if (variant !== undefined && variant.trim()) {
-          extraConfig.variant = variant.trim();
-        }
-        if (precision) {
-          extraConfig.precision = precision;
-        }
-        if (emotionRefs && Object.keys(emotionRefs).length > 0) {
-          extraConfig.emotion_refs = emotionRefs;
-        }
-
-        const saved = await client.upsertProviderProfile({
-          profile_id: 'tts_local_default',
-          capability: 'tts',
-          provider: 'gpt_sovits',
-          model_id: 'gpt-sovits-v2',
-          access_mode: 'local',
-          base_url: baseUrl.trim() || 'http://127.0.0.1:9880',
-          disclosure_accepted: true,
-          extra_config: extraConfig,
-        });
-        upsertLocalProfile(saved);
-        if (!ttsEnabled) {
-          setFeedback({ kind: 'info', message: 'Đã tắt giọng nói TTS.' });
-          return true;
-        }
-        const tested = await client.testProviderProfile(saved.profile_id);
-        upsertLocalProfile(tested.profile);
-        setFeedback({
-          kind: tested.probe.ok ? 'success' : 'error',
-          message: tested.probe.message,
-        });
-        return true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Kiểm tra Local TTS thất bại.';
-        setFeedback({ kind: 'error', message: msg });
-        return false;
-      } finally {
-        setIsSubmitting(false);
-      }
-    },
-    [client, upsertLocalProfile],
-  );
-
   const saveAndTestTtsOnnx = useCallback(
     async ({
       ttsEnabled,
@@ -698,63 +552,6 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         return tested.probe.ok;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Kiểm tra Voice Pack ONNX thất bại.';
-        setFeedback({ kind: 'error', message: msg });
-        return false;
-      } finally {
-        setIsSubmitting(false);
-      }
-    },
-    [client, upsertLocalProfile],
-  );
-
-  const saveAndTestTtsCloud = useCallback(
-    async ({
-      ttsEnabled,
-      provider,
-      apiKey,
-      disclosureAccepted,
-    }: SaveTtsCloudParams): Promise<boolean> => {
-      if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
-        return false;
-      }
-      const trimmedKey = apiKey.trim();
-      if (trimmedKey.length > 0 && !disclosureAccepted) {
-        setFeedback({
-          kind: 'error',
-          message: 'Vui lòng tick xác nhận minh bạch dữ liệu trước khi lưu Cloud TTS API key.',
-        });
-        return false;
-      }
-      const defaults = CLOUD_TTS_MODELS[provider] ?? CLOUD_TTS_MODELS.openai_tts;
-      setIsSubmitting(true);
-      setFeedback(null);
-      try {
-        const saved = await client.upsertProviderProfile({
-          profile_id: 'tts_byok_default',
-          capability: 'tts',
-          provider,
-          model_id: defaults.modelId,
-          access_mode: 'byok_direct',
-          base_url: defaults.baseUrl,
-          disclosure_accepted: disclosureAccepted,
-          extra_config: { tts_enabled: ttsEnabled },
-          ...(trimmedKey.length > 0 ? { api_key: trimmedKey } : {}),
-        });
-        upsertLocalProfile(saved);
-        if (!ttsEnabled) {
-          setFeedback({ kind: 'info', message: 'Đã lưu cấu hình Cloud TTS (đang tắt phát giọng nói).' });
-          return true;
-        }
-        const tested = await client.testProviderProfile(saved.profile_id);
-        upsertLocalProfile(tested.profile);
-        setFeedback({
-          kind: tested.probe.ok ? 'success' : 'error',
-          message: tested.probe.message,
-        });
-        return true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Lưu hoặc kiểm tra Cloud TTS thất bại.';
         setFeedback({ kind: 'error', message: msg });
         return false;
       } finally {
@@ -880,139 +677,6 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       }
     },
     [client, upsertLocalProfile],
-  );
-
-  const inspectGptSovitsPack = useCallback(
-    async (packDir: string): Promise<VoicePackInspectionResult | null> => {
-      if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
-        return null;
-      }
-      setIsGptSovitsBusy(true);
-      try {
-        const result = await client.inspectGptSovitsPack(packDir);
-        setGptSovitsPack(result);
-        setFeedback({
-          kind: 'success',
-          message: `Đã quét gói giọng ${result.character} (${result.variants.length} phiên bản, ${result.references.length} mẫu thoại).`,
-        });
-        return result;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Không thể quét gói giọng GPT-SoVITS.';
-        setFeedback({ kind: 'error', message: msg });
-        return null;
-      } finally {
-        setIsGptSovitsBusy(false);
-      }
-    },
-    [client],
-  );
-
-  const refreshGptSovitsServerStatus = useCallback(
-    async (baseUrl?: string): Promise<GptSovitsServerStatus | null> => {
-      if (!client) {
-        return null;
-      }
-      try {
-        const status = await client.getGptSovitsServerStatus(baseUrl);
-        setGptSovitsServerStatus(status);
-        return status;
-      } catch {
-        return null;
-      }
-    },
-    [client],
-  );
-
-  const startGptSovitsServer = useCallback(
-    async (payload: StartGptSovitsServerRequest): Promise<GptSovitsServerStatus | null> => {
-      if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
-        return null;
-      }
-      setIsGptSovitsBusy(true);
-      setGptSovitsServerStatus((prev) =>
-        prev
-          ? { ...prev, state: 'starting' }
-          : {
-              state: 'starting',
-              managed: true,
-              base_url: `http://127.0.0.1:${payload.port ?? 9880}`,
-              pack_dir: payload.pack_dir,
-              variant: payload.variant ?? null,
-              precision: payload.precision ?? 'fp32',
-              pid: null,
-              last_error: null,
-            },
-      );
-      try {
-        const status = await client.startGptSovitsServer(payload);
-        setGptSovitsServerStatus(status);
-        setFeedback({
-          kind: 'success',
-          message:
-            status.state === 'external_running'
-              ? `Máy chủ giọng nói đang chạy sẵn tại ${status.base_url}.`
-              : `Đã bật máy chủ giọng nói (${status.variant ?? 'A'} · ${(status.precision ?? 'fp32').toUpperCase()}).`,
-        });
-        return status;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Không thể bật máy chủ giọng nói.';
-        setGptSovitsServerStatus((prev) =>
-          prev ? { ...prev, state: 'error', last_error: msg } : null,
-        );
-        setFeedback({ kind: 'error', message: msg });
-        return null;
-      } finally {
-        setIsGptSovitsBusy(false);
-      }
-    },
-    [client],
-  );
-
-  const stopGptSovitsServer = useCallback(
-    async (port?: number): Promise<GptSovitsServerStatus | null> => {
-      if (!client) {
-        return null;
-      }
-      setIsGptSovitsBusy(true);
-      try {
-        const status = await client.stopGptSovitsServer(port);
-        setGptSovitsServerStatus(status);
-        setFeedback({
-          kind: 'info',
-          message: 'Đã tắt máy chủ giọng nói và giải phóng VRAM GPU.',
-        });
-        return status;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Không thể tắt máy chủ giọng nói.';
-        setFeedback({ kind: 'error', message: msg });
-        return null;
-      } finally {
-        setIsGptSovitsBusy(false);
-      }
-    },
-    [client],
-  );
-
-  const previewGptSovitsVoice = useCallback(
-    async (payload: PreviewGptSovitsVoiceRequest): Promise<Blob | null> => {
-      if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
-        return null;
-      }
-      setIsGptSovitsBusy(true);
-      try {
-        return await client.previewGptSovitsVoice(payload);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Không thể nghe thử giọng nói.';
-        setFeedback({ kind: 'error', message: msg });
-        return null;
-      } finally {
-        setIsGptSovitsBusy(false);
-      }
-    },
-    [client],
   );
 
   const inspectOnnxVoicePack = useCallback(
@@ -1251,25 +915,15 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     isLoading,
     isSubmitting,
     feedback,
-    gptSovitsPack,
-    gptSovitsServerStatus,
-    isGptSovitsBusy,
     refresh,
     saveAndTestProfile,
-    saveAndTestTtsLocal,
     saveAndTestTtsOnnx,
-    saveAndTestTtsCloud,
     saveSttByok,
     saveSttGroq,
     saveAndTestSttLocal,
     saveModelOnly,
     refreshAvailableModels,
     deleteCredential,
-    inspectGptSovitsPack,
-    refreshGptSovitsServerStatus,
-    startGptSovitsServer,
-    stopGptSovitsServer,
-    previewGptSovitsVoice,
     onnxPackInspection,
     onnxCatalog,
     onnxInstallStatus,

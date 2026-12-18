@@ -544,7 +544,11 @@ class ConversationOrchestrator:
             tts_profiles = await profile_repo.list_by_capability(AICapability.TTS.value)
 
         active_tts_profile: ProviderProfileRecord | None = next(
-            (p for p in tts_profiles if (p.extra_config_json or {}).get("tts_enabled", True)),
+            (
+                p
+                for p in tts_profiles
+                if p.provider == "onnx_sbv2" and (p.extra_config_json or {}).get("tts_enabled", True)
+            ),
             None,
         )
 
@@ -611,19 +615,17 @@ class ConversationOrchestrator:
         if active_tts_profile is not None and self._audio_store is not None:
             extra_tts = active_tts_profile.extra_config_json or {}
             tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
-            default_sync = active_tts_profile.provider in {"gpt_sovits", "onnx_sbv2"}
+            default_sync = active_tts_profile.provider == "onnx_sbv2"
             sync_first = bool(extra_tts.get("sync_first_audio_with_text", default_sync))
             # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
-            if active_tts_profile.provider == "gpt_sovits" and sync_first:
-                sentences = split_japanese_sentences(turn.text, first_clause_max_chars=18)
-            elif active_tts_profile.provider == "onnx_sbv2" and sync_first:
+            if active_tts_profile.provider == "onnx_sbv2" and sync_first:
                 sentences = split_japanese_sentences(turn.text, first_clause_max_chars=42)
             else:
                 sentences = split_japanese_sentences(turn.text)
             total_chunks = len(sentences)
 
             if sync_first and sentences:
-                default_sync_timeout = 3.5 if active_tts_profile.provider == "onnx_sbv2" else 2.2
+                default_sync_timeout = 3.5
                 raw_sync_timeout = extra_tts.get("first_chunk_sync_timeout_s", default_sync_timeout)
                 sync_timeout_s = (
                     float(raw_sync_timeout)

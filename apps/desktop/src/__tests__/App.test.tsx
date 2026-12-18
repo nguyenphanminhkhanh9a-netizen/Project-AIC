@@ -220,7 +220,7 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
                   mode: 'local',
                   label: 'Local GPU (Chạy trên máy)',
                   status: 'opt_in_planned',
-                  description: 'Sẽ mở cho Local TTS (GPT-SoVITS) ở Task 1.4.',
+                  description: 'Local AI (Ollama / ONNX / Whisper).',
                 },
                 {
                   mode: 'managed_gateway',

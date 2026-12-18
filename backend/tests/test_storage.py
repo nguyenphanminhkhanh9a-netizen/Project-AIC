@@ -134,8 +134,8 @@ class TestMigrations:
     async def test_run_migrations_creates_tables(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             version = await run_migrations(conn)
-            assert version == 7
-            assert await get_current_version(conn) == 7
+            assert version == 8
+            assert await get_current_version(conn) == 8
 
             cursor = await conn.execute(
                 """
@@ -176,12 +176,12 @@ class TestMigrations:
             v1 = await run_migrations(conn)
             v2 = await run_migrations(conn)
             v3 = await run_migrations(conn)
-            assert v1 == 7
-            assert v2 == 7
-            assert v3 == 7
+            assert v1 == 8
+            assert v2 == 8
+            assert v3 == 8
 
             versions = await get_applied_versions(conn)
-            assert versions == {1, 2, 3, 4, 5, 6, 7}
+            assert versions == {1, 2, 3, 4, 5, 6, 7, 8}
 
     async def test_migration_v7_onnx_prosody_auto_mode_and_corrupt_json(
         self, memory_db: DatabaseManager
@@ -273,9 +273,9 @@ class TestMigrations:
             await conn.commit()
 
             v = await run_migrations(conn)
-            assert v == 7
+            assert v == 8
             # Idempotent re-run
-            assert await run_migrations(conn) == 7
+            assert await run_migrations(conn) == 8
 
             import json as _json
 
@@ -296,6 +296,174 @@ class TestMigrations:
             assert custom_extra["sdp_ratio"] == pytest.approx(0.35)
 
             assert rows["tts_onnx_corrupt"] == "{not-valid-json"
+
+    async def test_migration_v8_removes_legacy_tts_preserves_onnx_llm_stt_and_data(
+        self, memory_db: DatabaseManager
+    ) -> None:
+        from app.storage.migrations import MIGRATIONS, ensure_migrations_table
+
+        async with memory_db.get_connection() as conn:
+            await ensure_migrations_table(conn)
+            for version, name, step in MIGRATIONS:
+                if version <= 7:
+                    if isinstance(step, str):
+                        await conn.executescript(step)
+                    else:
+                        await step(conn)
+                    await conn.execute(
+                        "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?);",
+                        (version, name, "2026-12-18T00:00:00Z"),
+                    )
+            await conn.commit()
+
+            seed_profiles = [
+                (
+                    "tts_local_default",
+                    "tts",
+                    "gpt_sovits",
+                    "gpt-sovits-v2",
+                    "local",
+                    "project-aic:local:gpt_sovits:tts_local_default",
+                    "http://127.0.0.1:9880",
+                    "configured",
+                    1,
+                    '{"tts_enabled": true}',
+                ),
+                (
+                    "tts_byok_default",
+                    "tts",
+                    "openai_tts",
+                    "gpt-4o-mini-tts",
+                    "byok_direct",
+                    "project-aic:byok:openai_tts:tts_byok_default",
+                    "https://api.openai.com",
+                    "configured",
+                    1,
+                    '{"tts_enabled": false}',
+                ),
+                (
+                    "tts_fish_legacy",
+                    "tts",
+                    "fish_audio",
+                    "speech-1.5",
+                    "byok_direct",
+                    "project-aic:byok:fish_audio:tts_fish_legacy",
+                    "https://api.fish.audio",
+                    "configured",
+                    1,
+                    "{}",
+                ),
+                (
+                    "tts_gemini_legacy",
+                    "tts",
+                    "gemini_tts",
+                    "gemini-2.5-flash-preview-tts",
+                    "byok_direct",
+                    "project-aic:byok:gemini_tts:tts_gemini_legacy",
+                    "https://generativelanguage.googleapis.com",
+                    "configured",
+                    1,
+                    "{}",
+                ),
+                (
+                    "tts_onnx_default",
+                    "tts",
+                    "onnx_sbv2",
+                    "style-bert-vits2-onnx",
+                    "local",
+                    "byok:onnx_sbv2:tts_onnx_default",
+                    "local://onnx-sbv2",
+                    "configured",
+                    1,
+                    '{"tts_enabled": true, "prosody_mode": "auto"}',
+                ),
+                (
+                    "llm_groq_default",
+                    "llm",
+                    "groq",
+                    "llama-3.3-70b-versatile",
+                    "byok_direct",
+                    "project-aic:byok:groq:llm_groq_default",
+                    "https://api.groq.com/openai/v1",
+                    "configured",
+                    1,
+                    '{"llm_active": true}',
+                ),
+                (
+                    "stt_local_default",
+                    "stt",
+                    "faster_whisper",
+                    "small",
+                    "local",
+                    "project-aic:local:faster_whisper:stt_local_default",
+                    "local://faster-whisper",
+                    "configured",
+                    1,
+                    '{"stt_active": true}',
+                ),
+            ]
+            for row in seed_profiles:
+                await conn.execute(
+                    """
+                    INSERT INTO provider_profiles (
+                        profile_id, capability, provider, model_id, access_mode,
+                        credential_ref, base_url, status, disclosure_accepted,
+                        extra_config_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z')
+                    """,
+                    row,
+                )
+
+            # Seed conversation, message, and memory to guarantee non-TTS data is untouched
+            await conn.execute(
+                """
+                INSERT INTO characters (id, display_name, created_at)
+                VALUES ('miku_nakano', 'Nakano Miku', '2026-12-18T00:00:00Z')
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO conversations (id, character_id, title, created_at, updated_at)
+                VALUES ('conv-v8', 'miku_nakano', 'Test V8', '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z')
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO messages (id, conversation_id, role, text, created_at)
+                VALUES ('msg-v8', 'conv-v8', 'user', 'Xin chào Miku', '2026-12-18T00:00:00Z')
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO memories (
+                    id, character_id, memory_type, memory_key, content, confidence,
+                    importance, created_at, updated_at
+                ) VALUES (
+                    'mem-v8', 'miku_nakano', 'preference', 'drink_favorite', 'Thích matcha',
+                    0.9, 0.8, '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z'
+                )
+                """
+            )
+            await conn.commit()
+
+            assert await run_migrations(conn) == 8
+            assert await run_migrations(conn) == 8
+
+            cur = await conn.execute("SELECT profile_id FROM provider_profiles ORDER BY profile_id ASC;")
+            remaining_ids = {r[0] for r in await cur.fetchall()}
+            assert remaining_ids == {
+                "llm_groq_default",
+                "stt_local_default",
+                "tts_onnx_default",
+            }
+
+            msg_cur = await conn.execute("SELECT COUNT(*) FROM messages WHERE id = 'msg-v8';")
+            msg_row = await msg_cur.fetchone()
+            assert msg_row is not None and msg_row[0] == 1
+
+            mem_cur = await conn.execute("SELECT COUNT(*) FROM memories WHERE id = 'mem-v8';")
+            mem_row = await mem_cur.fetchone()
+            assert mem_row is not None and mem_row[0] == 1
 
 
 class TestRepositoriesCRUD:
