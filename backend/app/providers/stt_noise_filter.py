@@ -192,11 +192,13 @@ def filter_whisper_transcript(
         elif 0 < duration_ms <= 2200:
             return ""
 
-    if _is_meaningless_short_repetition(normalized) and (
-        (mean_no_speech is not None and mean_no_speech >= 0.35)
-        or (mean_avg_logprob is not None and mean_avg_logprob <= -0.70)
-        or (0 < duration_ms <= 2200)
-    ):
-        return ""
+    if _is_meaningless_short_repetition(normalized):
+        if no_speech_probs or avg_logprobs:
+            if (mean_no_speech is not None and mean_no_speech >= 0.35) or (
+                mean_avg_logprob is not None and mean_avg_logprob <= -0.70
+            ):
+                return ""
+        elif 0 < duration_ms <= 2200:
+            return ""
 
     return candidate_text

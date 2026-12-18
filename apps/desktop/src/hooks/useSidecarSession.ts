@@ -566,6 +566,7 @@ export interface UseSidecarSessionResult {
   toggleMusicPause: () => Promise<void>;
   stopMusic: (fadeOutMs?: number) => void;
   setMusicVolume: (volume: number) => void;
+  setMusicMicDucked: (ducked: boolean) => void;
   seekMusic: (timeS: number) => void;
   playNextMusic: () => Promise<void>;
   clearMissingKeyError: () => void;

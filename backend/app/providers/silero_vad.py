@@ -37,6 +37,9 @@ SILERO_VAD_EXPECTED_SHA256: str = (
 SILERO_SAMPLE_RATE = 16000
 SILERO_WINDOW_SAMPLES = 512
 SILERO_CONTEXT_SAMPLES = 64
+MIN_DECODABLE_WAV_SAMPLE_RATE = 4000
+MAX_DECODABLE_WAV_SAMPLE_RATE = 384000
+MAX_DECODABLE_16K_SAMPLES = SILERO_SAMPLE_RATE * 65
 
 DEFAULT_SPEECH_THRESHOLD = 0.45
 DEFAULT_NEG_THRESHOLD = 0.30
@@ -78,7 +81,12 @@ def _decode_wav_to_mono_16k(audio_bytes: bytes) -> np.ndarray | None:
             sampwidth = wf.getsampwidth()
             sample_rate = wf.getframerate()
             n_frames = wf.getnframes()
-            if channels <= 0 or sample_rate <= 0 or n_frames <= 0 or sampwidth not in (1, 2, 3, 4):
+            if (
+                channels <= 0
+                or not (MIN_DECODABLE_WAV_SAMPLE_RATE <= sample_rate <= MAX_DECODABLE_WAV_SAMPLE_RATE)
+                or n_frames <= 0
+                or sampwidth not in (1, 2, 3, 4)
+            ):
                 return None
             raw_frames = wf.readframes(n_frames)
     except (wave.Error, EOFError, OSError, ValueError):
@@ -118,7 +126,7 @@ def _decode_wav_to_mono_16k(audio_bytes: bytes) -> np.ndarray | None:
 
     if sample_rate != SILERO_SAMPLE_RATE:
         target_len = round(mono.size * (SILERO_SAMPLE_RATE / float(sample_rate)))
-        if target_len <= 0:
+        if target_len <= 0 or target_len > MAX_DECODABLE_16K_SAMPLES:
             return None
         if mono.size == 1:
             mono = np.full(target_len, float(mono[0]), dtype=np.float32)
@@ -129,6 +137,9 @@ def _decode_wav_to_mono_16k(audio_bytes: bytes) -> np.ndarray | None:
             np.clip(src_positions, 0.0, float(mono.size - 1), out=src_positions)
             src_indices = np.arange(mono.size, dtype=np.float64)
             mono = np.interp(src_positions, src_indices, mono).astype(np.float32)
+
+    elif mono.size > MAX_DECODABLE_16K_SAMPLES:
+        return None
 
     return np.ascontiguousarray(np.clip(mono, -1.0, 1.0), dtype=np.float32)
 

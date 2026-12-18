@@ -513,7 +513,10 @@ export class SidecarApiClient {
   ): Promise<VoiceTurnResponse> {
     const encodedId = encodeURIComponent(conversationId);
     const formData = new FormData();
-    formData.append('audio', audioBlob, 'utterance.webm');
+    const uploadFilename = audioBlob.type.toLowerCase().includes('wav')
+      ? 'utterance.wav'
+      : 'utterance.webm';
+    formData.append('audio', audioBlob, uploadFilename);
     formData.append('character_id', characterId);
     formData.append('duration_ms', String(Math.max(0, Math.round(durationMs))));
 

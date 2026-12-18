@@ -226,6 +226,12 @@ class TestSileroVadSpeechGate:
         assert dec_bad_sha.bypassed is True
         assert dec_bad_sha.has_speech is True
 
+        # Pathological malformed sample_rate=1 WAV -> bounded safe bypass (zero MemoryError)
+        pathological_wav = _make_wav_bytes(np.zeros(4000, dtype=np.float32), sample_rate=1)
+        dec_bad_sr = gate.evaluate_wav_speech(pathological_wav, "audio/wav")
+        assert dec_bad_sr.bypassed is True
+        assert dec_bad_sr.has_speech is True
+
     def test_trims_valid_speech_with_exact_200ms_pre_and_250ms_post_padding(self) -> None:
         # 2.0s audio = 32000 samples (~63 windows of 512 samples)
         # Speech active on windows 16..25 inclusive (10 windows = 5120 samples = 320ms >= 180ms)
@@ -442,6 +448,14 @@ class TestWhisperAntiHallucinationV2AndProviders:
                 duration_ms=900,
             )
             == "Ok"
+        )
+        assert (
+            filter_whisper_transcript(
+                "ha ha ha",
+                segments=[{"text": "ha ha ha", "no_speech_prob": 0.04, "avg_logprob": -0.12}],
+                duration_ms=1100,
+            )
+            == "ha ha ha"
         )
 
     async def test_groq_stt_sends_temperature_zero_in_multipart_form(self) -> None:

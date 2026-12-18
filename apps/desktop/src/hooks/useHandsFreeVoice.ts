@@ -404,7 +404,23 @@ export function useHandsFreeVoice(
         return;
       }
 
+      cleanupResources();
       const mySetupSeq = ++setupSeqRef.current;
+      let localStream: MediaStream | null = null;
+      let localAudioCtx: AudioContext | null = null;
+
+      const releaseLocalIfDetached = () => {
+        if (localStream && streamRef.current !== localStream) {
+          for (const track of localStream.getTracks()) {
+            track.stop();
+          }
+        }
+        localStream = null;
+        if (localAudioCtx && audioCtxRef.current !== localAudioCtx) {
+          void localAudioCtx.close().catch(() => {});
+        }
+        localAudioCtx = null;
+      };
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -414,10 +430,9 @@ export function useHandsFreeVoice(
             autoGainControl: true,
           },
         });
+        localStream = stream;
         if (mySetupSeq !== setupSeqRef.current) {
-          for (const track of stream.getTracks()) {
-            track.stop();
-          }
+          releaseLocalIfDetached();
           return;
         }
         streamRef.current = stream;
@@ -430,6 +445,7 @@ export function useHandsFreeVoice(
         }
 
         const audioCtx = new AudioCtx();
+        localAudioCtx = audioCtx;
         audioCtxRef.current = audioCtx;
         const source = audioCtx.createMediaStreamSource(stream);
         mediaSourceRef.current = source;
@@ -489,6 +505,7 @@ export function useHandsFreeVoice(
             try {
               await audioCtx.audioWorklet.addModule('/pcm-capture-worklet.js');
               if (mySetupSeq !== setupSeqRef.current || audioCtxRef.current !== audioCtx) {
+                releaseLocalIfDetached();
                 return;
               }
               const workletNode = new AudioWorkletNode(audioCtx, 'pcm-capture-worklet');
@@ -510,6 +527,11 @@ export function useHandsFreeVoice(
             } catch {
               // Fall back cleanly to ScriptProcessorNode or MediaRecorder
             }
+          }
+
+          if (mySetupSeq !== setupSeqRef.current || audioCtxRef.current !== audioCtx) {
+            releaseLocalIfDetached();
+            return;
           }
 
           if (
@@ -614,6 +636,10 @@ export function useHandsFreeVoice(
           }
         }, 50);
       } catch (err) {
+        if (mySetupSeq !== setupSeqRef.current) {
+          releaseLocalIfDetached();
+          return;
+        }
         cleanupResources();
         enabledRef.current = false;
         setHandsFreeEnabled(false);

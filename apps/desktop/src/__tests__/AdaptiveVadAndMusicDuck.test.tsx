@@ -1,4 +1,7 @@
+import React from 'react';
+import { act, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useHandsFreeVoice } from '../hooks/useHandsFreeVoice';
 import {
   downsampleFloat32,
   encodePcm16Wav,
@@ -286,5 +289,91 @@ describe('Adaptive Spectral VAD, Pre-roll WAV Encoder & Music Mic Ducking (PR #7
     expect(audio.volume).toBeCloseTo(0.5 * 0.18, 5);
 
     player.dispose();
+  });
+
+  it('aborts cleanly with zero stream/AudioContext leaks or fallback mutation when cancelled during audioWorklet.addModule', async () => {
+    for (const rejectMode of [false, true]) {
+      const trackStop = vi.fn();
+      const closeAudioCtx = vi.fn().mockResolvedValue(undefined);
+      const createScriptProcessor = vi.fn();
+      let settleAddModule: (() => void) | null = null;
+      let rejectAddModule: ((err: Error) => void) | null = null;
+
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: vi.fn().mockResolvedValue({
+            getTracks: () => [{ stop: trackStop }],
+          }),
+        },
+      });
+
+      class PendingWorkletAudioContext {
+        sampleRate = 48000;
+        destination = {};
+        audioWorklet = {
+          addModule: vi.fn(
+            () =>
+              new Promise<void>((resolve, reject) => {
+                settleAddModule = resolve;
+                rejectAddModule = reject;
+              }),
+          ),
+        };
+        createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+        createAnalyser = () => ({
+          fftSize: 1024,
+          frequencyBinCount: 512,
+          getFloatTimeDomainData: vi.fn(),
+          getFloatFrequencyData: vi.fn(),
+        });
+        createScriptProcessor = createScriptProcessor;
+        createGain = () => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() });
+        close = closeAudioCtx;
+      }
+
+      class MockAudioWorkletNode {
+        port = { onmessage: null as ((ev: MessageEvent<unknown>) => void) | null };
+        connect = vi.fn();
+        disconnect = vi.fn();
+      }
+
+      vi.stubGlobal('AudioContext', PendingWorkletAudioContext);
+      vi.stubGlobal('AudioWorkletNode', MockAudioWorkletNode);
+
+      const Harness: React.FC = () => {
+        const voice = useHandsFreeVoice({
+          isSpeakingAudio: false,
+          isThinking: false,
+          autoStart: true,
+          autoStartReady: true,
+          onBargeIn: vi.fn(),
+          onUtteranceReady: vi.fn(async () => {}),
+        });
+        return <span>{voice.voiceState}</span>;
+      };
+
+      const { unmount } = render(<Harness />);
+      await waitFor(() => {
+        expect(settleAddModule).not.toBeNull();
+      });
+
+      // Unmount while addModule is still pending
+      unmount();
+      expect(trackStop).toHaveBeenCalledTimes(1);
+      expect(closeAudioCtx).toHaveBeenCalledTimes(1);
+
+      // Settle pending addModule (resolve or reject) -> must NOT invoke ScriptProcessor fallback
+      await act(async () => {
+        if (rejectMode) {
+          rejectAddModule?.(new Error('Context closed'));
+        } else {
+          settleAddModule?.();
+        }
+        await Promise.resolve();
+      });
+
+      expect(createScriptProcessor).not.toHaveBeenCalled();
+    }
   });
 });
