@@ -24,9 +24,11 @@ interface PendingSlot {
   ready: boolean;
 }
 
+const SOFT_DUCK_VOLUME = 0.22;
+
 /**
  * Single-Owner sequential audio queue player with eager background prefetching,
- * stale-turn filtering, and immediate barge-in revocation of all blob URLs.
+ * stale-turn filtering, soft-ducking, and immediate barge-in revocation of all blob URLs.
  */
 export class AudioQueuePlayer {
   private readonly fetchAudioBlob: (audioId: string) => Promise<Blob>;
@@ -39,6 +41,7 @@ export class AudioQueuePlayer {
   private activeTurnId: string | null = null;
   private nextPlayIndex = 0;
   private isPlaying = false;
+  private softDucked = false;
   private hasEnqueuedSinceDrain = false;
   private currentAudio: HTMLAudioElement | null = null;
   private currentAudioUrl: string | null = null;
@@ -108,6 +111,13 @@ export class AudioQueuePlayer {
       });
   }
 
+  setSoftDucked(ducked: boolean): void {
+    this.softDucked = ducked;
+    if (this.currentAudio) {
+      this.currentAudio.volume = ducked ? SOFT_DUCK_VOLUME : 1.0;
+    }
+  }
+
   cancelTurn(turnId?: string | null): void {
     if (turnId) {
       this.cancelledTurnIds.add(turnId);
@@ -125,6 +135,7 @@ export class AudioQueuePlayer {
     this.generation += 1;
     this.activeTurnId = null;
     this.nextPlayIndex = 0;
+    this.softDucked = false;
     this.hasEnqueuedSinceDrain = false;
 
     if (this.currentAudio) {
@@ -184,6 +195,7 @@ export class AudioQueuePlayer {
 
       const blobUrl = nextSlot.blobUrl;
       const audio = new Audio(blobUrl);
+      audio.volume = this.softDucked ? SOFT_DUCK_VOLUME : 1.0;
       const expectedGeneration = this.generation;
       this.currentAudio = audio;
       this.currentAudioUrl = blobUrl;

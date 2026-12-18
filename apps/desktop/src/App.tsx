@@ -16,6 +16,7 @@ import { SoulEngineSetupModal } from './components/SoulEngineSetupModal';
 import { StageSubtitleStrip } from './components/StageSubtitleStrip';
 import { TopGlassHeader } from './components/TopGlassHeader';
 import { useAppUpdater } from './hooks/useAppUpdater';
+import { useAudioOutputRoute } from './hooks/useAudioOutputRoute';
 import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
 import { useMemories } from './hooks/useMemories';
 import { useProactive } from './hooks/useProactive';
@@ -105,6 +106,7 @@ export function App() {
     switchConversation,
     deleteConversation,
     toggleMute,
+    setTtsSoftDucked,
     playMusicEntry,
     toggleMusicPause,
     stopMusic,
@@ -121,6 +123,22 @@ export function App() {
   } = useSidecarSession({ enableAudioPlayback: true });
 
   const appUpdater = useAppUpdater();
+  const audioOutput = useAudioOutputRoute();
+  const shouldDuckMusicOnMicRef = useRef(audioOutput.shouldDuckMusicOnMic);
+  const userSpeechActiveRef = useRef(false);
+  shouldDuckMusicOnMicRef.current = audioOutput.shouldDuckMusicOnMic;
+
+  const handleUserSpeechActiveChange = useCallback(
+    (active: boolean) => {
+      userSpeechActiveRef.current = active;
+      setMusicMicDucked(active && shouldDuckMusicOnMicRef.current);
+    },
+    [setMusicMicDucked],
+  );
+
+  useEffect(() => {
+    setMusicMicDucked(userSpeechActiveRef.current && audioOutput.shouldDuckMusicOnMic);
+  }, [audioOutput.shouldDuckMusicOnMic, setMusicMicDucked]);
 
   const {
     handsFreeEnabled,
@@ -132,12 +150,15 @@ export function App() {
     isSpeakingAudio,
     isThinking,
     isMusicPlaying: musicPlaybackState.isPlaying,
-    echoGuardEnabled: true,
+    effectiveOutputRoute: audioOutput.effectiveOutputRoute,
+    smartBargeInEnabled: audioOutput.preferences.smartBargeInEnabled,
+    echoGuardEnabled: !audioOutput.preferences.smartBargeInEnabled,
     autoStart: true,
     autoStartReady: !isLoading && wsConnected,
     onBargeIn: cancelActiveTurn,
     onUtteranceReady: submitVoiceTurn,
-    onUserSpeechActiveChange: setMusicMicDucked,
+    onUserSpeechActiveChange: handleUserSpeechActiveChange,
+    onTtsSoftDuckChange: setTtsSoftDucked,
   });
 
   const currentCharacterId = character?.character_id ?? activeCharacterId;
@@ -594,6 +615,7 @@ export function App() {
             }}
             proactive={proactiveState}
             appUpdater={appUpdater}
+            audioOutput={audioOutput}
             initialTab={settingsInitialTab}
             tabNavNonce={settingsTabNavNonce}
             onBackToStage={() => {

@@ -4,6 +4,10 @@ import {
   encodePcm16Wav,
   PcmRingBuffer,
 } from '../lib/pcmWavEncoder';
+import {
+  type EffectiveAudioOutputRoute,
+  SmartBargeInDetector,
+} from '../lib/smartBargeIn';
 import type { VoicePipelineState } from '../lib/types';
 import {
   computeRms,
@@ -22,6 +26,8 @@ export interface UseHandsFreeVoiceOptions {
   isSpeakingAudio: boolean;
   isThinking: boolean;
   isMusicPlaying?: boolean;
+  effectiveOutputRoute?: EffectiveAudioOutputRoute;
+  smartBargeInEnabled?: boolean;
   echoGuardEnabled?: boolean;
   autoStart?: boolean;
   autoStartReady?: boolean;
@@ -31,6 +37,7 @@ export interface UseHandsFreeVoiceOptions {
   onBargeIn: () => void;
   onUtteranceReady: (audioBlob: Blob, durationMs: number) => Promise<void>;
   onUserSpeechActiveChange?: (active: boolean) => void;
+  onTtsSoftDuckChange?: (ducked: boolean) => void;
 }
 
 export interface UseHandsFreeVoiceResult {
@@ -101,6 +108,8 @@ export function useHandsFreeVoice(
     isSpeakingAudio,
     isThinking,
     isMusicPlaying = false,
+    effectiveOutputRoute = 'speaker',
+    smartBargeInEnabled = false,
     echoGuardEnabled = true,
     autoStart = false,
     autoStartReady = false,
@@ -110,6 +119,7 @@ export function useHandsFreeVoice(
     onBargeIn,
     onUtteranceReady,
     onUserSpeechActiveChange,
+    onTtsSoftDuckChange,
   } = options;
 
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
@@ -123,25 +133,38 @@ export function useHandsFreeVoice(
   const isAssistantBusyRef = useRef(false);
   const isSpeakingAudioRef = useRef(false);
   const isMusicPlayingRef = useRef(isMusicPlaying);
+  const effectiveOutputRouteRef = useRef<EffectiveAudioOutputRoute>(effectiveOutputRoute);
+  const smartBargeInEnabledRef = useRef(smartBargeInEnabled);
   const echoGuardEnabledRef = useRef(echoGuardEnabled);
   const bargeInMultiplierRef = useRef(2.2);
   const echoGuardReleaseMsRef = useRef(250);
   const lastSpeakingEndedMsRef = useRef(0);
+  const bargeInSuppressReleaseRef = useRef(false);
   const prevSpeakingAudioRef = useRef(false);
   const isTranscribingRef = useRef(false);
   const utteranceSeqRef = useRef(0);
   const userSpeechActiveRef = useRef(false);
+  const ttsSoftDuckedRef = useRef(false);
   const onBargeInRef = useRef(onBargeIn);
   const onUtteranceReadyRef = useRef(onUtteranceReady);
   const onUserSpeechActiveChangeRef = useRef(onUserSpeechActiveChange);
+  const onTtsSoftDuckChangeRef = useRef(onTtsSoftDuckChange);
 
   if (prevSpeakingAudioRef.current && !isSpeakingAudio) {
-    lastSpeakingEndedMsRef.current = Date.now();
+    if (bargeInSuppressReleaseRef.current) {
+      bargeInSuppressReleaseRef.current = false;
+    } else {
+      lastSpeakingEndedMsRef.current = Date.now();
+    }
+  } else if (!prevSpeakingAudioRef.current && isSpeakingAudio) {
+    bargeInSuppressReleaseRef.current = false;
   }
   prevSpeakingAudioRef.current = isSpeakingAudio;
 
   isSpeakingAudioRef.current = isSpeakingAudio;
   isMusicPlayingRef.current = isMusicPlaying;
+  effectiveOutputRouteRef.current = effectiveOutputRoute;
+  smartBargeInEnabledRef.current = smartBargeInEnabled;
   echoGuardEnabledRef.current = echoGuardEnabled;
   bargeInMultiplierRef.current = bargeInThresholdMultiplier;
   echoGuardReleaseMsRef.current = echoGuardReleaseMs;
@@ -149,6 +172,7 @@ export function useHandsFreeVoice(
   onBargeInRef.current = onBargeIn;
   onUtteranceReadyRef.current = onUtteranceReady;
   onUserSpeechActiveChangeRef.current = onUserSpeechActiveChange;
+  onTtsSoftDuckChangeRef.current = onTtsSoftDuckChange;
 
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -169,6 +193,7 @@ export function useHandsFreeVoice(
   const discardNextStopRef = useRef(false);
   const pendingDurationMsRef = useRef(0);
   const vadRef = useRef<VoiceActivityDetector>(new VoiceActivityDetector(vadConfig));
+  const smartBargeInRef = useRef<SmartBargeInDetector>(new SmartBargeInDetector());
 
   const setUserSpeechActive = useCallback((active: boolean) => {
     if (userSpeechActiveRef.current === active) {
@@ -176,6 +201,14 @@ export function useHandsFreeVoice(
     }
     userSpeechActiveRef.current = active;
     onUserSpeechActiveChangeRef.current?.(active);
+  }, []);
+
+  const setTtsSoftDucked = useCallback((ducked: boolean) => {
+    if (ttsSoftDuckedRef.current === ducked) {
+      return;
+    }
+    ttsSoftDuckedRef.current = ducked;
+    onTtsSoftDuckChangeRef.current?.(ducked);
   }, []);
 
   const dispatchAudioBlob = useCallback((audioBlob: Blob, durationMs: number) => {
@@ -209,6 +242,9 @@ export function useHandsFreeVoice(
 
   const cleanupResources = useCallback(() => {
     setupSeqRef.current += 1;
+    smartBargeInRef.current.reset();
+    bargeInSuppressReleaseRef.current = false;
+    setTtsSoftDucked(false);
     setUserSpeechActive(false);
 
     if (pollTimerRef.current !== null) {
@@ -282,7 +318,7 @@ export function useHandsFreeVoice(
     isTranscribingRef.current = false;
     utteranceSeqRef.current += 1;
     setMicLevel(0);
-  }, [setUserSpeechActive]);
+  }, [setTtsSoftDucked, setUserSpeechActive]);
 
   const disableHandsFree = useCallback(() => {
     enabledRef.current = false;
@@ -469,6 +505,7 @@ export function useHandsFreeVoice(
           ...vadConfig,
           confirmFrames: vadConfig?.confirmFrames ?? (hasSpectralSupport ? 3 : 1),
         });
+        smartBargeInRef.current.reset();
 
         pcmModeActiveRef.current = false;
         pcmCapturingRef.current = false;
@@ -563,6 +600,7 @@ export function useHandsFreeVoice(
         }
 
         if (mySetupSeq !== setupSeqRef.current) {
+          releaseLocalIfDetached();
           return;
         }
 
@@ -570,45 +608,129 @@ export function useHandsFreeVoice(
         setHandsFreeEnabled(true);
         setVoiceState('listening');
 
-        pollTimerRef.current = window.setInterval(() => {
-          if (!enabledRef.current) {
-            return;
-          }
-          const now = Date.now();
-          if (echoGuardEnabledRef.current) {
-            const withinRelease =
-              lastSpeakingEndedMsRef.current > 0 &&
-              now - lastSpeakingEndedMsRef.current < echoGuardReleaseMsRef.current;
-            if (isSpeakingAudioRef.current || withinRelease) {
-              setMicLevel(0);
-              setUserSpeechActive(false);
-              pcmRingBufferRef.current?.clear();
-              if (vadRef.current.isSpeaking) {
-                stopRecorderSegment(true, 0);
-                vadRef.current.reset();
-                setVoiceState('listening');
-              } else {
-                vadRef.current.reset();
-              }
-              return;
-            }
-          }
-
+        const readFrameMetrics = (): { rms: number; spectral?: SpectralFrameFeatures } => {
           analyser.getFloatTimeDomainData(sampleBuffer);
           const rms = computeRms(sampleBuffer);
-          const normalizedLevel = Math.min(1, rms * 8);
-          setMicLevel(normalizedLevel);
-
+          setMicLevel(Math.min(1, rms * 8));
           let spectral: SpectralFrameFeatures | undefined;
           if (hasSpectralSupport && freqBuffer) {
             analyser.getFloatFrequencyData(freqBuffer);
             spectral = computeSpectralFeatures(freqBuffer, sampleRate, analyser.fftSize);
           }
+          return { rms, spectral };
+        };
 
+        pollTimerRef.current = window.setInterval(() => {
+          if (!enabledRef.current) {
+            return;
+          }
+          const now = Date.now();
+          const withinRelease =
+            effectiveOutputRouteRef.current === 'speaker' &&
+            lastSpeakingEndedMsRef.current > 0 &&
+            now - lastSpeakingEndedMsRef.current < echoGuardReleaseMsRef.current;
+
+          // Priority 1: Active user speech capture (including immediately after hard_barge_in).
+          if (vadRef.current.isSpeaking) {
+            if (
+              !smartBargeInEnabledRef.current &&
+              echoGuardEnabledRef.current &&
+              (isSpeakingAudioRef.current || withinRelease)
+            ) {
+              setMicLevel(0);
+              setUserSpeechActive(false);
+              pcmRingBufferRef.current?.clear();
+              stopRecorderSegment(true, 0);
+              vadRef.current.reset();
+              setVoiceState('listening');
+              return;
+            }
+
+            const { rms, spectral } = readFrameMetrics();
+            const step = vadRef.current.processFrame(rms, now, 1.0, spectral);
+            if (step.transition === 'speech_end' || step.transition === 'max_duration_reached') {
+              setUserSpeechActive(false);
+              stopRecorderSegment(false, step.durationMs);
+            } else if (step.transition === 'speech_discarded') {
+              setUserSpeechActive(false);
+              stopRecorderSegment(true, 0);
+              setVoiceState('listening');
+            }
+            return;
+          }
+
+          // Priority 2: Assistant TTS is currently speaking (2-stage Smart Barge-In or legacy guard).
+          if (isSpeakingAudioRef.current) {
+            if (smartBargeInEnabledRef.current) {
+              const { rms, spectral } = readFrameMetrics();
+              const bargeStep = smartBargeInRef.current.processFrame(
+                rms,
+                now,
+                vadRef.current.getBaseStartThreshold(),
+                effectiveOutputRouteRef.current,
+                spectral,
+              );
+              if (bargeStep.transition === 'soft_duck_start') {
+                setTtsSoftDucked(true);
+              } else if (bargeStep.transition === 'soft_duck_cancel') {
+                setTtsSoftDucked(false);
+              } else if (bargeStep.transition === 'hard_barge_in') {
+                setTtsSoftDucked(false);
+                smartBargeInRef.current.reset();
+                bargeInSuppressReleaseRef.current = true;
+                lastSpeakingEndedMsRef.current = 0;
+                utteranceSeqRef.current += 1;
+                isTranscribingRef.current = false;
+                // Duck speaker music BEFORE cancelling TTS so music transitions 28% -> 18% without popping to 100%.
+                setUserSpeechActive(true);
+                onBargeInRef.current();
+                vadRef.current.forceSpeechStart(bargeStep.startedAtMs, now);
+                setVoiceState('hearing_speech');
+                startRecorderSegment(stream);
+              }
+              return;
+            }
+
+            smartBargeInRef.current.reset();
+            setTtsSoftDucked(false);
+            if (echoGuardEnabledRef.current) {
+              setMicLevel(0);
+              setUserSpeechActive(false);
+              pcmRingBufferRef.current?.clear();
+              vadRef.current.reset();
+              return;
+            }
+          } else {
+            // Assistant is not speaking: clear any residual Smart Barge-In soft duck.
+            smartBargeInRef.current.reset();
+            setTtsSoftDucked(false);
+
+            if (
+              effectiveOutputRouteRef.current === 'speaker' &&
+              (echoGuardEnabledRef.current || smartBargeInEnabledRef.current) &&
+              withinRelease
+            ) {
+              setMicLevel(0);
+              setUserSpeechActive(false);
+              pcmRingBufferRef.current?.clear();
+              vadRef.current.reset();
+              return;
+            }
+          }
+
+          // Priority 3: Standard Adaptive Spectral VAD listening.
+          const { rms, spectral } = readFrameMetrics();
           let activeMultiplier = 1.0;
-          if (isSpeakingAudioRef.current && !echoGuardEnabledRef.current) {
+          if (
+            isSpeakingAudioRef.current &&
+            !echoGuardEnabledRef.current &&
+            !smartBargeInEnabledRef.current
+          ) {
             activeMultiplier = bargeInMultiplierRef.current;
-          } else if (isMusicPlayingRef.current && !vadRef.current.isSpeaking) {
+          } else if (
+            isMusicPlayingRef.current &&
+            effectiveOutputRouteRef.current === 'speaker'
+          ) {
             activeMultiplier = MUSIC_START_THRESHOLD_MULTIPLIER;
           }
 
@@ -617,10 +739,10 @@ export function useHandsFreeVoice(
             const wasBusy = isAssistantBusyRef.current || isTranscribingRef.current;
             utteranceSeqRef.current += 1;
             isTranscribingRef.current = false;
+            setUserSpeechActive(true);
             if (wasBusy) {
               onBargeInRef.current();
             }
-            setUserSpeechActive(true);
             setVoiceState('hearing_speech');
             startRecorderSegment(stream);
           } else if (
@@ -652,7 +774,14 @@ export function useHandsFreeVoice(
         }
       }
     },
-    [cleanupResources, setUserSpeechActive, startRecorderSegment, stopRecorderSegment, vadConfig],
+    [
+      cleanupResources,
+      setTtsSoftDucked,
+      setUserSpeechActive,
+      startRecorderSegment,
+      stopRecorderSegment,
+      vadConfig,
+    ],
   );
 
   useEffect(() => {

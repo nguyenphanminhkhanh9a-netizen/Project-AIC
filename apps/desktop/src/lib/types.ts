@@ -902,3 +902,21 @@ export interface AppUpdateStatus {
   message: string | null;
   errorMessage: string | null;
 }
+
+export type AudioOutputRouteKind = 'headphone' | 'speaker' | 'unknown';
+
+export interface AudioOutputRouteInfo {
+  route: AudioOutputRouteKind;
+  deviceName: string | null;
+  formFactor: number | null;
+  source: string;
+}
+
+export type AudioOutputModePref = 'auto' | 'headphone' | 'speaker';
+export type MusicMicDuckModePref = 'auto' | 'always_duck' | 'keep_full';
+
+export interface AudioVoicePreferences {
+  outputMode: AudioOutputModePref;
+  smartBargeInEnabled: boolean;
+  musicDuckMode: MusicMicDuckModePref;
+}

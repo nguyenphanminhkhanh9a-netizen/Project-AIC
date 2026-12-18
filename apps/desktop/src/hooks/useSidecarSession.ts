@@ -562,6 +562,7 @@ export interface UseSidecarSessionResult {
   deleteConversation: (targetConversationId: string) => Promise<boolean>;
   toggleMute: () => void;
   stopAudio: () => void;
+  setTtsSoftDucked: (ducked: boolean) => void;
   playMusicEntry: (song: SongEntry, trigger?: MusicTrigger) => Promise<void>;
   toggleMusicPause: () => Promise<void>;
   stopMusic: (fadeOutMs?: number) => void;
@@ -1060,8 +1061,13 @@ export function useSidecarSession(
     return audioQueueRef.current;
   }, [startMusicPlayback, syncMusicDuckedState]);
 
+  const setTtsSoftDucked = useCallback((ducked: boolean) => {
+    audioQueueRef.current?.setSoftDucked(ducked);
+  }, []);
+
   const stopAudio = useCallback(() => {
     stopMuteTextLipSync();
+    audioQueueRef.current?.setSoftDucked(false);
     audioQueueRef.current?.clear();
     isSpeakingAudioRef.current = false;
     ttsActiveTurnsRef.current.clear();
@@ -2947,6 +2953,7 @@ export function useSidecarSession(
     deleteConversation,
     toggleMute,
     stopAudio,
+    setTtsSoftDucked,
     playMusicEntry,
     toggleMusicPause,
     stopMusic,
