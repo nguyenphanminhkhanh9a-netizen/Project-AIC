@@ -1,6 +1,6 @@
 # Hướng dẫn Đóng gói Character Voice Pack ONNX (Style-Bert-VITS2)
 
-Tài liệu này hướng dẫn cách chuẩn bị và cài đặt **Voice Pack ONNX** cho nhân vật (ví dụ `miku_nakano`) để Project AIC đọc trực tiếp giọng tiếng Nhật (`ja-JP`) bằng `onnxruntime` (DirectML GPU trên Windows hoặc CPU) mà **không cần chạy server GPT-SoVITS riêng**.
+Tài liệu này hướng dẫn cách chuẩn bị và cài đặt **Voice Pack ONNX** cho nhân vật (ví dụ `miku_nakano`) để Project AIC đọc trực tiếp giọng tiếng Nhật (`ja-JP`) bằng `onnxruntime` (DirectML GPU trên Windows hoặc CPU) ngay trên máy — đây là động cơ giọng nói cục bộ duy nhất của ứng dụng (kết hợp bộ thổi hồn ngữ điệu DeBERTa ONNX).
 
 ---
 
@@ -78,4 +78,4 @@ Nếu `voice.onnx` bị hỏng hoặc bị thay đổi sai khác với `sha256`,
    cd "d:\Project AIC\backend"
    uv sync --extra tts-onnx
    ```
-2. Mở Project AIC → **Cài đặt → Cấu hình Giọng nói (TTS)** → chọn **Local GPU (GPT-SoVITS / ONNX)** → chọn **Character Pack ONNX (Style-Bert-VITS2 · Khuyên dùng, 0 cài server)** → bấm **Kiểm tra Voice Pack ONNX**.
+2. Mở Project AIC → **Cài đặt → Giọng nói & Micro → Gói giọng ONNX (Style-Bert-VITS2)** → bấm **Nhập gói giọng (.zip / .aicvoice)** (hoặc tải gói mặc định chính thức ngay bên dưới). Nếu đặt gói ở thư mục ngoài ổ đĩa, mở ngăn gập **Tùy chỉnh nâng cao** → nhập đường dẫn thư mục ngoài và bấm **Quét gói ONNX**, sau đó bấm **Lưu & Kích hoạt ONNX**.

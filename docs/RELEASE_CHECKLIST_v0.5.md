@@ -120,7 +120,7 @@ Confirm the lowercase SHA-256 digest returned by `Get-FileHash` matches the 64-c
 
 ### 2.4. Adding Optional `.onnx` Voice Packs (Style-Bert-VITS2 Local TTS)
 
-For offline Japanese (`ja-JP`) speech synthesis without running an external GPT-SoVITS server (full details in `docs/guides/onnx_voice_pack_guide.md`):
+For offline Japanese (`ja-JP`) speech synthesis using Project AIC's sole local TTS engine — **Style-Bert-VITS2 ONNX** + **DeBERTa Soul Engine** (full details in `docs/guides/onnx_voice_pack_guide.md`):
 
 1. Install the Japanese G2P extra in `backend/`:
    ```powershell
@@ -142,7 +142,7 @@ For offline Japanese (`ja-JP`) speech synthesis without running an external GPT-
    Get-FileHash .\voice.onnx -Algorithm SHA256
    ```
    Save `{"schema_version": "1.0", "engine": "style-bert-vits2-onnx", "sha256": "<64-char-lowercase-hex>"}` as `voice_manifest.json`.
-4. In the app, go to **Cài đặt → Cấu hình Giọng nói (TTS)** → **Local GPU (GPT-SoVITS / ONNX)** → **Character Pack ONNX (Style-Bert-VITS2)** and click **Kiểm tra Voice Pack ONNX**.
+4. In the app, go to **Cài đặt → Giọng nói & Micro → Gói giọng ONNX (Style-Bert-VITS2)** and import a `.zip` / `.aicvoice` pack (or download an official catalog pack). For an external directory on disk, expand **Tùy chỉnh nâng cao**, enter the folder path, click **Quét gói ONNX**, then click **Lưu & Kích hoạt ONNX**.
 
 ---
 

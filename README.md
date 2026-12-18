@@ -1,7 +1,7 @@
 # Project AIC — Desktop AI Companion (v0.5.0 · Milestones M0–M6 Complete)
 
 **Baseline:** Windows 11 Desktop · Tauri 2 + React/TypeScript · Python/FastAPI Managed Sidecar · Main Window + Minimal Character Overlay · NSIS `currentUser` Installer  
-**AI Runtime:** Cloud-first · BYOK (`byok_direct`) mặc định · AI Access Strategy extensible (`managed_gateway` disabled in v0.5.0) · Local inference tùy chọn (`faster-whisper`, `GPT-SoVITS`, `Style-Bert-VITS2 ONNX`, `IS-Net DirectML/CPU`)  
+**AI Runtime:** Cloud-first · BYOK (`byok_direct`) mặc định · AI Access Strategy extensible (`managed_gateway` disabled in v0.5.0) · Động cơ giọng nói cục bộ duy nhất: `Style-Bert-VITS2 ONNX` (+ `DeBERTa Soul Engine`) · Local inference tùy chọn khác (`Ollama`, `faster-whisper`)  
 **Included Character Packs:** Nakano Miku (`miku_nakano`, default) & Sora Kurosaki (`sora_kurosaki`, original Project AIC pack), Japanese-first (`ja-JP`) output with bilingual (`ja-JP` / `vi-VN`) subtitles in Main Window and Vietnamese-only transparent subtitle in Character Overlay.
 
 ---
@@ -117,32 +117,31 @@ uv run python -m app.cli --host 127.0.0.1 --port 0
 | **0.8** Minimal Character Overlay, Dual-Window Sync & README | Hoàn thành | 1 backend duy nhất, Overlay trong suốt (sprite + phụ đề VI), click-through mặc định TẮT; verify qua unit/component tests + CI `windows-latest`. |
 
 ### Ngoài phạm vi M0 (Roadmap M1+)
-- **Milestone M1:** Đã hoàn thành bên dưới (BYOK Vault, Gemini LLM, Persona Miku, TTS tiếng Nhật Local/Cloud).
+- **Milestone M1:** Đã hoàn thành bên dưới (BYOK Vault, Gemini LLM, Persona Miku, TTS tiếng Nhật ONNX Style-Bert-VITS2 + DeBERTa).
 - **Milestone M2:** Push-to-Talk STT thật, Memory extraction chạy nền tự động, Relationship Profile & Memory Dashboard thật.
 - **Tương lai (chỉ làm khi Owner duyệt riêng):** `managed_gateway` server/account/billing, Live2D, multi-character pack workflow.
 
 ---
 
-## 6. Cấu hình & Vận hành Milestone M1 trên Windows 11 (Gemini BYOK + GPT-SoVITS Local TTS)
+## 6. Cấu hình & Vận hành Milestone M1 trên Windows 11 (BYOK LLM + ONNX Style-Bert-VITS2 TTS)
 
-### A. Cấu hình Google Gemini (LLM · BYOK Direct)
-1. Lấy API Key chính thức tại [Google AI Studio](https://aistudio.google.com/apikey).
-2. Mở ứng dụng, vào tab **Cài đặt**, chọn chế độ **`BYOK Direct (Tự dùng API Key)`**, tick xác nhận khung minh bạch dữ liệu & chi phí (ADR-012), dán API key và bấm **`Lưu & Kiểm tra kết nối`**.
+### A. Cấu hình Bộ não AI (LLM · BYOK Direct / Ollama Local)
+1. Lấy API Key chính thức từ Groq, [Google AI Studio](https://aistudio.google.com/apikey) hoặc OpenRouter (hoặc dùng Ollama Local trên `127.0.0.1`).
+2. Mở ứng dụng, vào tab **Cài đặt → Bộ não AI**, chọn nhà cung cấp, tick xác nhận khung minh bạch dữ liệu & chi phí (ADR-012), dán API key và bấm **`Lưu & Kiểm tra`**.
 3. Khóa được lưu an toàn vào **Windows Credential Manager (`WinVaultKeyring`)** (tuyệt đối không lưu ra SQLite, `.env`, hay `localStorage`).
 
-### B. Cấu hình Giọng nói Tiếng Nhật (TTS · `ja-JP`)
-M1 hỗ trợ phối trộn độc lập **LLM = BYOK Direct** với một trong hai ổ cắm TTS:
-- **Lựa chọn 1 — Local GPU (`GPT-SoVITS` trên loopback, miễn phí & riêng tư):**
-  1. Khởi chạy server `GPT-SoVITS` cục bộ trên Windows tại `http://127.0.0.1:9880` (ví dụ `python api_v2.py -a 127.0.0.1 -p 9880`).
-  2. Trong tab **Cài đặt → Cấu hình Giọng nói (TTS)**, bật **`Bật giọng nói tiếng Nhật (TTS)`**, chọn **`Local GPU (GPT-SoVITS)`**.
-  3. Nhập đường dẫn file `.wav` mẫu trên máy cá nhân (`ref_audio_path`) và câu thoại mẫu tiếng Nhật (`prompt_text`), rồi bấm **`Lưu & Kiểm tra kết nối Local TTS`**.
-- **Lựa chọn 2 — Cloud TTS (BYOK, dành cho máy không có GPU):**
-  1. Chọn **`Cloud TTS (BYOK)`**, chọn nhà cung cấp (`OpenAI TTS` / `Fish Audio` / `Google Gemini TTS`), tick xác nhận minh bạch, nhập API Key TTS và bấm **`Lưu & Kiểm tra Cloud TTS`**.
+### B. Cấu hình Giọng nói Tiếng Nhật (TTS · `ja-JP` · ONNX Style-Bert-VITS2 + DeBERTa)
+Project AIC sử dụng **ONNX Style-Bert-VITS2** (kết hợp **Bộ não ngữ điệu DeBERTa ONNX**) làm động cơ giọng nói cục bộ duy nhất — chạy trực tiếp trên máy (DirectML GPU hoặc CPU), không cần cài hay bật máy chủ giọng nói bên ngoài:
+1. Mở tab **Cài đặt → Giọng nói & Micro**, bật công tắc **`Bật giọng nói tiếng Nhật (TTS)`**.
+2. Tại thẻ **`Gói giọng ONNX (Style-Bert-VITS2)`**: bấm **`Nhập gói giọng (.zip / .aicvoice)`** hoặc tải 1 chạm từ danh sách gói mặc định chính thức.
+3. Tại thẻ **`Bộ não Ngữ điệu & Thổi hồn (DeBERTa ONNX)`**: giữ bật công tắc thổi hồn và bấm tải 1 chạm (623 MB · dùng chung cho mọi nhân vật) nếu chưa có sẵn.
+4. Nghe thử nhanh 9 cảm xúc tại **`Nghe thử nhanh giọng nói`**, sau đó bấm **`Lưu & Kích hoạt ONNX`**.
+5. *(Dành cho người dùng nâng cao)* Mở ngăn gập **`Tùy chỉnh nâng cao`** nếu cần trỏ thư mục gói giọng/DeBERTa ngoài ổ đĩa, xem chẩn đoán kỹ thuật, hoặc tinh chỉnh thủ công tốc độ (`length_scale`) / ngữ điệu (`sdp_ratio`).
 
 ### C. Nguyên tắc Phát Âm thanh & Ngôn ngữ (ADR-003 / ADR-008)
 - **Single-Owner Audio Playback:** Chỉ **Cửa sổ Chính (Main Window)** tải audio từ `GET /api/v1/audio/{audio_id}` và phát ra loa; **Character Overlay** tuyệt đối không phát âm thanh để tránh dội 2 tiếng.
 - **Japanese-First Speech:** Chỉ lời thoại tiếng Nhật (`ja-JP`) được đưa vào TTS; phụ đề Tiếng Việt (`vi-VN`) chỉ hiển thị trên UI/Overlay.
-- Nếu server TTS chưa bật, lượt chat chữ vẫn hoàn tất bình thường và chỉ hiện cảnh báo nhẹ (NFR-05).
+- Nếu gói giọng ONNX chưa được cài đặt hoặc gặp lỗi, lượt chat chữ vẫn hoàn tất bình thường và chỉ hiện cảnh báo nhẹ (NFR-05).
 
 ---
 
@@ -152,7 +151,7 @@ M1 hỗ trợ phối trộn độc lập **LLM = BYOK Direct** với một trong
 |---|---|---|
 | **1.1** BYOK OS Credential Vault & Settings UI | Hoàn thành | `OSKeyringCredentialStore` fail-closed (`WinVaultKeyring`), SQLite V2 `provider_profiles`, SSRF guard, `/api/v1/providers/*`, log redaction. |
 | **1.2** Gemini LLM Adapter, Persona Miku & Live Chat | Hoàn thành | `GeminiLLMProvider` (`x-goog-api-key`), `ByokDirectStrategy`, `PromptComposer` (`persona.yaml`), `ConversationOrchestrator`, WS `user.text.submit`, REST `/conversations`, Journal UI + Overlay VI sync. |
-| **1.3** Japanese TTS (`GPT-SoVITS` + `Cloud TTS`) & Single-Owner Audio | Hoàn thành | Loopback-locked `LocalGPTSoVitsTTSProvider`, `CloudTTSProvider`, `LocalAccessStrategy`, `EphemeralAudioStore`, `GET /api/v1/audio/{audio_id}`, Main-only playback + speaking waveform. |
+| **1.3** Japanese TTS & Single-Owner Audio | Hoàn thành | `LocalAccessStrategy`, `EphemeralAudioStore`, `GET /api/v1/audio/{audio_id}`, Main-only playback + speaking waveform *(lịch sử M1 khởi đầu với GPT-SoVITS/Cloud TTS; từ PR #69–#70 đã hợp nhất về duy nhất ONNX Style-Bert-VITS2 + DeBERTa)*. |
 
 ---
 
@@ -275,7 +274,7 @@ Sau đó mở tab **Cài đặt → Nhận diện Giọng nói (STT)**, chọn *
 | Milestone | Tên Giai đoạn | Trạng thái | Thành quả & Kiểm chứng Chính |
 |---|---|---|---|
 | **M0** | **Foundation** | Hoàn thành | Modular monolith FastAPI sidecar (`127.0.0.1`), `AIC_SESSION_TOKEN` + Origin/WS auth, ADR-014 `AIAccessRouter`, SQLite migrations, `CharacterPackLoader` + `miku_nakano`, IS-Net ONNX CPU/DirectML pipeline, Tauri 2 dual-window shell (Main Window + Minimal Character Overlay). |
-| **M1** | **Text Companion + BYOK** | Hoàn thành | `OSKeyringCredentialStore` (`WinVaultKeyring` fail-closed), `GeminiLLMProvider` (`x-goog-api-key`), `PromptComposer` (`persona.yaml`), Japanese-first + bilingual subtitles, `LocalGPTSoVitsTTSProvider` & `CloudTTSProvider`, Single-Owner audio playback. |
+| **M1** | **Text Companion + BYOK** | Hoàn thành | `OSKeyringCredentialStore` (`WinVaultKeyring` fail-closed), `GeminiLLMProvider` (`x-goog-api-key`), `PromptComposer` (`persona.yaml`), Japanese-first + bilingual subtitles, Single-Owner audio playback *(từ PR #69–#70, hệ thống TTS đã hợp nhất về duy nhất ONNX Style-Bert-VITS2 + DeBERTa)*. |
 | **M2** | **Voice I/O** | Hoàn thành | Hands-free Web Audio VAD, Barge-in `user.turn.cancel`, Echo Guard (`2.2x` + `250ms`), `GeminiSTTProvider` (BYOK RAM-only), sentence-level streaming TTS + `AudioQueuePlayer`, NFR-03 latency pill, optional offline `faster-whisper` (`stt-local`). |
 | **M3** | **Expressive Visuals** | Hoàn thành | `EmotionVisualEngine` crossfade + allowlist effects, Overlay auto-fade (`5s–12s`), `CharactersPanel` + custom anime import (`IS-Net DirectML`/CPU `1024×1536`), auto-discover, 3 Scene presets trên Main Window. |
 | **M4** | **Automatic Memory & Relationship Profile** | Hoàn thành | Background `MemoryExtractor` & `MemoryService`, `SensitivityFilter` zero-echo, `RelationshipProfile` (Bond Lv/XP), append-only `memory_change_log` + Undo & safe JSON export, live `FloatingRightHud`, `MemoryPanel`. |
