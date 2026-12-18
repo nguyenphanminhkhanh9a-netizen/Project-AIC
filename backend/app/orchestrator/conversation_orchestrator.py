@@ -20,7 +20,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
 
 from app.core.audio_store import EphemeralAudioStore
@@ -130,6 +130,25 @@ class VoiceTurnOutcome:
     stt_latency_ms: int = 0
 
 
+class SpeechGateDecision(Protocol):
+    """Minimal speech-gate decision contract decoupled from concrete VAD providers."""
+
+    @property
+    def bypassed(self) -> bool: ...
+
+    @property
+    def has_speech(self) -> bool: ...
+
+    @property
+    def trimmed_wav_bytes(self) -> bytes | None: ...
+
+
+class SpeechGate(Protocol):
+    """Abstract pre-STT neural speech gate injected from composition root (ADR-014)."""
+
+    def evaluate_wav_speech(self, audio_bytes: bytes, mime_type: str) -> SpeechGateDecision: ...
+
+
 class ConversationOrchestrator:
     """Orchestrates single-turn text/voice conversation and multi-window synchronization."""
 
@@ -147,6 +166,7 @@ class ConversationOrchestrator:
         vn_visual_state: dict[str, dict[str, Any]] | None = None,
         songbook_director: SongbookDirector | None = None,
         songbook_store: SongbookStore | None = None,
+        speech_gate: SpeechGate | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -173,6 +193,7 @@ class ConversationOrchestrator:
         self._songbook_store = (
             songbook_store if songbook_store is not None else SongbookStore()
         )
+        self._speech_gate = speech_gate
 
     async def _process_turn_memory_nonfatal(
         self,
@@ -1011,6 +1032,31 @@ class ConversationOrchestrator:
                 "audio_too_long",
                 f"Thời lượng đoạn nói vượt quá giới hạn tối đa {MAX_STT_DURATION_MS // 1000} giây.",
             )
+
+        if self._speech_gate is not None:
+            vad_decision = await asyncio.to_thread(
+                self._speech_gate.evaluate_wav_speech,
+                audio_bytes,
+                mime_type,
+            )
+            if not vad_decision.bypassed and not vad_decision.has_speech:
+                return VoiceTurnOutcome(
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    transcript=TranscriptResult(
+                        text="",
+                        detected_language="und",
+                        language_confidence=0.0,
+                        provider="silero_vad_gate",
+                        duration_ms=duration_ms,
+                    ),
+                    ignored_empty=True,
+                    turn_outcome=None,
+                    stt_latency_ms=0,
+                )
+            if vad_decision.trimmed_wav_bytes is not None:
+                audio_bytes = vad_decision.trimmed_wav_bytes
+                mime_type = "audio/wav"
 
         encoded_b64 = base64.b64encode(audio_bytes).decode("ascii")
         stt_request = AIExecutionRequest(

@@ -22,6 +22,22 @@ _UNCONDITIONAL_HALLUCINATION_PHRASES: tuple[str, ...] = (
     "cảm ơn các bạn đã theo dõi",
     "cảm ơn đã xem",
     "hãy đăng ký kênh",
+    "ghiền mì gõ",
+    "hãy subscribe",
+    "subscribe cho kênh",
+    "để không bỏ lỡ những video",
+    "đăng ký kênh để không bỏ lỡ",
+    "bấm chuông thông báo",
+    "nhấn chuông thông báo",
+    "nhớ bấm chuông",
+    "like và share",
+    "like và subscribe",
+    "hẹn gặp lại các bạn trong những video",
+    "cảm ơn các bạn đã xem",
+    "cảm ơn các bạn đã lắng nghe",
+    "cảm ơn vì đã xem",
+    "vietsub bởi",
+    "phụ đề bởi",
 )
 
 _JAPANESE_SINGLE_CHAR_NOISE: frozenset[str] = frozenset({"ん", "っ", "ー", "あ", "う", "え"})
@@ -80,6 +96,25 @@ def resolve_stt_language(
     return None
 
 
+def _is_meaningless_short_repetition(normalized: str) -> bool:
+    """Return True when text consists primarily of >= 3 consecutive repeats of one short word."""
+    tokens = normalized.split()
+    if len(tokens) < 3:
+        return False
+    best_run = 1
+    current_run = 1
+    best_token = tokens[0]
+    for idx in range(1, len(tokens)):
+        if tokens[idx] == tokens[idx - 1]:
+            current_run += 1
+            if current_run > best_run:
+                best_run = current_run
+                best_token = tokens[idx]
+        else:
+            current_run = 1
+    return best_run >= 3 and len(best_token) <= 4 and (best_run / len(tokens)) >= 0.75
+
+
 def filter_whisper_transcript(
     raw_text: str,
     *,
@@ -98,19 +133,27 @@ def filter_whisper_transcript(
             if not isinstance(seg_text, str) or not seg_text.strip():
                 continue
 
+            seg_normalized = _normalize_for_hallucination_check(seg_text)
+            if not seg_normalized:
+                continue
+            if seg_normalized in _JAPANESE_SINGLE_CHAR_NOISE:
+                continue
+            if any(phrase in seg_normalized for phrase in _UNCONDITIONAL_HALLUCINATION_PHRASES):
+                continue
+
             no_speech_prob = _as_optional_float(seg.get("no_speech_prob"))
             compression_ratio = _as_optional_float(seg.get("compression_ratio"))
             avg_logprob = _as_optional_float(seg.get("avg_logprob"))
 
-            if no_speech_prob is not None and no_speech_prob >= 0.65:
+            if no_speech_prob is not None and no_speech_prob >= 0.60:
                 continue
-            if compression_ratio is not None and compression_ratio > 2.6:
+            if compression_ratio is not None and compression_ratio > 2.4:
                 continue
             if (
                 avg_logprob is not None
-                and avg_logprob <= -1.0
+                and avg_logprob <= -0.90
                 and no_speech_prob is not None
-                and no_speech_prob >= 0.45
+                and no_speech_prob >= 0.40
             ):
                 continue
 
@@ -137,12 +180,20 @@ def filter_whisper_transcript(
     if any(phrase in normalized for phrase in _UNCONDITIONAL_HALLUCINATION_PHRASES):
         return ""
 
+    mean_no_speech = sum(no_speech_probs) / len(no_speech_probs) if no_speech_probs else None
+    mean_avg_logprob = sum(avg_logprobs) / len(avg_logprobs) if avg_logprobs else None
+
     if normalized in _LOW_CONFIDENCE_FILLERS:
         if no_speech_probs or avg_logprobs:
-            mean_no_speech = (
-                sum(no_speech_probs) / len(no_speech_probs) if no_speech_probs else None
-            )
-            mean_avg_logprob = sum(avg_logprobs) / len(avg_logprobs) if avg_logprobs else None
+            if (mean_no_speech is not None and mean_no_speech >= 0.35) or (
+                mean_avg_logprob is not None and mean_avg_logprob <= -0.70
+            ):
+                return ""
+        elif 0 < duration_ms <= 2200:
+            return ""
+
+    if _is_meaningless_short_repetition(normalized):
+        if no_speech_probs or avg_logprobs:
             if (mean_no_speech is not None and mean_no_speech >= 0.35) or (
                 mean_avg_logprob is not None and mean_avg_logprob <= -0.70
             ):

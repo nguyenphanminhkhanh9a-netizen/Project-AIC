@@ -11,6 +11,7 @@ export interface CompanionMusicPlayerCallbacks {
 }
 
 const DUCK_FACTOR = 0.28;
+const MIC_DUCK_FACTOR = 0.18;
 
 export class CompanionMusicPlayer {
   private audioEl: HTMLAudioElement | null = null;
@@ -19,6 +20,7 @@ export class CompanionMusicPlayer {
   private generation = 0;
   private baseVolume = 0.75;
   private ducked = false;
+  private micDucked = false;
   private loopEnabled = false;
   private readonly callbacks: CompanionMusicPlayerCallbacks;
 
@@ -35,7 +37,11 @@ export class CompanionMusicPlayer {
 
   private effectiveVolume(): number {
     const clamped = Math.max(0, Math.min(1, this.baseVolume));
-    return this.ducked ? clamped * DUCK_FACTOR : clamped;
+    const factor = Math.min(
+      this.ducked ? DUCK_FACTOR : 1,
+      this.micDucked ? MIC_DUCK_FACTOR : 1,
+    );
+    return clamped * factor;
   }
 
   private cleanupElement(): void {
@@ -73,6 +79,17 @@ export class CompanionMusicPlayer {
       return;
     }
     this.ducked = ducked;
+    if (this.audioEl) {
+      this.clearFadeTimer();
+      this.audioEl.volume = this.effectiveVolume();
+    }
+  }
+
+  setMicDucked(ducked: boolean): void {
+    if (this.micDucked === ducked) {
+      return;
+    }
+    this.micDucked = ducked;
     if (this.audioEl) {
       this.clearFadeTimer();
       this.audioEl.volume = this.effectiveVolume();

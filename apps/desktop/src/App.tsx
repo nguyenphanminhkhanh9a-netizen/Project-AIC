@@ -109,6 +109,7 @@ export function App() {
     toggleMusicPause,
     stopMusic,
     setMusicVolume,
+    setMusicMicDucked,
     seekMusic,
     playNextMusic,
     clearMissingKeyError,
@@ -130,11 +131,13 @@ export function App() {
   } = useHandsFreeVoice({
     isSpeakingAudio,
     isThinking,
+    isMusicPlaying: musicPlaybackState.isPlaying,
     echoGuardEnabled: true,
     autoStart: true,
     autoStartReady: !isLoading && wsConnected,
     onBargeIn: cancelActiveTurn,
     onUtteranceReady: submitVoiceTurn,
+    onUserSpeechActiveChange: setMusicMicDucked,
   });
 
   const currentCharacterId = character?.character_id ?? activeCharacterId;

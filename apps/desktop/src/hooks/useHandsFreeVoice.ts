@@ -1,10 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  downsampleFloat32,
+  encodePcm16Wav,
+  PcmRingBuffer,
+} from '../lib/pcmWavEncoder';
 import type { VoicePipelineState } from '../lib/types';
-import { computeRms, type VadConfig, VoiceActivityDetector } from '../lib/voiceVad';
+import {
+  computeRms,
+  computeSpectralFeatures,
+  type SpectralFrameFeatures,
+  type VadConfig,
+  VoiceActivityDetector,
+} from '../lib/voiceVad';
+
+const PCM_PRE_ROLL_SECONDS = 0.4;
+const PCM_TARGET_SAMPLE_RATE = 16000;
+const PCM_MAX_CAPTURE_SECONDS = 60;
+const MUSIC_START_THRESHOLD_MULTIPLIER = 1.5;
 
 export interface UseHandsFreeVoiceOptions {
   isSpeakingAudio: boolean;
   isThinking: boolean;
+  isMusicPlaying?: boolean;
   echoGuardEnabled?: boolean;
   autoStart?: boolean;
   autoStartReady?: boolean;
@@ -13,6 +30,7 @@ export interface UseHandsFreeVoiceOptions {
   vadConfig?: VadConfig;
   onBargeIn: () => void;
   onUtteranceReady: (audioBlob: Blob, durationMs: number) => Promise<void>;
+  onUserSpeechActiveChange?: (active: boolean) => void;
 }
 
 export interface UseHandsFreeVoiceResult {
@@ -57,12 +75,32 @@ function pickSupportedRecorderMimeType(): string | undefined {
   return undefined;
 }
 
+function mergeFloat32Chunks(chunks: Float32Array[], totalSamples: number): Float32Array {
+  const merged = new Float32Array(totalSamples);
+  let offset = 0;
+  for (const chunk of chunks) {
+    if (offset >= totalSamples) {
+      break;
+    }
+    const remaining = totalSamples - offset;
+    if (chunk.length <= remaining) {
+      merged.set(chunk, offset);
+      offset += chunk.length;
+    } else {
+      merged.set(chunk.subarray(0, remaining), offset);
+      offset += remaining;
+    }
+  }
+  return merged;
+}
+
 export function useHandsFreeVoice(
   options: UseHandsFreeVoiceOptions,
 ): UseHandsFreeVoiceResult {
   const {
     isSpeakingAudio,
     isThinking,
+    isMusicPlaying = false,
     echoGuardEnabled = true,
     autoStart = false,
     autoStartReady = false,
@@ -71,6 +109,7 @@ export function useHandsFreeVoice(
     vadConfig,
     onBargeIn,
     onUtteranceReady,
+    onUserSpeechActiveChange,
   } = options;
 
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
@@ -79,9 +118,11 @@ export function useHandsFreeVoice(
   const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const enabledRef = useRef(false);
+  const setupSeqRef = useRef(0);
   const hasAutoStartedRef = useRef(false);
   const isAssistantBusyRef = useRef(false);
   const isSpeakingAudioRef = useRef(false);
+  const isMusicPlayingRef = useRef(isMusicPlaying);
   const echoGuardEnabledRef = useRef(echoGuardEnabled);
   const bargeInMultiplierRef = useRef(2.2);
   const echoGuardReleaseMsRef = useRef(250);
@@ -89,8 +130,10 @@ export function useHandsFreeVoice(
   const prevSpeakingAudioRef = useRef(false);
   const isTranscribingRef = useRef(false);
   const utteranceSeqRef = useRef(0);
+  const userSpeechActiveRef = useRef(false);
   const onBargeInRef = useRef(onBargeIn);
   const onUtteranceReadyRef = useRef(onUtteranceReady);
+  const onUserSpeechActiveChangeRef = useRef(onUserSpeechActiveChange);
 
   if (prevSpeakingAudioRef.current && !isSpeakingAudio) {
     lastSpeakingEndedMsRef.current = Date.now();
@@ -98,15 +141,28 @@ export function useHandsFreeVoice(
   prevSpeakingAudioRef.current = isSpeakingAudio;
 
   isSpeakingAudioRef.current = isSpeakingAudio;
+  isMusicPlayingRef.current = isMusicPlaying;
   echoGuardEnabledRef.current = echoGuardEnabled;
   bargeInMultiplierRef.current = bargeInThresholdMultiplier;
   echoGuardReleaseMsRef.current = echoGuardReleaseMs;
   isAssistantBusyRef.current = isSpeakingAudio || isThinking || isTranscribingRef.current;
   onBargeInRef.current = onBargeIn;
   onUtteranceReadyRef.current = onUtteranceReady;
+  onUserSpeechActiveChangeRef.current = onUserSpeechActiveChange;
 
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const mediaSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const workletNodeRef = useRef<AudioWorkletNode | null>(null);
+  const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const silentGainRef = useRef<GainNode | null>(null);
+  const pcmModeActiveRef = useRef(false);
+  const pcmCapturingRef = useRef(false);
+  const pcmSampleRateRef = useRef(PCM_TARGET_SAMPLE_RATE);
+  const pcmRingBufferRef = useRef<PcmRingBuffer | null>(null);
+  const pcmCapturedChunksRef = useRef<Float32Array[]>([]);
+  const pcmCapturedSamplesRef = useRef(0);
+
   const recorderRef = useRef<MediaRecorder | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -114,11 +170,92 @@ export function useHandsFreeVoice(
   const pendingDurationMsRef = useRef(0);
   const vadRef = useRef<VoiceActivityDetector>(new VoiceActivityDetector(vadConfig));
 
+  const setUserSpeechActive = useCallback((active: boolean) => {
+    if (userSpeechActiveRef.current === active) {
+      return;
+    }
+    userSpeechActiveRef.current = active;
+    onUserSpeechActiveChangeRef.current?.(active);
+  }, []);
+
+  const dispatchAudioBlob = useCallback((audioBlob: Blob, durationMs: number) => {
+    if (!enabledRef.current || audioBlob.size === 0) {
+      if (enabledRef.current) {
+        setVoiceState('listening');
+      }
+      return;
+    }
+
+    const utteranceSeq = ++utteranceSeqRef.current;
+    isTranscribingRef.current = true;
+    setVoiceState('transcribing');
+    void onUtteranceReadyRef
+      .current(audioBlob, durationMs)
+      .catch(() => {
+        // Errors are surfaced via useSidecarSession
+      })
+      .finally(() => {
+        if (utteranceSeq !== utteranceSeqRef.current) {
+          return;
+        }
+        isTranscribingRef.current = false;
+        if (enabledRef.current) {
+          setVoiceState((prev) =>
+            prev === 'error' || prev === 'hearing_speech' ? prev : 'listening',
+          );
+        }
+      });
+  }, []);
+
   const cleanupResources = useCallback(() => {
+    setupSeqRef.current += 1;
+    setUserSpeechActive(false);
+
     if (pollTimerRef.current !== null) {
       window.clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
     }
+    if (workletNodeRef.current) {
+      try {
+        workletNodeRef.current.port.onmessage = null;
+        workletNodeRef.current.disconnect();
+      } catch {
+        // Ignore worklet teardown errors
+      }
+      workletNodeRef.current = null;
+    }
+    if (scriptProcessorRef.current) {
+      try {
+        scriptProcessorRef.current.onaudioprocess = null;
+        scriptProcessorRef.current.disconnect();
+      } catch {
+        // Ignore script processor teardown errors
+      }
+      scriptProcessorRef.current = null;
+    }
+    if (silentGainRef.current) {
+      try {
+        silentGainRef.current.disconnect();
+      } catch {
+        // Ignore gain teardown errors
+      }
+      silentGainRef.current = null;
+    }
+    if (mediaSourceRef.current) {
+      try {
+        mediaSourceRef.current.disconnect();
+      } catch {
+        // Ignore source teardown errors
+      }
+      mediaSourceRef.current = null;
+    }
+    pcmModeActiveRef.current = false;
+    pcmCapturingRef.current = false;
+    pcmCapturedChunksRef.current = [];
+    pcmCapturedSamplesRef.current = 0;
+    pcmRingBufferRef.current?.clear();
+    pcmRingBufferRef.current = null;
+
     if (recorderRef.current) {
       try {
         discardNextStopRef.current = true;
@@ -145,7 +282,7 @@ export function useHandsFreeVoice(
     isTranscribingRef.current = false;
     utteranceSeqRef.current += 1;
     setMicLevel(0);
-  }, []);
+  }, [setUserSpeechActive]);
 
   const disableHandsFree = useCallback(() => {
     enabledRef.current = false;
@@ -154,204 +291,369 @@ export function useHandsFreeVoice(
     setVoiceState('off');
   }, [cleanupResources]);
 
-  const startRecorderSegment = useCallback((stream: MediaStream) => {
-    if (typeof MediaRecorder === 'undefined') {
-      return;
-    }
-    if (recorderRef.current && recorderRef.current.state === 'recording') {
-      return;
-    }
-
-    chunksRef.current = [];
-    discardNextStopRef.current = false;
-
-    const mimeType = pickSupportedRecorderMimeType();
-    const recorder = mimeType
-      ? new MediaRecorder(stream, { mimeType })
-      : new MediaRecorder(stream);
-
-    recorder.ondataavailable = (event: BlobEvent) => {
-      if (event.data && event.data.size > 0) {
-        chunksRef.current.push(event.data);
+  const startRecorderSegment = useCallback(
+    (stream: MediaStream) => {
+      if (pcmModeActiveRef.current) {
+        const preRoll = pcmRingBufferRef.current?.snapshot();
+        pcmCapturedChunksRef.current = preRoll && preRoll.length > 0 ? [preRoll] : [];
+        pcmCapturedSamplesRef.current = preRoll ? preRoll.length : 0;
+        pcmCapturingRef.current = true;
+        return;
       }
-    };
 
-    recorder.onstop = () => {
-      const shouldDiscard = discardNextStopRef.current;
-      discardNextStopRef.current = false;
-      const recordedChunks = chunksRef.current;
+      if (typeof MediaRecorder === 'undefined') {
+        return;
+      }
+      if (recorderRef.current && recorderRef.current.state === 'recording') {
+        return;
+      }
+
       chunksRef.current = [];
-      const durationMs = pendingDurationMsRef.current;
-      pendingDurationMsRef.current = 0;
+      discardNextStopRef.current = false;
 
-      if (shouldDiscard || !enabledRef.current || recordedChunks.length === 0) {
-        if (enabledRef.current) {
-          setVoiceState('listening');
+      const mimeType = pickSupportedRecorderMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) {
+          chunksRef.current.push(event.data);
         }
-        return;
-      }
+      };
 
-      const finalMime = recorder.mimeType || mimeType || 'audio/webm';
-      const audioBlob = new Blob(recordedChunks, { type: finalMime });
-      if (audioBlob.size === 0) {
-        if (enabledRef.current) {
-          setVoiceState('listening');
-        }
-        return;
-      }
+      recorder.onstop = () => {
+        const shouldDiscard = discardNextStopRef.current;
+        discardNextStopRef.current = false;
+        const recordedChunks = chunksRef.current;
+        chunksRef.current = [];
+        const durationMs = pendingDurationMsRef.current;
+        pendingDurationMsRef.current = 0;
 
-      const utteranceSeq = ++utteranceSeqRef.current;
-      isTranscribingRef.current = true;
-      setVoiceState('transcribing');
-      void onUtteranceReadyRef
-        .current(audioBlob, durationMs)
-        .catch(() => {
-          // Errors are surfaced via useSidecarSession
-        })
-        .finally(() => {
-          if (utteranceSeq !== utteranceSeqRef.current) {
-            return;
-          }
-          isTranscribingRef.current = false;
+        if (shouldDiscard || !enabledRef.current || recordedChunks.length === 0) {
           if (enabledRef.current) {
-            setVoiceState((prev) =>
-              prev === 'error' || prev === 'hearing_speech' ? prev : 'listening',
-            );
+            setVoiceState('listening');
           }
-        });
-    };
-
-    recorderRef.current = recorder;
-    recorder.start(100);
-  }, []);
-
-  const stopRecorderSegment = useCallback((discard: boolean, durationMs: number) => {
-    pendingDurationMsRef.current = durationMs;
-    discardNextStopRef.current = discard;
-    const recorder = recorderRef.current;
-    if (recorder && recorder.state !== 'inactive') {
-      try {
-        recorder.stop();
-      } catch {
-        // Ignore stop race
-      }
-    }
-  }, []);
-
-  const enableHandsFree = useCallback(async (opts?: { silentOnError?: boolean }) => {
-    const silentOnError = opts?.silentOnError ?? false;
-    setVoiceError(null);
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function'
-    ) {
-      if (!silentOnError) {
-        const msg = 'Trình duyệt/WebView hiện tại không hỗ trợ truy cập micro tự động.';
-        setVoiceError(msg);
-        setVoiceState('error');
-      } else {
-        setVoiceState('off');
-      }
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      streamRef.current = stream;
-
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) {
-        throw new Error('Không hỗ trợ Web Audio API AudioContext.');
-      }
-
-      const audioCtx = new AudioCtx();
-      audioCtxRef.current = audioCtx;
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 1024;
-      source.connect(analyser);
-
-      const sampleBuffer = new Float32Array(analyser.fftSize);
-      vadRef.current = new VoiceActivityDetector(vadConfig);
-
-      enabledRef.current = true;
-      setHandsFreeEnabled(true);
-      setVoiceState('listening');
-
-      pollTimerRef.current = window.setInterval(() => {
-        if (!enabledRef.current) {
           return;
         }
-        const now = Date.now();
-        if (echoGuardEnabledRef.current) {
-          const withinRelease =
-            lastSpeakingEndedMsRef.current > 0 &&
-            now - lastSpeakingEndedMsRef.current < echoGuardReleaseMsRef.current;
-          if (isSpeakingAudioRef.current || withinRelease) {
-            setMicLevel(0);
-            if (vadRef.current.isSpeaking) {
-              stopRecorderSegment(true, 0);
-              vadRef.current.reset();
-              setVoiceState('listening');
-            } else {
-              vadRef.current.reset();
+
+        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+        const audioBlob = new Blob(recordedChunks, { type: finalMime });
+        dispatchAudioBlob(audioBlob, durationMs);
+      };
+
+      recorderRef.current = recorder;
+      recorder.start(100);
+    },
+    [dispatchAudioBlob],
+  );
+
+  const stopRecorderSegment = useCallback(
+    (discard: boolean, durationMs: number) => {
+      if (pcmModeActiveRef.current) {
+        const capturedChunks = pcmCapturedChunksRef.current;
+        const capturedSamples = pcmCapturedSamplesRef.current;
+        pcmCapturingRef.current = false;
+        pcmCapturedChunksRef.current = [];
+        pcmCapturedSamplesRef.current = 0;
+
+        if (discard || !enabledRef.current || capturedSamples <= 0) {
+          if (enabledRef.current) {
+            setVoiceState('listening');
+          }
+          return;
+        }
+
+        const merged = mergeFloat32Chunks(capturedChunks, capturedSamples);
+        const pcm16k = downsampleFloat32(merged, pcmSampleRateRef.current, PCM_TARGET_SAMPLE_RATE);
+        const wavBlob = encodePcm16Wav(pcm16k, PCM_TARGET_SAMPLE_RATE);
+        dispatchAudioBlob(wavBlob, durationMs);
+        return;
+      }
+
+      pendingDurationMsRef.current = durationMs;
+      discardNextStopRef.current = discard;
+      const recorder = recorderRef.current;
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore stop race
+        }
+      }
+    },
+    [dispatchAudioBlob],
+  );
+
+  const enableHandsFree = useCallback(
+    async (opts?: { silentOnError?: boolean }) => {
+      const silentOnError = opts?.silentOnError ?? false;
+      setVoiceError(null);
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function'
+      ) {
+        if (!silentOnError) {
+          const msg = 'Trình duyệt/WebView hiện tại không hỗ trợ truy cập micro tự động.';
+          setVoiceError(msg);
+          setVoiceState('error');
+        } else {
+          setVoiceState('off');
+        }
+        return;
+      }
+
+      cleanupResources();
+      const mySetupSeq = ++setupSeqRef.current;
+      let localStream: MediaStream | null = null;
+      let localAudioCtx: AudioContext | null = null;
+
+      const releaseLocalIfDetached = () => {
+        if (localStream && streamRef.current !== localStream) {
+          for (const track of localStream.getTracks()) {
+            track.stop();
+          }
+        }
+        localStream = null;
+        if (localAudioCtx && audioCtxRef.current !== localAudioCtx) {
+          void localAudioCtx.close().catch(() => {});
+        }
+        localAudioCtx = null;
+      };
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        localStream = stream;
+        if (mySetupSeq !== setupSeqRef.current) {
+          releaseLocalIfDetached();
+          return;
+        }
+        streamRef.current = stream;
+
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) {
+          throw new Error('Không hỗ trợ Web Audio API AudioContext.');
+        }
+
+        const audioCtx = new AudioCtx();
+        localAudioCtx = audioCtx;
+        audioCtxRef.current = audioCtx;
+        const source = audioCtx.createMediaStreamSource(stream);
+        mediaSourceRef.current = source;
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 1024;
+        source.connect(analyser);
+
+        const sampleRate =
+          typeof audioCtx.sampleRate === 'number' && audioCtx.sampleRate > 0
+            ? audioCtx.sampleRate
+            : 0;
+        const hasSpectralSupport =
+          typeof analyser.getFloatFrequencyData === 'function' && sampleRate > 0;
+
+        const sampleBuffer = new Float32Array(analyser.fftSize);
+        const freqBuffer = hasSpectralSupport
+          ? new Float32Array(analyser.frequencyBinCount ?? Math.floor(analyser.fftSize / 2))
+          : null;
+
+        vadRef.current = new VoiceActivityDetector({
+          ...vadConfig,
+          confirmFrames: vadConfig?.confirmFrames ?? (hasSpectralSupport ? 3 : 1),
+        });
+
+        pcmModeActiveRef.current = false;
+        pcmCapturingRef.current = false;
+        pcmCapturedChunksRef.current = [];
+        pcmCapturedSamplesRef.current = 0;
+
+        if (sampleRate > 0) {
+          const preRollSamples = Math.max(1, Math.round(sampleRate * PCM_PRE_ROLL_SECONDS));
+          const maxCaptureSamples = Math.max(
+            preRollSamples,
+            Math.round(sampleRate * PCM_MAX_CAPTURE_SECONDS),
+          );
+          const ringBuffer = new PcmRingBuffer(preRollSamples);
+          pcmRingBufferRef.current = ringBuffer;
+          pcmSampleRateRef.current = sampleRate;
+
+          const pushPcmChunk = (chunk: Float32Array) => {
+            if (!enabledRef.current || chunk.length === 0) {
+              return;
             }
+            ringBuffer.push(chunk);
+            if (pcmCapturingRef.current && pcmCapturedSamplesRef.current < maxCaptureSamples) {
+              pcmCapturedChunksRef.current.push(chunk);
+              pcmCapturedSamplesRef.current += chunk.length;
+            }
+          };
+
+          const hasWorklet =
+            Boolean(audioCtx.audioWorklet) &&
+            typeof audioCtx.audioWorklet.addModule === 'function' &&
+            typeof AudioWorkletNode !== 'undefined';
+
+          if (hasWorklet) {
+            try {
+              await audioCtx.audioWorklet.addModule('/pcm-capture-worklet.js');
+              if (mySetupSeq !== setupSeqRef.current || audioCtxRef.current !== audioCtx) {
+                releaseLocalIfDetached();
+                return;
+              }
+              const workletNode = new AudioWorkletNode(audioCtx, 'pcm-capture-worklet');
+              workletNode.port.onmessage = (event: MessageEvent<unknown>) => {
+                if (event.data instanceof Float32Array) {
+                  pushPcmChunk(event.data);
+                }
+              };
+              source.connect(workletNode);
+              if (typeof audioCtx.createGain === 'function' && audioCtx.destination) {
+                const silentGain = audioCtx.createGain();
+                silentGain.gain.value = 0;
+                workletNode.connect(silentGain);
+                silentGain.connect(audioCtx.destination);
+                silentGainRef.current = silentGain;
+              }
+              workletNodeRef.current = workletNode;
+              pcmModeActiveRef.current = true;
+            } catch {
+              // Fall back cleanly to ScriptProcessorNode or MediaRecorder
+            }
+          }
+
+          if (mySetupSeq !== setupSeqRef.current || audioCtxRef.current !== audioCtx) {
+            releaseLocalIfDetached();
             return;
           }
-        }
 
-        analyser.getFloatTimeDomainData(sampleBuffer);
-        const rms = computeRms(sampleBuffer);
-        const normalizedLevel = Math.min(1, rms * 8);
-        setMicLevel(normalizedLevel);
-
-        const activeMultiplier =
-          isSpeakingAudioRef.current && !echoGuardEnabledRef.current
-            ? bargeInMultiplierRef.current
-            : 1.0;
-        const step = vadRef.current.processFrame(rms, now, activeMultiplier);
-        if (step.transition === 'speech_start') {
-          const wasBusy =
-            isAssistantBusyRef.current || isTranscribingRef.current;
-          utteranceSeqRef.current += 1;
-          isTranscribingRef.current = false;
-          if (wasBusy) {
-            onBargeInRef.current();
+          if (
+            !pcmModeActiveRef.current &&
+            typeof audioCtx.createScriptProcessor === 'function' &&
+            typeof audioCtx.createGain === 'function' &&
+            audioCtx.destination
+          ) {
+            try {
+              const processor = audioCtx.createScriptProcessor(2048, 1, 1);
+              const silentGain = audioCtx.createGain();
+              silentGain.gain.value = 0;
+              processor.onaudioprocess = (event: AudioProcessingEvent) => {
+                const channel = event.inputBuffer.getChannelData(0);
+                if (channel && channel.length > 0) {
+                  pushPcmChunk(new Float32Array(channel));
+                }
+              };
+              source.connect(processor);
+              processor.connect(silentGain);
+              silentGain.connect(audioCtx.destination);
+              scriptProcessorRef.current = processor;
+              silentGainRef.current = silentGain;
+              pcmModeActiveRef.current = true;
+            } catch {
+              pcmModeActiveRef.current = false;
+            }
           }
-          setVoiceState('hearing_speech');
-          startRecorderSegment(stream);
-        } else if (
-          step.transition === 'speech_end' ||
-          step.transition === 'max_duration_reached'
-        ) {
-          stopRecorderSegment(false, step.durationMs);
-        } else if (step.transition === 'speech_discarded') {
-          stopRecorderSegment(true, 0);
-          setVoiceState('listening');
         }
-      }, 50);
-    } catch (err) {
-      cleanupResources();
-      enabledRef.current = false;
-      setHandsFreeEnabled(false);
-      if (silentOnError) {
-        setVoiceState('off');
-        setVoiceError(null);
-      } else {
-        setVoiceState('error');
-        setVoiceError(mapMicErrorMessage(err));
+
+        if (mySetupSeq !== setupSeqRef.current) {
+          return;
+        }
+
+        enabledRef.current = true;
+        setHandsFreeEnabled(true);
+        setVoiceState('listening');
+
+        pollTimerRef.current = window.setInterval(() => {
+          if (!enabledRef.current) {
+            return;
+          }
+          const now = Date.now();
+          if (echoGuardEnabledRef.current) {
+            const withinRelease =
+              lastSpeakingEndedMsRef.current > 0 &&
+              now - lastSpeakingEndedMsRef.current < echoGuardReleaseMsRef.current;
+            if (isSpeakingAudioRef.current || withinRelease) {
+              setMicLevel(0);
+              setUserSpeechActive(false);
+              pcmRingBufferRef.current?.clear();
+              if (vadRef.current.isSpeaking) {
+                stopRecorderSegment(true, 0);
+                vadRef.current.reset();
+                setVoiceState('listening');
+              } else {
+                vadRef.current.reset();
+              }
+              return;
+            }
+          }
+
+          analyser.getFloatTimeDomainData(sampleBuffer);
+          const rms = computeRms(sampleBuffer);
+          const normalizedLevel = Math.min(1, rms * 8);
+          setMicLevel(normalizedLevel);
+
+          let spectral: SpectralFrameFeatures | undefined;
+          if (hasSpectralSupport && freqBuffer) {
+            analyser.getFloatFrequencyData(freqBuffer);
+            spectral = computeSpectralFeatures(freqBuffer, sampleRate, analyser.fftSize);
+          }
+
+          let activeMultiplier = 1.0;
+          if (isSpeakingAudioRef.current && !echoGuardEnabledRef.current) {
+            activeMultiplier = bargeInMultiplierRef.current;
+          } else if (isMusicPlayingRef.current && !vadRef.current.isSpeaking) {
+            activeMultiplier = MUSIC_START_THRESHOLD_MULTIPLIER;
+          }
+
+          const step = vadRef.current.processFrame(rms, now, activeMultiplier, spectral);
+          if (step.transition === 'speech_start') {
+            const wasBusy = isAssistantBusyRef.current || isTranscribingRef.current;
+            utteranceSeqRef.current += 1;
+            isTranscribingRef.current = false;
+            if (wasBusy) {
+              onBargeInRef.current();
+            }
+            setUserSpeechActive(true);
+            setVoiceState('hearing_speech');
+            startRecorderSegment(stream);
+          } else if (
+            step.transition === 'speech_end' ||
+            step.transition === 'max_duration_reached'
+          ) {
+            setUserSpeechActive(false);
+            stopRecorderSegment(false, step.durationMs);
+          } else if (step.transition === 'speech_discarded') {
+            setUserSpeechActive(false);
+            stopRecorderSegment(true, 0);
+            setVoiceState('listening');
+          }
+        }, 50);
+      } catch (err) {
+        if (mySetupSeq !== setupSeqRef.current) {
+          releaseLocalIfDetached();
+          return;
+        }
+        cleanupResources();
+        enabledRef.current = false;
+        setHandsFreeEnabled(false);
+        if (silentOnError) {
+          setVoiceState('off');
+          setVoiceError(null);
+        } else {
+          setVoiceState('error');
+          setVoiceError(mapMicErrorMessage(err));
+        }
       }
-    }
-  }, [cleanupResources, startRecorderSegment, stopRecorderSegment, vadConfig]);
+    },
+    [cleanupResources, setUserSpeechActive, startRecorderSegment, stopRecorderSegment, vadConfig],
+  );
 
   useEffect(() => {
     if (!autoStart || !autoStartReady || hasAutoStartedRef.current) {
