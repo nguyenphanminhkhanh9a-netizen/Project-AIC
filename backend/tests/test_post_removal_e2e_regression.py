@@ -65,6 +65,15 @@ CHARACTERS_DIR = resolve_characters_dir()
 TEST_SESSION_TOKEN = "pr71-isolated-e2e-session-token"
 
 
+@pytest.fixture(autouse=True)
+def _isolate_runtime_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hermetically isolate runtime DB and custom character directories for every test."""
+    custom_dir = tmp_path / "custom"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "custom_characters_dir", str(custom_dir))
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "isolated_default.db"))
+
+
 def _make_valid_wav_bytes(
     *,
     duration_s: float = 0.5,
@@ -181,7 +190,7 @@ def test_repo_wide_zero_residue_guard_for_removed_tts_engines() -> None:
     allowed_exts = {".py", ".ts", ".tsx", ".css", ".rs", ".toml", ".yaml", ".yml", ".json"}
     skipped_dirs = {"__pycache__", ".pytest_cache", "dist", "target", "node_modules", "gen"}
     forbidden_re = re.compile(
-        r"gpt_sovits|gpt-sovits|gptSovits|cloud_tts|CloudTTS|"
+        r"gpt_sovits|gpt-sovits|gptSovits|cloud_tts|cloud-tts|CloudTTS|"
         r"openai_tts|fish_audio|gemini_tts|tts_local_default|tts_cloud_default",
         re.IGNORECASE,
     )
@@ -545,6 +554,7 @@ async def test_e2e_chat_pronunciation_map_onnx_tts_ephemeral_audio_and_nfr05(
         characters_dir=CHARACTERS_DIR,
         prompt_composer=PromptComposer(),
         audio_store=audio_store,
+        songbook_store=SongbookStore(custom_characters_dir=tmp_path / "custom"),
     )
 
     outcome = await orchestrator.handle_user_text(
@@ -642,6 +652,7 @@ async def test_e2e_chat_pronunciation_map_onnx_tts_ephemeral_audio_and_nfr05(
         characters_dir=CHARACTERS_DIR,
         prompt_composer=PromptComposer(),
         audio_store=audio_store,
+        songbook_store=SongbookStore(custom_characters_dir=tmp_path / "custom"),
     )
     fail_outcome = await fail_orch.handle_user_text(
         "conv-nfr05", "Miku ơi", character_id="miku_nakano"
@@ -964,6 +975,7 @@ async def test_e2e_barge_in_turn_cancellation_stops_remaining_onnx_tts_chunks(
         characters_dir=CHARACTERS_DIR,
         prompt_composer=PromptComposer(),
         audio_store=EphemeralAudioStore(),
+        songbook_store=SongbookStore(custom_characters_dir=tmp_path / "custom"),
     )
 
     turn_task = asyncio.create_task(

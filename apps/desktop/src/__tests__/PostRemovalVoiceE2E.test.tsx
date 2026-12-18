@@ -69,6 +69,8 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
   const revokeSpy = vi.fn();
   const localSetSpy = vi.fn();
   const sessionSetSpy = vi.fn();
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
 
   beforeEach(() => {
     E2eFakeWebSocket.instances = [];
@@ -122,6 +124,8 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
   });
 
   afterEach(() => {
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -520,6 +524,20 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
         asset_id: 'miku_core_idle_neutral',
       },
     };
+    const subtitleEnvelope = {
+      schema_version: '1.0',
+      event_id: 'evt-sub-e2e',
+      timestamp: '2026-12-18T00:00:02Z',
+      conversation_id: 'm0-main-stage-session',
+      turn_id: 'turn-e2e-1',
+      type: 'subtitle.segment',
+      payload: {
+        turn_id: 'turn-e2e-1',
+        locale: 'vi-VN',
+        text: 'Xin chào, mình là Nakano Miku.',
+        is_final: true,
+      },
+    };
     const chunkEnvelope = {
       schema_version: '1.0',
       event_id: 'evt-tts-e2e',
@@ -540,6 +558,8 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
     await act(async () => {
       E2eFakeWebSocket.instances[0].emitServerEnvelope(responseEnvelope);
       E2eFakeWebSocket.instances[1].emitServerEnvelope(responseEnvelope);
+      E2eFakeWebSocket.instances[0].emitServerEnvelope(subtitleEnvelope);
+      E2eFakeWebSocket.instances[1].emitServerEnvelope(subtitleEnvelope);
       E2eFakeWebSocket.instances[0].emitServerEnvelope(chunkEnvelope);
       E2eFakeWebSocket.instances[1].emitServerEnvelope(chunkEnvelope);
     });
@@ -547,6 +567,8 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
     await waitFor(() => {
       expect(audioFetchCalls).toHaveLength(1);
       expect(E2eMockAudioElement.instances).toHaveLength(1);
+      // Both Main Window and OverlayApp actively received the live turn subtitle
+      expect(screen.getAllByText('Xin chào, mình là Nakano Miku.').length).toBeGreaterThanOrEqual(2);
     });
     expect(E2eMockAudioElement.instances[0].play).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('speaking-waveform').className).toContain('waveform--speaking');
