@@ -18,6 +18,7 @@ from app.orchestrator.songbook_director import SongbookDirector
 from app.proactive.service import ProactiveService
 from app.providers.byok_strategy import ByokDirectStrategy
 from app.providers.local_strategy import LocalAccessStrategy
+from app.providers.silero_vad import SileroVadSpeechGate, get_default_silero_speech_gate
 from app.storage.database import DatabaseManager, db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRepository
@@ -94,6 +95,16 @@ def get_songbook_director_from_state(state: Any) -> SongbookDirector:
     director = SongbookDirector()
     state.songbook_director = director
     return director
+
+
+def get_speech_gate_from_state(state: Any) -> SileroVadSpeechGate:
+    """Return or attach the shared thread-safe `SileroVadSpeechGate` on `app.state`."""
+    existing = getattr(state, "speech_gate", None)
+    if isinstance(existing, SileroVadSpeechGate):
+        return existing
+    gate = get_default_silero_speech_gate()
+    state.speech_gate = gate
+    return gate
 
 
 def get_proactive_service_from_state(
@@ -226,6 +237,7 @@ async def build_orchestrator_from_state(
 
     songbook_director = get_songbook_director_from_state(state)
     songbook_store = get_songbook_store_from_state(state)
+    speech_gate = get_speech_gate_from_state(state)
 
     return ConversationOrchestrator(
         db_manager=resolved_db,
@@ -238,4 +250,5 @@ async def build_orchestrator_from_state(
         vn_visual_state=vn_visual_state,
         songbook_director=songbook_director,
         songbook_store=songbook_store,
+        speech_gate=speech_gate,
     )

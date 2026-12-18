@@ -171,6 +171,7 @@ For offline Japanese (`ja-JP`) speech synthesis using Project AIC's sole local T
 | **Backend (Python)** | `keyring` | `25.7.0` | MIT | Windows Credential Manager (`WinVaultKeyring`) vault |
 | **Backend (Python)** | `pyyaml` | `6.0.3` | MIT | Character `persona.yaml` and `voice.yaml` parsing |
 | **Backend (Optional)** | `onnxruntime` / `onnxruntime-directml` | `1.31.1` / `1.24.4` | MIT | IS-Net anime segmentation & ONNX TTS inference |
+| **Backend (Bundled Model)** | `silero_vad.onnx` (v5, `snakers4/silero-vad`) | `v5` (SHA-256 `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31`) | MIT | Bundled neural speech gate (`backend/app/resources/models/silero_vad.onnx`) filtering silence/noise before STT |
 | **Backend (Optional)** | `faster-whisper` | `1.2.1` | MIT | Optional offline local STT adapter (`stt-local`) |
 | **Backend (Optional)** | `pyopenjtalk-plus` | `0.4.1.post10` | MIT (wrapper) / BSD-3-Clause (OpenJTalk) | Optional Japanese G2P for ONNX TTS (`tts-onnx`) |
 | **Desktop Shell (Rust)** | `tauri` / `tauri-build` | `2.13.0` / `2.8.0` | Apache-2.0 OR MIT | Dual-window desktop shell, WebView2 & NSIS bundler |

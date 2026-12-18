@@ -164,6 +164,7 @@ class GroqWhisperSTTProvider:
         data_fields: dict[str, str] = {
             "model": self._model_id,
             "response_format": "verbose_json",
+            "temperature": "0",
         }
         if isinstance(language, str) and language.strip():
             short_lang = language.strip().split("-")[0].lower()

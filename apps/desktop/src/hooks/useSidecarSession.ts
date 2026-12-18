@@ -759,6 +759,7 @@ export function useSidecarSession(
   const musicPlayerRef = useRef<CompanionMusicPlayer | null>(null);
   const pendingMusicRef = useRef<MusicPlayPayload | null>(null);
   const isSpeakingAudioRef = useRef<boolean>(false);
+  const isMicDuckedRef = useRef<boolean>(false);
   const ttsActiveTurnsRef = useRef<Set<string>>(new Set());
   const musicPlayTokenRef = useRef<number>(0);
   const activeMusicRef = useRef<ActiveMusicState | null>(null);
@@ -843,6 +844,25 @@ export function useSidecarSession(
       musicPlayerRef.current = null;
     };
   }, [stopMuteTextLipSync]);
+
+  const syncMusicDuckedState = useCallback(() => {
+    const combinedDucked = isSpeakingAudioRef.current || isMicDuckedRef.current;
+    setMusicPlaybackState((prev) =>
+      prev.isDucked === combinedDucked ? prev : { ...prev, isDucked: combinedDucked },
+    );
+  }, []);
+
+  const setMusicMicDucked = useCallback(
+    (ducked: boolean) => {
+      if (isMicDuckedRef.current === ducked) {
+        return;
+      }
+      isMicDuckedRef.current = ducked;
+      musicPlayerRef.current?.setMicDucked(ducked);
+      syncMusicDuckedState();
+    },
+    [syncMusicDuckedState],
+  );
 
   const stopMusic = useCallback((fadeOutMs = 240) => {
     pendingMusicRef.current = null;
@@ -952,9 +972,10 @@ export function useSidecarSession(
         currentTimeS: 0,
         durationS: input.durationS ?? 0,
         volume: input.volume,
-        isDucked: isSpeakingAudioRef.current,
+        isDucked: isSpeakingAudioRef.current || isMicDuckedRef.current,
       }));
       player.setDucked(isSpeakingAudioRef.current);
+      player.setMicDucked(isMicDuckedRef.current);
       await player.play(resolvedUrl, conn.sessionToken, {
         volume: input.volume,
         fadeInMs: 280,
@@ -986,7 +1007,7 @@ export function useSidecarSession(
           isSpeakingAudioRef.current = speaking;
           setIsSpeakingAudio(speaking);
           musicPlayerRef.current?.setDucked(speaking);
-          setMusicPlaybackState((prev) => ({ ...prev, isDucked: speaking }));
+          syncMusicDuckedState();
           if (!speaking) {
             setMouthLevel(0);
             ttsActiveTurnsRef.current.clear();
@@ -1013,8 +1034,9 @@ export function useSidecarSession(
         },
         onQueueDrained: () => {
           ttsActiveTurnsRef.current.clear();
+          isSpeakingAudioRef.current = false;
           musicPlayerRef.current?.setDucked(false);
-          setMusicPlaybackState((prev) => ({ ...prev, isDucked: false }));
+          syncMusicDuckedState();
           const queued = pendingMusicRef.current;
           if (queued && !isMutedRef.current) {
             pendingMusicRef.current = null;
@@ -1035,7 +1057,7 @@ export function useSidecarSession(
       });
     }
     return audioQueueRef.current;
-  }, [startMusicPlayback]);
+  }, [startMusicPlayback, syncMusicDuckedState]);
 
   const stopAudio = useCallback(() => {
     stopMuteTextLipSync();
@@ -1045,8 +1067,8 @@ export function useSidecarSession(
     setIsSpeakingAudio(false);
     setMouthLevel(0);
     musicPlayerRef.current?.setDucked(false);
-    setMusicPlaybackState((prev) => ({ ...prev, isDucked: false }));
-  }, [stopMuteTextLipSync]);
+    syncMusicDuckedState();
+  }, [stopMuteTextLipSync, syncMusicDuckedState]);
 
   const playMusicEntry = useCallback(
     async (song: SongEntry, trigger: MusicTrigger = 'manual') => {
@@ -2928,6 +2950,7 @@ export function useSidecarSession(
     toggleMusicPause,
     stopMusic,
     setMusicVolume,
+    setMusicMicDucked,
     seekMusic,
     playNextMusic,
     clearMissingKeyError,

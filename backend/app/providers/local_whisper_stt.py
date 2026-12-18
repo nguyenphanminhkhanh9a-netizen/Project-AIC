@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import importlib.util
+import inspect
 import io
 import threading
 import time
@@ -171,11 +172,21 @@ class LocalWhisperSTTProvider:
 
         audio_stream = io.BytesIO(audio_data)
         try:
-            segments_iter, info = model.transcribe(
-                audio_stream,
-                language=lang_hint,
-                vad_filter=True,
-            )
+            transcribe_kwargs: dict[str, Any] = {
+                "language": lang_hint,
+                "vad_filter": True,
+            }
+            try:
+                params = inspect.signature(model.transcribe).parameters
+                accepts_condition_flag = "condition_on_previous_text" in params or any(
+                    param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+                )
+            except (TypeError, ValueError):
+                accepts_condition_flag = False
+            if accepts_condition_flag:
+                transcribe_kwargs["condition_on_previous_text"] = False
+
+            segments_iter, info = model.transcribe(audio_stream, **transcribe_kwargs)
             parts: list[str] = []
             segment_dicts: list[dict[str, Any]] = []
             for seg in segments_iter:

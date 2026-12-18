@@ -336,6 +336,7 @@ class TestGroqAutoShareAndErrorMessages:
         assert res_auto.success is True
         auto_body_text = captured_bodies[-1].decode("utf-8", errors="ignore")
         assert 'name="language"' not in auto_body_text
+        assert 'name="temperature"' in auto_body_text
 
     async def test_explicit_groq_share_false_blocks_and_reports_accurate_errors(
         self, tmp_path: Path

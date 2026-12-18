@@ -62,6 +62,7 @@ Thumbs.db
 
 # AI / ML Models & Heavy Test Fixtures
 *.onnx
+!backend/app/resources/models/silero_vad.onnx
 backend/tests/fixtures/real_anime/
 data/tier3_output/
 
