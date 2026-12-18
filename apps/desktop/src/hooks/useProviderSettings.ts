@@ -464,6 +464,39 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client, upsertLocalProfile],
   );
 
+  const inspectOnnxVoicePack = useCallback(
+    async (
+      characterId: string,
+      voicePackDir?: string | null,
+      bertModelDir?: string | null,
+      options?: { silent?: boolean },
+    ): Promise<OnnxVoicePackInspection | null> => {
+      if (!client) {
+        return null;
+      }
+      const silent = options?.silent === true;
+      if (!silent) {
+        setIsOnnxBusy(true);
+      }
+      try {
+        const result = await client.inspectOnnxVoicePack(characterId, voicePackDir, bertModelDir);
+        setOnnxPackInspection(result);
+        return result;
+      } catch (err) {
+        if (!silent) {
+          const msg = err instanceof Error ? err.message : 'Không thể kiểm tra Voice Pack ONNX.';
+          setFeedback({ kind: 'error', message: msg });
+        }
+        return null;
+      } finally {
+        if (!silent) {
+          setIsOnnxBusy(false);
+        }
+      }
+    },
+    [client],
+  );
+
   const saveAndTestTtsOnnx = useCallback(
     async ({
       ttsEnabled,
@@ -549,6 +582,14 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
           kind: tested.probe.ok ? 'success' : 'error',
           message: tested.probe.message,
         });
+        if (tested.probe.ok) {
+          void inspectOnnxVoicePack(
+            characterId,
+            voicePackDir?.trim() || null,
+            bertModelDir?.trim() || null,
+            { silent: true },
+          );
+        }
         return tested.probe.ok;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Kiểm tra Voice Pack ONNX thất bại.';
@@ -558,7 +599,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         setIsSubmitting(false);
       }
     },
-    [client, upsertLocalProfile],
+    [client, upsertLocalProfile, inspectOnnxVoicePack],
   );
 
   const saveSttByok = useCallback(
@@ -679,31 +720,6 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client, upsertLocalProfile],
   );
 
-  const inspectOnnxVoicePack = useCallback(
-    async (
-      characterId: string,
-      voicePackDir?: string | null,
-      bertModelDir?: string | null,
-    ): Promise<OnnxVoicePackInspection | null> => {
-      if (!client) {
-        return null;
-      }
-      setIsOnnxBusy(true);
-      try {
-        const result = await client.inspectOnnxVoicePack(characterId, voicePackDir, bertModelDir);
-        setOnnxPackInspection(result);
-        return result;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Không thể kiểm tra Voice Pack ONNX.';
-        setFeedback({ kind: 'error', message: msg });
-        return null;
-      } finally {
-        setIsOnnxBusy(false);
-      }
-    },
-    [client],
-  );
-
   const importOnnxVoicePack = useCallback(
     async (characterId: string, file: File): Promise<OnnxVoicePackInspection | null> => {
       if (!client) {
@@ -780,6 +796,9 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
           setOnnxInstallStatus(next);
           if (next.state === 'completed') {
             void refreshOnnxCatalog();
+            void inspectOnnxVoicePack(characterId, null, activeBertTargetDirRef.current, {
+              silent: true,
+            });
           }
         })
         .catch(() => {
@@ -793,7 +812,13 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [client, onnxInstallStatus?.character_id, onnxInstallStatus?.state, refreshOnnxCatalog]);
+  }, [
+    client,
+    onnxInstallStatus?.character_id,
+    onnxInstallStatus?.state,
+    refreshOnnxCatalog,
+    inspectOnnxVoicePack,
+  ]);
 
   const installOnnxVoicePack = useCallback(
     async (characterId: string, targetDir?: string | null): Promise<OnnxInstallStatus | null> => {

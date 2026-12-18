@@ -29,12 +29,15 @@ import {
   IconArrowLeft,
   IconBell,
   IconCheck,
+  IconChevronDown,
+  IconChevronRight,
   IconCpu,
   IconExternalLink,
   IconLayers,
   IconMic,
   IconRefresh,
   IconShield,
+  IconSliders,
   IconTrash,
   IconUndo,
 } from './Icons';
@@ -65,6 +68,7 @@ interface ProviderSettingsPanelProps {
     characterId: string,
     voicePackDir?: string | null,
     bertModelDir?: string | null,
+    options?: { silent?: boolean },
   ) => Promise<OnnxVoicePackInspection | null>;
   onImportOnnxVoicePack?: (
     characterId: string,
@@ -414,6 +418,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     typeof onnxExtra.sdp_ratio === 'number' ? onnxExtra.sdp_ratio : 0.45,
   );
   const [lastImportedOnnxOk, setLastImportedOnnxOk] = useState<boolean>(false);
+  const [onnxAdvancedOpen, setOnnxAdvancedOpen] = useState<boolean>(false);
+  const [isAutoInspecting, setIsAutoInspecting] = useState<boolean>(false);
+  const lastAutoInspectKeyRef = useRef<string | null>(null);
   const [onnxPreviewEmotion, setOnnxPreviewEmotion] = useState<EmotionKey>('happy');
   const [onnxPreviewText, setOnnxPreviewText] = useState<string>(
     'こんにちは！今日も一緒に頑張ろうね！',
@@ -575,6 +582,88 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       void onRefreshOnnxBertStatus(onnxBertDirRef.current.trim() || null);
     }
   }, [activeSubTab, onRefreshOnnxBertStatus]);
+
+  const savedVoicePackDir =
+    typeof onnxExtra.voice_pack_dir === 'string' ? onnxExtra.voice_pack_dir.trim() : '';
+  const savedBertDir =
+    typeof onnxExtra.bert_model_dir === 'string' ? onnxExtra.bert_model_dir.trim() : '';
+  const inspectedCharacterId = onnxPackInspection?.character_id ?? null;
+
+  useEffect(() => {
+    if (activeSubTab !== 'voice' || !onInspectOnnxVoicePack) {
+      return;
+    }
+    const autoInspectKey = `${characterId}|${savedVoicePackDir}|${savedBertDir}`;
+    if (lastAutoInspectKeyRef.current === null && inspectedCharacterId === characterId) {
+      lastAutoInspectKeyRef.current = autoInspectKey;
+      return;
+    }
+    if (lastAutoInspectKeyRef.current === autoInspectKey) {
+      return;
+    }
+    lastAutoInspectKeyRef.current = autoInspectKey;
+    let cancelled = false;
+    setIsAutoInspecting(true);
+    void Promise.resolve(
+      onInspectOnnxVoicePack(
+        characterId,
+        savedVoicePackDir || null,
+        savedBertDir || null,
+        { silent: true },
+      ),
+    )
+      .catch(() => {
+        // Keep silent auto-inspect non-fatal and always clear the checking badge.
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsAutoInspecting(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+      setIsAutoInspecting(false);
+    };
+  }, [
+    activeSubTab,
+    characterId,
+    savedVoicePackDir,
+    savedBertDir,
+    inspectedCharacterId,
+    onInspectOnnxVoicePack,
+  ]);
+
+  const activeOnnxPackInspection =
+    onnxPackInspection?.character_id === characterId ? onnxPackInspection : null;
+
+  const hasCustomAdvancedOnnx =
+    onnxProsodyMode === 'custom' ||
+    onnxVoicePackDir.trim().length > 0 ||
+    onnxBertDir.trim().length > 0 ||
+    !onnxEmotionProsodyEnabled;
+
+  const onnxPackStatusLabel = activeOnnxPackInspection
+    ? activeOnnxPackInspection.ready
+      ? 'Sẵn sàng'
+      : activeOnnxPackInspection.source_kind === 'missing'
+        ? 'Cần cài gói giọng'
+        : 'Cần bổ sung'
+    : isAutoInspecting
+      ? 'Đang kiểm tra…'
+      : 'Chưa kiểm tra';
+
+  const onnxPackSummaryText = activeOnnxPackInspection?.ready
+    ? activeOnnxPackInspection.pack_folder_name &&
+      activeOnnxPackInspection.available_styles.length > 0
+      ? `Gói "${activeOnnxPackInspection.pack_folder_name}" đã sẵn sàng (${activeOnnxPackInspection.available_styles.length} sắc thái cảm xúc).`
+      : activeOnnxPackInspection.pack_folder_name
+        ? `Gói "${activeOnnxPackInspection.pack_folder_name}" đã sẵn sàng sử dụng.`
+        : activeOnnxPackInspection.available_styles.length > 0
+          ? `Gói giọng đã sẵn sàng (${activeOnnxPackInspection.available_styles.length} sắc thái cảm xúc).`
+          : 'Gói giọng đã sẵn sàng sử dụng.'
+    : !activeOnnxPackInspection || activeOnnxPackInspection.source_kind === 'missing'
+      ? 'Chọn tệp gói giọng (.zip / .aicvoice) hoặc tải gói mặc định bên dưới.'
+      : 'Gói giọng đang thiếu thành phần cần thiết — hãy nhập lại tệp gói chuẩn hoặc mở Tùy chỉnh nâng cao để xem chi tiết.';
 
   const currentStatus: ProviderProfileStatus = selectedBrainProfile?.status ?? 'missing';
   const statusInfo = STATUS_LABELS[currentStatus];
@@ -999,7 +1088,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     <div>
                       <h3 className="settings-section-title">Giọng nói của Miku</h3>
                       <p className="settings-section-subtitle">
-                        Đọc thoại tiếng Nhật tự nhiên ngay trên máy bằng ONNX Style-Bert-VITS2.
+                        Đọc thoại tiếng Nhật tự nhiên ngay trên máy — cài gói giọng 1 lần là dùng
+                        ngay.
                       </p>
                     </div>
                     <label className="disclosure-checkbox-row">
@@ -1016,507 +1106,612 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
                   <div className="settings-byok-form">
                     <div className="onnx-studio-stack">
+                      {/* Card 1: Gói giọng ONNX + Catalog cài nhanh */}
                       <div className="voice-settings-card">
                         <div className="voice-settings-card-head">
                           <span className="voice-settings-card-title">
                             Gói giọng ONNX (Style-Bert-VITS2)
                           </span>
-                              <span
-                                className={`onnx-status-pill ${
-                                  onnxPackInspection?.ready
-                                    ? 'onnx-status-pill--ok'
-                                    : onnxPackInspection
-                                      ? 'onnx-status-pill--warn'
-                                      : ''
-                                }`}
-                              >
-                                {onnxPackInspection
-                                  ? onnxPackInspection.ready
-                                    ? 'Sẵn sàng'
-                                    : 'Cần bổ sung'
-                                  : 'Chưa quét'}
-                              </span>
+                          <span
+                            className={`onnx-status-pill ${
+                              activeOnnxPackInspection?.ready
+                                ? 'onnx-status-pill--ok'
+                                : activeOnnxPackInspection
+                                  ? 'onnx-status-pill--warn'
+                                  : ''
+                            }`}
+                          >
+                            {onnxPackStatusLabel}
+                          </span>
+                        </div>
+
+                        <p className="onnx-voice-summary">{onnxPackSummaryText}</p>
+
+                        <div className="settings-actions-row">
+                          <input
+                            ref={onnxArchiveInputRef}
+                            type="file"
+                            accept=".zip,.aicvoice"
+                            hidden
+                            aria-label="Chọn tệp gói giọng ONNX (.zip hoặc .aicvoice)"
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0];
+                              e.target.value = '';
+                              if (picked && onImportOnnxVoicePack) {
+                                void onImportOnnxVoicePack(characterId, picked).then((res) => {
+                                  if (res?.ready) {
+                                    setLastImportedOnnxOk(true);
+                                  }
+                                });
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className={
+                              activeOnnxPackInspection?.ready
+                                ? 'overlay-btn-secondary'
+                                : 'settings-primary-btn'
+                            }
+                            disabled={isSubmitting || isOnnxBusy || !onImportOnnxVoicePack}
+                            onClick={() => onnxArchiveInputRef.current?.click()}
+                          >
+                            Nhập gói giọng (.zip / .aicvoice)
+                          </button>
+                        </div>
+
+                        {onnxCatalog.length > 0 && (
+                          <div className="onnx-catalog-block">
+                            <span className="settings-field-label">
+                              Tải gói giọng mặc định chính thức
+                            </span>
+                            <div className="onnx-studio-stack">
+                              {onnxCatalog.map((item) => {
+                                const isThisItemStatus =
+                                  onnxInstallStatus?.character_id === item.character_id;
+                                const isInstallingThis =
+                                  isThisItemStatus &&
+                                  (onnxInstallStatus.state === 'downloading' ||
+                                    onnxInstallStatus.state === 'verifying' ||
+                                    onnxInstallStatus.state === 'extracting');
+                                const installError =
+                                  isThisItemStatus &&
+                                  onnxInstallStatus.state === 'error' &&
+                                  onnxInstallStatus.error
+                                    ? onnxInstallStatus.error
+                                    : null;
+                                return (
+                                  <div key={item.character_id} className="onnx-catalog-item">
+                                    <div className="onnx-catalog-row">
+                                      <span className="onnx-catalog-label">
+                                        {item.label} ({item.size_mb} MB · {item.license})
+                                      </span>
+                                      {isInstallingThis ? (
+                                        <button
+                                          type="button"
+                                          className="overlay-btn-secondary"
+                                          onClick={() =>
+                                            void onCancelOnnxInstall?.(item.character_id)
+                                          }
+                                        >
+                                          Hủy tải ({Math.round(onnxInstallStatus.percent)}%)
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          className="overlay-btn-secondary"
+                                          disabled={item.installed || isOnnxBusy}
+                                          onClick={() =>
+                                            void onInstallOnnxVoicePack?.(item.character_id)
+                                          }
+                                        >
+                                          {item.installed ? 'Đã cài' : 'Tải gói giọng'}
+                                        </button>
+                                      )}
+                                    </div>
+                                    {installError && (
+                                      <p className="onnx-inline-error" role="alert">
+                                        {installError}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
-
-                            <div className="settings-field">
-                              <span className="settings-field-label">Đường dẫn gói giọng chuẩn</span>
-                              <code className="settings-input">
-                                {`characters/${characterId}/voice/voice.onnx`}
-                              </code>
-                            </div>
-
-                            <div className="settings-field">
-                              <label className="settings-field-label" htmlFor="onnx-pack-dir-input">
-                                Thư mục gói giọng ngoài ổ đĩa (tùy chọn)
-                              </label>
-                              <div className="vn-mod-pack-input-row">
-                                <input
-                                  id="onnx-pack-dir-input"
-                                  type="text"
-                                  className="settings-input vn-mod-pack-input"
-                                  placeholder="Ví dụ: D:\Voices\miku-onnx"
-                                  value={onnxVoicePackDir}
-                                  disabled={isSubmitting || isOnnxBusy}
-                                  onChange={(e) => setOnnxVoicePackDir(e.target.value)}
-                                />
-                                <button
-                                  type="button"
-                                  className="overlay-btn-secondary"
-                                  disabled={isSubmitting || isOnnxBusy || !onInspectOnnxVoicePack}
-                                  onClick={() => {
-                                    const trimmedBert = onnxBertDir.trim();
-                                    if (trimmedBert) {
-                                      void onInspectOnnxVoicePack?.(
-                                        characterId,
-                                        onnxVoicePackDir.trim() || null,
-                                        trimmedBert,
-                                      );
-                                    } else {
-                                      void onInspectOnnxVoicePack?.(
-                                        characterId,
-                                        onnxVoicePackDir.trim() || null,
-                                      );
-                                    }
-                                  }}
-                                >
-                                  {isOnnxBusy ? 'Đang quét…' : 'Quét gói ONNX'}
-                                </button>
-                                <input
-                                  ref={onnxArchiveInputRef}
-                                  type="file"
-                                  accept=".zip,.aicvoice"
-                                  hidden
-                                  aria-label="Chọn tệp gói giọng ONNX (.zip hoặc .aicvoice)"
-                                  onChange={(e) => {
-                                    const picked = e.target.files?.[0];
-                                    e.target.value = '';
-                                    if (picked && onImportOnnxVoicePack) {
-                                      void onImportOnnxVoicePack(characterId, picked).then((res) => {
-                                        if (res?.ready) {
-                                          setLastImportedOnnxOk(true);
-                                        }
-                                      });
-                                    }
-                                  }}
-                                />
-                                <button
-                                  type="button"
-                                  className="overlay-btn-secondary"
-                                  disabled={isSubmitting || isOnnxBusy || !onImportOnnxVoicePack}
-                                  onClick={() => onnxArchiveInputRef.current?.click()}
-                                >
-                                  Nhập gói giọng (.zip / .aicvoice)
-                                </button>
-                              </div>
-                            </div>
-
-                            {onnxPackInspection && (
-                              <div className="onnx-status-pills">
-                                <span className="onnx-status-pill">
-                                  Nguồn: {onnxPackInspection.source_kind}
-                                </span>
-                                <span className="onnx-status-pill">
-                                  Runtime: {onnxPackInspection.active_providers.join(' / ') || 'CPU'}
-                                </span>
-                                <span
-                                  className={`onnx-status-pill ${
-                                    onnxPackInspection.g2p_ready
-                                      ? 'onnx-status-pill--ok'
-                                      : 'onnx-status-pill--warn'
-                                  }`}
-                                >
-                                  G2P: {onnxPackInspection.g2p_ready ? 'Sẵn sàng' : 'Thiếu'}
-                                </span>
-                                <span className="onnx-status-pill">
-                                  SHA-256:{' '}
-                                  {onnxPackInspection.sha256_verified
-                                    ? 'Đã xác minh'
-                                    : 'Chưa có manifest'}
-                                </span>
-                                {onnxPackInspection.available_styles.length > 0 && (
-                                  <span className="onnx-status-pill">
-                                    Phong cách: {onnxPackInspection.available_styles.join(', ')}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-
-                            {lastImportedOnnxOk && onnxBertStatus && !onnxBertStatus.ready && (
-                              <div className="onnx-post-import-hint" role="status">
-                                <span className="onnx-post-import-copy">
-                                  Đã nhập gói giọng xong. Tải thêm bộ não ngữ điệu DeBERTa để nhân
-                                  vật nói có hồn và nhấn nhá tự nhiên nhất.
-                                </span>
-                                {onnxBertStatus.state === 'downloading' ||
-                                onnxBertStatus.state === 'verifying' ? (
-                                  <button
-                                    type="button"
-                                    className="overlay-btn-secondary"
-                                    onClick={() => {
-                                      void onCancelOnnxBertDownload?.();
-                                    }}
-                                  >
-                                    Hủy tải ({Math.round(onnxBertStatus.progress_percent)}%)
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="settings-primary-btn"
-                                    disabled={isOnnxBusy || !onDownloadOnnxBert}
-                                    onClick={() => {
-                                      void onDownloadOnnxBert?.(onnxBertDir.trim() || null);
-                                    }}
-                                  >
-                                    Tải bộ não ngữ điệu (623 MB)
-                                  </button>
-                                )}
-                              </div>
-                            )}
                           </div>
+                        )}
 
-                          <div className="voice-settings-card">
-                            <div className="voice-settings-card-head">
-                              <span className="voice-settings-card-title">
-                                Bộ não Ngữ điệu &amp; Thổi hồn (DeBERTa ONNX)
-                              </span>
-                              <span
-                                className={`onnx-status-pill ${
-                                  onnxBertStatus?.ready && onnxSoulEngineEnabled
-                                    ? 'onnx-status-pill--ok'
-                                    : 'onnx-status-pill--warn'
-                                }`}
-                              >
-                                {onnxBertStatus?.ready
-                                  ? onnxSoulEngineEnabled
-                                    ? 'Đã bật (Thổi hồn)'
-                                    : 'Đang tắt'
-                                  : 'Chưa có bộ não ngữ điệu'}
-                              </span>
-                            </div>
-                            <label className="vn-toggle-switch">
-                              <input
-                                type="checkbox"
-                                className="vn-toggle-switch-input"
-                                checked={onnxSoulEngineEnabled}
-                                onChange={(e) => setOnnxSoulEngineEnabled(e.target.checked)}
-                              />
-                              <span
-                                className={`vn-toggle-switch-track ${
-                                  onnxSoulEngineEnabled ? 'is-on' : ''
-                                }`}
-                                aria-hidden="true"
-                              >
-                                <span className="vn-toggle-switch-thumb" />
-                              </span>
-                              <span className="vn-toggle-switch-copy">
-                                <span className="vn-toggle-switch-title">
-                                  Thổi hồn ngữ điệu (DeBERTa + 9 cảm xúc tự nhiên)
-                                </span>
-                                <span className="vn-toggle-switch-sub">
-                                  Đọc hiểu dấu câu, nhấn nhá ngữ cảnh tiếng Nhật và 9 sắc thái diễn xuất
-                                </span>
-                              </span>
-                            </label>
-                            <label className="settings-field" htmlFor="onnx-bert-dir-input">
-                              <span className="settings-field-label">
-                                Thư mục DeBERTa ONNX tùy chọn (nếu đã có sẵn trên ổ đĩa)
-                              </span>
-                              <input
-                                id="onnx-bert-dir-input"
-                                type="text"
-                                className="settings-input vn-mod-pack-input"
-                                value={onnxBertDir}
-                                onChange={(e) => setOnnxBertDir(e.target.value)}
-                                placeholder="Ví dụ: D:\Voices\sbv2-tools\deberta-jp-onnx"
-                              />
-                            </label>
-                            <div className="vn-mod-pack-input-row">
+                        {lastImportedOnnxOk && onnxBertStatus && !onnxBertStatus.ready && (
+                          <div className="onnx-post-import-hint" role="status">
+                            <span className="onnx-post-import-copy">
+                              Đã nhập gói giọng xong. Tải thêm bộ não ngữ điệu DeBERTa để nhân vật
+                              nói có hồn và nhấn nhá tự nhiên nhất.
+                            </span>
+                            {onnxBertStatus.state === 'downloading' ||
+                            onnxBertStatus.state === 'verifying' ? (
                               <button
                                 type="button"
                                 className="overlay-btn-secondary"
-                                disabled={isOnnxBusy || !onRefreshOnnxBertStatus}
                                 onClick={() => {
-                                  void onRefreshOnnxBertStatus?.(onnxBertDir.trim() || null);
+                                  void onCancelOnnxBertDownload?.();
                                 }}
                               >
-                                Quét bộ não
+                                Hủy tải ({Math.round(onnxBertStatus.progress_percent)}%)
                               </button>
-                              {!onnxBertStatus?.ready && (
-                                <>
-                                  {onnxBertStatus?.state === 'downloading' ||
-                                  onnxBertStatus?.state === 'verifying' ? (
-                                    <button
-                                      type="button"
-                                      className="overlay-btn-secondary"
-                                      onClick={() => {
-                                        void onCancelOnnxBertDownload?.();
-                                      }}
-                                    >
-                                      Hủy tải ({Math.round(onnxBertStatus.progress_percent)}%)
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      className="overlay-btn-secondary"
-                                      disabled={isOnnxBusy || !onDownloadOnnxBert}
-                                      onClick={() => {
-                                        void onDownloadOnnxBert?.(onnxBertDir.trim() || null);
-                                      }}
-                                    >
-                                      Tải bộ não ngữ điệu (623 MB · dùng chung)
-                                    </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="settings-primary-btn"
+                                disabled={isOnnxBusy || !onDownloadOnnxBert}
+                                onClick={() => {
+                                  void onDownloadOnnxBert?.(onnxBertDir.trim() || null);
+                                }}
+                              >
+                                Tải bộ não ngữ điệu (623 MB)
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Card 2: Bộ não Ngữ điệu & Thổi hồn (DeBERTa ONNX) */}
+                      <div className="voice-settings-card">
+                        <div className="voice-settings-card-head">
+                          <span className="voice-settings-card-title">
+                            Bộ não Ngữ điệu &amp; Thổi hồn (DeBERTa ONNX)
+                          </span>
+                          <span
+                            className={`onnx-status-pill ${
+                              onnxBertStatus?.ready && onnxSoulEngineEnabled
+                                ? 'onnx-status-pill--ok'
+                                : 'onnx-status-pill--warn'
+                            }`}
+                          >
+                            {onnxBertStatus?.ready
+                              ? onnxSoulEngineEnabled
+                                ? 'Đã bật (Thổi hồn)'
+                                : 'Đang tắt'
+                              : 'Chưa có bộ não ngữ điệu'}
+                          </span>
+                        </div>
+                        <label className="vn-toggle-switch">
+                          <input
+                            type="checkbox"
+                            className="vn-toggle-switch-input"
+                            checked={onnxSoulEngineEnabled}
+                            onChange={(e) => setOnnxSoulEngineEnabled(e.target.checked)}
+                          />
+                          <span
+                            className={`vn-toggle-switch-track ${
+                              onnxSoulEngineEnabled ? 'is-on' : ''
+                            }`}
+                            aria-hidden="true"
+                          >
+                            <span className="vn-toggle-switch-thumb" />
+                          </span>
+                          <span className="vn-toggle-switch-copy">
+                            <span className="vn-toggle-switch-title">
+                              Thổi hồn ngữ điệu (DeBERTa + 9 cảm xúc tự nhiên)
+                            </span>
+                            <span className="vn-toggle-switch-sub">
+                              Đọc hiểu dấu câu, nhấn nhá ngữ cảnh tiếng Nhật và 9 sắc thái diễn xuất
+                            </span>
+                          </span>
+                        </label>
+                        {!onnxBertStatus?.ready && (
+                          <div className="settings-actions-row">
+                            {onnxBertStatus?.state === 'downloading' ||
+                            onnxBertStatus?.state === 'verifying' ? (
+                              <button
+                                type="button"
+                                className="overlay-btn-secondary"
+                                onClick={() => {
+                                  void onCancelOnnxBertDownload?.();
+                                }}
+                              >
+                                Hủy tải ({Math.round(onnxBertStatus.progress_percent)}%)
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="overlay-btn-secondary"
+                                disabled={isOnnxBusy || !onDownloadOnnxBert}
+                                onClick={() => {
+                                  void onDownloadOnnxBert?.(onnxBertDir.trim() || null);
+                                }}
+                              >
+                                Tải bộ não ngữ điệu (623 MB · dùng chung)
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {!onnxBertStatus?.ready &&
+                          onnxBertStatus?.state === 'failed' &&
+                          onnxBertStatus.error && (
+                            <p className="onnx-inline-error" role="alert">
+                              {onnxBertStatus.error}
+                            </p>
+                          )}
+                      </div>
+
+                      {/* Card 3: Nghe thử nhanh giọng nói */}
+                      <div className="voice-settings-card">
+                        <div className="voice-settings-card-head">
+                          <span className="voice-settings-card-title">
+                            Nghe thử nhanh giọng nói
+                          </span>
+                        </div>
+                        <div className="onnx-preview-row">
+                          <select
+                            className="settings-input"
+                            aria-label="Cảm xúc nghe thử ONNX"
+                            value={onnxPreviewEmotion}
+                            onChange={(e) =>
+                              setOnnxPreviewEmotion(e.target.value as EmotionKey)
+                            }
+                          >
+                            <option value="neutral">Bình tĩnh (neutral)</option>
+                            <option value="happy">Vui vẻ (happy)</option>
+                            <option value="shy">Ngại ngùng (shy)</option>
+                            <option value="pout">Giận dỗi (pout)</option>
+                            <option value="comforting">An ủi (comforting)</option>
+                            <option value="sad">Buồn bã (sad)</option>
+                            <option value="surprised">Ngạc nhiên (surprised)</option>
+                            <option value="thinking">Suy nghĩ (thinking)</option>
+                            <option value="angry">Tức giận (angry)</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="overlay-btn-secondary"
+                            disabled={isOnnxBusy || !onPreviewOnnxVoice}
+                            onClick={() => {
+                              void handlePreviewOnnxVoice();
+                            }}
+                          >
+                            {isPreviewPlaying ? 'Dừng nghe thử' : 'Nghe thử giọng ONNX'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Ngăn gập: Tùy chỉnh nâng cao (đóng mặc định) */}
+                      <div className="settings-advanced-wrap">
+                        <button
+                          type="button"
+                          className="settings-advanced-toggle"
+                          aria-expanded={onnxAdvancedOpen}
+                          aria-controls="onnx-advanced-settings-body"
+                          onClick={() => setOnnxAdvancedOpen((prev) => !prev)}
+                        >
+                          <span className="settings-advanced-toggle-left">
+                            <IconSliders size={14} />
+                            <span>Tùy chỉnh nâng cao</span>
+                            {hasCustomAdvancedOnnx && (
+                              <span className="onnx-status-pill onnx-status-pill--warn">
+                                Đang dùng tùy chỉnh
+                              </span>
+                            )}
+                          </span>
+                          {onnxAdvancedOpen ? (
+                            <IconChevronDown size={15} />
+                          ) : (
+                            <IconChevronRight size={15} />
+                          )}
+                        </button>
+
+                        {onnxAdvancedOpen && (
+                          <div id="onnx-advanced-settings-body" className="settings-advanced-body">
+                            {/* Nhóm 1: Đường dẫn & Chẩn đoán kỹ thuật */}
+                            <div className="onnx-advanced-group">
+                              <span className="onnx-advanced-group-title">
+                                Đường dẫn &amp; Chẩn đoán kỹ thuật
+                              </span>
+
+                              <div className="settings-field">
+                                <span className="settings-field-label">
+                                  Đường dẫn gói giọng chuẩn
+                                </span>
+                                <code className="settings-input">
+                                  {`characters/${characterId}/voice/voice.onnx`}
+                                </code>
+                              </div>
+
+                              <div className="settings-field">
+                                <label
+                                  className="settings-field-label"
+                                  htmlFor="onnx-pack-dir-input"
+                                >
+                                  Thư mục gói giọng ngoài ổ đĩa (tùy chọn)
+                                </label>
+                                <div className="vn-mod-pack-input-row">
+                                  <input
+                                    id="onnx-pack-dir-input"
+                                    type="text"
+                                    className="settings-input vn-mod-pack-input"
+                                    placeholder="Ví dụ: D:\Voices\miku-onnx"
+                                    value={onnxVoicePackDir}
+                                    disabled={isSubmitting || isOnnxBusy}
+                                    onChange={(e) => setOnnxVoicePackDir(e.target.value)}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="overlay-btn-secondary"
+                                    disabled={
+                                      isSubmitting || isOnnxBusy || !onInspectOnnxVoicePack
+                                    }
+                                    onClick={() => {
+                                      const trimmedBert = onnxBertDir.trim();
+                                      if (trimmedBert) {
+                                        void onInspectOnnxVoicePack?.(
+                                          characterId,
+                                          onnxVoicePackDir.trim() || null,
+                                          trimmedBert,
+                                        );
+                                      } else {
+                                        void onInspectOnnxVoicePack?.(
+                                          characterId,
+                                          onnxVoicePackDir.trim() || null,
+                                        );
+                                      }
+                                    }}
+                                  >
+                                    {isOnnxBusy ? 'Đang quét…' : 'Quét gói ONNX'}
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="settings-field">
+                                <label
+                                  className="settings-field-label"
+                                  htmlFor="onnx-bert-dir-input"
+                                >
+                                  Thư mục DeBERTa ONNX tùy chọn (nếu đã có sẵn trên ổ đĩa)
+                                </label>
+                                <div className="vn-mod-pack-input-row">
+                                  <input
+                                    id="onnx-bert-dir-input"
+                                    type="text"
+                                    className="settings-input vn-mod-pack-input"
+                                    value={onnxBertDir}
+                                    onChange={(e) => setOnnxBertDir(e.target.value)}
+                                    placeholder="Ví dụ: D:\Voices\sbv2-tools\deberta-jp-onnx"
+                                  />
+                                  <button
+                                    type="button"
+                                    className="overlay-btn-secondary"
+                                    disabled={isOnnxBusy || !onRefreshOnnxBertStatus}
+                                    onClick={() => {
+                                      void onRefreshOnnxBertStatus?.(onnxBertDir.trim() || null);
+                                    }}
+                                  >
+                                    Quét bộ não
+                                  </button>
+                                </div>
+                              </div>
+
+                              {activeOnnxPackInspection && (
+                                <div className="onnx-status-pills">
+                                  <span className="onnx-status-pill">
+                                    Nguồn: {activeOnnxPackInspection.source_kind}
+                                  </span>
+                                  <span className="onnx-status-pill">
+                                    Runtime:{' '}
+                                    {activeOnnxPackInspection.active_providers.join(' / ') || 'CPU'}
+                                  </span>
+                                  <span
+                                    className={`onnx-status-pill ${
+                                      activeOnnxPackInspection.g2p_ready
+                                        ? 'onnx-status-pill--ok'
+                                        : 'onnx-status-pill--warn'
+                                    }`}
+                                  >
+                                    G2P: {activeOnnxPackInspection.g2p_ready ? 'Sẵn sàng' : 'Thiếu'}
+                                  </span>
+                                  <span className="onnx-status-pill">
+                                    SHA-256:{' '}
+                                    {activeOnnxPackInspection.sha256_verified
+                                      ? 'Đã xác minh'
+                                      : 'Chưa có manifest'}
+                                  </span>
+                                  {activeOnnxPackInspection.available_styles.length > 0 && (
+                                    <span className="onnx-status-pill">
+                                      Phong cách:{' '}
+                                      {activeOnnxPackInspection.available_styles.join(', ')}
+                                    </span>
                                   )}
+                                </div>
+                              )}
+                              {activeOnnxPackInspection &&
+                                !activeOnnxPackInspection.ready &&
+                                activeOnnxPackInspection.message && (
+                                  <p className="settings-hint onnx-diagnostic-note">
+                                    {activeOnnxPackInspection.message}
+                                  </p>
+                                )}
+                            </div>
+
+                            {/* Nhóm 2: Biểu cảm 9 cảm xúc & Ngữ điệu chi tiết */}
+                            <div className="onnx-advanced-group">
+                              <span className="onnx-advanced-group-title">
+                                Biểu cảm 9 cảm xúc &amp; Ngữ điệu chi tiết
+                              </span>
+
+                              <label className="vn-toggle-switch">
+                                <input
+                                  type="checkbox"
+                                  className="vn-toggle-switch-input"
+                                  checked={onnxEmotionProsodyEnabled}
+                                  onChange={(e) => setOnnxEmotionProsodyEnabled(e.target.checked)}
+                                />
+                                <span
+                                  className={`vn-toggle-switch-track ${
+                                    onnxEmotionProsodyEnabled ? 'is-on' : ''
+                                  }`}
+                                  aria-hidden="true"
+                                >
+                                  <span className="vn-toggle-switch-thumb" />
+                                </span>
+                                <span className="vn-toggle-switch-copy">
+                                  <span className="vn-toggle-switch-title">
+                                    Biểu cảm 9 cảm xúc tự động
+                                  </span>
+                                  <span className="vn-toggle-switch-sub">
+                                    Tự đổi sắc thái giọng và nhấn nhá theo tâm trạng khi trò chuyện
+                                  </span>
+                                </span>
+                              </label>
+
+                              <div
+                                className="onnx-prosody-mode-group"
+                                role="radiogroup"
+                                aria-label="Chế độ tinh chỉnh ngữ điệu ONNX"
+                              >
+                                <button
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={onnxProsodyMode === 'auto'}
+                                  className={`onnx-prosody-mode-btn ${
+                                    onnxProsodyMode === 'auto' ? 'is-active' : ''
+                                  }`}
+                                  onClick={() => setOnnxProsodyMode('auto')}
+                                >
+                                  Chuẩn gói giọng (Tự động)
+                                </button>
+                                <button
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={onnxProsodyMode === 'custom'}
+                                  className={`onnx-prosody-mode-btn ${
+                                    onnxProsodyMode === 'custom' ? 'is-active' : ''
+                                  }`}
+                                  onClick={() => {
+                                    if (
+                                      onnxProsodyMode === 'auto' &&
+                                      inferFrontendProsodyMode(onnxExtra) === 'auto' &&
+                                      activeOnnxPackInspection?.effective_default_prosody
+                                    ) {
+                                      setOnnxLengthScale(
+                                        activeOnnxPackInspection.effective_default_prosody
+                                          .length_scale,
+                                      );
+                                      setOnnxSdpRatio(
+                                        activeOnnxPackInspection.effective_default_prosody
+                                          .sdp_ratio,
+                                      );
+                                    }
+                                    setOnnxProsodyMode('custom');
+                                  }}
+                                >
+                                  Tùy chỉnh thủ công
+                                </button>
+                              </div>
+
+                              {onnxProsodyMode === 'auto' ? (
+                                <div className="onnx-prosody-auto-summary">
+                                  <span className="onnx-status-pill onnx-status-pill--ok">
+                                    {activeOnnxPackInspection?.prosody_source === 'pack_manifest'
+                                      ? 'Chuẩn từ gói mod'
+                                      : 'Chuẩn ứng dụng'}
+                                  </span>
+                                  <span className="settings-hint">
+                                    Tốc độ:{' '}
+                                    {(
+                                      activeOnnxPackInspection?.effective_default_prosody
+                                        ?.length_scale ?? 1.0
+                                    ).toFixed(2)}{' '}
+                                    · Ngữ điệu:{' '}
+                                    {(
+                                      activeOnnxPackInspection?.effective_default_prosody
+                                        ?.sdp_ratio ?? 0.45
+                                    ).toFixed(2)}
+                                  </span>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="onnx-slider-grid">
+                                    <label className="settings-field">
+                                      <span className="settings-field-label">
+                                        Tốc độ nói (length_scale: {onnxLengthScale.toFixed(2)})
+                                      </span>
+                                      <input
+                                        type="range"
+                                        min={0.75}
+                                        max={1.35}
+                                        step={0.05}
+                                        value={onnxLengthScale}
+                                        onChange={(e) => setOnnxLengthScale(Number(e.target.value))}
+                                      />
+                                    </label>
+                                    <label className="settings-field">
+                                      <span className="settings-field-label">
+                                        Nhấn nhá ngữ điệu (sdp_ratio: {onnxSdpRatio.toFixed(2)})
+                                      </span>
+                                      <input
+                                        type="range"
+                                        min={0}
+                                        max={0.8}
+                                        step={0.05}
+                                        value={onnxSdpRatio}
+                                        onChange={(e) => setOnnxSdpRatio(Number(e.target.value))}
+                                      />
+                                    </label>
+                                  </div>
+                                  <div className="onnx-prosody-reset-row">
+                                    <button
+                                      type="button"
+                                      className="overlay-btn-secondary"
+                                      onClick={() => {
+                                        const eff =
+                                          activeOnnxPackInspection?.effective_default_prosody;
+                                        setOnnxLengthScale(eff?.length_scale ?? 1.0);
+                                        setOnnxSdpRatio(eff?.sdp_ratio ?? 0.45);
+                                        setOnnxProsodyMode('auto');
+                                      }}
+                                    >
+                                      Khôi phục chuẩn gói giọng
+                                    </button>
+                                  </div>
                                 </>
                               )}
                             </div>
-                          </div>
 
-                          <div className="voice-settings-card">
-                            <div className="voice-settings-card-head">
-                              <span className="voice-settings-card-title">
-                                Biểu cảm giọng 9 cảm xúc &amp; Ngữ điệu
-                              </span>
-                            </div>
-                            <label className="vn-toggle-switch">
-                              <input
-                                type="checkbox"
-                                className="vn-toggle-switch-input"
-                                checked={onnxEmotionProsodyEnabled}
-                                onChange={(e) => setOnnxEmotionProsodyEnabled(e.target.checked)}
-                              />
-                              <span
-                                className={`vn-toggle-switch-track ${
-                                  onnxEmotionProsodyEnabled ? 'is-on' : ''
-                                }`}
-                                aria-hidden="true"
-                              >
-                                <span className="vn-toggle-switch-thumb" />
-                              </span>
-                              <span className="vn-toggle-switch-copy">
-                                <span className="vn-toggle-switch-title">
-                                  Biểu cảm 9 cảm xúc tự động
+                            {/* Nhóm 3: Câu tiếng Nhật nghe thử tùy chỉnh */}
+                            <div className="onnx-advanced-group">
+                              <label className="settings-field">
+                                <span className="onnx-advanced-group-title">
+                                  Câu tiếng Nhật nghe thử tùy chỉnh
                                 </span>
-                                <span className="vn-toggle-switch-sub">
-                                  Tự đổi sắc thái giọng và nhấn nhá theo tâm trạng khi trò chuyện
-                                </span>
-                              </span>
-                            </label>
-
-                            <div
-                              className="onnx-prosody-mode-group"
-                              role="radiogroup"
-                              aria-label="Chế độ tinh chỉnh ngữ điệu ONNX"
-                            >
-                              <button
-                                type="button"
-                                role="radio"
-                                aria-checked={onnxProsodyMode === 'auto'}
-                                className={`onnx-prosody-mode-btn ${
-                                  onnxProsodyMode === 'auto' ? 'is-active' : ''
-                                }`}
-                                onClick={() => setOnnxProsodyMode('auto')}
-                              >
-                                Chuẩn gói giọng (Tự động)
-                              </button>
-                              <button
-                                type="button"
-                                role="radio"
-                                aria-checked={onnxProsodyMode === 'custom'}
-                                className={`onnx-prosody-mode-btn ${
-                                  onnxProsodyMode === 'custom' ? 'is-active' : ''
-                                }`}
-                                onClick={() => {
-                                  if (
-                                    onnxProsodyMode === 'auto' &&
-                                    inferFrontendProsodyMode(onnxExtra) === 'auto' &&
-                                    onnxPackInspection?.effective_default_prosody
-                                  ) {
-                                    setOnnxLengthScale(
-                                      onnxPackInspection.effective_default_prosody.length_scale,
-                                    );
-                                    setOnnxSdpRatio(
-                                      onnxPackInspection.effective_default_prosody.sdp_ratio,
-                                    );
-                                  }
-                                  setOnnxProsodyMode('custom');
-                                }}
-                              >
-                                Tùy chỉnh thủ công
-                              </button>
-                            </div>
-
-                            {onnxProsodyMode === 'auto' ? (
-                              <div className="onnx-prosody-auto-summary">
-                                <span className="onnx-status-pill onnx-status-pill--ok">
-                                  {onnxPackInspection?.prosody_source === 'pack_manifest'
-                                    ? 'Chuẩn từ gói mod'
-                                    : 'Chuẩn ứng dụng'}
-                                </span>
-                                <span className="settings-hint">
-                                  Tốc độ:{' '}
-                                  {(
-                                    onnxPackInspection?.effective_default_prosody?.length_scale ??
-                                    1.0
-                                  ).toFixed(2)}{' '}
-                                  · Ngữ điệu:{' '}
-                                  {(
-                                    onnxPackInspection?.effective_default_prosody?.sdp_ratio ?? 0.45
-                                  ).toFixed(2)}
-                                </span>
-                              </div>
-                            ) : (
-                              <>
-                                <div className="onnx-slider-grid">
-                                  <label className="settings-field">
-                                    <span className="settings-field-label">
-                                      Tốc độ nói (length_scale: {onnxLengthScale.toFixed(2)})
-                                    </span>
-                                    <input
-                                      type="range"
-                                      min={0.75}
-                                      max={1.35}
-                                      step={0.05}
-                                      value={onnxLengthScale}
-                                      onChange={(e) => setOnnxLengthScale(Number(e.target.value))}
-                                    />
-                                  </label>
-                                  <label className="settings-field">
-                                    <span className="settings-field-label">
-                                      Nhấn nhá ngữ điệu (sdp_ratio: {onnxSdpRatio.toFixed(2)})
-                                    </span>
-                                    <input
-                                      type="range"
-                                      min={0}
-                                      max={0.8}
-                                      step={0.05}
-                                      value={onnxSdpRatio}
-                                      onChange={(e) => setOnnxSdpRatio(Number(e.target.value))}
-                                    />
-                                  </label>
-                                </div>
-                                <div className="onnx-prosody-reset-row">
-                                  <button
-                                    type="button"
-                                    className="overlay-btn-secondary"
-                                    onClick={() => {
-                                      const eff = onnxPackInspection?.effective_default_prosody;
-                                      setOnnxLengthScale(eff?.length_scale ?? 1.0);
-                                      setOnnxSdpRatio(eff?.sdp_ratio ?? 0.45);
-                                      setOnnxProsodyMode('auto');
-                                    }}
-                                  >
-                                    Khôi phục chuẩn gói giọng
-                                  </button>
-                                </div>
-                              </>
-                            )}
-                          </div>
-
-                          <div className="voice-settings-card">
-                            <div className="voice-settings-card-head">
-                              <span className="voice-settings-card-title">
-                                Nghe thử giọng ONNX theo 9 cảm xúc
-                              </span>
-                            </div>
-                            <div className="vn-mod-pack-input-row">
-                              <select
-                                className="settings-input"
-                                aria-label="Cảm xúc nghe thử ONNX"
-                                value={onnxPreviewEmotion}
-                                onChange={(e) =>
-                                  setOnnxPreviewEmotion(e.target.value as EmotionKey)
-                                }
-                              >
-                                <option value="neutral">Bình tĩnh (neutral)</option>
-                                <option value="happy">Vui vẻ (happy)</option>
-                                <option value="shy">Ngại ngùng (shy)</option>
-                                <option value="pout">Giận dỗi (pout)</option>
-                                <option value="comforting">An ủi (comforting)</option>
-                                <option value="sad">Buồn bã (sad)</option>
-                                <option value="surprised">Ngạc nhiên (surprised)</option>
-                                <option value="thinking">Suy nghĩ (thinking)</option>
-                                <option value="angry">Tức giận (angry)</option>
-                              </select>
-                              <input
-                                type="text"
-                                className="settings-input vn-mod-pack-input"
-                                aria-label="Câu tiếng Nhật nghe thử ONNX"
-                                value={onnxPreviewText}
-                                onChange={(e) => setOnnxPreviewText(e.target.value)}
-                              />
-                              <button
-                                type="button"
-                                className="overlay-btn-secondary"
-                                disabled={isOnnxBusy || !onPreviewOnnxVoice}
-                                onClick={() => {
-                                  void handlePreviewOnnxVoice();
-                                }}
-                              >
-                                {isPreviewPlaying ? 'Dừng nghe thử' : 'Nghe thử giọng ONNX'}
-                              </button>
+                                <input
+                                  type="text"
+                                  className="settings-input"
+                                  aria-label="Câu tiếng Nhật nghe thử ONNX"
+                                  value={onnxPreviewText}
+                                  onChange={(e) => setOnnxPreviewText(e.target.value)}
+                                />
+                              </label>
                             </div>
                           </div>
+                        )}
+                      </div>
 
-                          {onnxCatalog.length > 0 && (
-                            <div className="voice-settings-card">
-                              <div className="voice-settings-card-head">
-                                <span className="voice-settings-card-title">
-                                  Tải gói giọng mặc định chính thức
-                                </span>
-                              </div>
-                              <div className="onnx-studio-stack">
-                                {onnxCatalog.map((item) => (
-                                  <div key={item.character_id} className="vn-mod-pack-input-row">
-                                    <span>
-                                      {item.label} ({item.size_mb} MB · {item.license})
-                                    </span>
-                                    {onnxInstallStatus?.character_id === item.character_id &&
-                                    onnxInstallStatus.state === 'downloading' ? (
-                                      <button
-                                        type="button"
-                                        className="overlay-btn-secondary"
-                                        onClick={() =>
-                                          void onCancelOnnxInstall?.(item.character_id)
-                                        }
-                                      >
-                                        Hủy tải ({onnxInstallStatus.percent}%)
-                                      </button>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        className="overlay-btn-secondary"
-                                        disabled={item.installed || isOnnxBusy}
-                                        onClick={() =>
-                                          void onInstallOnnxVoicePack?.(item.character_id)
-                                        }
-                                      >
-                                        {item.installed ? 'Đã cài' : 'Tải gói giọng'}
-                                      </button>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          <div className="settings-actions-row">
-                            <button
-                              type="button"
-                              className="settings-primary-btn"
-                              disabled={isSubmitting || !onSaveAndTestTtsOnnx}
-                              onClick={() => {
-                                void handleSaveOnnxSettings();
-                              }}
-                            >
-                              {isSubmitting ? 'Đang lưu & kiểm tra…' : 'Lưu & Kích hoạt ONNX'}
-                            </button>
-                          </div>
-                          <p className="settings-hint onnx-save-hint">
-                            Bấm nút này để lưu đường dẫn gói giọng và kích hoạt ONNX làm bộ đọc chính
-                            (tự khởi động sẵn khi mở app).
-                          </p>
-                        </div>
+                      {/* Hành động Lưu & Kích hoạt */}
+                      <div className="settings-actions-row">
+                        <button
+                          type="button"
+                          className="settings-primary-btn"
+                          disabled={isSubmitting || !onSaveAndTestTtsOnnx}
+                          onClick={() => {
+                            void handleSaveOnnxSettings();
+                          }}
+                        >
+                          {isSubmitting ? 'Đang lưu & kiểm tra…' : 'Lưu & Kích hoạt ONNX'}
+                        </button>
+                      </div>
+                      <p className="settings-hint onnx-save-hint">
+                        Lưu thiết lập và kích hoạt giọng ONNX cho nhân vật (tự làm nóng sẵn khi mở
+                        ứng dụng).
+                      </p>
                     </div>
+                  </div>
                 </div>
               )}
 
