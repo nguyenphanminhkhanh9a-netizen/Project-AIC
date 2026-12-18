@@ -206,19 +206,18 @@ class TestThreeWayCapabilityMixingAndApi:
             )
             await repo.upsert(
                 ProviderProfileRecord(
-                    profile_id="tts_gpt_sovits_default",
+                    profile_id="tts_onnx_default",
                     capability="tts",
-                    provider="gpt_sovits",
-                    model_id="gpt-sovits-v2",
+                    provider="onnx_sbv2",
+                    model_id="style-bert-vits2-onnx",
                     access_mode="local",
-                    credential_ref="project-aic:local:gpt_sovits:tts_gpt_sovits_default",
-                    base_url="http://127.0.0.1:9880",
+                    credential_ref="byok:onnx_sbv2:tts_onnx_default",
+                    base_url="local://onnx-sbv2",
                     status="configured",
                     disclosure_accepted=True,
                     extra_config_json={
                         "tts_enabled": True,
-                        "ref_audio_path": "C:/voices/miku.wav",
-                        "prompt_text": "こんにちは",
+                        "character_id": "miku_nakano",
                     },
                 )
             )
@@ -248,8 +247,20 @@ class TestThreeWayCapabilityMixingAndApi:
                 },
             )
 
-        def tts_handler(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, content=_fake_wav_bytes(), headers={"content-type": "audio/wav"})
+        class _FakeOnnxProvider:
+            voice_pack_dir = None
+            mime_type = "audio/wav"
+
+            async def synthesize(
+                self,
+                text: str,
+                voice_profile_id: str = "default_ja_voice",
+                *,
+                emotion: str = "neutral",
+                intensity: float = 0.5,
+                **kwargs: Any,
+            ) -> bytes:
+                return _fake_wav_bytes()
 
         fake_whisper = _FakeWhisperModel(["Miku ơi, nghe rõ không?"])
         router = AIAccessRouter()
@@ -264,7 +275,8 @@ class TestThreeWayCapabilityMixingAndApi:
         router.register_strategy(
             LocalAccessStrategy(
                 db_manager=db,
-                transport=httpx.MockTransport(tts_handler),
+                characters_dir=CHARACTERS_DIR,
+                onnx_tts_cache={"miku_nakano": _FakeOnnxProvider()},  # type: ignore[dict-item]
                 whisper_model_factory=lambda *args: fake_whisper,
             )
         )

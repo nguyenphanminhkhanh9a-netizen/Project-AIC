@@ -22,21 +22,9 @@ const LLM_MODES: AccessModeDescriptor[] = [
 const TTS_MODES: AccessModeDescriptor[] = [
   {
     mode: 'local',
-    label: 'Local GPU (GPT-SoVITS / ONNX)',
+    label: 'Character Pack ONNX (Style-Bert-VITS2)',
     status: 'available',
-    description: 'Local TTS',
-  },
-  {
-    mode: 'byok_direct',
-    label: 'Cloud TTS (BYOK)',
-    status: 'available',
-    description: 'Cloud TTS',
-  },
-  {
-    mode: 'managed_gateway',
-    label: 'Managed Gateway (Gói đám mây)',
-    status: 'disabled',
-    description: 'Disabled',
+    description: 'Local ONNX TTS',
   },
 ];
 
@@ -48,10 +36,9 @@ const CONFIG: PublicConfigResponse = {
   ai_access_mode: 'byok_direct',
 };
 
-describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
-  it('allows switching between Character Pack ONNX and GPT-SoVITS Server', async () => {
+describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
+  it('renders ONNX voice settings directly without legacy GPT-SoVITS or Cloud TTS selectors', async () => {
     const onSaveAndTestTtsOnnx = vi.fn().mockResolvedValue(true);
-    const onSaveAndTestTtsLocal = vi.fn().mockResolvedValue(true);
 
     render(
       <ProviderSettingsPanel
@@ -67,18 +54,20 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
         feedback={null}
         characterId="miku_nakano"
         onSaveAndTest={vi.fn().mockResolvedValue(true)}
-        onSaveAndTestTtsLocal={onSaveAndTestTtsLocal}
         onSaveAndTestTtsOnnx={onSaveAndTestTtsOnnx}
-        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
         onDeleteCredential={vi.fn().mockResolvedValue(true)}
         onBackToStage={vi.fn()}
       />,
     );
 
-    // Switch to Giọng nói & Micro sub-tab, then switch to ONNX Nhẹ máy
+    // Switch to Giọng nói & Micro sub-tab -> ONNX panel opens directly (no engine switchers)
     fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
-    fireEvent.click(screen.getByRole('radio', { name: /ONNX Nhẹ máy/i }));
     expect(screen.getByText('characters/miku_nakano/voice/voice.onnx')).toBeTruthy();
+    expect(screen.queryByText(/GPT-SoVITS/i)).toBeNull();
+    expect(screen.queryByText(/Cloud TTS/i)).toBeNull();
+    expect(screen.queryByText(/Dịch vụ đám mây/i)).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: /Chế độ kết nối TTS/i })).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: /Chọn động cơ Local TTS/i })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
     await waitFor(() => {
@@ -86,13 +75,6 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
         ttsEnabled: false,
         characterId: 'miku_nakano',
       });
-    });
-
-    // Switch back to GPT-SoVITS Cao cấp
-    fireEvent.click(screen.getByRole('radio', { name: /GPT-SoVITS Cao cấp/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kiểm tra kết nối/i }));
-    await waitFor(() => {
-      expect(onSaveAndTestTtsLocal).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -185,9 +167,7 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
           message: 'Sẵn sàng',
         }}
         onSaveAndTest={vi.fn().mockResolvedValue(true)}
-        onSaveAndTestTtsLocal={vi.fn().mockResolvedValue(true)}
         onSaveAndTestTtsOnnx={onSaveAndTestTtsOnnx}
-        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
         onInspectOnnxVoicePack={onInspectOnnxVoicePack}
         onImportOnnxVoicePack={onImportOnnxVoicePack}
         onPreviewOnnxVoice={onPreviewOnnxVoice}
@@ -197,7 +177,6 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
     );
 
     fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
-    fireEvent.click(screen.getByRole('radio', { name: /ONNX Nhẹ máy/i }));
 
     expect(screen.getByText('Sẵn sàng')).toBeInTheDocument();
     expect(screen.getByText(/Phong cách: Neutral, Happy, Shy/i)).toBeInTheDocument();
@@ -262,9 +241,7 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
       feedback: null,
       characterId: 'miku_nakano',
       onSaveAndTest: vi.fn().mockResolvedValue(true),
-      onSaveAndTestTtsLocal: vi.fn().mockResolvedValue(true),
       onSaveAndTestTtsOnnx,
-      onSaveAndTestTtsCloud: vi.fn().mockResolvedValue(true),
       onDeleteCredential: vi.fn().mockResolvedValue(true),
       onBackToStage: vi.fn(),
     };
@@ -401,9 +378,7 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
           error: null,
         }}
         onSaveAndTest={vi.fn().mockResolvedValue(true)}
-        onSaveAndTestTtsLocal={vi.fn().mockResolvedValue(true)}
         onSaveAndTestTtsOnnx={onSaveAndTestTtsOnnx}
-        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
         onPreviewOnnxVoice={onPreviewOnnxVoice}
         onRefreshOnnxBertStatus={onRefreshOnnxBertStatus}
         onDownloadOnnxBert={onDownloadOnnxBert}
@@ -414,7 +389,6 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
     );
 
     fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
-    fireEvent.click(screen.getByRole('radio', { name: /ONNX Nhẹ máy/i }));
 
     expect(screen.getByText(/Bộ não Ngữ điệu & Thổi hồn/i)).toBeInTheDocument();
     expect(screen.getByText('Chưa có bộ não ngữ điệu')).toBeInTheDocument();
@@ -460,9 +434,7 @@ describe('Character Pack ONNX TTS Selector (ProviderSettingsPanel)', () => {
           error: null,
         }}
         onSaveAndTest={vi.fn().mockResolvedValue(true)}
-        onSaveAndTestTtsLocal={vi.fn().mockResolvedValue(true)}
         onSaveAndTestTtsOnnx={onSaveAndTestTtsOnnx}
-        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
         onPreviewOnnxVoice={onPreviewOnnxVoice}
         onRefreshOnnxBertStatus={onRefreshOnnxBertStatus}
         onDownloadOnnxBert={onDownloadOnnxBert}
@@ -849,9 +821,7 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
           error: null,
         }}
         onSaveAndTest={vi.fn().mockResolvedValue(true)}
-        onSaveAndTestTtsLocal={vi.fn().mockResolvedValue(true)}
         onSaveAndTestTtsOnnx={onSaveAndTestTtsOnnx}
-        onSaveAndTestTtsCloud={vi.fn().mockResolvedValue(true)}
         onImportOnnxVoicePack={onImportOnnxVoicePack}
         onPreviewOnnxVoice={onPreviewOnnxVoice}
         onDownloadOnnxBert={onDownloadOnnxBert}

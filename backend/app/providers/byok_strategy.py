@@ -19,11 +19,9 @@ from app.domain.contracts import (
     AIExecutionResult,
 )
 from app.pipeline.security.ssrf_guard import SSRFSecurityError
-from app.providers.cloud_tts import CLOUD_TTS_DEFAULT_BASE_URLS, CloudTTSProvider
 from app.providers.gemini import validate_provider_base_url
 from app.providers.gemini_llm import GeminiLLMProvider, LLMProviderError
 from app.providers.gemini_stt import GeminiSTTProvider, STTProviderError
-from app.providers.gpt_sovits_tts import TTSProviderError
 from app.providers.groq_stt import DEFAULT_GROQ_STT_MODEL, GroqWhisperSTTProvider
 from app.providers.openai_compatible_llm import OpenAICompatibleLLMProvider
 from app.providers.stt_noise_filter import resolve_stt_language
@@ -47,7 +45,6 @@ class ByokDirectStrategy:
         credential_store: CredentialStore,
         http_client: httpx.AsyncClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
-        tts_transport: httpx.AsyncBaseTransport | None = None,
         stt_transport: httpx.AsyncBaseTransport | None = None,
         resolve_dns: bool = True,
     ) -> None:
@@ -56,7 +53,6 @@ class ByokDirectStrategy:
         self._http_client = http_client
         self._owns_http_client = False
         self._transport = transport
-        self._tts_transport = tts_transport if tts_transport is not None else transport
         self._stt_transport = stt_transport if stt_transport is not None else transport
         self._resolve_dns = resolve_dns
 
@@ -146,11 +142,17 @@ class ByokDirectStrategy:
 
     async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
         """Execute an `AIExecutionRequest` using the configured BYOK profile & OS Vault secret."""
-        if request.capability not in (AICapability.LLM, AICapability.TTS, AICapability.STT):
+        if request.capability == AICapability.TTS:
             return self._error_result(
                 request.capability,
                 "unsupported_capability",
-                f"Capability '{request.capability.value}' chưa được hỗ trợ ở Milestone M2.",
+                "Giọng nói TTS hiện chạy 100% cục bộ bằng Character Pack ONNX.",
+            )
+        if request.capability not in (AICapability.LLM, AICapability.STT):
+            return self._error_result(
+                request.capability,
+                "unsupported_capability",
+                f"Capability '{request.capability.value}' chưa được hỗ trợ ở chế độ BYOK.",
             )
 
         shared_from_llm_profile = False
@@ -165,13 +167,11 @@ class ByokDirectStrategy:
                     "Chưa cấu hình AI Provider (Groq / Gemini / OpenRouter / Ollama). "
                     "Vui lòng mở tab Cài đặt để thiết lập."
                 )
-            elif request.capability == AICapability.STT:
+            else:
                 missing_msg = (
                     "Chưa cấu hình Nhận diện Giọng nói (Groq Whisper / Gemini STT / Local Whisper). "
                     "Vui lòng mở tab Cài đặt để nhập API key hoặc chọn STT."
                 )
-            else:
-                missing_msg = "Chưa cấu hình Cloud TTS API key trong tab Cài đặt."
             return self._error_result(
                 request.capability,
                 "provider_not_configured",
@@ -196,15 +196,6 @@ class ByokDirectStrategy:
                 request.capability,
                 "unsupported_provider",
                 f"Provider '{profile.provider}' chưa được hỗ trợ cho STT.",
-            )
-        if (
-            request.capability == AICapability.TTS
-            and profile.provider not in CLOUD_TTS_DEFAULT_BASE_URLS
-        ):
-            return self._error_result(
-                request.capability,
-                "unsupported_provider",
-                f"Provider '{profile.provider}' chưa được hỗ trợ cho Cloud TTS.",
             )
 
         try:
@@ -236,36 +227,6 @@ class ByokDirectStrategy:
                 request.capability,
                 "missing_credential",
                 "Chưa có API key trong Windows Credential Vault. Vui lòng nhập API key ở tab Cài đặt.",
-            )
-
-        if request.capability == AICapability.TTS:
-            text_to_speak = str(request.payload.get("text", "")).strip()
-            voice_profile_id = str(request.payload.get("voice_profile_id", "alloy"))
-            try:
-                tts_adapter = CloudTTSProvider(
-                    provider_id=profile.provider,
-                    api_key=secret,
-                    model_id=profile.model_id,
-                    base_url=safe_base_url,
-                    transport=self._tts_transport,
-                    resolve_dns=self._resolve_dns,
-                )
-                audio_bytes = await tts_adapter.synthesize(text_to_speak, voice_profile_id)
-            except TTSProviderError as exc:
-                return self._error_result(request.capability, exc.error_code, exc.message)
-            finally:
-                secret = ""
-
-            return AIExecutionResult(
-                capability=request.capability,
-                success=True,
-                data={
-                    "audio_bytes_b64": base64.b64encode(audio_bytes).decode("ascii"),
-                    "mime_type": tts_adapter.mime_type,
-                    "provider": profile.provider,
-                    "model_id": profile.model_id,
-                },
-                route_used=AIAccessMode.BYOK_DIRECT,
             )
 
         if request.capability == AICapability.STT:

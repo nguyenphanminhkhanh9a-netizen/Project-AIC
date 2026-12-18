@@ -152,3 +152,32 @@ class SSRFGuard:
 
         port = parsed.port or (443 if scheme == "https" else 80)
         self.resolve_and_validate_host(hostname, port)
+
+
+_ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def validate_local_loopback_url(base_url: str) -> str:
+    """Strictly validate that a local provider URL targets loopback (`127.0.0.1`, `localhost`, `::1`)."""
+    if not base_url or not isinstance(base_url, str):
+        raise SSRFSecurityError("Local base_url must not be empty.")
+
+    normalized = base_url.strip().rstrip("/")
+    parsed = urlparse(normalized)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise SSRFSecurityError(
+            "Local base_url must use http:// or https:// on loopback."
+        )
+    if parsed.username or parsed.password:
+        raise SSRFSecurityError("Local base_url must not contain embedded credentials.")
+    if parsed.query or parsed.fragment:
+        raise SSRFSecurityError("Local base_url must not contain query or fragment.")
+
+    hostname = (parsed.hostname or "").strip("[]").lower()
+    if hostname not in _ALLOWED_LOCAL_HOSTS:
+        raise SSRFSecurityError(
+            f"Local host '{hostname}' is prohibited; only loopback "
+            "(127.0.0.1, localhost, ::1) is permitted."
+        )
+    return normalized

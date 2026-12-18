@@ -292,6 +292,14 @@ async def _migrate_v7_onnx_voice_prosody_auto_mode(conn: aiosqlite.Connection) -
         )
 
 
+MIGRATION_V8_SQL = """
+-- PR #69: Remove legacy GPT-SoVITS and Cloud TTS provider profiles (ONNX SBV2 sole TTS engine)
+DELETE FROM provider_profiles
+WHERE capability = 'tts'
+  AND provider IN ('gpt_sovits', 'openai_tts', 'fish_audio', 'gemini_tts');
+"""
+
+
 MigrationStep = str | Callable[[aiosqlite.Connection], Awaitable[None]]
 
 MIGRATIONS: list[tuple[int, str, MigrationStep]] = [
@@ -302,6 +310,7 @@ MIGRATIONS: list[tuple[int, str, MigrationStep]] = [
     (5, "005_proactive_companion_tables", MIGRATION_V5_SQL),
     (6, "006_app_settings", MIGRATION_V6_SQL),
     (7, "007_onnx_voice_prosody_auto_mode", _migrate_v7_onnx_voice_prosody_auto_mode),
+    (8, "008_remove_legacy_gpt_sovits_and_cloud_tts_profiles", MIGRATION_V8_SQL),
 ]
 
 

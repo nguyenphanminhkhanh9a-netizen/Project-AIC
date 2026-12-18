@@ -35,7 +35,6 @@ from app.core.session_hub import SessionHub
 from app.domain.contracts import AIAccessMode, AICapability, AIExecutionRequest
 from app.main import create_app
 from app.providers.gemini import DEFAULT_GEMINI_BASE_URL
-from app.providers.gpt_sovits_tts import TTSProviderError
 from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.onnx_jp_bert import (
     DEBERTA_ONNX_MODEL_URL,
@@ -64,6 +63,7 @@ from app.providers.onnx_voice_installer import (
     OnnxVoiceInstallerError,
     extract_and_validate_onnx_voice_pack,
 )
+from app.providers.tts_errors import TTSProviderError
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
@@ -1793,7 +1793,6 @@ class TestOnnxThreeTierProsodyAndSoulSetup:
         test_app = create_app()
         test_app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "preview_app.db"))
         test_app.state.auto_warmup_onnx_on_boot = False
-        test_app.state.auto_start_gpt_sovits_on_boot = False
         test_app.state.characters_dir = chars_dir
         test_app.state.onnx_phonemizer_installed_override = True
         test_app.state.onnx_session_factory = lambda _p: _FakeSession()
@@ -1829,7 +1828,6 @@ class TestOnnxThreeTierProsodyAndSoulSetup:
         test_app = create_app()
         test_app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "import_app.db"))
         test_app.state.auto_warmup_onnx_on_boot = False
-        test_app.state.auto_start_gpt_sovits_on_boot = False
         test_app.state.characters_dir = tmp_path / "characters"
         (tmp_path / "characters").mkdir(parents=True, exist_ok=True)
         monkeypatch.setattr(settings, "session_token", "cache-token")
@@ -1994,7 +1992,6 @@ class TestOnnxThreeTierProsodyAndSoulSetup:
         test_app = create_app()
         test_app.state.db_manager = DatabaseManager(db_path=str(tmp_path / "setup_app.db"))
         test_app.state.auto_warmup_onnx_on_boot = False
-        test_app.state.auto_start_gpt_sovits_on_boot = False
         monkeypatch.setattr(settings, "session_token", "setup-token")
         monkeypatch.setattr(settings, "database_path", str(tmp_path / "setup_app.db"))
         monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))

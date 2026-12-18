@@ -662,8 +662,8 @@ class TestProactiveSchedulerLifecycleAndFaultIsolation:
     async def test_migration_v5_idempotent_through_service(self, tmp_path: Path) -> None:
         db = DatabaseManager(db_path=str(tmp_path / "idem.db"))
         async with db.get_connection() as conn:
-            assert await run_migrations(conn) == 7
-            assert await run_migrations(conn) == 7
+            assert await run_migrations(conn) == 8
+            assert await run_migrations(conn) == 8
         service = ProactiveService(db_manager=db)
         rule = await service.get_settings("miku_nakano")
         assert rule.enabled is False

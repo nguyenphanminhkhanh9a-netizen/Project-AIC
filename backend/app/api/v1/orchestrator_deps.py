@@ -43,8 +43,8 @@ async def _resolve_tts_route(db: DatabaseManager) -> AIAccessMode | None:
         profiles = await repo.list_by_capability(AICapability.TTS.value)
         for profile in profiles:
             extra = profile.extra_config_json or {}
-            if extra.get("tts_enabled", True):
-                return AIAccessMode(profile.access_mode)
+            if profile.provider == "onnx_sbv2" and extra.get("tts_enabled", True):
+                return AIAccessMode.LOCAL
         return None
 
 
@@ -139,7 +139,6 @@ async def build_orchestrator_from_state(
         "gemini_llm_transport",
         getattr(state, "gemini_probe_transport", None),
     )
-    tts_transport: httpx.AsyncBaseTransport | None = getattr(state, "tts_transport", None)
     stt_transport: httpx.AsyncBaseTransport | None = getattr(state, "stt_transport", None)
     resolve_dns = bool(getattr(state, "resolve_provider_dns", True))
 
@@ -174,7 +173,6 @@ async def build_orchestrator_from_state(
                 credential_store=resolved_store,
                 http_client=provider_http_client,
                 transport=llm_transport,
-                tts_transport=tts_transport,
                 stt_transport=stt_transport,
                 resolve_dns=resolve_dns,
             )
@@ -191,12 +189,11 @@ async def build_orchestrator_from_state(
         onnx_session_factory = getattr(state, "onnx_session_factory", None)
         onnx_phonemizer = getattr(state, "onnx_phonemizer", None)
         onnx_bert_engine = getattr(state, "onnx_bert_engine", None)
-        gpt_sovits_manager = getattr(state, "gpt_sovits_manager", None)
         ai_router.register_strategy(
             LocalAccessStrategy(
                 db_manager=resolved_db,
                 http_client=provider_http_client,
-                transport=llm_transport or tts_transport,
+                transport=llm_transport,
                 whisper_model_factory=whisper_model_factory,
                 whisper_cache=whisper_cache,
                 characters_dir=characters_dir,
@@ -204,7 +201,6 @@ async def build_orchestrator_from_state(
                 onnx_session_factory=onnx_session_factory,
                 onnx_phonemizer=onnx_phonemizer,
                 onnx_bert_engine=onnx_bert_engine,
-                gpt_sovits_manager=gpt_sovits_manager,
             )
         )
         llm_route = await _resolve_llm_route(resolved_db)

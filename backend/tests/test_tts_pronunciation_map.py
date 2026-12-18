@@ -254,8 +254,9 @@ class TestPersonaTTSPronunciationMap:
                     profile_id="tts_onnx_default",
                     capability=AICapability.TTS.value,
                     provider="onnx_sbv2",
-                    model_id="miku_nakano",
-                    access_mode=AIAccessMode.BYOK_DIRECT.value,
+                    model_id="style-bert-vits2-onnx",
+                    access_mode=AIAccessMode.LOCAL.value,
+                    base_url="local://onnx-sbv2",
                     status="configured",
                     extra_config_json={
                         "tts_enabled": True,
@@ -272,18 +273,17 @@ class TestPersonaTTSPronunciationMap:
         fake_llm = _FakeLLMStrategy(original_kanji, "Ừm… tên mình là Nakano Miku.")
         spy_tts = _SpyTTSStrategy()
 
-        class _HybridByokStrategy:
-            mode = AIAccessMode.BYOK_DIRECT
+        class _LocalSpyTtsStrategy:
+            mode = AIAccessMode.LOCAL
 
             async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
-                if request.capability == AICapability.LLM:
-                    return await fake_llm.execute(request)
                 return await spy_tts.execute(request)
 
         router = AIAccessRouter()
-        router.register_strategy(_HybridByokStrategy())
+        router.register_strategy(fake_llm)
+        router.register_strategy(_LocalSpyTtsStrategy())
         router.set_route(AICapability.LLM, AIAccessMode.BYOK_DIRECT)
-        router.set_route(AICapability.TTS, AIAccessMode.BYOK_DIRECT)
+        router.set_route(AICapability.TTS, AIAccessMode.LOCAL)
 
         orch = ConversationOrchestrator(
             db_manager=db,

@@ -141,19 +141,19 @@ class TestStreamingTtsAndLatency:
             )
             await repo.upsert(
                 ProviderProfileRecord(
-                    profile_id="tts_gpt_sovits_default",
+                    profile_id="tts_onnx_default",
                     capability="tts",
-                    provider="gpt_sovits",
-                    model_id="gpt-sovits-v2",
+                    provider="onnx_sbv2",
+                    model_id="style-bert-vits2-onnx",
                     access_mode="local",
-                    credential_ref="project-aic:local:gpt_sovits:tts_gpt_sovits_default",
-                    base_url="http://127.0.0.1:9880",
+                    credential_ref="byok:onnx_sbv2:tts_onnx_default",
+                    base_url="local://onnx-sbv2",
                     status="configured",
                     disclosure_accepted=True,
                     extra_config_json={
                         "tts_enabled": True,
-                        "ref_audio_path": "C:/voices/miku.wav",
-                        "prompt_text": "こんにちは",
+                        "character_id": "miku_nakano",
+                        "sync_first_audio_with_text": False,
                     },
                 )
             )
@@ -172,10 +172,21 @@ class TestStreamingTtsAndLatency:
         def stt_handler(request: httpx.Request) -> httpx.Response:
             return _gemini_stt_response()
 
-        def tts_handler(request: httpx.Request) -> httpx.Response:
-            payload = json.loads(request.content.decode("utf-8"))
-            tts_inputs.append(payload["text"])
-            return httpx.Response(200, content=_fake_wav_bytes(), headers={"content-type": "audio/wav"})
+        class _FakeOnnxProvider:
+            voice_pack_dir = None
+            mime_type = "audio/wav"
+
+            async def synthesize(
+                self,
+                text: str,
+                voice_profile_id: str = "default_ja_voice",
+                *,
+                emotion: str = "neutral",
+                intensity: float = 0.5,
+                **kwargs: Any,
+            ) -> bytes:
+                tts_inputs.append(text)
+                return _fake_wav_bytes()
 
         hub = SessionHub()
         events: list[dict[str, Any]] = []
@@ -200,7 +211,11 @@ class TestStreamingTtsAndLatency:
             )
         )
         router.register_strategy(
-            LocalAccessStrategy(db_manager=db, transport=httpx.MockTransport(tts_handler))
+            LocalAccessStrategy(
+                db_manager=db,
+                characters_dir=CHARACTERS_DIR,
+                onnx_tts_cache={"miku_nakano": _FakeOnnxProvider()},  # type: ignore[dict-item]
+            )
         )
         router.set_route(AICapability.TTS, AIAccessMode.LOCAL)
 
@@ -266,13 +281,25 @@ class TestStreamingTtsAndLatency:
                 "一文目ですよ！二文目も続きますよ！三文目もありますよ！",
             )
 
-        def tts_handler(request: httpx.Request) -> httpx.Response:
-            nonlocal tts_calls
-            tts_calls += 1
-            if tts_calls == 1:
-                # Simulate user interrupting right as chunk 0 completes
-                hub.cancel_active_turns("conv-barge-1", turn_id=turn_id)
-            return httpx.Response(200, content=_fake_wav_bytes(), headers={"content-type": "audio/wav"})
+        class _BargeOnnxProvider:
+            voice_pack_dir = None
+            mime_type = "audio/wav"
+
+            async def synthesize(
+                self,
+                text: str,
+                voice_profile_id: str = "default_ja_voice",
+                *,
+                emotion: str = "neutral",
+                intensity: float = 0.5,
+                **kwargs: Any,
+            ) -> bytes:
+                nonlocal tts_calls
+                tts_calls += 1
+                if tts_calls == 1:
+                    # Simulate user interrupting right as chunk 0 completes
+                    hub.cancel_active_turns("conv-barge-1", turn_id=turn_id)
+                return _fake_wav_bytes()
 
         router = AIAccessRouter()
         router.register_strategy(
@@ -284,7 +311,11 @@ class TestStreamingTtsAndLatency:
             )
         )
         router.register_strategy(
-            LocalAccessStrategy(db_manager=db, transport=httpx.MockTransport(tts_handler))
+            LocalAccessStrategy(
+                db_manager=db,
+                characters_dir=CHARACTERS_DIR,
+                onnx_tts_cache={"miku_nakano": _BargeOnnxProvider()},  # type: ignore[dict-item]
+            )
         )
         router.set_route(AICapability.TTS, AIAccessMode.LOCAL)
 
@@ -326,12 +357,26 @@ class TestStreamingTtsAndLatency:
         def llm_handler(request: httpx.Request) -> httpx.Response:
             return _gemini_llm_response("一文目は失敗します！二文目は成功しますよ！")
 
-        def tts_handler(request: httpx.Request) -> httpx.Response:
-            nonlocal tts_calls
-            tts_calls += 1
-            if tts_calls == 1:
-                return httpx.Response(500, text="tts error")
-            return httpx.Response(200, content=_fake_wav_bytes(), headers={"content-type": "audio/wav"})
+        from app.providers.tts_errors import TTSProviderError
+
+        class _PartialFailOnnxProvider:
+            voice_pack_dir = None
+            mime_type = "audio/wav"
+
+            async def synthesize(
+                self,
+                text: str,
+                voice_profile_id: str = "default_ja_voice",
+                *,
+                emotion: str = "neutral",
+                intensity: float = 0.5,
+                **kwargs: Any,
+            ) -> bytes:
+                nonlocal tts_calls
+                tts_calls += 1
+                if tts_calls == 1:
+                    raise TTSProviderError("invalid_audio_output", "tts error")
+                return _fake_wav_bytes()
 
         router = AIAccessRouter()
         router.register_strategy(
@@ -343,7 +388,11 @@ class TestStreamingTtsAndLatency:
             )
         )
         router.register_strategy(
-            LocalAccessStrategy(db_manager=db, transport=httpx.MockTransport(tts_handler))
+            LocalAccessStrategy(
+                db_manager=db,
+                characters_dir=CHARACTERS_DIR,
+                onnx_tts_cache={"miku_nakano": _PartialFailOnnxProvider()},  # type: ignore[dict-item]
+            )
         )
         router.set_route(AICapability.TTS, AIAccessMode.LOCAL)
 

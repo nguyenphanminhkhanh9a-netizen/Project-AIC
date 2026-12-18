@@ -11,7 +11,7 @@ import re
 import unicodedata
 from typing import Any
 
-from app.providers.gpt_sovits_tts import TTSProviderError
+from app.providers.tts_errors import TTSProviderError
 
 VOWELS: frozenset[str] = frozenset({"a", "i", "u", "e", "o", "N"})
 SBV2_PUNCTUATIONS: tuple[str, ...] = ("!", "?", "…", ",", ".", "'", "-")

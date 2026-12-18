@@ -11,7 +11,6 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
 
 import httpx
 from fastapi import FastAPI
@@ -25,8 +24,6 @@ from app.core.config import settings
 from app.core.credential_store import OSKeyringCredentialStore
 from app.core.session_hub import SessionHub, get_session_hub
 from app.proactive.scheduler import ProactiveScheduler
-from app.providers.gpt_sovits_manager import GPTSoVitsServerManager, extract_loopback_port
-from app.providers.gpt_sovits_tts import DEFAULT_GPT_SOVITS_BASE_URL, LocalGPTSoVitsTTSProvider
 from app.providers.onnx_jp_bert import (
     OnnxDebertaDownloader,
     OnnxJapaneseDebertaEngine,
@@ -51,76 +48,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     hub = get_session_hub(app)
     await hub.reopen()
     active_db = getattr(app.state, "db_manager", db_manager)
-    tts_local_profile = None
     tts_onnx_profile = None
     async with active_db.get_connection() as conn:
         await run_migrations(conn)
         repo = ProviderProfileRepository(conn)
-        if getattr(app.state, "auto_start_gpt_sovits_on_boot", True):
-            tts_local_profile = await repo.get("tts_local_default")
         if getattr(app.state, "auto_warmup_onnx_on_boot", True):
             tts_onnx_profile = await repo.get("tts_onnx_default")
-
-    gpt_sovits_manager = getattr(app.state, "gpt_sovits_manager", None)
-    if (
-        getattr(app.state, "auto_start_gpt_sovits_on_boot", True)
-        and isinstance(gpt_sovits_manager, GPTSoVitsServerManager)
-        and tts_local_profile is not None
-        and tts_local_profile.capability == "tts"
-        and tts_local_profile.provider == "gpt_sovits"
-        and tts_local_profile.access_mode == "local"
-    ):
-        extra = tts_local_profile.extra_config_json or {}
-        pack_dir = str(extra.get("pack_dir", "")).strip()
-        if (
-            bool(extra.get("tts_enabled", True))
-            and bool(extra.get("auto_start_server", True))
-            and pack_dir
-            and Path(pack_dir).is_dir()
-        ):
-            raw_variant = extra.get("variant")
-            variant = str(raw_variant).strip() if isinstance(raw_variant, str) and raw_variant.strip() else None
-            precision: Literal["fp32", "fp16"] = "fp16" if extra.get("precision") == "fp16" else "fp32"
-            ref_audio_path = str(extra.get("ref_audio_path", "")).strip()
-            prompt_text = str(extra.get("prompt_text", "")).strip()
-            tts_transport = getattr(app.state, "tts_transport", None)
-            http_client = getattr(app.state, "provider_http_client", None)
-            active_manager: GPTSoVitsServerManager = gpt_sovits_manager
-            active_profile_url = tts_local_profile.base_url or DEFAULT_GPT_SOVITS_BASE_URL
-
-            async def _autostart_and_warmup() -> None:
-                try:
-                    safe_base_url, port = extract_loopback_port(active_profile_url)
-                    status = await active_manager.start_server(
-                        pack_dir=pack_dir,
-                        variant=variant,
-                        precision=precision,
-                        device="cuda",
-                        port=port,
-                    )
-                    if (
-                        status.state == "running"
-                        and ref_audio_path
-                        and Path(ref_audio_path).is_file()
-                    ):
-                        with contextlib.suppress(Exception):
-                            warmup_provider = LocalGPTSoVitsTTSProvider(
-                                base_url=safe_base_url,
-                                ref_audio_path=ref_audio_path,
-                                prompt_text=prompt_text,
-                                client=http_client
-                                if tts_transport is None and isinstance(http_client, httpx.AsyncClient)
-                                else None,
-                                transport=tts_transport,
-                            )
-                            await warmup_provider.synthesize("はい。", "warmup")
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001 - boot auto-start must never crash app
-                    logger.warning("GPT-SoVITS boot auto-start failed: %s", exc)
-                    active_manager.record_boot_error(str(exc))
-
-            app.state.gpt_sovits_autostart_task = asyncio.create_task(_autostart_and_warmup())
 
     if (
         getattr(app.state, "auto_warmup_onnx_on_boot", True)
@@ -247,16 +180,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if isinstance(onnx_bert_engine, OnnxJapaneseDebertaEngine):
             with contextlib.suppress(Exception):
                 onnx_bert_engine.unload()
-        autostart_task = getattr(app.state, "gpt_sovits_autostart_task", None)
-        if isinstance(autostart_task, asyncio.Task):
-            if not autostart_task.done():
-                autostart_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await autostart_task
-            app.state.gpt_sovits_autostart_task = None
-        gpt_sovits_manager = getattr(app.state, "gpt_sovits_manager", None)
-        if isinstance(gpt_sovits_manager, GPTSoVitsServerManager):
-            await gpt_sovits_manager.shutdown()
         audio_store = getattr(app.state, "audio_store", None)
         if isinstance(audio_store, EphemeralAudioStore):
             audio_store.clear()
@@ -283,11 +206,7 @@ def create_app() -> FastAPI:
     application.state.credential_store = OSKeyringCredentialStore()
     application.state.gemini_probe_transport = None
     application.state.gemini_llm_transport = None
-    application.state.tts_transport = None
     application.state.audio_store = EphemeralAudioStore()
-    application.state.gpt_sovits_manager = GPTSoVitsServerManager()
-    application.state.auto_start_gpt_sovits_on_boot = True
-    application.state.gpt_sovits_autostart_task = None
     application.state.auto_warmup_onnx_on_boot = True
     application.state.onnx_warmup_task = None
     application.state.onnx_tts_cache = {}
