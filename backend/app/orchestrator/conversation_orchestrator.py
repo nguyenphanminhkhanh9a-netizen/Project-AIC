@@ -37,10 +37,15 @@ from app.domain.contracts import (
     VisualState,
 )
 from app.domain.events import EventEnvelope, EventType
+from app.domain.songbook import SongbookSettings, SongEntry
 from app.memory.service import MemoryService
 from app.orchestrator.prompt_composer import PromptComposer
 from app.orchestrator.sentence_splitter import split_japanese_sentences
-from app.orchestrator.songbook_director import SongbookDirector, SongbookTurnPlan
+from app.orchestrator.songbook_director import (
+    SongbookDirector,
+    SongbookPreTurnContext,
+    SongbookTurnPlan,
+)
 from app.orchestrator.visual_engine import (
     EmotionVisualEngine,
     detect_explicit_pose_change_request,
@@ -320,7 +325,9 @@ class ConversationOrchestrator:
             )
             raise OrchestratorTurnError("character_conversation_mismatch", mismatch_msg)
 
-        turn_plan = SongbookTurnPlan()
+        songs: list[SongEntry] = []
+        songbook_settings = SongbookSettings()
+        pre_music_ctx = SongbookPreTurnContext()
         try:
             async with self._db_manager.get_connection() as sb_conn:
                 await run_migrations(sb_conn)
@@ -330,7 +337,7 @@ class ConversationOrchestrator:
                     characters_dir=self._characters_dir,
                 )
                 songbook_settings = await self._songbook_store.get_settings(sb_conn, character_id)
-            turn_plan = self._songbook_director.prepare_turn(
+            pre_music_ctx = self._songbook_director.build_turn_context(
                 conversation_id=conversation_id,
                 character_id=character_id,
                 user_text=clean_text,
@@ -344,7 +351,7 @@ class ConversationOrchestrator:
                 type(exc).__name__,
             )
 
-        if turn_plan.stop_music:
+        if pre_music_ctx.fast_stop_music:
             await self._session_hub.broadcast(
                 conversation_id,
                 EventEnvelope.create(
@@ -358,7 +365,7 @@ class ConversationOrchestrator:
         system_instruction = self._prompt_composer.build_system_instruction(
             persona,
             memories=active_memories,
-            extra_directives=turn_plan.extra_directives,
+            extra_directives=pre_music_ctx.extra_directives,
         )
 
         await self._session_hub.broadcast(
@@ -435,6 +442,35 @@ class ConversationOrchestrator:
 
         turn = AssistantTurn.model_validate(raw_turn)
         turn.turn_id = resolved_turn_id
+
+        turn_plan = SongbookTurnPlan(volume=songbook_settings.music_volume, emotion=turn.emotion.label)
+        try:
+            turn_plan = self._songbook_director.resolve_post_llm_action(
+                conversation_id=conversation_id,
+                character_id=character_id,
+                user_text=clean_text,
+                turn=turn,
+                songs=songs,
+                settings=songbook_settings,
+                pre_context=pre_music_ctx,
+            )
+        except Exception as exc:  # noqa: BLE001 - post-LLM songbook guard must never block chat
+            logger.warning(
+                "Non-fatal songbook post-LLM resolution failure for character=%s (%s)",
+                character_id,
+                type(exc).__name__,
+            )
+
+        if turn_plan.stop_music and not pre_music_ctx.fast_stop_music:
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.MUSIC_STOP,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={"character_id": character_id, "reason": "user_request"},
+                ),
+            )
 
         visual_engine = EmotionVisualEngine(CharacterAssetResolver(manifest))
         normalized_emotion = (turn.emotion.label or "neutral").strip().lower()

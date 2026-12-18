@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.domain.songbook import MusicAction
+
 # Common default constants
 DEFAULT_OUTPUT_LANGUAGE = "ja-JP"
 DEFAULT_TRANSITION_MS = 250
@@ -130,6 +132,10 @@ class AssistantTurn(BaseModel):
     tts: TTSConfig = Field(
         default_factory=TTSConfig,
         description="TTS synthesis options",
+    )
+    music_action: MusicAction | None = Field(
+        default=None,
+        description="Optional structured companion music playback action",
     )
 
     @field_validator("output_language")

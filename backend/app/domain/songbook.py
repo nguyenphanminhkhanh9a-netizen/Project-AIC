@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -12,6 +12,38 @@ MusicTrigger = Literal["user_request", "comfort_accepted"]
 MusicSource = Literal["uploaded", "local_dir", "vn_pack", "builtin"]
 
 MUSIC_MOODS: tuple[MusicMood, ...] = ("soothing", "melancholy", "chill", "upbeat")
+
+
+class MusicAction(BaseModel):
+    """Structured music control action emitted by the LLM and validated by policy guards."""
+
+    type: Literal["play", "stop"]
+    song_id: str | None = None
+    trigger: MusicTrigger | None = None
+
+
+def parse_music_action(raw: Any) -> MusicAction | None:
+    """Fail-closed parser for optional LLM `music_action` JSON payloads."""
+    if not isinstance(raw, dict):
+        return None
+    raw_type = raw.get("type")
+    if not isinstance(raw_type, str):
+        return None
+    action_type = raw_type.strip().lower()
+    if action_type == "stop":
+        return MusicAction(type="stop", song_id=None, trigger=None)
+    if action_type == "play":
+        raw_song_id = raw.get("song_id")
+        if not isinstance(raw_song_id, str) or not raw_song_id.strip():
+            return None
+        raw_trigger = raw.get("trigger")
+        trigger: MusicTrigger = (
+            "comfort_accepted"
+            if isinstance(raw_trigger, str) and raw_trigger.strip().lower() == "comfort_accepted"
+            else "user_request"
+        )
+        return MusicAction(type="play", song_id=raw_song_id.strip(), trigger=trigger)
+    return None
 
 
 class SongEntry(BaseModel):

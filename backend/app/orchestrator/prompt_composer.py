@@ -91,10 +91,11 @@ class PromptComposer:
             f"Default tone: {persona.default_tone}. {topics_line}\n\n"
             "Response Output Contract (STRICT JSON ONLY):\n"
             "- Always reply in character as Japanese-first (`ja-JP`) in `reply_ja`.\n"
-            "- Write `reply_ja` strictly in natural Japanese (Hiragana/Katakana/Kanji) — NEVER leave raw English Latin letters or unaccented Vietnamese in `reply_ja`; transliterate English words, song titles, and artist names into natural Japanese Katakana pronunciation (e.g. 'Under your spell' -> 「アンダー・ユア・スペル」) and omit technical suffixes like '(slowed + reverb)', '[Official MV]', '(Lyrics)' when speaking aloud.\n"
+            "- Strict content parity: `reply_ja` and `subtitle_vi` MUST express the SAME complete answer and details — NEVER put the real answer only in `subtitle_vi` while writing a short evasive or filler `reply_ja` (such as 「えっと…ちょっと考えてみますね。」).\n"
+            "- Write `reply_ja` strictly in natural Japanese (Hiragana/Katakana/Kanji) — NEVER leave raw English Latin letters or unaccented Vietnamese in `reply_ja`. When the user asks you to speak English words or sentences, or when mentioning English song titles/artists, speak the ENTIRE English part in `reply_ja` using natural Japanese Katakana pronunciation separated by spaces (e.g. 'Under your spell' -> 「アンダー ユア スペル」; NO middle dots `・`, NO raw Latin letters) and omit technical suffixes like '(slowed + reverb)', '[Official MV]', '(Lyrics)' when speaking aloud.\n"
+            "- Keep original English/Vietnamese words, song titles, and artist names readable in `subtitle_vi` with natural, expressive Vietnamese translation.\n"
             "- For `reply_ja`, start with a short, natural opening sentence (~8-15 Japanese characters) before elaborating in subsequent sentences.\n"
             "- Match vocal expression in reply_ja subtly to the chosen emotion when natural (e.g., happy: warm/lively endings or light 'ふふっ'; shy: gentle hesitation 'えっと…'/'あの…'; pout: playful 'もうっ…'; comforting: soft, reassuring tone; sad: quiet, wistful tone; surprised: brief 'えっ！'/'わっ'; thinking: thoughtful 'うーん…'/'なるほど'; angry: firm, slightly sharp tone) without overusing interjections.\n"
-            "- Provide natural, expressive Vietnamese subtitle translation in `subtitle_vi`, keeping original English/Vietnamese song titles and artist names readable.\n"
             "- Choose `emotion` strictly from: neutral, happy, shy, pout, comforting, sad, surprised, thinking, angry.\n"
             "- Set `intensity` as a float between 0.0 and 1.0.\n"
             "- Never output file paths, asset paths, or system metadata."
@@ -122,7 +123,7 @@ class PromptComposer:
             f"- {d.strip()}" for d in (extra_directives or ()) if isinstance(d, str) and d.strip()
         ]
         if clean_directives:
-            result = f"{result}\n\n[Singing & Songbook Context]\n" + "\n".join(clean_directives)
+            result = f"{result}\n\n[Companion Music Context]\n" + "\n".join(clean_directives)
         return result
 
     def build_context_window(
