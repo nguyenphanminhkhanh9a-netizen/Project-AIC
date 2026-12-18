@@ -39,7 +39,7 @@ from app.domain.contracts import (
 from app.domain.events import EventEnvelope, EventType
 from app.domain.songbook import SongbookSettings, SongEntry
 from app.memory.service import MemoryService
-from app.orchestrator.prompt_composer import PromptComposer
+from app.orchestrator.prompt_composer import PromptComposer, apply_tts_pronunciation_map
 from app.orchestrator.sentence_splitter import split_japanese_sentences
 from app.orchestrator.songbook_director import (
     SongbookDirector,
@@ -566,12 +566,13 @@ class ConversationOrchestrator:
         ) -> tuple[str | None, str, str | None, bool | None, str | None]:
             if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
                 raise asyncio.CancelledError
+            spoken_ja = apply_tts_pronunciation_map(sentence_ja, persona.tts_pronunciation_map)
             tts_request = AIExecutionRequest(
                 capability=AICapability.TTS,
                 action="synthesize",
                 locale=turn.output_language,
                 payload={
-                    "text": sentence_ja,
+                    "text": spoken_ja,
                     "voice_profile_id": tts_voice,
                     "emotion": turn.emotion.label,
                     "intensity": turn.emotion.intensity,

@@ -41,6 +41,7 @@ from app.core.credential_store import (
 )
 from app.core.security import verify_session_token
 from app.domain.contracts import AIAccessMode, AICapability
+from app.orchestrator.prompt_composer import PromptComposer, apply_tts_pronunciation_map
 from app.pipeline.security.ssrf_guard import SSRFSecurityError
 from app.providers.cloud_tts import (
     CLOUD_TTS_DEFAULT_BASE_URLS,
@@ -1466,9 +1467,17 @@ async def preview_onnx_voice_endpoint(
         soul_engine_enabled=payload.soul_engine_enabled,
         owns_bert_engine=False,
     )
+    pronunciation_map: tuple[tuple[str, str], ...] = ()
+    try:
+        persona = PromptComposer.load_persona(chars_dir / clean_id)
+        pronunciation_map = persona.tts_pronunciation_map
+    except (FileNotFoundError, ValueError, TypeError, OSError):
+        pronunciation_map = ()
+    spoken_text = apply_tts_pronunciation_map(payload.text, pronunciation_map)
+
     try:
         audio_bytes = await provider.synthesize(
-            payload.text,
+            spoken_text,
             "preview",
             emotion=payload.emotion,
             intensity=payload.intensity,

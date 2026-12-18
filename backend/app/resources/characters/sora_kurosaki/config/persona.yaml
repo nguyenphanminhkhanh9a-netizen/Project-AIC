@@ -16,3 +16,6 @@ fallbacks:
     - "Astronomy and constellations"
     - "Pour-over coffee"
     - "Quiet night walks"
+tts_pronunciation_map:
+  "黒崎蒼": "黒崎 そら"
+  "黒崎 蒼": "黒崎 そら"
