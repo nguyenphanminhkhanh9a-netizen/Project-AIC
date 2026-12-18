@@ -6,6 +6,7 @@ instead of hardcoding character traits inside the orchestrator.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,55 @@ import yaml
 
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.repositories import MemoryRecord, MessageRecord
+
+_MAX_TTS_PRONUNCIATION_ENTRIES = 256
+_MAX_TTS_PRONUNCIATION_TERM_LEN = 64
+
+
+def _normalize_pronunciation_map(
+    raw_items: Sequence[tuple[Any, Any]],
+) -> tuple[tuple[str, str], ...]:
+    cleaned: dict[str, str] = {}
+    for raw_key, raw_val in raw_items:
+        if not isinstance(raw_key, str) or not isinstance(raw_val, str):
+            continue
+        key = " ".join(raw_key.split())
+        val = " ".join(raw_val.split())
+        if (
+            not key
+            or not val
+            or len(key) > _MAX_TTS_PRONUNCIATION_TERM_LEN
+            or len(val) > _MAX_TTS_PRONUNCIATION_TERM_LEN
+        ):
+            continue
+        if key not in cleaned:
+            cleaned[key] = val
+            if len(cleaned) >= _MAX_TTS_PRONUNCIATION_ENTRIES:
+                break
+    return tuple(sorted(cleaned.items(), key=lambda item: (-len(item[0]), item[0])))
+
+
+def apply_tts_pronunciation_map(
+    text: str,
+    pronunciation_map: Sequence[tuple[str, str]],
+) -> str:
+    """Apply single-pass longest-first pronunciation overrides for TTS without mutating chat text."""
+    if not text or not pronunciation_map:
+        return text
+    normalized_pairs = _normalize_pronunciation_map(pronunciation_map)
+    if not normalized_pairs:
+        return text
+    lookup = dict(normalized_pairs)
+    pattern = re.compile(
+        "|".join(
+            r"\s+".join(re.escape(part) for part in key.split(" "))
+            for key, _ in normalized_pairs
+        )
+    )
+    return pattern.sub(
+        lambda match: lookup.get(" ".join(match.group(0).split()), match.group(0)),
+        text,
+    )
 
 
 @dataclass(frozen=True)
@@ -27,6 +77,7 @@ class CharacterPersona:
     system_prompt_intro: str
     default_tone: str
     favorite_topics: tuple[str, ...]
+    tts_pronunciation_map: tuple[tuple[str, str], ...] = ()
 
 
 class PromptComposer:
@@ -65,6 +116,13 @@ class PromptComposer:
             else ()
         )
 
+        raw_pronunciation = raw.get("tts_pronunciation_map")
+        pronunciation_map: tuple[tuple[str, str], ...] = (
+            _normalize_pronunciation_map(list(raw_pronunciation.items()))
+            if isinstance(raw_pronunciation, dict)
+            else ()
+        )
+
         return CharacterPersona(
             character_id=str(raw.get("character_id", "")).strip() or pack_dir.name,
             display_name=str(raw.get("display_name", "")).strip() or pack_dir.name,
@@ -72,6 +130,7 @@ class PromptComposer:
             system_prompt_intro=system_intro,
             default_tone=str(fallbacks.get("default_tone", "calm_gentle")),
             favorite_topics=topics,
+            tts_pronunciation_map=pronunciation_map,
         )
 
     @staticmethod
@@ -93,7 +152,7 @@ class PromptComposer:
             "- Always reply in character as Japanese-first (`ja-JP`) in `reply_ja`.\n"
             "- Strict content parity: `reply_ja` and `subtitle_vi` MUST express the SAME complete answer and details — NEVER put the real answer only in `subtitle_vi` while writing a short evasive or filler `reply_ja` (such as 「えっと…ちょっと考えてみますね。」).\n"
             "- Write `reply_ja` strictly in natural Japanese (Hiragana/Katakana/Kanji) — NEVER leave raw English Latin letters or unaccented Vietnamese in `reply_ja`. When the user asks you to speak English words or sentences, or when mentioning English song titles/artists, speak the ENTIRE English part in `reply_ja` using natural Japanese Katakana pronunciation separated by spaces (e.g. 'Under your spell' -> 「アンダー ユア スペル」; NO middle dots `・`, NO raw Latin letters) and omit technical suffixes like '(slowed + reverb)', '[Official MV]', '(Lyrics)' when speaking aloud.\n"
-            "- Keep original English/Vietnamese words, song titles, and artist names readable in `subtitle_vi` with natural, expressive Vietnamese translation.\n"
+            "- Keep original English/Vietnamese words, song titles, artist names, and character proper names (Romaji/original form such as Ichika, Nino, Miku, Yotsuba, Itsuki) readable in `subtitle_vi` with natural, expressive Vietnamese translation — NEVER translate Kanji character names literally into Vietnamese (e.g. NEVER 'Một Hoa, Hai Na, Ngũ Tử, Tứ Lá').\n"
             "- For `reply_ja`, start with a short, natural opening sentence (~8-15 Japanese characters) before elaborating in subsequent sentences.\n"
             "- Match vocal expression in reply_ja subtly to the chosen emotion when natural (e.g., happy: warm/lively endings or light 'ふふっ'; shy: gentle hesitation 'えっと…'/'あの…'; pout: playful 'もうっ…'; comforting: soft, reassuring tone; sad: quiet, wistful tone; surprised: brief 'えっ！'/'わっ'; thinking: thoughtful 'うーん…'/'なるほど'; angry: firm, slightly sharp tone) without overusing interjections.\n"
             "- Choose `emotion` strictly from: neutral, happy, shy, pout, comforting, sad, surprised, thinking, angry.\n"
