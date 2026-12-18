@@ -71,29 +71,35 @@ impl Default for AudioVoicePreferences {
     }
 }
 
-const HEADPHONE_KEYWORDS: &[&str] = &[
+const HEADPHONE_SUBSTRING_KEYWORDS: &[&str] = &[
     "headphone",
     "headset",
     "earbud",
     "earphone",
     "airpod",
-    "buds",
     "in-ear",
-    "iem",
-    "tws",
     "hands-free",
     "tai nghe",
 ];
 
-const SPEAKER_KEYWORDS: &[&str] = &[
+const HEADPHONE_WORD_KEYWORDS: &[&str] = &["iem", "tws", "buds"];
+
+const SPEAKER_SUBSTRING_KEYWORDS: &[&str] = &[
     "speaker",
     "monitor",
     "hdmi",
     "displayport",
     "soundbar",
     "realtek digital",
-    "loa",
 ];
+
+const SPEAKER_WORD_KEYWORDS: &[&str] = &["loa"];
+
+fn matches_word_boundary(lower: &str, keyword: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|tok| tok == keyword)
+}
 
 /// Pure classification mapping Windows WASAPI EndpointFormFactor & friendly device name
 /// into normalized `AudioOutputRouteKind` and provenance `source`.
@@ -114,10 +120,22 @@ pub fn classify_audio_output_route(
     if let Some(raw_name) = device_name {
         let lower = raw_name.trim().to_lowercase();
         if !lower.is_empty() {
-            if HEADPHONE_KEYWORDS.iter().any(|kw| lower.contains(kw)) {
+            if HEADPHONE_SUBSTRING_KEYWORDS
+                .iter()
+                .any(|kw| lower.contains(kw))
+                || HEADPHONE_WORD_KEYWORDS
+                    .iter()
+                    .any(|kw| matches_word_boundary(&lower, kw))
+            {
                 return (AudioOutputRouteKind::Headphone, "device_name_heuristic");
             }
-            if SPEAKER_KEYWORDS.iter().any(|kw| lower.contains(kw)) {
+            if SPEAKER_SUBSTRING_KEYWORDS
+                .iter()
+                .any(|kw| lower.contains(kw))
+                || SPEAKER_WORD_KEYWORDS
+                    .iter()
+                    .any(|kw| matches_word_boundary(&lower, kw))
+            {
                 return (AudioOutputRouteKind::Speaker, "device_name_heuristic");
             }
         }
@@ -485,6 +503,24 @@ mod tests {
         assert_eq!(
             classify_audio_output_route(None, Some("Loa ngoài phòng khách")),
             (AudioOutputRouteKind::Speaker, "device_name_heuristic")
+        );
+        assert_eq!(
+            classify_audio_output_route(Some(10), Some("Moondrop IEM")),
+            (AudioOutputRouteKind::Headphone, "device_name_heuristic")
+        );
+        assert_eq!(
+            classify_audio_output_route(Some(10), Some("TWS Earbuds")),
+            (AudioOutputRouteKind::Headphone, "device_name_heuristic")
+        );
+
+        // Word-boundary false-positive guards ("Offload" contains "loa", "Siemens" contains "iem")
+        assert_eq!(
+            classify_audio_output_route(Some(10), Some("Intel Smart Sound Audio Offload")),
+            (AudioOutputRouteKind::Unknown, "fallback")
+        );
+        assert_eq!(
+            classify_audio_output_route(None, Some("Siemens Audio Device")),
+            (AudioOutputRouteKind::Unknown, "fallback")
         );
 
         // Unknown fallback

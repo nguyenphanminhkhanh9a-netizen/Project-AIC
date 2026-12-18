@@ -152,9 +152,7 @@ export function App() {
     isMusicPlaying: musicPlaybackState.isPlaying,
     effectiveOutputRoute: audioOutput.effectiveOutputRoute,
     smartBargeInEnabled: audioOutput.preferences.smartBargeInEnabled,
-    echoGuardEnabled:
-      audioOutput.effectiveOutputRoute === 'speaker' &&
-      !audioOutput.preferences.smartBargeInEnabled,
+    echoGuardEnabled: !audioOutput.preferences.smartBargeInEnabled,
     autoStart: true,
     autoStartReady: !isLoading && wsConnected,
     onBargeIn: cancelActiveTurn,

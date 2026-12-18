@@ -691,6 +691,8 @@ export function useHandsFreeVoice(
             }
 
             if (echoGuardEnabledRef.current) {
+              smartBargeInRef.current.reset();
+              setTtsSoftDucked(false);
               setMicLevel(0);
               setUserSpeechActive(false);
               pcmRingBufferRef.current?.clear();

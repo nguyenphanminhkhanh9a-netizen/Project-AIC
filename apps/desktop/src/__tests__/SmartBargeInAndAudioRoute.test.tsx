@@ -572,4 +572,78 @@ describe('Windows Audio Output Detection, Music Policy & 2-Stage Smart Barge-In 
       screen.getByText(/Khi dùng loa ngoài, giữ 100% âm lượng nhạc có thể khiến micro nghe nhầm lời bài hát/i),
     ).toBeTruthy();
   });
+
+  it('disabling Smart Barge-In on headphone with echoGuardEnabled=true suppresses barge-in and clears any soft-duck during TTS playback', async () => {
+    vi.useFakeTimers();
+    let currentRms = 0.2;
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        }),
+      },
+    });
+
+    class MinimalAudioContext {
+      createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+      createAnalyser = () => ({
+        fftSize: 16,
+        getFloatTimeDomainData: (arr: Float32Array) => {
+          arr.fill(currentRms);
+        },
+      });
+      close = vi.fn().mockResolvedValue(undefined);
+    }
+    vi.stubGlobal('AudioContext', MinimalAudioContext);
+
+    const onBargeIn = vi.fn();
+    const onTtsSoftDuckChange = vi.fn();
+    const onUtteranceReady = vi.fn(async () => {});
+
+    const Harness: React.FC<{ smartBargeInEnabled: boolean }> = ({ smartBargeInEnabled }) => {
+      const voice = useHandsFreeVoice({
+        isSpeakingAudio: true,
+        isThinking: false,
+        effectiveOutputRoute: 'headphone',
+        smartBargeInEnabled,
+        echoGuardEnabled: !smartBargeInEnabled,
+        autoStart: true,
+        autoStartReady: true,
+        onBargeIn,
+        onTtsSoftDuckChange,
+        onUtteranceReady,
+      });
+      return <span data-testid="hp-state">{voice.voiceState}</span>;
+    };
+
+    const { rerender } = render(<Harness smartBargeInEnabled={false} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Loud voice while Miku is speaking with Smart Barge-In OFF -> must NOT barge-in or soft-duck
+    currentRms = 0.2;
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(onBargeIn).not.toHaveBeenCalled();
+    expect(onTtsSoftDuckChange).not.toHaveBeenCalledWith(true);
+
+    // If user starts Stage-1 soft-duck then toggles Smart Barge-In OFF mid-TTS -> soft-duck clears immediately
+    rerender(<Harness smartBargeInEnabled={true} />);
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(onTtsSoftDuckChange).toHaveBeenLastCalledWith(true);
+
+    rerender(<Harness smartBargeInEnabled={false} />);
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(onTtsSoftDuckChange).toHaveBeenLastCalledWith(false);
+    expect(onBargeIn).not.toHaveBeenCalled();
+  });
 });
