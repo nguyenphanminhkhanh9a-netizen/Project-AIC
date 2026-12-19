@@ -159,6 +159,13 @@ export class VoiceActivityDetector {
     this.pendingStartMs = 0;
   }
 
+  scaleNoiseFloor(factor: number): void {
+    if (!this.adaptiveNoiseFloor || !Number.isFinite(factor) || factor <= 0) {
+      return;
+    }
+    this.noiseFloor = clamp(this.noiseFloor * factor, this.noiseFloorMin, this.noiseFloorMax);
+  }
+
   reset(): void {
     this.speaking = false;
     this.speechStartMs = 0;

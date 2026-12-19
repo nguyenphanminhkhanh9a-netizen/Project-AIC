@@ -461,7 +461,7 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
     expect(container.querySelector('.handsfree-btn')).toBeNull();
   });
 
-  it('triggers Barge-in when user speaks while previous utterance is still transcribing', async () => {
+  it('does not prematurely cancel an in-flight transcribing turn on VAD speech_start while still switching UI to hearing_speech', async () => {
     let resolveVoiceTurn: ((val: Response) => void) | null = null;
     const baseFetch = setupBaseMocks();
     vi.stubGlobal(
@@ -536,12 +536,13 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
       expect(screen.getByText(/Đang nhận diện giọng nói…/i)).toBeTruthy();
     });
 
-    // Speak again while transcribing -> must send user.turn.cancel and show hearing_speech
+    // Speak/noise again while transcribing -> must NOT prematurely send user.turn.cancel
+    // (backend cancels old turn only after real non-empty transcript), while UI shows hearing_speech
     currentRms = 0.12;
     await act(async () => {
       await new Promise((r) => setTimeout(r, 120));
     });
-    expect(wsInstances[0].sentFrames.some((f) => f.includes('"user.turn.cancel"'))).toBe(true);
+    expect(wsInstances[0].sentFrames.some((f) => f.includes('"user.turn.cancel"'))).toBe(false);
     expect(screen.getAllByText(/Đang nghe bạn nói…/i).length).toBeGreaterThanOrEqual(1);
 
     // Resolve stale first request -> must NOT overwrite 'Đang nghe bạn nói…'

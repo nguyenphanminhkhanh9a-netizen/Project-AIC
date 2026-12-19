@@ -106,7 +106,6 @@ export function useHandsFreeVoice(
 ): UseHandsFreeVoiceResult {
   const {
     isSpeakingAudio,
-    isThinking,
     isMusicPlaying = false,
     effectiveOutputRoute = 'speaker',
     smartBargeInEnabled = false,
@@ -130,7 +129,6 @@ export function useHandsFreeVoice(
   const enabledRef = useRef(false);
   const setupSeqRef = useRef(0);
   const hasAutoStartedRef = useRef(false);
-  const isAssistantBusyRef = useRef(false);
   const isSpeakingAudioRef = useRef(false);
   const isMusicPlayingRef = useRef(isMusicPlaying);
   const effectiveOutputRouteRef = useRef<EffectiveAudioOutputRoute>(effectiveOutputRoute);
@@ -168,7 +166,6 @@ export function useHandsFreeVoice(
   echoGuardEnabledRef.current = echoGuardEnabled;
   bargeInMultiplierRef.current = bargeInThresholdMultiplier;
   echoGuardReleaseMsRef.current = echoGuardReleaseMs;
-  isAssistantBusyRef.current = isSpeakingAudio || isThinking || isTranscribingRef.current;
   onBargeInRef.current = onBargeIn;
   onUtteranceReadyRef.current = onUtteranceReady;
   onUserSpeechActiveChangeRef.current = onUserSpeechActiveChange;
@@ -685,6 +682,9 @@ export function useHandsFreeVoice(
                 setUserSpeechActive(true);
                 onBargeInRef.current();
                 vadRef.current.forceSpeechStart(bargeStep.startedAtMs, now);
+                if (isMusicPlayingRef.current && effectiveOutputRouteRef.current === 'speaker') {
+                  vadRef.current.scaleNoiseFloor(0.35);
+                }
                 setVoiceState('hearing_speech');
                 startRecorderSegment(stream);
               }
@@ -736,11 +736,16 @@ export function useHandsFreeVoice(
 
           const step = vadRef.current.processFrame(rms, now, activeMultiplier, spectral);
           if (step.transition === 'speech_start') {
-            const wasBusy = isAssistantBusyRef.current || isTranscribingRef.current;
             utteranceSeqRef.current += 1;
             isTranscribingRef.current = false;
             setUserSpeechActive(true);
-            if (wasBusy) {
+            if (isMusicPlayingRef.current && effectiveOutputRouteRef.current === 'speaker') {
+              vadRef.current.scaleNoiseFloor(0.35);
+            }
+            // Only cancel active playback here when assistant audio is actively playing (legacy non-guard barge-in).
+            // Never prematurely cancel an in-flight thinking/transcribing turn on ambient noise; backend cancels
+            // older turns only once the new audio produces a real non-empty transcript.
+            if (isSpeakingAudioRef.current) {
               onBargeInRef.current();
             }
             setVoiceState('hearing_speech');

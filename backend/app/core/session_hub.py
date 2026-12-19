@@ -190,13 +190,16 @@ class SessionHub:
         self,
         conversation_id: str,
         turn_id: str | None = None,
+        exclude_turn_id: str | None = None,
     ) -> int:
-        """Cancel active turn tasks for `conversation_id` (optionally matching `turn_id`)."""
-        if turn_id is not None:
+        """Cancel active turn tasks for `conversation_id` (optionally filtering by `turn_id`)."""
+        if turn_id is not None and turn_id != exclude_turn_id:
             self.mark_turn_cancelled(conversation_id, turn_id)
         bucket = list(self._active_turn_tasks.get(conversation_id, []))
         cancelled = 0
         for entry_turn_id, task in bucket:
+            if exclude_turn_id is not None and entry_turn_id == exclude_turn_id:
+                continue
             if turn_id is not None and entry_turn_id is not None and entry_turn_id != turn_id:
                 continue
             if entry_turn_id is not None:
