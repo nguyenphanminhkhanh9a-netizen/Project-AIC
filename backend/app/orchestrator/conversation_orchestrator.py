@@ -1133,6 +1133,11 @@ class ConversationOrchestrator:
                 stt_latency_ms=stt_latency_ms,
             )
 
+        self._session_hub.cancel_active_turns(
+            conversation_id,
+            exclude_turn_id=resolved_turn_id,
+        )
+
         await self._session_hub.broadcast(
             conversation_id,
             EventEnvelope.create(

@@ -12,6 +12,7 @@ import type {
   AudioVoicePreferences,
 } from '../lib/types';
 import type { SpectralFrameFeatures } from '../lib/voiceVad';
+import { VoiceActivityDetector } from '../lib/voiceVad';
 
 const mockBridge = vi.hoisted(() => ({
   isTauriRuntime: vi.fn(() => true),
@@ -100,10 +101,10 @@ describe('Windows Audio Output Detection, Music Policy & 2-Stage Smart Barge-In 
     vi.clearAllMocks();
   });
 
-  it('SmartBargeInDetector (speaker): blocks 0.04 echo & noise, handles quiet/noisy rooms, soft-ducks at 150ms, cancels false alarms, and hard-barges at 350ms', () => {
+  it('SmartBargeInDetector (speaker): handles Vietnamese monosyllabic pauses at rms=0.065 (100ms soft-duck -> 300ms hard-barge), blocks 0.04 echo/clicks, and cancels 100ms coughs cleanly', () => {
     const detector = new SmartBargeInDetector();
 
-    // Quiet room (baseStart = 0.025 -> entryThreshold = 0.08): speaker echo 0.04 never triggers
+    // Quiet room (baseStart = 0.025 -> entryThreshold = 0.055): speaker echo 0.04 never triggers
     for (let t = 0; t <= 400; t += 50) {
       expect(detector.processFrame(0.04, t, 0.025, 'speaker', VOICE_SPECTRAL).transition).toBe(
         'none',
@@ -111,75 +112,77 @@ describe('Windows Audio Output Detection, Music Policy & 2-Stage Smart Barge-In 
     }
     expect(detector.isSoftDucked).toBe(false);
 
-    // Keyboard click / flat noise never reaches Stage 1
+    // 1-frame 50ms keyboard click followed by quiet frames resets without soft-ducking
     expect(detector.processFrame(0.25, 500, 0.025, 'speaker', VOICE_SPECTRAL).transition).toBe(
       'none',
     );
     expect(detector.processFrame(0.01, 550, 0.025, 'speaker', FLAT_NOISE_SPECTRAL).transition).toBe(
       'none',
     );
-    for (let t = 600; t <= 900; t += 50) {
+    expect(detector.processFrame(0.01, 600, 0.025, 'speaker', FLAT_NOISE_SPECTRAL).transition).toBe(
+      'none',
+    );
+    // Sustained flat noise never triggers Stage 1
+    for (let t = 650; t <= 950; t += 50) {
       expect(detector.processFrame(0.25, t, 0.025, 'speaker', FLAT_NOISE_SPECTRAL).transition).toBe(
         'none',
       );
     }
     expect(detector.isSoftDucked).toBe(false);
 
-    // Noisy room (baseStart = 0.083 -> entry = 0.1794, sustain = 0.12705):
-    // Stage 1 soft_duck_start at elapsed = 150ms, then 1 grace miss + 2nd miss -> soft_duck_cancel
-    expect(detector.processFrame(0.19, 1000, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
+    // Short 100ms cough: reaches Stage 1 soft_duck_start at 100ms, then 3 quiet frames (> 2 grace) -> soft_duck_cancel
+    expect(detector.processFrame(0.16, 1000, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
       'none',
     );
-    expect(detector.processFrame(0.19, 1050, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
+    expect(detector.processFrame(0.16, 1050, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
       'none',
     );
-    expect(detector.processFrame(0.19, 1100, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
-      'none',
-    );
-    const softStart = detector.processFrame(0.19, 1150, 0.083, 'speaker', VOICE_SPECTRAL);
+    const softStart = detector.processFrame(0.16, 1100, 0.083, 'speaker', VOICE_SPECTRAL);
     expect(softStart.transition).toBe('soft_duck_start');
     expect(softStart.isSoftDucked).toBe(true);
     expect(softStart.startedAtMs).toBe(1000);
 
-    // 1 grace miss frame stays soft-ducked; 2nd consecutive miss cancels cleanly
-    expect(detector.processFrame(0.02, 1200, 0.083, 'speaker', FLAT_NOISE_SPECTRAL).transition).toBe(
+    // Up to 2 grace miss frames (100ms) remain soft-ducked; 3rd consecutive miss cancels cleanly
+    expect(detector.processFrame(0.01, 1150, 0.083, 'speaker', FLAT_NOISE_SPECTRAL).transition).toBe(
+      'none',
+    );
+    expect(detector.processFrame(0.01, 1200, 0.083, 'speaker', FLAT_NOISE_SPECTRAL).transition).toBe(
       'none',
     );
     expect(detector.isSoftDucked).toBe(true);
-    const cancel = detector.processFrame(0.02, 1250, 0.083, 'speaker', FLAT_NOISE_SPECTRAL);
+    const cancel = detector.processFrame(0.01, 1250, 0.083, 'speaker', FLAT_NOISE_SPECTRAL);
     expect(cancel.transition).toBe('soft_duck_cancel');
     expect(cancel.isSoftDucked).toBe(false);
 
-    // Real sustained human interruption in noisy room: 150ms soft duck -> 350ms hard barge-in
-    expect(detector.processFrame(0.19, 2000, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
+    // Vietnamese monosyllabic speech on speaker AEC/AGC (rms = 0.065, baseStart = 0.025 -> entry = 0.055):
+    // 1 consonant dip frame (50ms) in Stage 1 -> soft_duck_start at 100ms,
+    // 2 inter-word pause frames (100ms) in Stage 2 -> hard_barge_in at 300ms (>= 4 matched frames)
+    expect(detector.processFrame(0.065, 2000, 0.025, 'speaker', VOICE_SPECTRAL).transition).toBe(
       'none',
     );
-    expect(detector.processFrame(0.19, 2050, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
+    expect(detector.processFrame(0.01, 2050, 0.025, 'speaker', FLAT_NOISE_SPECTRAL).transition).toBe(
       'none',
     );
-    expect(detector.processFrame(0.19, 2100, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
-      'none',
-    );
-    expect(detector.processFrame(0.19, 2150, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
+    expect(detector.processFrame(0.065, 2100, 0.025, 'speaker', VOICE_SPECTRAL).transition).toBe(
       'soft_duck_start',
     );
-    // Sustain above sustainThreshold (0.12705) after TTS ducked to 22%
-    expect(detector.processFrame(0.14, 2200, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
+    // 2 pause frames (100ms) tolerated in Stage 2
+    expect(detector.processFrame(0.01, 2150, 0.025, 'speaker', FLAT_NOISE_SPECTRAL).transition).toBe(
       'none',
     );
-    expect(detector.processFrame(0.14, 2250, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
+    expect(detector.processFrame(0.01, 2200, 0.025, 'speaker', FLAT_NOISE_SPECTRAL).transition).toBe(
       'none',
     );
-    expect(detector.processFrame(0.14, 2300, 0.083, 'speaker', VOICE_SPECTRAL).transition).toBe(
+    expect(detector.processFrame(0.05, 2250, 0.025, 'speaker', VOICE_SPECTRAL).transition).toBe(
       'none',
     );
-    const hard = detector.processFrame(0.14, 2350, 0.083, 'speaker', VOICE_SPECTRAL);
+    const hard = detector.processFrame(0.05, 2300, 0.025, 'speaker', VOICE_SPECTRAL);
     expect(hard.transition).toBe('hard_barge_in');
     expect(hard.startedAtMs).toBe(2000);
     expect(detector.isSoftDucked).toBe(false);
   });
 
-  it('SmartBargeInDetector (headphone): uses more sensitive 1.35x threshold, soft-ducks at 150ms and hard-barges at 300ms while rejecting flat noise', () => {
+  it('SmartBargeInDetector (headphone): triggers soft-duck at 100ms and hard-barge at 250ms at rms=0.035 while rejecting flat noise', () => {
     const detector = new SmartBargeInDetector();
 
     // Flat noise rejected even on headphones
@@ -189,28 +192,67 @@ describe('Windows Audio Output Detection, Music Policy & 2-Stage Smart Barge-In 
       ).toBe('none');
     }
 
-    // Gentle voice (rms = 0.045 >= 0.035) triggers soft_duck_start at 150ms and hard_barge_in at 300ms
-    expect(detector.processFrame(0.045, 0, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
+    // Gentle voice (rms = 0.035 >= 0.02875) triggers soft_duck_start at 100ms and hard_barge_in at 250ms
+    expect(detector.processFrame(0.035, 0, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
       'none',
     );
-    expect(detector.processFrame(0.045, 50, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
+    expect(detector.processFrame(0.035, 50, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
       'none',
     );
-    expect(detector.processFrame(0.045, 100, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
-      'none',
-    );
-    expect(detector.processFrame(0.045, 150, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
+    expect(detector.processFrame(0.035, 100, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
       'soft_duck_start',
     );
-    expect(detector.processFrame(0.035, 200, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
+    expect(detector.processFrame(0.028, 150, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
       'none',
     );
-    expect(detector.processFrame(0.035, 250, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
+    expect(detector.processFrame(0.028, 200, 0.025, 'headphone', VOICE_SPECTRAL).transition).toBe(
       'none',
     );
-    const hard = detector.processFrame(0.035, 300, 0.025, 'headphone', VOICE_SPECTRAL);
+    const hard = detector.processFrame(0.028, 250, 0.025, 'headphone', VOICE_SPECTRAL);
     expect(hard.transition).toBe('hard_barge_in');
     expect(hard.startedAtMs).toBe(0);
+  });
+
+  it('VoiceActivityDetector.scaleNoiseFloor(0.35) prevents truncating a short command after loud speaker music ducks to 18%', () => {
+    const vad = new VoiceActivityDetector({
+      startThreshold: 0.025,
+      stopThreshold: 0.015,
+      minSpeechMs: 300,
+      silenceTimeoutMs: 750,
+      confirmFrames: 3,
+    });
+
+    // Loud upbeat speaker music pushes adaptive noiseFloor up to ~0.07
+    let t = 0;
+    for (let i = 0; i < 10; i += 1) {
+      expect(vad.processFrame(0.07, t, 1.5, FLAT_NOISE_SPECTRAL).transition).toBe('none');
+      t += 50;
+    }
+    expect(vad.currentNoiseFloor).toBeGreaterThanOrEqual(0.065);
+
+    // User speaks loudly above music -> speech_start triggers -> music ducks to 18% -> scaleNoiseFloor(0.35)
+    expect(vad.processFrame(0.26, t, 1.5, VOICE_SPECTRAL).transition).toBe('none');
+    t += 50;
+    expect(vad.processFrame(0.26, t, 1.5, VOICE_SPECTRAL).transition).toBe('none');
+    t += 50;
+    expect(vad.processFrame(0.26, t, 1.5, VOICE_SPECTRAL).transition).toBe('speech_start');
+    vad.scaleNoiseFloor(0.35);
+    expect(vad.currentNoiseFloor).toBeLessThan(0.03);
+    t += 50;
+
+    // Now that speaker music ducked to 18%, normal softer voice (rms = 0.05) MUST stay above effectiveStop!
+    for (let i = 0; i < 6; i += 1) {
+      expect(vad.processFrame(0.05, t, 1.0, VOICE_SPECTRAL).transition).toBe('none');
+      t += 50;
+    }
+    // Silence for 750ms -> clean speech_end with full duration (not speech_discarded!)
+    let endResult = vad.processFrame(0.01, t, 1.0, FLAT_NOISE_SPECTRAL);
+    for (let i = 0; i < 20 && endResult.transition === 'none'; i += 1) {
+      t += 50;
+      endResult = vad.processFrame(0.01, t, 1.0, FLAT_NOISE_SPECTRAL);
+    }
+    expect(endResult.transition).toBe('speech_end');
+    expect(endResult.durationMs).toBeGreaterThanOrEqual(400);
   });
 
   it('AudioQueuePlayer.setSoftDucked scales volume to 0.22 across chunks, restores to 1.0, and resets on clear()', async () => {
@@ -350,17 +392,17 @@ describe('Windows Audio Output Detection, Music Policy & 2-Stage Smart Barge-In 
     };
     pushPcm(6400, 0.15);
 
-    // User speaks over Miku on speaker (rms = 0.15 >= 0.08):
-    // 0, 50, 100, 150ms -> soft_duck:true; 200, 250, 300, 350ms -> hard_barge_in
+    // User speaks over Miku on speaker (rms = 0.15 >= 0.055):
+    // 0, 50, 100ms -> soft_duck:true; 150, 200, 250, 300ms -> hard_barge_in
     currentRms = 0.15;
     voiceSpectrum = true;
     await act(async () => {
-      vi.advanceTimersByTime(200); // 4 ticks (50, 100, 150, 200) -> soft_duck_start at 4th tick (elapsed=150)
+      vi.advanceTimersByTime(150); // 3 ticks (50, 100, 150) -> soft_duck_start at 3rd tick (elapsed=100)
     });
     expect(events).toEqual(['soft_duck:true']);
 
     await act(async () => {
-      vi.advanceTimersByTime(200); // +4 ticks -> hard_barge_in at elapsed=350ms
+      vi.advanceTimersByTime(200); // +4 ticks -> hard_barge_in at elapsed=300ms
     });
 
     // Critical ordering: mic_active:true MUST happen BEFORE barge_in (no music pop to 100%)
