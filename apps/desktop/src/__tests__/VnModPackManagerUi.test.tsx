@@ -881,14 +881,21 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       />,
     );
 
-    const zoomBtn = screen.getByRole('button', { name: 'Cận mặt' });
-    expect(zoomBtn).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(zoomBtn);
-    expect(screen.getByRole('button', { name: 'Toàn thân' })).toHaveAttribute('aria-pressed', 'false');
-
     expect(screen.queryByLabelText('Bảng tuỳ chỉnh xem trước')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Góc nhìn xem trước' })).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('button', { name: 'Mở bảng tuỳ chỉnh xem trước' }));
     expect(screen.getByLabelText('Bảng tuỳ chỉnh xem trước')).toBeInTheDocument();
+
+    const closeUpBtn = screen.getByRole('button', { name: 'Cận mặt' });
+    const fullBodyBtn = screen.getByRole('button', { name: 'Toàn thân' });
+    expect(closeUpBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(fullBodyBtn).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(fullBodyBtn);
+    expect(closeUpBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(fullBodyBtn).toHaveAttribute('aria-pressed', 'true');
+
     fireEvent.click(screen.getByRole('button', { name: 'Thu gọn bảng tuỳ chỉnh xem trước' }));
     expect(screen.queryByLabelText('Bảng tuỳ chỉnh xem trước')).not.toBeInTheDocument();
   });

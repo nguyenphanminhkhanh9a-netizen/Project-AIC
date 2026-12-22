@@ -573,15 +573,15 @@
 .settings-byok-panel .bh-row-status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
+  gap: 7px;
+  font-size: 12.5px;
   font-weight: 400;
   color: var(--text-secondary);
   white-space: nowrap;
 }
 
 .settings-byok-panel .bh-row-status.is-ready {
-  color: var(--status-online);
+  color: var(--text-primary);
 }
 
 .settings-byok-panel .bh-row-status.is-warn {
@@ -592,18 +592,62 @@
   color: var(--status-error);
 }
 
+.settings-byok-panel .bh-row-status.is-muted {
+  color: var(--text-muted);
+}
+
 .settings-byok-panel .bh-ring-dot {
-  width: 7px;
-  height: 7px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  border: 1.5px solid currentColor;
-  background: transparent;
+  border: 0;
+  background: rgba(236, 239, 244, 0.12);
+  box-shadow: none;
   flex-shrink: 0;
 }
 
+.settings-byok-panel .bh-ring-dot::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
 .settings-byok-panel .bh-row-status.is-ready .bh-ring-dot {
+  background: rgba(143, 179, 160, 0.22);
+}
+
+.settings-byok-panel .bh-row-status.is-ready .bh-ring-dot::after {
   background: var(--status-online);
-  border-color: var(--status-online);
+}
+
+.settings-byok-panel .bh-row-status.is-warn .bh-ring-dot {
+  background: rgba(217, 188, 130, 0.22);
+}
+
+.settings-byok-panel .bh-row-status.is-warn .bh-ring-dot::after {
+  background: var(--status-warn);
+}
+
+.settings-byok-panel .bh-row-status.is-error .bh-ring-dot {
+  background: rgba(214, 147, 141, 0.22);
+}
+
+.settings-byok-panel .bh-row-status.is-error .bh-ring-dot::after {
+  background: var(--status-error);
+}
+
+.settings-byok-panel .bh-row-status.is-muted .bh-ring-dot {
+  background: rgba(236, 239, 244, 0.12);
+}
+
+.settings-byok-panel .bh-row-status.is-muted .bh-ring-dot::after {
+  background: var(--text-muted);
 }
 
 .settings-byok-panel .bh-row-status-sep {
@@ -639,15 +683,15 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 13px;
+  height: 34px;
+  padding: 0 15px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--bh-line-strong);
-  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(236, 239, 244, 0.34);
+  background: var(--bh-active-bg);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 400;
+  font-size: 12.5px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   box-shadow: none;
@@ -655,8 +699,8 @@
 }
 
 .settings-byok-panel .bh-btn-secondary-crisp:hover:not(:disabled) {
-  border-color: var(--bh-line-bright);
-  background: var(--bh-active-bg);
+  border-color: rgba(236, 239, 244, 0.52);
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .settings-byok-panel .bh-btn-secondary-crisp:disabled {

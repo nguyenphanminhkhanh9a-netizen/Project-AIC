@@ -110,16 +110,6 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
 
       <div className={`bh-preview-frame ${railOpen ? 'is-rail-open' : ''}`}>
         <div className={`bh-preview-viewport stage-scene--${activeScene}`}>
-          <button
-            type="button"
-            className="bh-preview-zoom-pill"
-            onClick={() => setIsCloseUp((prev) => !prev)}
-            aria-pressed={isCloseUp}
-            title={isCloseUp ? 'Chuyển sang toàn thân' : 'Chuyển sang cận mặt'}
-          >
-            {isCloseUp ? 'Cận mặt' : 'Toàn thân'}
-          </button>
-
           <span className="bh-preview-sync-pill">
             <span className="bh-preview-sync-dot" aria-hidden="true" />
             <span>Đồng bộ Sân khấu</span>
@@ -195,6 +185,25 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
             </div>
 
             <div className="bh-preview-rail-body">
+              <div className="bh-preview-zoom-seg" role="group" aria-label="Góc nhìn xem trước">
+                <button
+                  type="button"
+                  className={`bh-preview-zoom-seg-btn ${isCloseUp ? 'is-active' : ''}`}
+                  aria-pressed={isCloseUp}
+                  onClick={() => setIsCloseUp(true)}
+                >
+                  Cận mặt
+                </button>
+                <button
+                  type="button"
+                  className={`bh-preview-zoom-seg-btn ${!isCloseUp ? 'is-active' : ''}`}
+                  aria-pressed={!isCloseUp}
+                  onClick={() => setIsCloseUp(false)}
+                >
+                  Toàn thân
+                </button>
+              </div>
+
               {isVnMode ? (
                 <>
                   <button

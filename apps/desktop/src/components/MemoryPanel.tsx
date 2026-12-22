@@ -462,6 +462,10 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                 }
               }}
             >
+              <div className="mem-compose-guide">
+                <span className="mem-compose-guide-title">THÊM KÝ ỨC MỚI</span>
+                <span className="mem-compose-guide-hint">Nhấn Esc để đóng</span>
+              </div>
               <div className="mem-compose-row">
                 <input
                   ref={composeInputRef}
@@ -474,7 +478,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                 />
                 <button
                   type="submit"
-                  className="bh-pill-outline"
+                  className="bh-pill-primary"
                   disabled={isSaving || !newContent.trim()}
                 >
                   {isSaving ? 'Đang lưu…' : 'Lưu'}
@@ -898,7 +902,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                             void onUndoChange(entry.log_id);
                           }}
                         >
-                          hoàn tác
+                          Hoàn tác
                         </button>
                       </div>
                     ))}

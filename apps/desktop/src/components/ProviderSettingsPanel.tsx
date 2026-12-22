@@ -134,7 +134,7 @@ const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
     defaultModel: 'llama-3.3-70b-versatile',
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
     keyUrl: 'https://console.groq.com/keys',
-    keyLinkText: 'lấy khoá Groq miễn phí',
+    keyLinkText: 'Lấy khoá Groq miễn phí',
     keyPlaceholder: 'Nhập khoá Groq (gsk_…)',
   },
   gemini: {
@@ -146,7 +146,7 @@ const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
     defaultModel: 'gemini-2.5-flash',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com',
     keyUrl: 'https://aistudio.google.com/apikey',
-    keyLinkText: 'lấy khoá Gemini miễn phí',
+    keyLinkText: 'Lấy khoá Gemini miễn phí',
     keyPlaceholder: 'Nhập khoá Gemini (AIza…)',
   },
   openrouter: {
@@ -158,7 +158,7 @@ const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
     defaultModel: 'meta-llama/llama-3.3-70b-instruct:free',
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     keyUrl: 'https://openrouter.ai/keys',
-    keyLinkText: 'lấy khoá OpenRouter',
+    keyLinkText: 'Lấy khoá OpenRouter',
     keyPlaceholder: 'Nhập khoá OpenRouter (sk-or-…)',
   },
   ollama: {
@@ -951,11 +951,13 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       <span className="bh-setting-row-sub">
                         <span
                           className={`bh-row-status ${
-                            currentStatus === 'configured'
-                              ? 'is-ready'
-                              : currentStatus === 'connection_failed'
-                                ? 'is-error'
-                                : 'is-warn'
+                            isLoading
+                              ? 'is-muted'
+                              : currentStatus === 'configured'
+                                ? 'is-ready'
+                                : currentStatus === 'connection_failed'
+                                  ? 'is-error'
+                                  : 'is-warn'
                           }`}
                           data-testid="provider-status-badge"
                         >
@@ -983,11 +985,13 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         <span className="bh-setting-row-sub">
                           <span
                             className={`bh-row-status ${
-                              currentStatus === 'configured'
-                                ? 'is-ready'
-                                : currentStatus === 'connection_failed'
-                                  ? 'is-error'
-                                  : 'is-warn'
+                              isLoading
+                                ? 'is-muted'
+                                : currentStatus === 'configured'
+                                  ? 'is-ready'
+                                  : currentStatus === 'connection_failed'
+                                    ? 'is-error'
+                                    : 'is-warn'
                             }`}
                             data-testid="provider-status-badge"
                           >
@@ -1157,7 +1161,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     <div className="bh-setting-row-control">
                       <span
                         className={`bh-row-status ${
-                          activeOnnxPackInspection?.ready ? 'is-ready' : 'is-warn'
+                          activeOnnxPackInspection?.ready
+                            ? 'is-ready'
+                            : isAutoInspecting
+                              ? 'is-muted'
+                              : 'is-warn'
                         }`}
                       >
                         <span className="bh-ring-dot" aria-hidden="true" />

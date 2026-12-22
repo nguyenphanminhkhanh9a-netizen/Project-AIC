@@ -129,8 +129,6 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
   onDeleteReminder,
   onEvaluateTriggers,
 }) => {
-  const shortLower = characterShortName.toLowerCase();
-
   const [enabled, setEnabled] = useState<boolean>(settings?.enabled ?? false);
   const [inactivityEnabled, setInactivityEnabled] = useState<boolean>(
     settings?.inactivity_enabled ?? true,
@@ -435,7 +433,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               className="proactive-quick-input"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder={`thêm lời nhắc cho ${shortLower}…`}
+              placeholder={`Thêm lời nhắc cho ${characterShortName}…`}
             />
             <select
               aria-label="Loại lời nhắc"
@@ -570,7 +568,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
           <div className="bh-setting-row">
             <div className="bh-setting-row-copy">
               <span className="bh-setting-row-title">Lời nhắc theo lịch</span>
-              <span className="bh-setting-row-sub">Cho phép {shortLower} nhắc đúng giờ đã hẹn</span>
+              <span className="bh-setting-row-sub">Cho phép {characterShortName} nhắc đúng giờ đã hẹn</span>
             </div>
             <div className="bh-setting-row-control">
               <input

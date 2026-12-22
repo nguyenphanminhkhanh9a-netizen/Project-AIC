@@ -51,7 +51,6 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
   onMusicVolumeSync,
   onNotify,
 }) => {
-  const shortLower = characterShortName.toLowerCase();
   const connHost = connection?.host;
   const connPort = connection?.port;
   const connToken = connection?.sessionToken;
@@ -274,7 +273,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       <div className="bh-hairline-row">
         <div className="bh-hairline-copy">
           <span className="bh-hairline-title">Gợi ý nhạc an ủi khi bạn buồn</span>
-          <span className="bh-hairline-sub">{shortLower} sẽ hỏi trước, không tự bật</span>
+          <span className="bh-hairline-sub">{characterShortName} sẽ hỏi trước, không tự bật</span>
         </div>
         <label className="bh-switch-label">
           <input
