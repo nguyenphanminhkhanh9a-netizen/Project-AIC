@@ -38,10 +38,10 @@
 }
 
 .messenger-header-main {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
 }
 
 .messenger-peer {
@@ -94,7 +94,7 @@
   flex: 0 0 auto;
   justify-content: flex-end;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .messenger-header-actions .messenger-icon-btn,
@@ -431,6 +431,23 @@
 /* ---------- 6. Sticker Popover (Monochrome 1px Hairline, Zero Shadow) ---------- */
 .overlay-controls-group {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bh-sticker-caret-btn {
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bh-sticker-popover-row:focus-visible,
+.bh-sticker-caret-btn:focus-visible,
+.messenger-header-actions .messenger-icon-btn:focus-visible {
+  outline: 1px solid var(--bh-line-bright);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .bh-sticker-popover {

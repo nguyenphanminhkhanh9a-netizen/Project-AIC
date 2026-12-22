@@ -8,6 +8,7 @@ import { ChatBubble } from '../components/ChatBubble';
 import { CompanionStage } from '../components/CompanionStage';
 import { FloatingLeftDock } from '../components/FloatingLeftDock';
 import { StageSubtitleStrip } from '../components/StageSubtitleStrip';
+import { TopGlassHeader } from '../components/TopGlassHeader';
 
 describe('Blue Hour v2 + Option A2 Redesign', () => {
   afterEach(() => {
@@ -280,5 +281,49 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
 
     expect(screen.queryByText('無理しないでね。')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Nhắn nhanh với Miku')).not.toBeInTheDocument();
+  });
+
+  it('closes Sticker Popover on outside click, reopens via caret without toggling overlay, and toggles overlay via Hiện Sticker row', async () => {
+    const user = userEvent.setup();
+    const onToggleOverlay = vi.fn();
+
+    render(
+      <TopGlassHeader
+        characterName="Nakano Miku"
+        sidecarState="ready"
+        host="127.0.0.1"
+        port={18080}
+        health={{
+          status: 'healthy',
+          version: '0.5.0',
+          environment: 'test',
+          active_sessions: 1,
+        }}
+        overlayState={{
+          visible: true,
+          alwaysOnTop: true,
+          clickThrough: false,
+          autoShowOnMinimize: true,
+        }}
+        onToggleOverlay={onToggleOverlay}
+        onToggleAlwaysOnTop={vi.fn()}
+        onToggleClickThrough={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('region', { name: 'Tùy chọn Sticker trên màn hình' })).toBeInTheDocument();
+
+    // Outside mousedown dismisses popover
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('region', { name: 'Tùy chọn Sticker trên màn hình' })).not.toBeInTheDocument();
+
+    // Separate caret button reopens popover without toggling overlay
+    await user.click(screen.getByRole('button', { name: 'Mở tùy chọn Sticker' }));
+    expect(screen.getByRole('region', { name: 'Tùy chọn Sticker trên màn hình' })).toBeInTheDocument();
+    expect(onToggleOverlay).not.toHaveBeenCalled();
+
+    // Clicking "Hiện Sticker" row inside popover triggers onToggleOverlay
+    await user.click(screen.getByRole('button', { name: 'Hiện Sticker' }));
+    expect(onToggleOverlay).toHaveBeenCalledTimes(1);
   });
 });

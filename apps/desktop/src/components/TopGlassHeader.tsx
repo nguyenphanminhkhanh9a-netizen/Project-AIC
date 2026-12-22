@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   AIAccessMode,
   AppUpdateStatus,
@@ -85,6 +85,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
 }) => {
   const [clockText, setClockText] = useState(() => formatClockHHMM(new Date()));
   const [popoverDismissed, setPopoverDismissed] = useState(false);
+  const overlayGroupRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -108,8 +109,21 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
         setPopoverDismissed(true);
       }
     };
+    const handleMouseDown = (event: MouseEvent) => {
+      if (
+        overlayGroupRef.current &&
+        event.target instanceof Node &&
+        !overlayGroupRef.current.contains(event.target)
+      ) {
+        setPopoverDismissed(true);
+      }
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleMouseDown);
+    };
   }, [showContextualStickerControls, popoverDismissed]);
 
   const isOnline = sidecarState === 'ready' && health?.status === 'healthy';
@@ -206,7 +220,11 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
           </button>
         )}
 
-        <div className="overlay-controls-group" aria-label="Điều khiển Sticker Overlay">
+        <div
+          ref={overlayGroupRef}
+          className="overlay-controls-group"
+          aria-label="Điều khiển Sticker Overlay"
+        >
           <button
             type="button"
             className="overlay-btn bh-header-text-btn"
@@ -218,8 +236,21 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
             }}
           >
             <span>{overlayState.visible ? 'Ẩn Sticker' : 'Mở Sticker'}</span>
-            <span className="bh-header-caret" aria-hidden="true">▾</span>
+            {!showContextualStickerControls && (
+              <span className="bh-header-caret" aria-hidden="true">▾</span>
+            )}
           </button>
+          {showContextualStickerControls && (
+            <button
+              type="button"
+              className="bh-header-text-btn bh-sticker-caret-btn"
+              aria-label="Mở tùy chọn Sticker"
+              aria-expanded={!popoverDismissed}
+              onClick={() => setPopoverDismissed((prev) => !prev)}
+            >
+              <span className="bh-header-caret" aria-hidden="true">▾</span>
+            </button>
+          )}
 
           {showContextualStickerControls && !popoverDismissed && (
             <div
@@ -229,7 +260,12 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
             >
               <div className="bh-sticker-popover-title">Sticker trên màn hình</div>
 
-              <div className="bh-sticker-popover-status">
+              <button
+                type="button"
+                className="bh-sticker-popover-row"
+                aria-pressed={overlayState.visible}
+                onClick={onToggleOverlay}
+              >
                 <span className="bh-sticker-popover-label">Hiện Sticker</span>
                 <span
                   className={`bh-switch ${overlayState.visible ? 'bh-switch--on' : ''}`}
@@ -237,7 +273,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
                 >
                   <span className="bh-switch-thumb" />
                 </span>
-              </div>
+              </button>
 
               <button
                 type="button"

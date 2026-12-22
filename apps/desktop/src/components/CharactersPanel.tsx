@@ -461,7 +461,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
               <h3 className="settings-section-title">Chế độ ảnh tĩnh dự phòng</h3>
               <p className="wardrobe-static-fallback-desc">
                 Nhân vật hiện đang dùng bộ ảnh tĩnh mặc định. Hãy nạp gói Visual Novel (.aicpack
-                hoặc thư mục) ở mục trên để mở khóa chớp mắt, nhép môi và 9 biểu cảm đầy đủ.
+                hoặc thư mục) ở cột bên phải để mở khóa chớp mắt, nhép môi và 9 biểu cảm đầy đủ.
               </p>
             </div>
           ) : !character ? (

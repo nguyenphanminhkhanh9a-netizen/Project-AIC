@@ -1650,6 +1650,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   </span>
                                   <input
                                     type="range"
+                                    className="settings-range"
                                     min={0.75}
                                     max={1.35}
                                     step={0.05}
@@ -1663,6 +1664,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                   </span>
                                   <input
                                     type="range"
+                                    className="settings-range"
                                     min={0}
                                     max={0.8}
                                     step={0.05}
