@@ -485,7 +485,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               const metaParts = [
                 REMINDER_TYPE_LABELS[item.reminder_type],
                 REPEAT_RULE_LABELS[item.repeat_rule],
-                formatDateTimeVi(item.due_at),
+                item.due_at ? formatDateTimeVi(item.due_at) : null,
                 REMINDER_STATUS_LABELS[item.status],
                 item.snoozed_until ? `hoãn tới ${formatDateTimeVi(item.snoozed_until)}` : null,
               ]

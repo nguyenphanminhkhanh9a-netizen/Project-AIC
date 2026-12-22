@@ -896,7 +896,7 @@
 .settings-byok-panel .updater-panel,
 .settings-byok-panel .updater-panel p,
 .settings-byok-panel .updater-panel li,
-.settings-byok-panel .updater-panel span,
+.settings-byok-panel .updater-panel span:not(.bh-section-heading-text),
 .settings-byok-panel .updater-panel button,
 .settings-byok-panel .updater-panel strong,
 .settings-byok-panel .updater-panel h4 {
