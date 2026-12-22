@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type {
   AIAccessMode,
   AppUpdateStatus,
   HealthResponse,
   OverlayState,
   PublicConfigResponse,
+  ScenePresetId,
   SidecarLifecycleState,
   VoicePipelineState,
 } from '../lib/types';
@@ -14,12 +15,12 @@ import {
   IconMouseLock,
   IconPin,
   IconRefresh,
-  IconSpark,
   IconSticker,
 } from './Icons';
 
 interface TopGlassHeaderProps {
   characterName: string;
+  activeScene?: ScenePresetId;
   sidecarState: SidecarLifecycleState;
   host: string | null;
   port: number | null;
@@ -46,8 +47,21 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   gemini: 'Gemini',
 };
 
+const SCENE_MOOD_TEXT: Record<ScenePresetId, string> = {
+  default: 'tuyết rơi nhẹ',
+  cozy_study: 'sương mù',
+  sunset_warm: 'hoàng hôn',
+};
+
+function formatClockHHMM(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   characterName,
+  activeScene = 'default',
   sidecarState,
   host,
   port,
@@ -64,6 +78,15 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   onToggleAlwaysOnTop,
   onToggleClickThrough,
 }) => {
+  const [clockText, setClockText] = useState(() => formatClockHHMM(new Date()));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setClockText(formatClockHHMM(new Date()));
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const isOnline = sidecarState === 'ready' && health?.status === 'healthy';
   const pillClass = isOnline
     ? 'status-pill status-pill--online'
@@ -98,13 +121,16 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   return (
     <header className="top-header">
       <div className="brand-group">
-        <div className="brand-badge" aria-hidden="true">
-          <IconSpark size={16} />
+        <div className={pillClass} role="status" aria-live="polite" title={technicalTooltip}>
+          <span className="status-dot" aria-hidden="true" />
+          <span className="bh-status-text">{statusText}</span>
         </div>
-        <div>
-          <h1 className="brand-title">Project AIC</h1>
-          <p className="brand-subtitle">{characterName}</p>
-        </div>
+        <span className="bh-header-sep" aria-hidden="true">·</span>
+        <h1 className="brand-title brand-subtitle">{characterName}</h1>
+        <span className="bh-header-sep" aria-hidden="true">·</span>
+        <span className="bh-header-meta">{clockText}</span>
+        <span className="bh-header-sep" aria-hidden="true">·</span>
+        <span className="bh-header-meta">{SCENE_MOOD_TEXT[activeScene] ?? SCENE_MOOD_TEXT.default}</span>
       </div>
 
       <div className="header-pills">
@@ -143,11 +169,6 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
             <span>Đang tải cập nhật {appUpdateStatus.percent}%</span>
           </span>
         )}
-
-        <div className={pillClass} role="status" aria-live="polite" title={technicalTooltip}>
-          <span className="status-dot" aria-hidden="true" />
-          <span>{statusText}</span>
-        </div>
 
         <div className="overlay-controls-group" aria-label="Điều khiển Sticker Overlay">
           {showContextualStickerControls && (

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { BlueHourRightPanel } from './components/BlueHourRightPanel';
 import { CharactersPanel, type OnnxVoicePackStatus } from './components/CharactersPanel';
 import {
   FloatingToastBanner,
@@ -40,6 +41,28 @@ export function App() {
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [chatWidthPx, setChatWidthPx] = useState(388);
   const [isResizingChat, setIsResizingChat] = useState(false);
+  const [backdropScrim, setBackdropScrim] = useState<number>(() => {
+    try {
+      const saved = window.localStorage?.getItem('aic_backdrop_scrim');
+      const parsed = saved !== null ? Number(saved) : NaN;
+      if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 0.7) {
+        return parsed;
+      }
+    } catch {
+      // ignore storage read errors in restricted environments
+    }
+    return 0.08;
+  });
+
+  const handleBackdropScrimChange = useCallback((nextOpacity: number) => {
+    const clamped = Math.max(0, Math.min(0.7, Math.round(nextOpacity * 100) / 100));
+    setBackdropScrim(clamped);
+    try {
+      window.localStorage?.setItem('aic_backdrop_scrim', String(clamped));
+    } catch {
+      // ignore storage write errors
+    }
+  }, []);
   const [overlayState, setOverlayState] = useState<OverlayState>({
     visible: false,
     alwaysOnTop: true,
@@ -352,6 +375,7 @@ export function App() {
         <ToastViewport />
         <TopGlassHeader
         characterName={characterName}
+        activeScene={activeScene}
         sidecarState={sidecarStatus.state}
         host={connection?.host ?? sidecarStatus.host}
         port={connection?.port ?? sidecarStatus.port}
@@ -465,6 +489,7 @@ export function App() {
           mouthLevel={mouthLevel}
           emotionLabel={activePreset.labelVi}
           scene={activeScene}
+          scrimOpacity={backdropScrim}
           effects={activeEffects}
           transitionMs={transitionMs}
           loadVnAssetBlob={loadVnAssetBlob}
@@ -569,7 +594,12 @@ export function App() {
           </div>
         )}
 
-        <FloatingLeftDock activeTab={activeTab} onSelectTab={setActiveTab} />
+        <FloatingLeftDock
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          chatCollapsed={chatCollapsed}
+          onToggleChatCollapsed={() => setChatCollapsed((prev) => !prev)}
+        />
 
         {activeTab === 'settings' ? (
           <ProviderSettingsPanel
@@ -679,29 +709,40 @@ export function App() {
             onBackToStage={() => setActiveTab('stage')}
           />
         ) : chatCollapsed ? (
-          <button
-            type="button"
-            className="messenger-reopen-fab"
-            aria-label="Mở khung chat"
-            title="Mở lại khung chat Messenger"
-            onClick={() => setChatCollapsed(false)}
-          >
-            {isThinking && <span className="messenger-reopen-dot" aria-hidden="true" />}
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          <>
+            <BlueHourRightPanel
+              activeScene={activeScene}
+              scrimOpacity={backdropScrim}
+              activeMemoryCount={memoryState.memories.filter((item) => item.status === 'active').length}
+              characterShortName={characterName === 'Nakano Miku' ? 'Miku' : characterName.split(' ')[0] || characterName}
+              onSelectScene={selectScene}
+              onChangeScrimOpacity={handleBackdropScrimChange}
+              onOpenMemories={() => setActiveTab('memory')}
+            />
+            <button
+              type="button"
+              className="messenger-reopen-fab"
+              aria-label="Mở khung chat"
+              title="Mở lại khung chat Messenger"
+              onClick={() => setChatCollapsed(false)}
             >
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-            <span>Mở chat</span>
-          </button>
+              {isThinking && <span className="messenger-reopen-dot" aria-hidden="true" />}
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>Mở chat</span>
+            </button>
+          </>
         ) : (
           <MessengerChatPanel
             characterId={currentCharacterId}

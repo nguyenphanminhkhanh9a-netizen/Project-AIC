@@ -1,0 +1,1053 @@
+/* ============================================================================
+ * PROJECT AIC — BLUE HOUR v2 + OPTION A2 (MONOCHROME EDITORIAL)
+ * Single-source visual layer conforming strictly to docs/DESIGN_RULES_BLUE_HOUR.md
+ * ============================================================================ */
+
+/* ---------- 0. Global Calm Base & Anti-AI-Slop Resets ---------- */
+html,
+body {
+  background: var(--bh-sky-1);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-weight: 300;
+  -webkit-font-smoothing: antialiased;
+}
+
+.aura-pink,
+.aura-lavender {
+  display: none !important;
+}
+
+/* ---------- 1. Stage Backdrop, Adaptive Scrim & Snow ---------- */
+.stage-backdrop {
+  background: linear-gradient(
+    180deg,
+    var(--bh-sky-1) 0%,
+    var(--bh-sky-2) 44%,
+    var(--bh-sky-3) 74%,
+    var(--bh-fog) 100%
+  );
+}
+
+.bh-stage-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: rgba(6, 10, 18, var(--bh-scrim-alpha, 0.22));
+  transition: background 240ms ease;
+}
+
+.bh-snow-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.stage-scene-layer.is-active {
+  opacity: 1;
+}
+
+.stage-vignette {
+  z-index: 4;
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    transparent 50%,
+    rgba(4, 8, 16, 0.42) 100%
+  );
+}
+
+.sidecar-banner {
+  background: rgba(7, 11, 18, 0.84);
+  border-bottom: 1px solid var(--bh-line);
+  box-shadow: none;
+}
+
+.sidecar-banner .overlay-btn {
+  border-radius: var(--radius-sm);
+}
+
+.bh-stage-bottom-fog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44%;
+  pointer-events: none;
+  z-index: 5;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(7, 12, 22, 0.62) 48%,
+    rgba(7, 12, 22, 0.90) 82%,
+    #070c16 100%
+  );
+}
+
+.stage-watermark {
+  color: var(--text-watermark);
+  font-family: var(--font-jp);
+  font-weight: 400;
+  letter-spacing: 0.24em;
+}
+
+.character-sprite-img {
+  filter: saturate(0.84) brightness(0.92) drop-shadow(0 12px 32px rgba(4, 8, 16, 0.45));
+}
+
+/* ---------- 2. Whisper-Quiet Top Bar (Blue Hour v2) ---------- */
+.top-header {
+  height: 52px;
+  padding: 0 24px;
+  background: rgba(6, 10, 17, 0.46);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--bh-line);
+  box-shadow: none;
+}
+
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-title,
+.brand-title.brand-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  color: var(--text-primary);
+}
+
+.bh-header-sep {
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.bh-header-meta {
+  font-size: 12px;
+  font-weight: 300;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.status-pill {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 300;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+
+.status-pill--online .status-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--status-online);
+  box-shadow: 0 0 8px rgba(143, 179, 160, 0.7);
+}
+
+.status-pill--warn .status-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--status-warn);
+  box-shadow: none;
+}
+
+.status-pill--error .status-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--status-error);
+  box-shadow: none;
+}
+
+.overlay-controls-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.overlay-btn,
+.overlay-toggle-chip,
+.header-update-pill {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.05em;
+  box-shadow: none;
+  transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+}
+
+.overlay-btn:hover,
+.overlay-toggle-chip:hover,
+.header-update-pill:hover {
+  border-color: var(--bh-line-strong);
+  background: var(--bh-hover-bg);
+  color: var(--text-primary);
+  box-shadow: none;
+  transform: none;
+}
+
+.overlay-toggle-chip--active,
+.overlay-btn[aria-pressed='true'] {
+  background: var(--bh-active-bg);
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.header-update-pill--ready,
+.header-update-pill--available {
+  border-color: rgba(233, 183, 168, 0.4);
+  color: var(--bh-accent-coral);
+  background: var(--bh-accent-coral-soft);
+}
+
+/* ---------- 3. Left Block — Option A Editorial Monolith (152px · 8px · 1px · 0 shadow) ---------- */
+.left-dock.bh-option-a-left {
+  position: fixed;
+  left: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 152px;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--bh-line);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  z-index: 32;
+}
+
+.bh-dock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
+.left-dock.bh-option-a-left .dock-item {
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 300;
+  letter-spacing: 0.04em;
+  position: relative;
+  box-shadow: none;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.left-dock.bh-option-a-left .dock-item:hover {
+  background: var(--bh-hover-bg);
+  color: var(--text-secondary);
+}
+
+.left-dock.bh-option-a-left .dock-item--active {
+  background: var(--bh-active-bg);
+  color: var(--text-primary);
+  font-weight: 400;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.left-dock.bh-option-a-left .dock-item--active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--bh-line-bright);
+}
+
+.dock-item-label {
+  text-transform: lowercase;
+}
+
+.left-dock.bh-option-a-left .dock-item::after {
+  content: attr(data-index);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.left-dock.bh-option-a-left .dock-item--active::after {
+  color: var(--text-secondary);
+}
+
+.bh-dock-divider {
+  height: 1px;
+  width: calc(100% - 4px);
+  margin: 8px 2px;
+  background: var(--bh-line);
+}
+
+.bh-dock-mode-btn {
+  width: 100%;
+  height: auto;
+  padding: 6px 10px 4px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+  transition: color 160ms ease, background 160ms ease;
+}
+
+.bh-dock-mode-btn:hover {
+  background: var(--bh-hover-bg);
+  color: var(--text-primary);
+}
+
+.bh-dock-mode-btn span.is-active {
+  color: var(--text-primary);
+  font-weight: 400;
+}
+
+/* ---------- 4. Right Block — Option A2 (Scene + Scrim + Memories · Zero Emotion Buttons) ---------- */
+.bh-right-panel {
+  position: fixed;
+  right: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 204px;
+  border-radius: var(--radius-md);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--bh-line);
+  box-shadow: none;
+  overflow: hidden;
+  z-index: 26;
+}
+
+.bh-right-sec {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.bh-right-sec:last-child {
+  border-bottom: 0;
+}
+
+.bh-right-k {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.bh-right-k-btn {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  padding: 0;
+  transition: color 160ms ease;
+}
+
+.bh-right-k-btn:hover {
+  color: var(--text-primary);
+}
+
+.bh-right-scene-val {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.bh-right-scene-val strong {
+  font-weight: 400;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.bh-right-scene-val span {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.bh-scene-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-bottom: 12px;
+}
+
+.bh-scene-seg-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 2px;
+  text-align: left;
+  color: var(--text-muted);
+  transition: color 160ms ease;
+}
+
+.bh-scene-seg-btn:hover {
+  color: var(--text-secondary);
+}
+
+.bh-scene-seg-bar {
+  height: 3px;
+  width: 100%;
+  border-radius: 1px;
+  background: var(--bh-line-strong);
+  transition: background 160ms ease;
+}
+
+.bh-scene-seg-btn.is-active .bh-scene-seg-bar {
+  background: var(--text-primary);
+}
+
+.bh-scene-seg-label {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bh-scene-seg-btn.is-active .bh-scene-seg-label {
+  color: var(--text-primary);
+}
+
+.bh-scrim-control {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.bh-scrim-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.bh-mono-val {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.bh-scrim-control input[type='range'] {
+  width: 100%;
+  height: 3px;
+  accent-color: var(--text-primary);
+  cursor: pointer;
+}
+
+.bh-right-mem-row {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 2px 0;
+  color: var(--text-secondary);
+  transition: color 160ms ease;
+}
+
+.bh-right-mem-row:hover {
+  color: var(--text-primary);
+}
+
+.bh-right-mem-row strong {
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.bh-right-mem-row span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.bh-right-reopen {
+  position: fixed;
+  right: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--bh-line);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  z-index: 26;
+}
+
+.bh-right-reopen:hover {
+  color: var(--text-primary);
+  border-color: var(--bh-line-strong);
+}
+
+/* Reopen Chat button (monochrome Option A, bottom-right) */
+.messenger-reopen-fab {
+  right: 24px;
+  bottom: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--bh-line-strong);
+  color: var(--text-primary);
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+}
+
+.messenger-reopen-fab:hover {
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  border-color: var(--bh-invert-bg);
+  box-shadow: none;
+}
+
+.messenger-reopen-dot {
+  background: var(--bh-accent-coral);
+  box-shadow: none;
+}
+
+/* ---------- 5. Filmic Stage Subtitle Strip (Blue Hour v2) ---------- */
+.stage-subtitle-strip {
+  z-index: 20;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.stage-companion-capsule {
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: rgba(7, 11, 18, 0.70);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--bh-line);
+  box-shadow: none;
+}
+
+.stage-companion-divider {
+  background: var(--bh-line);
+}
+
+.stage-subtitle-strip--active .stage-companion-capsule {
+  border-color: var(--bh-line-strong);
+  box-shadow: none;
+}
+
+.stage-subtitle-speaker {
+  color: var(--text-primary);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.stage-subtitle-emotion {
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--bh-line);
+  color: var(--text-secondary);
+  font-weight: 300;
+}
+
+.stage-subtitle-text {
+  color: var(--text-primary);
+  font-weight: 300;
+  line-height: 1.6;
+}
+
+.wave-bar {
+  background: var(--text-secondary);
+}
+
+.waveform--speaking .wave-bar {
+  background: var(--bh-accent-coral);
+}
+
+.stage-mic-pill {
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--bh-line-strong);
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+
+.stage-mic-pill.handsfree-btn--active {
+  background: rgba(233, 183, 168, 0.12);
+  border-color: rgba(233, 183, 168, 0.42);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.stage-mic-pill.handsfree-btn--hearing {
+  border-color: var(--bh-accent-coral);
+  box-shadow: 0 0 0 2px rgba(233, 183, 168, 0.22);
+}
+
+.stage-mic-dot {
+  background: var(--text-faint);
+}
+
+.stage-mic-pill.handsfree-btn--active .stage-mic-dot {
+  background: var(--bh-accent-coral);
+  box-shadow: 0 0 6px var(--bh-accent-coral);
+}
+
+.stage-stop-pill {
+  border-radius: var(--radius-sm);
+  background: rgba(214, 147, 141, 0.14);
+  border: 1px solid rgba(214, 147, 141, 0.4);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+/* ---------- 6. Monochrome Messenger Chat & Hover-Only Japanese ---------- */
+.messenger-panel {
+  border-radius: var(--radius-md);
+  background: var(--bh-surface-strong);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--bh-line);
+  box-shadow: none;
+}
+
+.messenger-header {
+  border-bottom: 1px solid var(--bh-line);
+  background: transparent;
+  padding: 12px 14px;
+}
+
+.messenger-header-main {
+  flex-wrap: wrap;
+  row-gap: 8px;
+  column-gap: 8px;
+}
+
+.messenger-peer {
+  flex: 1 1 100%;
+}
+
+.messenger-peer-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.messenger-peer-status {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.messenger-header-actions {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.messenger-collapse-btn {
+  margin-left: auto;
+}
+
+.messenger-online-dot {
+  background: var(--status-online);
+  border-color: var(--bh-sky-1);
+}
+
+.messenger-icon-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 400;
+  box-shadow: none;
+}
+
+.messenger-icon-btn:hover {
+  border-color: var(--bh-line-strong);
+  background: var(--bh-hover-bg);
+  color: var(--text-primary);
+}
+
+.messenger-icon-btn--active {
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  border-color: var(--bh-invert-bg);
+}
+
+.vn-latency-pill {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+
+/* Remove neon pink user bubbles -> restrained monochrome editorial bubbles */
+.chat-bubble {
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  font-weight: 300;
+  line-height: 1.65;
+}
+
+.chat-bubble--user {
+  background: rgba(236, 239, 244, 0.08);
+  border: 1px solid var(--bh-line-strong);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.chat-bubble--assistant {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--bh-line);
+  border-left: 2px solid var(--bh-line-strong);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.chat-bubble-tag {
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--bh-line);
+  color: var(--text-muted);
+}
+
+/* Locked Owner Decision: Japanese subtitle in Chat hidden by default, revealed cleanly on hover/focus */
+.chat-bubble-text-ja {
+  font-family: var(--font-jp);
+  font-size: 12px;
+  color: var(--text-muted);
+  max-height: 0;
+  opacity: 0;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0 solid transparent;
+  overflow: hidden;
+  transition: max-height 240ms ease, opacity 220ms ease, margin-top 220ms ease, padding-top 220ms ease;
+}
+
+.chat-bubble-row:hover .chat-bubble-text-ja,
+.chat-bubble-row:focus-within .chat-bubble-text-ja {
+  max-height: 14rem;
+  opacity: 0.78;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--bh-line);
+}
+
+.messenger-composer {
+  border-top: 1px solid var(--bh-line);
+  background: transparent;
+}
+
+.composer-input {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+}
+
+.composer-input:focus {
+  border-color: var(--bh-line-strong);
+  box-shadow: none;
+}
+
+.messenger-send-circle-btn {
+  border-radius: var(--radius-sm);
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  border: 1px solid var(--bh-invert-bg);
+  box-shadow: none;
+}
+
+.messenger-send-circle-btn:disabled {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--bh-line);
+  color: var(--text-faint);
+}
+
+.messenger-stop-circle-btn {
+  border-radius: var(--radius-sm);
+  background: rgba(214, 147, 141, 0.16);
+  border: 1px solid rgba(214, 147, 141, 0.45);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.messenger-session-card {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.025);
+  box-shadow: none;
+}
+
+.messenger-session-card--active {
+  border-color: var(--bh-line-strong);
+  background: var(--bh-active-bg);
+}
+
+.messenger-session-badge,
+.messenger-session-cta {
+  color: var(--bh-accent-coral);
+  background: transparent;
+  border: 0;
+}
+
+/* ---------- 7. Music Disc Widget (Quiet Monochrome Blue Hour) ---------- */
+.music-disc-widget,
+.music-disc-mini-trigger,
+.music-disc-collapsed-badge,
+.music-disc-drawer {
+  border-radius: var(--radius-md);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--bh-line);
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+
+.music-disc-mini-trigger {
+  border-radius: var(--radius-sm);
+}
+
+.music-disc-mini-trigger:hover,
+.music-disc-collapsed-badge:hover {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+  background: var(--bh-active-bg);
+  box-shadow: none;
+}
+
+.music-disc-btn--active,
+.music-disc-mood-tab--active {
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  border-color: var(--bh-invert-bg);
+}
+
+/* ---------- 8. Sub-Pages (Memory · Characters · Settings · Proactive · Updater) ---------- */
+/* Ensure clean clearance past 152px Option A Left Block (24 + 152 + 20 = 196px) */
+.memory-panel,
+.characters-panel,
+.settings-byok-panel {
+  margin-left: 196px;
+  width: calc(100% - 220px);
+  max-width: 1180px;
+  border-radius: var(--radius-md);
+  background: var(--bh-surface-strong);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--bh-line);
+  box-shadow: none;
+}
+
+.memory-panel h2,
+.characters-panel-title,
+.settings-byok-panel h2 {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+/* Flatten heavy nested cards inside sub-pages into clean hairline sections */
+.settings-section,
+.memory-hud-summary,
+.memory-form-section,
+.memory-cards-section,
+.memory-card,
+.characters-card,
+.proactive-section,
+.songbook-section,
+.vn-modpack-section {
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--bh-line);
+  box-shadow: none;
+}
+
+/* Monochrome primary & danger buttons across all sub-pages */
+.settings-primary-btn,
+.memory-submit-btn {
+  border-radius: var(--radius-sm);
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  border: 1px solid var(--bh-invert-bg);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.settings-primary-btn:hover:not(:disabled),
+.memory-submit-btn:hover:not(:disabled) {
+  background: #ffffff;
+  color: #060a12;
+  box-shadow: none;
+  transform: none;
+}
+
+.settings-danger-btn,
+.memory-delete-btn {
+  border-radius: var(--radius-sm);
+  background: rgba(214, 147, 141, 0.1);
+  border: 1px solid rgba(214, 147, 141, 0.32);
+  color: #e9b5b0;
+  box-shadow: none;
+}
+
+.btn-glass-subtle,
+.settings-secondary-btn,
+.memory-switch-btn,
+.memory-filter-chip,
+.settings-subtab-btn {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+
+.memory-switch-btn--on,
+.memory-filter-chip--active,
+.settings-subtab-btn--active,
+.settings-source-card--active,
+.emotion-btn--active,
+.scene-btn--active {
+  background: var(--bh-active-bg);
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.settings-input,
+.memory-textarea,
+select.settings-input {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line);
+  background: rgba(4, 8, 15, 0.72);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.settings-input:focus,
+.memory-textarea:focus {
+  border-color: var(--bh-line-strong);
+  box-shadow: none;
+}
+
+/* Calm Bond indicator (no neon pink bar) */
+.bond-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bh-line);
+}
+
+.bond-fill {
+  background: var(--text-primary);
+  box-shadow: none;
+}
+
+.bond-percent {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* ---------- 9. Toast, Banners & Overlay Context Menu ---------- */
+.toast-notice,
+.floating-toast-banner,
+.proactive-notice-banner,
+.soul-setup-modal {
+  border-radius: var(--radius-md);
+  background: var(--bh-surface-strong);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--bh-line-strong);
+  box-shadow: none;
+}
+
+.overlay-context-menu {
+  border-radius: var(--radius-md);
+  background: rgba(7, 11, 18, 0.90);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--bh-line-strong);
+  box-shadow: none;
+}
+
+.overlay-context-item:hover {
+  background: var(--bh-active-bg);
+  color: var(--text-primary);
+}
+
+/* Responsive safety for narrower desktop windows (1024px–1200px) */
+@media (max-width: 1180px) {
+  .left-dock.bh-option-a-left {
+    left: 14px;
+    width: 136px;
+  }
+  .bh-right-panel {
+    right: 14px;
+    width: 186px;
+  }
+  .memory-panel,
+  .characters-panel,
+  .settings-byok-panel {
+    margin-left: 164px;
+    width: calc(100% - 180px);
+  }
+}

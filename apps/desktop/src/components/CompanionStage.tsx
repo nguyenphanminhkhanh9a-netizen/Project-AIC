@@ -12,13 +12,14 @@ import type {
   VnRenderState,
 } from '../lib/types';
 import { AvatarStage } from './AvatarStage';
+import { BlueHourSnowCanvas } from './BlueHourSnowCanvas';
 import { EmotionEffectsLayer } from './EmotionEffectsLayer';
 import { MusicDiscWidget } from './MusicDiscWidget';
 
 const SCENE_BACKGROUNDS: Record<ScenePresetId, { url: string; label: string }> = {
-  default: { url: sakuraNightScene, label: 'Đêm Anh Đào' },
-  cozy_study: { url: cozyStudyScene, label: 'Góc Học Tập Đêm' },
-  sunset_warm: { url: sunsetWarmScene, label: 'Hoàng Hôn Ấm' },
+  default: { url: sakuraNightScene, label: 'Giờ xanh' },
+  cozy_study: { url: cozyStudyScene, label: 'Sương mù' },
+  sunset_warm: { url: sunsetWarmScene, label: 'Hoàng hôn' },
 };
 
 interface CompanionStageProps {
@@ -30,6 +31,7 @@ interface CompanionStageProps {
   mouthLevel?: MouthLevel;
   emotionLabel: string;
   scene?: ScenePresetId;
+  scrimOpacity?: number;
   effects?: string[];
   transitionMs?: number;
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
@@ -65,6 +67,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   mouthLevel = 0,
   emotionLabel,
   scene = 'default',
+  scrimOpacity = 0.22,
   effects = [],
   transitionMs = 260,
   loadVnAssetBlob,
@@ -86,6 +89,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
     <div
       className={`stage-backdrop stage-scene--${scene}`}
       data-scene={scene}
+      style={{ '--bh-scrim-alpha': String(scrimOpacity) } as React.CSSProperties}
       aria-label="Sân khấu nhân vật"
     >
       <div className="stage-scene-layers" aria-hidden="true">
@@ -104,9 +108,10 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           );
         })}
       </div>
+      <div className="bh-stage-scrim" aria-hidden="true" />
+      <BlueHourSnowCanvas active={scene === 'default' || scene === 'sunset_warm'} />
       <div className="stage-vignette" aria-hidden="true" />
-      <div className="aura-pink" aria-hidden="true" />
-      <div className="aura-lavender" aria-hidden="true" />
+      <div className="bh-stage-bottom-fog" aria-hidden="true" />
       <EmotionEffectsLayer effects={effects} />
       <p className="stage-watermark" aria-hidden="true">
         {stageKanji}
