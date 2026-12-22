@@ -15,7 +15,6 @@ import {
   IconMouseLock,
   IconPin,
   IconRefresh,
-  IconSticker,
 } from './Icons';
 
 interface TopGlassHeaderProps {
@@ -33,6 +32,9 @@ interface TopGlassHeaderProps {
   voiceState?: VoicePipelineState;
   overlayState: OverlayState;
   appUpdateStatus?: AppUpdateStatus | null;
+  showOpenChatButton?: boolean;
+  isThinking?: boolean;
+  onOpenChat?: () => void;
   onOpenUpdatesTab?: () => void;
   onRestartToUpdate?: () => void;
   onToggleOverlay: () => void;
@@ -72,6 +74,9 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   wsConnected,
   overlayState,
   appUpdateStatus = null,
+  showOpenChatButton = false,
+  isThinking = false,
+  onOpenChat,
   onOpenUpdatesTab,
   onRestartToUpdate,
   onToggleOverlay,
@@ -170,6 +175,19 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
           </span>
         )}
 
+        {showOpenChatButton && onOpenChat && (
+          <button
+            type="button"
+            className="bh-header-text-btn"
+            aria-label="Mở khung chat"
+            title="Mở lại khung trò chuyện"
+            onClick={onOpenChat}
+          >
+            {isThinking && <span className="messenger-reopen-dot" aria-hidden="true" />}
+            <span>khung chat</span>
+          </button>
+        )}
+
         <div className="overlay-controls-group" aria-label="Điều khiển Sticker Overlay">
           {showContextualStickerControls && (
             <>
@@ -180,7 +198,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
                 title="Giữ Sticker luôn nổi trên cùng"
                 onClick={onToggleAlwaysOnTop}
               >
-                <IconPin size={13} />
+                <IconPin size={12} />
                 <span>Luôn nổi</span>
               </button>
 
@@ -191,7 +209,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
                 title="Khóa chạm xuyên chuột vào Sticker (tắt tại đây nếu muốn kéo thả lại)"
                 onClick={onToggleClickThrough}
               >
-                <IconMouseLock size={13} />
+                <IconMouseLock size={12} />
                 <span>Khóa chạm</span>
               </button>
             </>
@@ -199,12 +217,12 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
 
           <button
             type="button"
-            className="overlay-btn"
+            className="overlay-btn bh-header-text-btn"
             aria-pressed={overlayState.visible}
             onClick={onToggleOverlay}
           >
-            <IconSticker size={14} />
             <span>{overlayState.visible ? 'Ẩn Sticker' : 'Mở Sticker'}</span>
+            <span className="bh-header-caret" aria-hidden="true">▾</span>
           </button>
         </div>
       </div>

@@ -7,6 +7,7 @@ import { BlueHourSnowCanvas } from '../components/BlueHourSnowCanvas';
 import { ChatBubble } from '../components/ChatBubble';
 import { CompanionStage } from '../components/CompanionStage';
 import { FloatingLeftDock } from '../components/FloatingLeftDock';
+import { StageSubtitleStrip } from '../components/StageSubtitleStrip';
 
 describe('Blue Hour v2 + Option A2 Redesign', () => {
   afterEach(() => {
@@ -201,5 +202,59 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
 
     unmount();
     expect(cancelSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders inline BlueHourSceneBackdrop pine forest and moon inside scene layers without external URL dependencies', () => {
+    const { container } = render(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="Bình tĩnh"
+        scene="default"
+      />,
+    );
+
+    const defaultLayer = container.querySelector('[data-scene-layer="default"]');
+    expect(defaultLayer?.querySelector('.bh-scene-moon')).not.toBeNull();
+    expect(defaultLayer?.querySelectorAll('.bh-trees-far polygon').length).toBeGreaterThan(20);
+    expect(defaultLayer?.querySelectorAll('.bh-trees-near polygon').length).toBeGreaterThan(10);
+  });
+
+  it('renders borderless Film Mode hairline composer when chatCollapsed=true and keeps dialogueJa scoped to Film Mode', async () => {
+    const user = userEvent.setup();
+    const onSendMessage = vi.fn();
+
+    const { rerender } = render(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="An ủi"
+        dialogueVi="Đừng ép mình quá nhé."
+        dialogueJa="無理しないでね。"
+        lastUserMessage="Hôm nay mình mệt quá"
+        chatCollapsed={true}
+        onSendMessage={onSendMessage}
+      />,
+    );
+
+    expect(screen.getByText('無理しないでね。')).toBeInTheDocument();
+    expect(screen.getByText('“Hôm nay mình mệt quá”')).toBeInTheDocument();
+    const input = screen.getByLabelText('Nhắn nhanh với Miku');
+    await user.type(input, 'Chào Miku{Enter}');
+    expect(onSendMessage).toHaveBeenCalledWith('Chào Miku');
+
+    rerender(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="An ủi"
+        dialogueVi="Đừng ép mình quá nhé."
+        dialogueJa="無理しないでね。"
+        lastUserMessage="Hôm nay mình mệt quá"
+        chatCollapsed={false}
+        onSendMessage={onSendMessage}
+      />,
+    );
+
+    expect(screen.queryByText('無理しないでね。')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Nhắn nhanh với Miku')).not.toBeInTheDocument();
   });
 });

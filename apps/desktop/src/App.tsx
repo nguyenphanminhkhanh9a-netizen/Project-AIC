@@ -93,6 +93,7 @@ export function App() {
     transitionMs,
     activeAssetId,
     activePreset,
+    dialogueJa,
     dialogueVi,
     isThinking,
     isSpeakingAudio,
@@ -371,9 +372,12 @@ export function App() {
     providerSettings.profiles.find((profile) => profile.capability === 'llm') ??
     null;
 
+  const lastUserMessage =
+    history.find((entry) => entry.role === 'user')?.textVi?.trim() ?? null;
+
   return (
     <ToastProvider>
-      <div className="app-shell">
+      <div className={`app-shell ${activeTab !== 'stage' ? 'app-shell--subpage' : ''}`}>
         <ToastViewport />
         <TopGlassHeader
         characterName={characterName}
@@ -390,6 +394,9 @@ export function App() {
         voiceState={voiceState}
         overlayState={overlayState}
         appUpdateStatus={appUpdater.status}
+        showOpenChatButton={activeTab === 'stage' && chatCollapsed}
+        isThinking={isThinking}
+        onOpenChat={() => setChatCollapsed(false)}
         onOpenUpdatesTab={() => {
           setSettingsInitialTab('updates');
           setSettingsTabNavNonce((n) => n + 1);
@@ -492,6 +499,7 @@ export function App() {
           emotionLabel={activePreset.labelVi}
           scene={activeScene}
           scrimOpacity={backdropScrim}
+          subpageActive={activeTab !== 'stage'}
           effects={activeEffects}
           transitionMs={transitionMs}
           loadVnAssetBlob={loadVnAssetBlob}
@@ -513,6 +521,8 @@ export function App() {
             characterDisplayName={characterName}
             emotionLabel={activePreset.labelVi}
             dialogueVi={dialogueVi}
+            dialogueJa={dialogueJa}
+            lastUserMessage={lastUserMessage}
             isSpeakingAudio={isSpeakingAudio}
             isThinking={isThinking}
             handsFreeEnabled={handsFreeEnabled}
@@ -521,6 +531,7 @@ export function App() {
             voiceError={voiceError}
             missingKeyError={missingKeyError}
             chatCollapsed={chatCollapsed}
+            onSendMessage={sendMessage}
             onToggleHandsFree={() => {
               void toggleHandsFree();
             }}
@@ -711,40 +722,15 @@ export function App() {
             onBackToStage={() => setActiveTab('stage')}
           />
         ) : chatCollapsed ? (
-          <>
-            <BlueHourRightPanel
-              activeScene={activeScene}
-              scrimOpacity={backdropScrim}
-              activeMemoryCount={memoryState.memories.filter((item) => item.status === 'active').length}
-              characterShortName={characterName === 'Nakano Miku' ? 'Miku' : characterName.split(' ')[0] || characterName}
-              onSelectScene={selectScene}
-              onChangeScrimOpacity={handleBackdropScrimChange}
-              onOpenMemories={() => setActiveTab('memory')}
-            />
-            <button
-              type="button"
-              className="messenger-reopen-fab"
-              aria-label="Mở khung chat"
-              title="Mở lại khung chat Messenger"
-              onClick={() => setChatCollapsed(false)}
-            >
-              {isThinking && <span className="messenger-reopen-dot" aria-hidden="true" />}
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-              <span>Mở chat</span>
-            </button>
-          </>
+          <BlueHourRightPanel
+            activeScene={activeScene}
+            scrimOpacity={backdropScrim}
+            activeMemoryCount={memoryState.memories.filter((item) => item.status === 'active').length}
+            characterShortName={characterName === 'Nakano Miku' ? 'Miku' : characterName.split(' ')[0] || characterName}
+            onSelectScene={selectScene}
+            onChangeScrimOpacity={handleBackdropScrimChange}
+            onOpenMemories={() => setActiveTab('memory')}
+          />
         ) : (
           <MessengerChatPanel
             characterId={currentCharacterId}

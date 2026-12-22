@@ -57,9 +57,9 @@ export const MOOD_PRESETS: Record<EmotionKey, MoodPreset> = {
     badgeText: 'Ngại ngùng · blush',
     state: 'speaking',
     intensity: 0.75,
-    dialogueJa: '「おかえりなさい… このピンクとダークの色合い、すごく落ち着くね。少しお話しよ？」',
+    dialogueJa: '「おかえりなさい… 静かなブルーアワーだね。今日はどんな一日だった？」',
     dialogueVi:
-      '“Chào mừng cậu về nhà… Tông hồng trên nền tối này nhìn êm mắt quá nhỉ. Mình trò chuyện một chút nhé?”',
+      '“Chào mừng cậu về nhà… Đêm giờ xanh yên tĩnh quá nhỉ. Hôm nay cậu thấy thế nào?”',
   },
   happy: {
     emotion: 'happy',

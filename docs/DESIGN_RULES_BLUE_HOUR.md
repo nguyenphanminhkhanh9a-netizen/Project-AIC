@@ -40,14 +40,16 @@ Mọi component bắt buộc dùng CSS variables từ `apps/desktop/src/styles/t
 
 ## 3. Quy chuẩn bố cục Golden Screen (Phương án A2 + Blue Hour v2)
 
-1. **Thanh trên cùng (`TopGlassHeader`):** Mảnh (`52px`), không hộp viền dày, không nút hồng rực.
-2. **Khối Trái (`FloatingLeftDock` — Option A):** `152px`, `radius: 8px`, viền `1px`, **0 box-shadow**, đánh số `01–04` (`Sân khấu`, `Ký ức`, `Nhân vật`, `Cài đặt`), vạch đứng trắng `2px` bên trái mục chọn, chân khối có nút chuyển nhanh `Phim / Chat ›`.
-3. **Khối Phải (`BlueHourRightPanel` — Option A2):** `204px`, `radius: 8px`, viền `1px`, **0 box-shadow**. **KHÔNG có 4 nút bấm Tâm trạng**. Chỉ gồm 2 ngăn ngăn cách bằng đường kẻ `1px`:
-   - `Khung cảnh` (chọn nhanh 3 cảnh + thanh chỉnh mảnh **Lớp phủ bảo vệ nền sáng/động** 0–70%).
+1. **Thanh trên cùng (`TopGlassHeader`):** Nổi trong suốt (`position: fixed`, `56px`, không thanh nền đặc chắn bầu trời), hiển thị tối giản bên trái (`● Đã kết nối · Nakano Miku · 21:44 · tuyết rơi nhẹ`) và liên kết chữ mảnh bên phải (`khung chat`, `Mở Sticker ▾`).
+2. **Nền Giờ Xanh (`BlueHourSceneBackdrop` + `BlueHourSnowCanvas`):** Rừng thông hai tầng (`46` cây xa + `22` cây gần) vẽ nội tuyến bằng SVG xác định, vầng trăng mờ, sương chân trời và tuyết rơi nhẹ — không phụ thuộc URL dữ liệu ngoài, không bokeh/lấp lánh hồng.
+3. **Khối Trái (`FloatingLeftDock` — Option A):** `152px`, `radius: 8px`, viền `1px`, **0 box-shadow**, đánh số `01–04` (`Sân khấu`, `Ký ức`, `Nhân vật`, `Cài đặt`), vạch đứng trắng `2px` bên trái mục chọn, chân khối có nút chuyển nhanh `Phim / Chat ›`.
+4. **Khối Phải (`BlueHourRightPanel` — Option A2):** `204px`, `radius: 8px`, viền `1px`, **0 box-shadow**. **KHÔNG có 4 nút bấm Tâm trạng**. Chỉ gồm 2 ngăn ngăn cách bằng đường kẻ `1px`:
+   - `Khung cảnh` (chọn nhanh 3 cảnh + thanh chỉnh đơn sắc mảnh **Lớp phủ bảo vệ nền sáng/động** 0–70%).
    - `Ký ức` (số ký ức đang nhớ, bấm mở tab Ký ức).
    - Tự ẩn khi mở Khung Chat hoặc khi bấm nút `Ẩn ›`.
-4. **Sân khấu & Phụ đề (`StageSubtitleStrip`):** Giữ cảm giác phim điện ảnh trên nền dải tối đáy (`stage-fog`), bỏ hộp đặc nặng.
-5. **Khung Chat (`MessengerChatPanel` + `ChatBubble`):** Nền đơn sắc `rgba(7, 11, 18, 0.84)`, viền `1px`, bỏ bong bóng hồng đậm. Dòng tiếng Nhật `.chat-bubble-text-ja` **chỉ hiện khi rê chuột / focus** (vẫn giữ trong DOM cho accessibility & tests).
+5. **Sân khấu & Phụ đề (`StageSubtitleStrip`):** Phụ đề điện ảnh không viền nổi trực tiếp trên dải sương đáy (`bh-stage-bottom-fog`), kèm thanh nhập liệu đường kẻ đáy mảnh (`nói gì đó với miku…` + `Micro tự động` + `Dừng` + `↑`) khi ở chế độ Phim.
+6. **Khung Chat (`MessengerChatPanel` + `ChatBubble`):** Hòa mượt cạnh phải với đường kẻ `1px`, tin nhắn kiểu biên tập không bong bóng hồng. Dòng tiếng Nhật `.chat-bubble-text-ja` **chỉ hiện khi rê chuột / focus** (vẫn giữ trong DOM cho accessibility & tests).
+7. **Trang con (`Ký ức`, `Nhân vật`, `Cài đặt`):** Màn sương chuyển sắc toàn màn hình giữ bóng nhân vật mờ nhẹ bên trái, bố cục biên tập với đường kẻ mảnh `1px`, không hộp lồng hộp.
 
 ---
 
