@@ -418,7 +418,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
 
     const settingsBtn = await screen.findByRole('button', { name: 'Mở Cài đặt API Key' });
     await user.click(settingsBtn);
-    expect(screen.getByRole('heading', { name: 'Nhà cung cấp & Khóa kết nối' })).toBeInTheDocument();
+    expect(screen.getByRole('tabpanel', { name: /Cách Miku suy nghĩ/i })).toBeInTheDocument();
   });
 
   it('starts with fresh empty chat on startup, restores SQLite history via Lịch sử, and starts new conversation lazily without DB junk', async () => {

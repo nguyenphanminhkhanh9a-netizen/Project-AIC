@@ -79,29 +79,33 @@ describe('STT Settings Section (M2 Task 2.3)', () => {
       />,
     );
 
-    // Switch to Giọng nói & Micro sub-tab
-    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    // Switch to Giọng nói & lắng nghe sub-tab
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
-    const langSelect = screen.getByLabelText('Ngôn ngữ nói ưu tiên') as HTMLSelectElement;
+    const langSelect = screen.getByLabelText('Ngôn ngữ bạn nói') as HTMLSelectElement;
     expect(langSelect.value).toBe('vi');
 
-    // Default BYOK STT action passes default 'vi'
-    fireEvent.click(screen.getByRole('button', { name: /Dùng Gemini Audio STT/i }));
+    // Open Advanced STT drawer to pick Gemini Audio & save
+    fireEvent.click(screen.getByText(/nâng cao › mô hình nhận diện/i));
+    fireEvent.change(screen.getByLabelText('Dịch vụ nhận diện qua mạng'), {
+      target: { value: 'gemini' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /lưu cài đặt micro/i }));
     await waitFor(() => {
       expect(onSaveSttByok).toHaveBeenCalledWith('vi');
     });
 
     // Change preferred language to 'ja' and switch to Local faster-whisper
     fireEvent.change(langSelect, { target: { value: 'ja' } });
-    fireEvent.click(screen.getByRole('radio', { name: /Chạy trên máy · Whisper Local/i }));
-    fireEvent.change(screen.getByLabelText('Kích thước Model Whisper'), {
+    fireEvent.click(screen.getByRole('radio', { name: /Trên máy \(riêng tư\)/i }));
+    fireEvent.change(screen.getByLabelText('Kích thước mô hình nhận diện'), {
       target: { value: 'base' },
     });
-    fireEvent.change(screen.getByLabelText('Thiết bị chạy Local STT'), {
+    fireEvent.change(screen.getByLabelText('Thiết bị chạy nhận diện cục bộ'), {
       target: { value: 'cpu' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra Local STT/i }));
+    fireEvent.click(screen.getByRole('button', { name: /lưu cài đặt micro/i }));
     await waitFor(() => {
       expect(onSaveAndTestSttLocal).toHaveBeenCalledWith({
         modelSize: 'base',
@@ -111,7 +115,7 @@ describe('STT Settings Section (M2 Task 2.3)', () => {
     });
 
     // Dead Managed Gateway radio is never rendered
-    const sttRadiogroup = screen.getByRole('radiogroup', { name: 'Chế độ kết nối STT' });
+    const sttRadiogroup = screen.getByRole('radiogroup', { name: 'Cách nhận diện giọng nói' });
     expect(sttRadiogroup.querySelector('button.locked')).toBeNull();
   });
 });

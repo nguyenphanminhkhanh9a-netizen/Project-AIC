@@ -104,16 +104,16 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     render(<SettingsHarness connection={connection} />);
 
     await waitFor(() => {
-      expect(screen.getByText('Dùng khóa API cá nhân')).toBeInTheDocument();
+      expect(screen.getByText('Qua mạng (khuyên dùng)')).toBeInTheDocument();
     });
 
     expect(screen.queryByText(/Managed Gateway/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Milestone M5|ADR-009/i)).not.toBeInTheDocument();
 
-    const localBtn = screen.getByRole('radio', { name: /Chạy trực tiếp trên máy \(Local\)/i });
+    const localBtn = screen.getByRole('radio', { name: /Chạy trên máy này/i });
     expect(localBtn).toBeEnabled();
     await userEvent.click(localBtn);
-    expect(screen.getByLabelText(/Ollama Loopback URL/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Địa chỉ máy chủ cục bộ/i)).toBeInTheDocument();
   });
 
   it('requires disclosure checkbox, clears API key input after save+test, never uses WebStorage, and supports delete', async () => {
@@ -206,24 +206,24 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
 
     render(<SettingsHarness connection={connection} />);
 
-    const keyInput = screen.getByPlaceholderText(/Nhập khóa API/i) as HTMLInputElement;
+    const keyInput = screen.getByPlaceholderText(/Nhập khoá/i) as HTMLInputElement;
     expect(keyInput.type).toBe('password');
 
-    const saveBtn = screen.getByRole('button', { name: 'Lưu & Kiểm tra' });
+    const saveBtn = screen.getByRole('button', { name: 'lưu và thử kết nối' });
     expect(saveBtn).toBeDisabled();
 
     await user.type(keyInput, 'AIzaSyMockFrontendTestKey1234567890');
-    // Still disabled until disclosure checkbox is accepted
+    // Still disabled until disclosure switch is accepted
     expect(saveBtn).toBeDisabled();
 
-    const disclosureCheckbox = screen.getByRole('checkbox');
+    const disclosureCheckbox = screen.getByRole('switch');
     await user.click(disclosureCheckbox);
     expect(saveBtn).toBeEnabled();
 
     await user.click(saveBtn);
 
     await waitFor(() => {
-      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('Gemini Cloud');
+      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('Gemini');
     });
 
     // API key input must be cleared immediately from React state
@@ -235,11 +235,11 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     expect(sessionSetSpy).not.toHaveBeenCalled();
 
     // Delete credential
-    const deleteBtn = screen.getByRole('button', { name: 'Xóa khóa' });
+    const deleteBtn = screen.getByRole('button', { name: 'xoá khoá' });
     await user.click(deleteBtn);
 
     await waitFor(() => {
-      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('Chưa cấu hình');
+      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('chưa lưu');
     });
   });
 
@@ -333,21 +333,20 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     const user = userEvent.setup();
     render(<SettingsHarness connection={connection} />);
 
-    const refreshBtn = await screen.findByRole('button', { name: 'Làm mới danh sách model' });
+    const refreshBtn = await screen.findByRole('button', { name: 'Làm mới danh sách mô hình' });
     await user.click(refreshBtn);
 
+    const modelSelect = screen.getByLabelText('Mô hình') as HTMLSelectElement;
     await waitFor(() => {
-      const options = Array.from(document.querySelectorAll('#gemini-models-list option')).map((o) =>
+      const options = Array.from(modelSelect.querySelectorAll('option')).map((o) =>
         o.getAttribute('value'),
       );
       expect(options).toContain('gemini-2.0-flash');
     });
 
-    const modelInput = screen.getByLabelText('Mô hình mặc định') as HTMLInputElement;
-    await user.clear(modelInput);
-    await user.type(modelInput, 'gemini-2.0-flash');
+    await user.selectOptions(modelSelect, 'gemini-2.0-flash');
 
-    const saveModelBtn = screen.getByRole('button', { name: 'Lưu Model' });
+    const saveModelBtn = screen.getByRole('button', { name: 'lưu mô hình' });
     await user.click(saveModelBtn);
 
     await waitFor(() => {
@@ -386,14 +385,17 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     await user.click(screen.getByRole('tab', { name: /Sticker màn hình/i }));
 
     const autoShowSwitch = screen.getByRole('switch', {
-      name: /Tự động hiện Sticker Overlay khi thu nhỏ ứng dụng/i,
+      name: /Tự hiện Sticker khi thu nhỏ cửa sổ/i,
     });
     expect(autoShowSwitch).toBeChecked();
     await user.click(autoShowSwitch);
     expect(onToggleOverlayAutoShow).toHaveBeenCalledWith(false);
 
+    expect(screen.getByRole('switch', { name: /Luôn nổi trên các cửa sổ khác/i })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: /Khoá chạm xuyên chuột/i })).toBeInTheDocument();
+
     const resetBtn = screen.getByRole('button', {
-      name: /Đặt lại vị trí & kích cỡ mặc định/i,
+      name: /đặt lại mặc định/i,
     });
     await user.click(resetBtn);
     expect(onResetOverlayGeometry).toHaveBeenCalledTimes(1);
@@ -421,31 +423,31 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
       />,
     );
 
-    const brainTab = screen.getByRole('tab', { name: /Bộ não AI/i });
-    const voiceTab = screen.getByRole('tab', { name: /Giọng nói & Micro/i });
+    const brainTab = screen.getByRole('tab', { name: /Cách Miku suy nghĩ/i });
+    const voiceTab = screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i });
     const stickerTab = screen.getByRole('tab', { name: /Sticker màn hình/i });
-    const proactiveTab = screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i });
+    const proactiveTab = screen.getByRole('tab', { name: /Nhắc nhở nhẹ nhàng/i });
 
     expect(brainTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tabpanel', { name: /Bộ não AI/i })).toBeInTheDocument();
-    expect(screen.getByText(/Dùng khóa API cá nhân/i)).toBeInTheDocument();
+    expect(screen.getByRole('tabpanel', { name: /Cách Miku suy nghĩ/i })).toBeInTheDocument();
+    expect(screen.getByText(/Qua mạng \(khuyên dùng\)/i)).toBeInTheDocument();
 
     await user.click(voiceTab);
     expect(voiceTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tabpanel', { name: /Giọng nói & Micro/i })).toBeInTheDocument();
+    expect(screen.getByRole('tabpanel', { name: /Giọng nói & lắng nghe/i })).toBeInTheDocument();
 
     await user.click(stickerTab);
     expect(stickerTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: /Sticker màn hình/i })).toBeInTheDocument();
-    expect(screen.getByText(/Sticker Overlay trên màn hình/i)).toBeInTheDocument();
+    expect(screen.getByText(/Tự hiện Sticker khi thu nhỏ cửa sổ/i)).toBeInTheDocument();
 
     await user.click(proactiveTab);
     expect(proactiveTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tabpanel', { name: /Lời nhắc & Chủ động/i })).toBeInTheDocument();
+    expect(screen.getByRole('tabpanel', { name: /Nhắc nhở nhẹ nhàng/i })).toBeInTheDocument();
 
     await user.click(brainTab);
     expect(brainTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tabpanel', { name: /Bộ não AI/i })).toBeInTheDocument();
+    expect(screen.getByRole('tabpanel', { name: /Cách Miku suy nghĩ/i })).toBeInTheDocument();
     expect(screen.getByLabelText('Địa chỉ máy chủ (Base URL)')).toBeInTheDocument();
   });
 

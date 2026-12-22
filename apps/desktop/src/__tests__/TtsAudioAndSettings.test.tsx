@@ -365,16 +365,16 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
       />,
     );
 
-    await user.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    await user.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Gói giọng ONNX \(Style-Bert-VITS2\)/i)).toBeInTheDocument();
+      expect(screen.getByText('Nói thành tiếng')).toBeInTheDocument();
     });
     expect(screen.queryByText(/GPT-SoVITS/i)).toBeNull();
     expect(screen.queryByText(/Dịch vụ đám mây/i)).toBeNull();
 
-    await user.click(screen.getByLabelText('Bật giọng nói tiếng Nhật (TTS)'));
-    await user.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
+    await user.click(screen.getByRole('switch', { name: 'Nói thành tiếng' }));
+    await user.click(screen.getByRole('button', { name: /lưu cài đặt giọng/i }));
 
     await waitFor(() => {
       expect(postBodies[0]?.profile_id).toBe('tts_onnx_default');

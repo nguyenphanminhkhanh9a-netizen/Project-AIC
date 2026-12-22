@@ -590,13 +590,16 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
 
     await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
-    await user.click(screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i }));
-    const section = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');
+    await user.click(screen.getByRole('tab', { name: /Nhắc nhở nhẹ nhàng/i }));
+    const section = await screen.findByRole('tabpanel', { name: 'Nhắc nhở nhẹ nhàng' });
 
     const masterSwitch = within(section).getByRole('switch', {
       name: 'Bật đồng hành chủ động',
     });
     expect(masterSwitch).toHaveAttribute('aria-checked', 'false');
+
+    // Open advanced details for Lời nhắc theo lịch & Múi giờ
+    await user.click(within(section).getByText(/nhật ký hỏi thăm & nâng cao/i));
 
     const inactivitySwitch = within(section).getByRole('switch', {
       name: 'Nhắc khi lâu không tương tác',
@@ -637,7 +640,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     await user.clear(dailyCapInput);
     await user.type(dailyCapInput, '5');
 
-    await user.click(within(section).getByRole('button', { name: 'Lưu cài đặt chủ động' }));
+    await user.click(within(section).getByRole('button', { name: 'lưu cài đặt' }));
 
     await waitFor(() => {
       expect(store.settingsPatchBodies).toHaveLength(1);
@@ -660,7 +663,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     ).toBeInTheDocument();
 
     // Evaluate triggers button
-    await user.click(within(section).getByRole('button', { name: 'Kiểm tra kích hoạt ngay' }));
+    await user.click(within(section).getByRole('button', { name: 'kiểm tra điều kiện ngay' }));
     await waitFor(() => {
       expect(store.evaluateCalls).toBe(1);
       expect(
@@ -684,8 +687,11 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
 
     await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
-    await user.click(screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i }));
-    const section = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');
+    await user.click(screen.getByRole('tab', { name: /Nhắc nhở nhẹ nhàng/i }));
+    const section = await screen.findByRole('tabpanel', { name: 'Nhắc nhở nhẹ nhàng' });
+
+    // Open advanced details to inspect events list
+    await user.click(within(section).getByText(/nhật ký hỏi thăm & nâng cao/i));
 
     // Verify events list with Vietnamese policy reasons
     const eventsList = within(section).getByLabelText('Lịch sử sự kiện chủ động');
@@ -699,7 +705,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     await user.type(within(section).getByLabelText('Tiêu đề lời nhắc'), 'Tập giãn cơ buổi tối');
     await user.selectOptions(within(section).getByLabelText('Loại lời nhắc'), 'break');
     await user.selectOptions(within(section).getByLabelText('Lặp lại lời nhắc'), 'daily');
-    await user.click(within(section).getByRole('button', { name: 'Thêm lời nhắc' }));
+    await user.click(within(section).getByRole('button', { name: 'thêm' }));
 
     await waitFor(() => {
       expect(store.createReminderBodies).toHaveLength(1);
@@ -716,30 +722,28 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     const firstCard = within(section)
       .getByText('Nghỉ mắt & uống nước')
       .closest('article') as HTMLElement;
-    await user.click(within(firstCard).getByRole('button', { name: 'Hoãn 15 phút' }));
+    await user.click(within(firstCard).getByRole('button', { name: 'hoãn 15′' }));
     await waitFor(() => {
       expect(store.snoozedCalls).toEqual([{ id: 'rem-1', minutes: 15 }]);
-      expect(within(firstCard).getByText('Đang hoãn')).toBeInTheDocument();
+      expect(within(firstCard).getByText(/đang hoãn/i)).toBeInTheDocument();
     });
 
     // 3. Complete 'Ôn từ vựng JLPT'
     const secondCard = within(section)
       .getByText('Ôn từ vựng JLPT')
       .closest('article') as HTMLElement;
-    await user.click(within(secondCard).getByRole('button', { name: 'Hoàn tất' }));
+    await user.click(within(secondCard).getByRole('button', { name: 'xong' }));
     await waitFor(() => {
       expect(store.completedReminderIds).toContain('rem-2');
-      expect(secondCard.querySelector('.proactive-status-pill--completed')).toHaveTextContent(
-        'Hoàn tất',
-      );
-      expect(within(secondCard).getByRole('button', { name: 'Hoàn tất' })).toBeDisabled();
+      expect(secondCard.classList.contains('proactive-card--completed')).toBe(true);
+      expect(within(secondCard).getByRole('button', { name: 'xong' })).toBeDisabled();
     });
 
     // 4. Delete 'Tập giãn cơ buổi tối'
     const createdCard = within(section)
       .getByText('Tập giãn cơ buổi tối')
       .closest('article') as HTMLElement;
-    await user.click(within(createdCard).getByRole('button', { name: 'Xóa' }));
+    await user.click(within(createdCard).getByRole('button', { name: 'xoá' }));
     await waitFor(() => {
       expect(store.deletedReminderIds).toHaveLength(1);
       expect(within(section).queryByText('Tập giãn cơ buổi tối')).not.toBeInTheDocument();

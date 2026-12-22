@@ -672,8 +672,8 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
 
     // ProactivePanel queries character_id=sora_kurosaki and shows zero Miku reminders
     await user.click(screen.getByRole('button', { name: /Cài đặt/i }));
-    await user.click(screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i }));
-    const proactiveSection = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');
+    await user.click(screen.getByRole('tab', { name: /Nhắc nhở nhẹ nhàng/i }));
+    const proactiveSection = await screen.findByRole('tabpanel', { name: 'Nhắc nhở nhẹ nhàng' });
     await waitFor(() => {
       expect(
         state.proactiveQueries.some((q) =>

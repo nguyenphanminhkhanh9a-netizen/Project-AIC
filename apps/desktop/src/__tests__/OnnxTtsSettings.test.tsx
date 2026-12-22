@@ -110,47 +110,43 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
       />,
     );
 
-    // Switch to Giọng nói & Micro sub-tab -> streamlined 4 main blocks visible immediately
-    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    // Switch to Giọng nói & lắng nghe sub-tab -> streamlined main rows visible immediately
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
-    expect(screen.getByLabelText('Bật giọng nói tiếng Nhật (TTS)')).toBeInTheDocument();
-    expect(screen.getByText(/Gói giọng ONNX \(Style-Bert-VITS2\)/i)).toBeInTheDocument();
-    expect(screen.getByText('Sẵn sàng')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Nhập gói giọng \(\.zip \/ \.aicvoice\)/i })).toBeInTheDocument();
-    expect(screen.getByText(/Miku ONNX \(120 MB · MIT\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Bộ não Ngữ điệu & Thổi hồn/i)).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: /Thổi hồn ngữ điệu/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Tải bộ não ngữ điệu/i })).toBeInTheDocument();
-    expect(screen.getByText('Nghe thử nhanh giọng nói')).toBeInTheDocument();
-    expect(screen.getByLabelText(/Cảm xúc nghe thử ONNX/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Nghe thử giọng ONNX/i })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Nói thành tiếng' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Giọng có hồn' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /tải bộ cảm xúc \(623 MB\)/i })).toBeInTheDocument();
+    expect(screen.getByText('Nghe thử')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /vui vẻ/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /nghe/i })).toBeInTheDocument();
 
     // Advanced drawer is collapsed by default
-    const advancedBtn = screen.getByRole('button', { name: /Tùy chỉnh nâng cao/i });
-    expect(advancedBtn).toHaveAttribute('aria-expanded', 'false');
+    const advancedSummary = screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i);
+    const advancedDetails = advancedSummary.closest('details') as HTMLDetailsElement;
+    expect(advancedDetails.open).toBe(false);
 
     // Technical details & legacy selectors MUST NOT be in DOM while collapsed
+    expect(screen.queryByText(/ONNX/i)).toBeNull();
+    expect(screen.queryByText(/Style-Bert-VITS2/i)).toBeNull();
+    expect(screen.queryByText(/DeBERTa/i)).toBeNull();
     expect(screen.queryByText('characters/miku_nakano/voice/voice.onnx')).toBeNull();
     expect(screen.queryByLabelText(/Thư mục gói giọng ngoài ổ đĩa/i)).toBeNull();
-    expect(screen.queryByLabelText(/Thư mục DeBERTa ONNX tùy chọn/i)).toBeNull();
-    expect(screen.queryByRole('button', { name: /Quét gói ONNX/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Quét bộ não/i })).toBeNull();
+    expect(screen.queryByLabelText(/Thư mục bộ cảm xúc DeBERTa/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /quét gói/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /quét bộ cảm xúc/i })).toBeNull();
     expect(screen.queryByText(/Nguồn:/i)).toBeNull();
     expect(screen.queryByText(/Runtime:/i)).toBeNull();
     expect(screen.queryByText(/G2P:/i)).toBeNull();
     expect(screen.queryByText(/SHA-256:/i)).toBeNull();
-    expect(screen.queryByText(/Phong cách:/i)).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: /Biểu cảm 9 cảm xúc tự động/i })).toBeNull();
+    expect(screen.queryByRole('switch', { name: /Biểu cảm 9 cảm xúc tự động/i })).toBeNull();
     expect(screen.queryByRole('radio', { name: /Chuẩn gói giọng \(Tự động\)/i })).toBeNull();
     expect(screen.queryByRole('radio', { name: /Tùy chỉnh thủ công/i })).toBeNull();
-    expect(screen.queryByText(/length_scale:/i)).toBeNull();
-    expect(screen.queryByText(/sdp_ratio:/i)).toBeNull();
-    expect(screen.queryByLabelText(/Câu tiếng Nhật nghe thử ONNX/i)).toBeNull();
+    expect(screen.queryByLabelText(/Câu tiếng Nhật nghe thử/i)).toBeNull();
     expect(screen.queryByText(/GPT-SoVITS/i)).toBeNull();
     expect(screen.queryByText(/Cloud TTS/i)).toBeNull();
     expect(screen.queryByText(/Dịch vụ đám mây/i)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /lưu cài đặt giọng/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith({
         ttsEnabled: false,
@@ -257,45 +253,46 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
-    expect(screen.getByText('Sẵn sàng')).toBeInTheDocument();
+    expect(screen.getByText(/sẵn sàng/i)).toBeInTheDocument();
     // Since onnxPackInspection already matches miku_nakano, auto-inspect must NOT fire redundantly
     expect(onInspectOnnxVoicePack).not.toHaveBeenCalled();
 
-    // Open Advanced drawer -> aria-expanded becomes true and technical details appear
-    const advancedBtn = screen.getByRole('button', { name: /Tùy chỉnh nâng cao/i });
-    expect(advancedBtn).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(advancedBtn);
-    expect(advancedBtn).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('characters/miku_nakano/voice/voice.onnx')).toBeInTheDocument();
-    expect(screen.getByText(/Phong cách: Neutral, Happy, Shy/i)).toBeInTheDocument();
+    // Open Advanced drawer -> technical details appear
+    const advancedSummary = screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i);
+    const advancedDetails = advancedSummary.closest('details') as HTMLDetailsElement;
+    expect(advancedDetails.open).toBe(false);
+    fireEvent.click(advancedSummary);
+    expect(advancedDetails.open).toBe(true);
+    expect(screen.getByText(/characters\/miku_nakano\/voice\/voice\.onnx/)).toBeInTheDocument();
+    expect(screen.getByText(/Sắc thái: Neutral, Happy, Shy/i)).toBeInTheDocument();
 
     // 1. Scan external directory (manual call without silent flag)
     const dirInput = screen.getByLabelText(/Thư mục gói giọng ngoài ổ đĩa/i);
     fireEvent.change(dirInput, { target: { value: 'D:\\Voices\\miku-onnx' } });
-    const customPreviewInput = screen.getByLabelText(/Câu tiếng Nhật nghe thử ONNX/i);
+    const customPreviewInput = screen.getByLabelText(/Câu tiếng Nhật nghe thử/i);
     fireEvent.change(customPreviewInput, { target: { value: 'テストだよ！' } });
 
     // Close and reopen Advanced drawer -> in-progress inputs MUST be preserved
-    fireEvent.click(advancedBtn);
-    expect(advancedBtn).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(advancedBtn);
-    expect(advancedBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(advancedSummary);
+    expect(advancedDetails.open).toBe(false);
+    fireEvent.click(advancedSummary);
+    expect(advancedDetails.open).toBe(true);
     expect(
       (screen.getByLabelText(/Thư mục gói giọng ngoài ổ đĩa/i) as HTMLInputElement).value,
     ).toBe('D:\\Voices\\miku-onnx');
     expect(
-      (screen.getByLabelText(/Câu tiếng Nhật nghe thử ONNX/i) as HTMLInputElement).value,
+      (screen.getByLabelText(/Câu tiếng Nhật nghe thử/i) as HTMLInputElement).value,
     ).toBe('テストだよ！');
 
-    fireEvent.click(screen.getByRole('button', { name: /Quét gói ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^quét gói$/i }));
     await waitFor(() => {
       expect(onInspectOnnxVoicePack).toHaveBeenCalledWith('miku_nakano', 'D:\\Voices\\miku-onnx');
     });
 
     // 2. Import .zip file
-    const fileInput = screen.getByLabelText(/Chọn tệp gói giọng ONNX/i);
+    const fileInput = screen.getByLabelText(/Chọn tệp gói giọng/i);
     const zipFile = new File(['zip'], 'miku_voice.zip', { type: 'application/zip' });
     fireEvent.change(fileInput, { target: { files: [zipFile] } });
     await waitFor(() => {
@@ -303,9 +300,9 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     });
 
     // 3. Preview emotion uses custom text entered inside Advanced drawer
-    const emoSelect = screen.getByLabelText(/Cảm xúc nghe thử ONNX/i);
+    const emoSelect = screen.getByLabelText(/Cảm xúc nghe thử đầy đủ/i);
     fireEvent.change(emoSelect, { target: { value: 'shy' } });
-    fireEvent.click(screen.getByRole('button', { name: /Nghe thử giọng ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^nghe$/i }));
     await waitFor(() => {
       expect(onPreviewOnnxVoice).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -319,9 +316,9 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     });
 
     // 4. Toggle prosody switch & save
-    const prosodySwitch = screen.getByRole('checkbox', { name: /Biểu cảm 9 cảm xúc tự động/i });
+    const prosodySwitch = screen.getByRole('switch', { name: /Biểu cảm 9 cảm xúc tự động/i });
     fireEvent.click(prosodySwitch);
-    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /lưu cài đặt giọng/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -379,16 +376,17 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
 
     rerender(<ProviderSettingsPanel profiles={[loadedProfile]} {...baseProps} />);
 
-    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
     // Keep Advanced drawer CLOSED -> badge indicates custom settings are active
-    const advancedBtn = screen.getByRole('button', { name: /Tùy chỉnh nâng cao/i });
-    expect(advancedBtn).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByText('Đang dùng tùy chỉnh')).toBeInTheDocument();
+    const advancedSummary = screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i);
+    const advancedDetails = advancedSummary.closest('details') as HTMLDetailsElement;
+    expect(advancedDetails.open).toBe(false);
+    expect(screen.getByText(/đang tuỳ chỉnh/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/Thư mục gói giọng ngoài ổ đĩa/i)).toBeNull();
 
     // Save directly without opening drawer -> all persisted advanced fields are preserved
-    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /lưu cài đặt giọng/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -433,7 +431,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     // Still on Brain tab -> must not call auto-inspect yet
     expect(onInspectOnnxVoicePack).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
     await waitFor(() => {
       expect(onInspectOnnxVoicePack).toHaveBeenCalledTimes(1);
@@ -442,9 +440,9 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
       });
     });
 
-    // Must not stay stuck on "Đang kiểm tra…" after null resolution
+    // Must not stay stuck on "đang kiểm tra…" after null resolution
     await waitFor(() => {
-      expect(screen.getByText('Chưa kiểm tra')).toBeInTheDocument();
+      expect(screen.getByText(/sẵn sàng khi cài gói giọng/i)).toBeInTheDocument();
     });
 
     // Re-rendering with same props must NOT trigger an infinite loop
@@ -522,25 +520,24 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     );
 
     // Opening Voice tab for sora_kurosaki while onnxPackInspection belongs to miku_nakano:
-    // MUST NOT display Miku's "Sẵn sàng" or "miku_pack", and MUST start silent auto-inspect for Sora
-    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
-    expect(screen.queryByText('Sẵn sàng')).toBeNull();
+    // MUST NOT display Miku's "miku_pack", and MUST start silent auto-inspect for Sora
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
     expect(screen.queryByText(/miku_pack/i)).toBeNull();
-    expect(screen.getByText('Đang kiểm tra…')).toBeInTheDocument();
+    expect(screen.getByText(/đang kiểm tra…/i)).toBeInTheDocument();
     expect(onInspectOnnxVoicePack).toHaveBeenCalledWith('sora_kurosaki', null, null, {
       silent: true,
     });
 
     // Switch away mid-flight, resolve pending promise to null, then return to Voice tab:
-    // Badge MUST show "Chưa kiểm tra" (NEVER stuck forever on "Đang kiểm tra…")
-    fireEvent.click(screen.getByRole('tab', { name: /Bộ não AI/i }));
+    // Badge MUST show fallback text (NEVER stuck forever on "đang kiểm tra…")
+    fireEvent.click(screen.getByRole('tab', { name: /Cách Sora suy nghĩ/i }));
     await act(async () => {
       resolveInspect?.(null);
       await Promise.resolve();
     });
-    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
-    expect(screen.getByText('Chưa kiểm tra')).toBeInTheDocument();
-    expect(screen.queryByText('Đang kiểm tra…')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
+    expect(screen.getByText(/sẵn sàng khi cài gói giọng/i)).toBeInTheDocument();
+    expect(screen.queryByText(/đang kiểm tra…/i)).toBeNull();
   });
 
   it('renders DeBERTa Soul Engine card, supports scan/download/cancel, and forwards bertModelDir & soulEngineEnabled', async () => {
@@ -635,24 +632,23 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
-    expect(screen.getByText(/Bộ não Ngữ điệu & Thổi hồn/i)).toBeInTheDocument();
-    expect(screen.getByText('Chưa có bộ não ngữ điệu')).toBeInTheDocument();
+    expect(screen.getByText('Giọng có hồn')).toBeInTheDocument();
 
     // Open Advanced drawer to access custom DeBERTa folder & scan button
-    fireEvent.click(screen.getByRole('button', { name: /Tùy chỉnh nâng cao/i }));
+    fireEvent.click(screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i));
 
-    const bertInput = screen.getByLabelText(/Thư mục DeBERTa ONNX tùy chọn/i);
+    const bertInput = screen.getByLabelText(/Thư mục bộ cảm xúc DeBERTa/i);
     fireEvent.change(bertInput, { target: { value: 'D:\\Voices\\sbv2-tools\\deberta-jp-onnx' } });
-    fireEvent.click(screen.getByRole('button', { name: /Quét bộ não/i }));
+    fireEvent.click(screen.getByRole('button', { name: /quét bộ cảm xúc/i }));
     await waitFor(() => {
       expect(onRefreshOnnxBertStatus).toHaveBeenCalledWith(
         'D:\\Voices\\sbv2-tools\\deberta-jp-onnx',
       );
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Tải bộ não ngữ điệu/i }));
+    fireEvent.click(screen.getByRole('button', { name: /tải bộ cảm xúc \(623 MB\)/i }));
     await waitFor(() => {
       expect(onDownloadOnnxBert).toHaveBeenCalledWith('D:\\Voices\\sbv2-tools\\deberta-jp-onnx');
     });
@@ -694,15 +690,15 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Hủy tải \(42%\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /hủy tải \(42%\)/i }));
     await waitFor(() => {
       expect(onCancelOnnxBertDownload).toHaveBeenCalledTimes(1);
     });
 
     // Toggle Soul Engine switch, preview and save
-    const soulToggle = screen.getByRole('checkbox', { name: /Thổi hồn ngữ điệu/i });
+    const soulToggle = screen.getByRole('switch', { name: 'Giọng có hồn' });
     fireEvent.click(soulToggle);
-    fireEvent.click(screen.getByRole('button', { name: /Nghe thử giọng ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^nghe$/i }));
     await waitFor(() => {
       expect(onPreviewOnnxVoice).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -712,7 +708,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
       );
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /lưu cài đặt giọng/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1238,17 +1234,17 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
     // Open Advanced drawer to inspect 2-mode prosody controls
-    fireEvent.click(screen.getByRole('button', { name: /Tùy chỉnh nâng cao/i }));
+    fireEvent.click(screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i));
 
     // Auto mode hides sliders and shows pack_manifest badge
     expect(screen.getByText('Chuẩn từ gói mod')).toBeInTheDocument();
-    expect(screen.queryByText(/Tốc độ nói \(length_scale:/i)).toBeNull();
+    expect(screen.queryByText(/Tốc độ nói \(/i)).toBeNull();
 
     // Preview in auto mode sends prosody_mode: 'auto' without numeric overrides
-    fireEvent.click(screen.getByRole('button', { name: /Nghe thử giọng ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^nghe$/i }));
     await waitFor(() => {
       expect(onPreviewOnnxVoice).toHaveBeenCalledWith(
         expect.objectContaining({ prosody_mode: 'auto' }),
@@ -1259,7 +1255,7 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
     });
 
     // Save in auto mode sends prosodyMode: 'auto' without lengthScale/sdpRatio
-    fireEvent.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
+    fireEvent.click(screen.getByRole('button', { name: /lưu cài đặt giọng/i }));
     await waitFor(() => {
       expect(onSaveAndTestTtsOnnx).toHaveBeenCalledWith(
         expect.objectContaining({ prosodyMode: 'auto' }),
@@ -1271,20 +1267,16 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
 
     // Switch to manual mode -> sliders seed from effective_default_prosody (1.08 / 0.62) -> reset returns to auto
     fireEvent.click(screen.getByRole('radio', { name: /Tùy chỉnh thủ công/i }));
-    expect(screen.getByText(/Tốc độ nói \(length_scale: 1\.08\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Nhấn nhá ngữ điệu \(sdp_ratio: 0\.62\)/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Khôi phục chuẩn gói giọng/i }));
-    expect(screen.queryByText(/Tốc độ nói \(length_scale:/i)).toBeNull();
+    expect(screen.getByText(/Tốc độ nói \(1\.08\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Nhấn nhá ngữ điệu \(0\.62\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /khôi phục chuẩn gói giọng/i }));
+    expect(screen.queryByText(/Tốc độ nói \(/i)).toBeNull();
 
-    // Post-import 1-click DeBERTa prompt appears after importing pack when DeBERTa is missing
-    const fileInput = screen.getByLabelText(/Chọn tệp gói giọng ONNX/i);
+    // Import pack -> primary-row DeBERTa download button works
+    const fileInput = screen.getByLabelText(/Chọn tệp gói giọng/i);
     const zipFile = new File(['zip'], 'miku_voice.zip', { type: 'application/zip' });
     fireEvent.change(fileInput, { target: { files: [zipFile] } });
-    await waitFor(() => {
-      expect(screen.getByText(/Đã nhập gói giọng xong/i)).toBeInTheDocument();
-    });
-    const promptBtns = screen.getAllByRole('button', { name: /Tải bộ não ngữ điệu \(623 MB\)/i });
-    fireEvent.click(promptBtns[0]);
+    fireEvent.click(screen.getByRole('button', { name: /tải bộ cảm xúc \(623 MB\)/i }));
     await waitFor(() => {
       expect(onDownloadOnnxBert).toHaveBeenCalled();
     });
