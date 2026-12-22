@@ -26,10 +26,10 @@ Mọi component bắt buộc dùng CSS variables từ `apps/desktop/src/styles/t
 ## 2. Thang khoảng cách, Bo góc & Kiểu chữ
 
 - **Spacing scale:** Chỉ dùng `4 / 8 / 12 / 16 / 24 / 32px`.
-- **Border radius (tối đa 2 mức):**
-  - `4px` (`--radius-sm`): nút bấm, ô nhập liệu, chip, thẻ con, công tắc.
-  - `8px` (`--radius-md`): khối lớn Phương án A (Khối Trái `152px`, Khối Phải A2 `204px`, khung trang con, popover).
-  - `999px` (`--radius-pill`): chỉ dùng cho công tắc tròn (toggle) hoặc chấm trạng thái.
+- **Border radius (nhất quán theo vai trò):**
+  - `4px` (`--radius-sm`): ô nhập liệu, thẻ con, nút hành động gọn trong thanh điều khiển.
+  - `8px` (`--radius-md`): khối lớn Phương án A (Khối Trái `152px`, Khối Phải A2 `204px`, thẻ nhân vật, thẻ nguồn AI, popover).
+  - `999px` (`--radius-pill`): nút viên thuốc mảnh (mic tự động, dừng, CTA chính, bộ lọc chip) và công tắc tròn / chấm trạng thái.
 - **Typography:**
   - Giao diện chính: `'Be Vietnam Pro'` (weight `300 / 400 / 500`, không bold quá nặng).
   - Tiêu đề trang & câu trích dẫn: `'Cormorant Garamond'` (serif mảnh, có dấu tiếng Việt).

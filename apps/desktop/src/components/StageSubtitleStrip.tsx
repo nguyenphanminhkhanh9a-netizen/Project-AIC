@@ -74,7 +74,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
   const handleFilmSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = filmDraft.trim();
-    if (!trimmed) {
+    if (!trimmed || isThinking) {
       return;
     }
     if (onSendMessage) {
@@ -157,7 +157,12 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
             type="text"
             className="bh-film-composer-input"
             aria-label={`Nhắn nhanh với ${shortName}`}
-            placeholder={`nói gì đó với ${shortName.toLowerCase()}…`}
+            placeholder={
+              isThinking
+                ? `${shortName} đang suy nghĩ…`
+                : `nói gì đó với ${shortName.toLowerCase()}…`
+            }
+            disabled={isThinking}
             value={filmDraft}
             onChange={(e) => setFilmDraft(e.target.value)}
           />
@@ -202,7 +207,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
             type="submit"
             className="bh-film-send-btn"
             aria-label="Gửi tin nhắn nhanh"
-            disabled={!filmDraft.trim()}
+            disabled={isThinking || !filmDraft.trim()}
             title="Gửi tin nhắn"
           >
             ↑

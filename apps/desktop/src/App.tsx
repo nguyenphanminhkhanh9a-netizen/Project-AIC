@@ -237,7 +237,7 @@ export function App() {
       return;
     }
     const handlePointerMove = (event: PointerEvent) => {
-      const nextWidth = window.innerWidth - event.clientX - 18;
+      const nextWidth = window.innerWidth - event.clientX;
       setChatWidthPx(clampChatWidth(nextWidth));
     };
     const handlePointerUp = () => {

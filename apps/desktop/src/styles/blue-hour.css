@@ -43,6 +43,20 @@ body {
   box-shadow: none;
 }
 
+.bh-right-panel button:focus-visible,
+.bh-right-reopen:focus-visible,
+.bh-option-a-left button:focus-visible,
+.bh-header-text-btn:focus-visible,
+.stage-mic-pill:focus-visible,
+.stage-stop-pill:focus-visible,
+.bh-film-send-btn:focus-visible,
+.bh-scrim-control input[type='range']:focus-visible,
+.settings-range:focus-visible {
+  outline: 1px solid var(--bh-line-bright);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
 .app-shell {
   position: relative;
   width: 100%;
@@ -369,6 +383,17 @@ body {
   -webkit-backdrop-filter: none;
   border-bottom: 0;
   box-shadow: none;
+}
+
+.app-shell--subpage .top-header {
+  background: linear-gradient(
+    180deg,
+    rgba(6, 10, 18, 0.90) 0%,
+    rgba(6, 10, 18, 0.68) 76%,
+    transparent 100%
+  );
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .brand-group {
@@ -892,7 +917,7 @@ body {
   right: auto;
   bottom: 36px;
   transform: translateX(-50%);
-  width: min(740px, 56vw);
+  width: min(680px, calc(100vw - 560px));
   max-width: none;
 }
 
@@ -1013,6 +1038,11 @@ body {
   gap: 10px;
   border-bottom: 1px solid var(--bh-line-strong);
   padding: 9px 2px;
+  transition: border-color 160ms ease;
+}
+
+.bh-film-composer:focus-within {
+  border-bottom-color: var(--text-primary);
 }
 
 .bh-film-composer-input {
@@ -1134,28 +1164,38 @@ body {
   cursor: default;
 }
 
-/* ---------- 6. Bottom-Left Quiet Music Strip (Exact Blue Hour v2 Placement) ---------- */
+/* ---------- 6. Bottom-Left Quiet Music Strip (Zero Overlap in Film & Chat Modes) ---------- */
 .stage-workspace .music-disc-idle-anchor,
 .stage-workspace .music-disc-widget,
 .stage-workspace .music-disc-collapsed-badge,
 .stage-workspace--centered .music-disc-idle-anchor,
 .stage-workspace--centered .music-disc-widget,
-.stage-workspace--centered .music-disc-collapsed-badge,
+.stage-workspace--centered .music-disc-collapsed-badge {
+  position: fixed;
+  left: 24px;
+  right: auto;
+  top: auto;
+  bottom: 28px;
+  z-index: 38;
+  align-items: flex-start;
+}
+
+/* When Chat Panel is open, move Music cleanly to top-left below fixed header so it never collides with StageSubtitleStrip */
 .stage-workspace--messenger .music-disc-idle-anchor,
 .stage-workspace--messenger .music-disc-widget,
 .stage-workspace--messenger .music-disc-collapsed-badge {
   position: fixed;
-  left: 28px;
+  left: 24px;
   right: auto;
-  top: auto;
-  bottom: 34px;
-  z-index: 28;
+  top: 68px;
+  bottom: auto;
+  z-index: 38;
   align-items: flex-start;
 }
 
 .music-disc-widget {
   width: auto;
-  max-width: 280px;
+  max-width: 240px;
   padding: 6px 10px 6px 6px;
   border-radius: var(--radius-md);
   background: rgba(7, 11, 18, 0.56);
@@ -1205,6 +1245,11 @@ body {
   -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--bh-line-strong);
   box-shadow: none;
+}
+
+.stage-workspace--messenger .music-quick-drawer {
+  top: calc(100% + 10px);
+  bottom: auto;
 }
 
 .music-disc-btn {
@@ -1963,7 +2008,15 @@ select.settings-input {
 }
 
 .proactive-notice-banner {
+  position: fixed;
+  top: 64px;
   left: 196px;
+  right: 24px;
+  z-index: 38;
+}
+
+.stage-workspace--messenger .proactive-notice-banner {
+  right: calc(var(--messenger-width, 388px) + 28px);
 }
 
 .overlay-context-menu {
@@ -1998,6 +2051,23 @@ select.settings-input {
   .bh-memory-cols {
     grid-template-columns: 1fr;
     gap: 24px;
+  }
+  .stage-subtitle-strip.bh-film-stage--full {
+    width: min(620px, calc(100vw - 360px));
+  }
+  .stage-workspace .music-disc-idle-anchor,
+  .stage-workspace .music-disc-widget,
+  .stage-workspace .music-disc-collapsed-badge,
+  .stage-workspace--centered .music-disc-idle-anchor,
+  .stage-workspace--centered .music-disc-widget,
+  .stage-workspace--centered .music-disc-collapsed-badge {
+    left: 14px;
+    top: 68px;
+    bottom: auto;
+  }
+  .stage-workspace .music-quick-drawer {
+    top: calc(100% + 10px);
+    bottom: auto;
   }
   .stage-subtitle-strip.bh-film-stage--chat-open,
   .stage-workspace--messenger .character-stage-slot,

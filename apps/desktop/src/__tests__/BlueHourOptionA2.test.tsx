@@ -204,7 +204,7 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     expect(cancelSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('renders inline BlueHourSceneBackdrop pine forest and moon inside scene layers without external URL dependencies', () => {
+  it('renders inline BlueHourSceneBackdrop pine forest and moon as collapsed single-path SVG layers', () => {
     const { container } = render(
       <CompanionStage
         characterName="Nakano Miku"
@@ -216,11 +216,17 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
 
     const defaultLayer = container.querySelector('[data-scene-layer="default"]');
     expect(defaultLayer?.querySelector('.bh-scene-moon')).not.toBeNull();
-    expect(defaultLayer?.querySelectorAll('.bh-trees-far polygon').length).toBeGreaterThan(20);
-    expect(defaultLayer?.querySelectorAll('.bh-trees-near polygon').length).toBeGreaterThan(10);
+    const farPath = defaultLayer?.querySelector('.bh-trees-far path');
+    const nearPath = defaultLayer?.querySelector('.bh-trees-near path');
+    expect(farPath).toHaveAttribute('data-tree-count', '46');
+    expect(nearPath).toHaveAttribute('data-tree-count', '22');
+    expect(farPath?.getAttribute('d')?.length ?? 0).toBeGreaterThan(200);
+    expect(nearPath?.getAttribute('d')?.length ?? 0).toBeGreaterThan(200);
+    // Regression guard: collapsed path architecture keeps DOM lightweight (0 individual <polygon> nodes)
+    expect(container.querySelectorAll('.bh-scene-trees polygon')).toHaveLength(0);
   });
 
-  it('renders borderless Film Mode hairline composer when chatCollapsed=true and keeps dialogueJa scoped to Film Mode', async () => {
+  it('renders borderless Film Mode hairline composer when chatCollapsed=true, blocks concurrent submits while thinking, and keeps dialogueJa scoped to Film Mode', async () => {
     const user = userEvent.setup();
     const onSendMessage = vi.fn();
 
@@ -232,6 +238,7 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
         dialogueJa="無理しないでね。"
         lastUserMessage="Hôm nay mình mệt quá"
         chatCollapsed={true}
+        isThinking={false}
         onSendMessage={onSendMessage}
       />,
     );
@@ -242,6 +249,22 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     await user.type(input, 'Chào Miku{Enter}');
     expect(onSendMessage).toHaveBeenCalledWith('Chào Miku');
 
+    // Thinking state must disable Film Mode input & submit to prevent concurrent turns
+    rerender(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="An ủi"
+        dialogueVi="Đừng ép mình quá nhé."
+        dialogueJa="無理しないでね。"
+        lastUserMessage="Hôm nay mình mệt quá"
+        chatCollapsed={true}
+        isThinking={true}
+        onSendMessage={onSendMessage}
+      />,
+    );
+    expect(screen.getByLabelText('Nhắn nhanh với Miku')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Gửi tin nhắn nhanh' })).toBeDisabled();
+
     rerender(
       <StageSubtitleStrip
         characterDisplayName="Nakano Miku"
@@ -250,6 +273,7 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
         dialogueJa="無理しないでね。"
         lastUserMessage="Hôm nay mình mệt quá"
         chatCollapsed={false}
+        isThinking={false}
         onSendMessage={onSendMessage}
       />,
     );
