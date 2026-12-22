@@ -588,6 +588,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     render(<App />);
     await screen.findByText(/Đã kết nối/);
 
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
     await user.click(screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i }));
     const section = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');
@@ -681,6 +682,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     render(<App />);
     await screen.findByText(/Đã kết nối/);
 
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
     await user.click(screen.getByRole('tab', { name: /Lời nhắc & Chủ động/i }));
     const section = await screen.findByLabelText('Đồng hành chủ động & Lời nhắc');

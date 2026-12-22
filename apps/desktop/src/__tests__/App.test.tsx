@@ -257,6 +257,7 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
     expect(localSetSpy).not.toHaveBeenCalled();
     expect(sessionSetSpy).not.toHaveBeenCalled();
 
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
     expect(screen.getByText('Nhân vật & Visual Novel Studio')).toBeInTheDocument();
 
@@ -296,7 +297,8 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
     });
 
     await user.click(screen.getByRole('button', { name: /Quay lại Sân khấu/i }));
-    expect(screen.getByLabelText('Khung nhắn tin với Nakano Miku')).toBeInTheDocument();
     expect(screen.getByLabelText('Phụ đề sân khấu')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Mở khung chat' }));
+    expect(screen.getByLabelText('Khung nhắn tin với Nakano Miku')).toBeInTheDocument();
   });
 });

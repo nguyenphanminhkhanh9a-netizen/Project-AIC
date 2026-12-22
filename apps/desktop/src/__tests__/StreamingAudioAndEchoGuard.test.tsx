@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AudioQueuePlayer } from '../lib/audioQueue';
 
@@ -370,6 +370,10 @@ describe('Streaming Audio Queue, Echo Guard & NFR-03 Latency (M2 Task 2.2)', () 
     });
     // ADR-008: Overlay never plays audio or renders Echo Guard controls
     expect(overlayResult.container.querySelector('.echo-guard-btn--active')).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mở khung chat' }));
+    });
 
     // NFR-03 latency badge rendered cleanly
     expect(screen.getByTestId('latency-pill').textContent).toBe('STT 0.4s · LLM 1.1s · TTS 0.6s');

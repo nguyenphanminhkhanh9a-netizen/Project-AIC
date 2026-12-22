@@ -327,6 +327,9 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     render(<App />);
 
     const mainEl = document.querySelector('main.stage-workspace') as HTMLElement;
+    expect(mainEl).toHaveClass('stage-workspace--centered');
+
+    await user.click(screen.getByRole('button', { name: 'Mở khung chat' }));
     expect(mainEl).toHaveClass('stage-workspace--messenger');
     expect(mainEl.style.getPropertyValue('--messenger-width')).toBe('388px');
 
@@ -678,7 +681,8 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     await waitFor(() => {
       expect(emitSyncSpy).toHaveBeenCalled();
     });
-    // Startup begins with a fresh empty chat (old messages are NOT auto-loaded into active thread)
+    // Startup begins with a fresh empty chat (open Messenger panel to verify empty thread)
+    await user.click(screen.getByRole('button', { name: 'Mở khung chat' }));
     const chatLog = screen.getByRole('log', { name: 'Luồng tin nhắn' });
     expect(chatLog.querySelectorAll('article.chat-bubble-row')).toHaveLength(0);
     expect(screen.queryByText('Hôm nay cũng cố gắng nhé.')).not.toBeInTheDocument();
@@ -689,16 +693,18 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
       }),
     );
 
-    // Verify left dock has exactly 4 tabs (Sân khấu, Ký ức, Nhân vật, Cài đặt) and NO Nhật ký tab
+    // Open Menu drawer and verify 4 tabs (Sân khấu, Ký ức, Nhân vật, Cài đặt) and NO Nhật ký tab
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     const dock = screen.getByLabelText('Điều hướng chính');
     const dockButtons = within(dock).getAllByRole('button');
-    expect(dockButtons.map((btn) => btn.textContent?.trim())).toEqual([
+    expect(dockButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
       'Sân khấu',
       'Ký ức',
       'Nhân vật',
       'Cài đặt',
     ]);
     expect(within(dock).queryByRole('button', { name: 'Nhật ký' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Đóng menu' }));
 
     // Open Lịch sử in Messenger panel and verify composer is hidden & no Nhật ký đầy đủ button
     await user.click(screen.getByRole('button', { name: 'Lịch sử' }));

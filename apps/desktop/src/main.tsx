@@ -9,6 +9,7 @@ import './styles/blue-hour.css';
 import './styles/blue-hour-chat.css';
 import './styles/blue-hour-pages.css';
 import './styles/blue-hour-settings.css';
+import './styles/blue-hour-stage-shell.css';
 
 const windowRole = new URLSearchParams(window.location.search).get('window');
 const isOverlayWindow = windowRole === 'overlay';

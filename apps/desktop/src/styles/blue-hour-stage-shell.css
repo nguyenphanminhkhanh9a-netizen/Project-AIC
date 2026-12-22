@@ -1,0 +1,814 @@
+/* ============================================================================
+ * PROJECT AIC — BLUE HOUR v2 STAGE SHELL (PR #77)
+ * - [ ☰ Menu ] trigger + Floating Dashboard Drawer PA2 (280px auto-fit)
+ * - Default-collapsed Right Panel A2 with [ Khung cảnh ] inline header trigger
+ * - Bottom-right [ 💬 Trò chuyện ] button when chatCollapsed === true
+ * - Voice-First Dynamic Morph Style 2 (60px orb <-> 232px pulse pill + quick text)
+ * - 100% tokens.css monochrome palette, zero heavy box-shadow, zero neon
+ * ============================================================================ */
+
+/* ── 1. Top Header Triggers: [ ☰ Menu ] & [ Khung cảnh ] ─────────────────── */
+.bh-menu-trigger,
+.bh-scene-trigger {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 13px;
+  border-radius: var(--radius-md);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  box-shadow: none;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+
+.bh-menu-trigger {
+  height: 38px;
+  border: 1px solid var(--bh-line-strong);
+}
+
+.bh-scene-trigger {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--bh-line);
+  color: var(--text-secondary);
+}
+
+.bh-menu-trigger:hover,
+.bh-scene-trigger:hover,
+.bh-scene-trigger.is-active {
+  border-color: var(--bh-line-bright);
+  background: rgba(14, 22, 36, 0.84);
+  color: var(--text-primary);
+}
+
+.bh-menu-trigger:focus-visible,
+.bh-scene-trigger:focus-visible,
+.bh-stage-chat-fab:focus-visible,
+.bh-drawer-close:focus-visible,
+.bh-drawer-item:focus-visible,
+.bh-vf-mic-btn:focus-visible,
+.bh-vf-type-chip:focus-visible,
+.bh-vf-text-close:focus-visible {
+  outline: 1px solid var(--bh-line-bright);
+  outline-offset: 2px;
+}
+
+/* ── 2. Floating Dashboard Drawer PA2 (280px, Auto-Height, 0 Heavy Shadow) ─ */
+.bh-drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  background: rgba(4, 8, 15, 0.36);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.left-dock.bh-dashboard-drawer {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  bottom: auto;
+  transform: none;
+  width: 280px;
+  height: auto;
+  max-height: calc(100vh - 28px);
+  overflow-y: auto;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--bh-surface-strong);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--bh-line-strong);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  z-index: 50;
+}
+
+.bh-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.bh-drawer-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bh-drawer-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.bh-drawer-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.bh-drawer-brand-title {
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--text-primary);
+}
+
+.bh-drawer-brand-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+.bh-drawer-close {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: none;
+  transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+}
+
+.bh-drawer-close:hover {
+  border-color: var(--bh-line-strong);
+  background: var(--bh-hover-bg);
+  color: var(--text-primary);
+}
+
+.bh-drawer-section-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  padding: 0 4px;
+}
+
+.bh-drawer-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.left-dock.bh-dashboard-drawer .bh-drawer-item {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 100%;
+  height: auto;
+  min-height: 48px;
+  padding: 9px 10px 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.left-dock.bh-dashboard-drawer .bh-drawer-item:hover {
+  background: var(--bh-hover-bg);
+  color: var(--text-primary);
+}
+
+.left-dock.bh-dashboard-drawer .bh-drawer-item.dock-item--active {
+  background: var(--bh-active-bg);
+  border-color: var(--bh-line);
+  color: var(--text-primary);
+}
+
+.left-dock.bh-dashboard-drawer .bh-drawer-item.dock-item--active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--text-primary);
+}
+
+.bh-drawer-item-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dock-item--active .bh-drawer-item-icon {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.bh-drawer-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.bh-drawer-item-copy .dock-item-label {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: inherit;
+}
+
+.bh-drawer-item-sub {
+  font-size: 11px;
+  font-weight: 300;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bh-drawer-item-index {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.dock-item--active .bh-drawer-item-index {
+  color: var(--text-secondary);
+}
+
+.bh-drawer-footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--bh-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bh-drawer-companion {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.02);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bh-drawer-companion-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bh-drawer-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.bh-drawer-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.bh-drawer-companion-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bh-drawer-companion-name {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.bh-drawer-companion-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 300;
+  color: var(--text-muted);
+}
+
+.bh-drawer-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--status-warn);
+  flex-shrink: 0;
+}
+
+.bh-drawer-status-dot.is-online {
+  background: var(--status-online);
+}
+
+.bh-drawer-companion-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--bh-line);
+  font-size: 11px;
+  font-weight: 300;
+  color: var(--text-muted);
+}
+
+.bh-drawer-companion-stats strong {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.bh-drawer-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 300;
+  color: var(--text-faint);
+  padding: 0 2px;
+}
+
+.bh-drawer-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+}
+
+/* ── 3. Right Panel A2 Anchored Below Header & Standalone Trigger ────────── */
+.bh-right-panel {
+  top: 64px;
+  right: 24px;
+  transform: none;
+  z-index: 36;
+}
+
+.bh-right-reopen.bh-scene-trigger {
+  position: fixed;
+  top: 10px;
+  right: 120px;
+  transform: none;
+  z-index: 42;
+}
+
+/* ── 4. Bottom-Right [ 💬 Trò chuyện ] Button ────────────────────────────── */
+.bh-stage-chat-fab {
+  appearance: none;
+  -webkit-appearance: none;
+  position: fixed;
+  right: 24px;
+  bottom: 34px;
+  height: 38px;
+  padding: 0 15px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--bh-line-strong);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: none;
+  cursor: pointer;
+  z-index: 34;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.bh-stage-chat-fab:hover {
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  border-color: var(--bh-invert-bg);
+}
+
+/* ── 5. Voice-First Dynamic Morph — Style 2 (Moonlight Core in Glass Ring) ─ */
+.stage-subtitle-strip.bh-film-stage--full {
+  bottom: 30px;
+}
+
+.bh-vf-dock {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.bh-vf-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.bh-vf-mic-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(236, 239, 244, 0.28);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  box-shadow: none;
+  cursor: pointer;
+  transition:
+    width 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 320ms ease,
+    background 220ms ease,
+    border-color 220ms ease;
+}
+
+.bh-vf-mic-btn[data-morph-state='off'] {
+  border-color: var(--bh-line);
+  background: rgba(7, 11, 18, 0.58);
+}
+
+.bh-vf-mic-btn[data-morph-state='off']:hover {
+  border-color: var(--bh-line-strong);
+  background: rgba(12, 18, 30, 0.72);
+}
+
+.bh-vf-mic-btn.is-pulsing {
+  width: 232px;
+  background: var(--bh-surface-strong);
+  border-color: var(--bh-line-strong);
+}
+
+.bh-vf-mic-btn.is-compact {
+  width: 50px;
+  height: 50px;
+}
+
+.bh-vf-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.bh-vf-core-slot {
+  width: 58px;
+  height: 58px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  transition: width 320ms ease, height 320ms ease;
+}
+
+.bh-vf-mic-btn.is-pulsing .bh-vf-core-slot {
+  width: 52px;
+}
+
+.bh-vf-mic-btn.is-compact .bh-vf-core-slot {
+  width: 48px;
+  height: 48px;
+}
+
+.bh-vf-ring-1,
+.bh-vf-ring-2 {
+  position: absolute;
+  inset: -7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(236, 239, 244, 0.16);
+  pointer-events: none;
+  transform: scale(var(--mic-ring-scale, 1));
+  transition: transform 120ms ease-out, opacity 220ms ease;
+}
+
+.bh-vf-ring-2 {
+  inset: -14px;
+  border-color: rgba(236, 239, 244, 0.07);
+}
+
+.bh-vf-mic-btn.is-pulsing .bh-vf-ring-1,
+.bh-vf-mic-btn.is-pulsing .bh-vf-ring-2,
+.bh-vf-mic-btn.is-compact .bh-vf-ring-2 {
+  opacity: 0;
+}
+
+.bh-vf-mic-btn.handsfree-btn--hearing .bh-vf-ring-1 {
+  border-color: rgba(233, 183, 168, 0.42);
+}
+
+.bh-vf-mic-core {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: width 260ms ease, height 260ms ease, background 200ms ease, color 200ms ease;
+}
+
+.bh-vf-mic-core.is-on {
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+}
+
+.bh-vf-mic-btn.is-pulsing .bh-vf-mic-core.is-on {
+  width: 40px;
+  height: 40px;
+}
+
+.bh-vf-mic-btn.is-compact .bh-vf-mic-core.is-on {
+  width: 34px;
+  height: 34px;
+}
+
+.bh-vf-mic-core.is-off {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.bh-vf-pulse-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding-right: 16px;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateX(-8px);
+  pointer-events: none;
+  transition: opacity 260ms ease, transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bh-vf-mic-btn.is-pulsing .bh-vf-pulse-copy {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.bh-chat-mic-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.bh-chat-mic-badge.is-on {
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+}
+
+.bh-chat-mic-badge.is-off {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.bh-vf-pulse-title {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+  letter-spacing: 0.02em;
+}
+
+.bh-vf-pulse-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 300;
+  color: var(--text-secondary);
+}
+
+.bh-vf-coral-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--bh-accent-coral);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.bh-vf-coral-dot--sm {
+  width: 4.5px;
+  height: 4.5px;
+}
+
+.bh-vf-type-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 300;
+  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  box-shadow: none;
+  cursor: pointer;
+  transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+}
+
+.bh-vf-type-chip:hover {
+  border-color: var(--bh-line-strong);
+  background: var(--bh-surface-strong);
+  color: var(--text-primary);
+}
+
+.bh-vf-text-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: min(420px, calc(100vw - 260px));
+  height: 50px;
+  padding: 0 8px 0 18px;
+  border-radius: var(--radius-pill);
+  background: var(--bh-surface-strong);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--bh-line-strong);
+  box-shadow: none;
+}
+
+.bh-vf-text-input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 300;
+}
+
+.bh-vf-text-input::placeholder {
+  color: var(--text-muted);
+}
+
+.bh-vf-text-close {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: none;
+  transition: color 150ms ease, background 150ms ease;
+}
+
+.bh-vf-text-close:hover {
+  background: var(--bh-hover-bg);
+  color: var(--text-primary);
+}
+
+.bh-vf-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* ── 6. Free Left Space Adjustments (Left Monolith Collapsed by Default) ─── */
+.stage-workspace--messenger .character-stage-slot {
+  left: 24px;
+}
+
+.stage-subtitle-strip.bh-film-stage--chat-open {
+  left: 24px;
+}
+
+.dock-panel-overlay.memory-panel,
+.dock-panel-overlay.characters-panel,
+.dock-panel-overlay.settings-byok-panel {
+  padding: 78px 56px 52px 72px;
+}
+
+.proactive-notice-banner {
+  left: 24px;
+}
+
+@media (max-width: 1180px) {
+  .dock-panel-overlay.memory-panel,
+  .dock-panel-overlay.characters-panel,
+  .dock-panel-overlay.settings-byok-panel {
+    padding: 74px 28px 40px 28px;
+  }
+  .stage-subtitle-strip.bh-film-stage--chat-open,
+  .stage-workspace--messenger .character-stage-slot,
+  .proactive-notice-banner {
+    left: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bh-vf-mic-btn,
+  .bh-vf-core-slot,
+  .bh-vf-pulse-copy,
+  .bh-vf-ring-1,
+  .bh-vf-ring-2,
+  .bh-vf-mic-core {
+    transition: none;
+  }
+}

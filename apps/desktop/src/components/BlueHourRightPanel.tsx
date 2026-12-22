@@ -1,11 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ScenePresetId } from '../lib/types';
+import { IconScene } from './Icons';
 
 export interface BlueHourRightPanelProps {
   activeScene: ScenePresetId;
   scrimOpacity: number;
   activeMemoryCount: number;
   characterShortName: string;
+  defaultCollapsed?: boolean;
+  collapsed?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
+  hideTrigger?: boolean;
+  triggerRef?: React.RefObject<HTMLButtonElement>;
   onSelectScene: (scene: ScenePresetId) => void;
   onChangeScrimOpacity: (opacity: number) => void;
   onOpenMemories: () => void;
@@ -22,30 +28,85 @@ export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
   scrimOpacity,
   activeMemoryCount,
   characterShortName,
+  defaultCollapsed = false,
+  collapsed: controlledCollapsed,
+  onCollapsedChange,
+  hideTrigger = false,
+  triggerRef,
   onSelectScene,
   onChangeScrimOpacity,
   onOpenMemories,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const isCollapsed = controlledCollapsed ?? internalCollapsed;
+
+  const setCollapsed = (next: boolean) => {
+    if (controlledCollapsed === undefined) {
+      setInternalCollapsed(next);
+    }
+    onCollapsedChange?.(next);
+  };
+
+  useEffect(() => {
+    if (isCollapsed) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (controlledCollapsed === undefined) {
+          setInternalCollapsed(true);
+        }
+        onCollapsedChange?.(true);
+      }
+    };
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
+      if (panelRef.current?.contains(target)) {
+        return;
+      }
+      if (triggerRef?.current?.contains(target)) {
+        return;
+      }
+      if (controlledCollapsed === undefined) {
+        setInternalCollapsed(true);
+      }
+      onCollapsedChange?.(true);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleMouseDown);
+    };
+  }, [isCollapsed, controlledCollapsed, onCollapsedChange, triggerRef]);
+
   const currentScene = SCENE_ITEMS.find((item) => item.id === activeScene) ?? SCENE_ITEMS[0];
   const scrimPercent = Math.round(scrimOpacity * 100);
 
-  if (collapsed) {
+  if (isCollapsed) {
+    if (hideTrigger) {
+      return null;
+    }
     return (
       <button
         type="button"
-        className="bh-right-reopen"
+        className="bh-right-reopen bh-scene-trigger"
         aria-label="Mở bảng không gian"
         title="Mở bảng không gian sân khấu"
         onClick={() => setCollapsed(false)}
       >
-        Không gian ‹
+        <IconScene size={14} />
+        <span>Khung cảnh</span>
       </button>
     );
   }
 
   return (
-    <aside className="bh-right-panel" aria-label="Bảng không gian sân khấu">
+    <aside ref={panelRef} className="bh-right-panel" aria-label="Bảng không gian sân khấu">
       <div className="bh-right-sec">
         <div className="bh-right-k">
           <span>Khung cảnh</span>

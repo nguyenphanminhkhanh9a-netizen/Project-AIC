@@ -1,61 +1,235 @@
-import React from 'react';
-import type { DockTabId } from '../lib/types';
+import React, { useEffect, useRef } from 'react';
+import { resolveCharacterShortName } from '../lib/characterDisplay';
+import type { DockTabId, ScenePresetId } from '../lib/types';
+import { IconMemory, IconSettings, IconStage, IconUser } from './Icons';
 
-interface FloatingLeftDockProps {
+export interface FloatingLeftDockProps {
   activeTab: DockTabId;
   onSelectTab: (tab: DockTabId) => void;
-  chatCollapsed?: boolean;
-  onToggleChatCollapsed?: () => void;
+  isOpen?: boolean;
+  onClose?: () => void;
+  returnFocusRef?: React.RefObject<HTMLButtonElement>;
+  characterName?: string;
+  characterSpriteUrl?: string | null;
+  sidecarStatusText?: string;
+  isOnline?: boolean;
+  activeMemoryCount?: number;
+  activeScene?: ScenePresetId;
 }
 
-const DOCK_ITEMS: Array<{ id: DockTabId; label: string; index: string }> = [
-  { id: 'stage', label: 'Sân khấu', index: '01' },
-  { id: 'memory', label: 'Ký ức', index: '02' },
-  { id: 'character', label: 'Nhân vật', index: '03' },
-  { id: 'settings', label: 'Cài đặt', index: '04' },
-];
+const SCENE_LABELS: Record<ScenePresetId, string> = {
+  default: 'giờ xanh · tuyết nhẹ',
+  cozy_study: 'sương mù · tĩnh lặng',
+  sunset_warm: 'hoàng hôn · chạng vạng',
+};
 
 export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
   activeTab,
   onSelectTab,
-  chatCollapsed,
-  onToggleChatCollapsed,
+  isOpen = true,
+  onClose,
+  returnFocusRef,
+  characterName = 'Nakano Miku',
+  characterSpriteUrl = null,
+  sidecarStatusText = 'Đã kết nối',
+  isOnline = true,
+  activeMemoryCount = 0,
+  activeScene = 'default',
 }) => {
-  return (
-    <div className="left-dock bh-option-a-left">
-      <nav className="bh-dock-list" aria-label="Điều hướng chính">
-        {DOCK_ITEMS.map((item) => {
-          const isActive = item.id === activeTab;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`dock-item ${isActive ? 'dock-item--active' : ''}`}
-              data-index={item.index}
-              aria-current={isActive ? 'page' : undefined}
-              onClick={() => onSelectTab(item.id)}
-            >
-              <span className="dock-item-label">{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(isOpen);
+  const shortName = resolveCharacterShortName(characterName);
 
-      {onToggleChatCollapsed && activeTab === 'stage' && (
-        <>
-          <div className="bh-dock-divider" aria-hidden="true" />
-          <button
-            type="button"
-            className="bh-dock-mode-btn"
-            aria-pressed={!chatCollapsed}
-            title={chatCollapsed ? 'Mở khung trò chuyện' : 'Chuyển sang chế độ phim'}
-            onClick={onToggleChatCollapsed}
-          >
-            <span className={chatCollapsed ? 'is-active' : ''}>phim</span>
-            <span className={!chatCollapsed ? 'is-active' : ''}>chat ›</span>
-          </button>
-        </>
+  useEffect(() => {
+    if (isOpen) {
+      const firstTarget =
+        drawerRef.current?.querySelector<HTMLElement>('button[aria-current="page"]') ??
+        drawerRef.current?.querySelector<HTMLElement>('button');
+      firstTarget?.focus();
+    } else if (wasOpenRef.current) {
+      returnFocusRef?.current?.focus();
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, returnFocusRef]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose?.();
+        return;
+      }
+      if (event.key === 'Tab' && drawerRef.current) {
+        const focusables = Array.from(
+          drawerRef.current.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) {
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) {
+    return null;
+  }
+
+  const navItems: Array<{
+    id: DockTabId;
+    label: string;
+    subtitle: string;
+    index: string;
+    Icon: React.FC<{ size?: number; className?: string }>;
+  }> = [
+    {
+      id: 'stage',
+      label: 'Sân khấu',
+      subtitle: `Không gian cùng ${shortName}`,
+      index: '01',
+      Icon: IconStage,
+    },
+    {
+      id: 'memory',
+      label: 'Ký ức',
+      subtitle: `${activeMemoryCount} điều ${shortName} đang nhớ`,
+      index: '02',
+      Icon: IconMemory,
+    },
+    {
+      id: 'character',
+      label: 'Nhân vật',
+      subtitle: 'Trang phục, cảnh & nhạc',
+      index: '03',
+      Icon: IconUser,
+    },
+    {
+      id: 'settings',
+      label: 'Cài đặt',
+      subtitle: 'Bộ não, giọng nói & nhắc nhở',
+      index: '04',
+      Icon: IconSettings,
+    },
+  ];
+
+  const handleSelect = (tab: DockTabId) => {
+    onSelectTab(tab);
+    onClose?.();
+  };
+
+  return (
+    <>
+      {onClose && (
+        <div
+          className="bh-drawer-scrim"
+          aria-hidden="true"
+          onClick={onClose}
+        />
       )}
-    </div>
+      <aside
+        ref={drawerRef}
+        id="bh-dashboard-drawer"
+        className="left-dock bh-dashboard-drawer"
+        role="dialog"
+        aria-modal={onClose ? 'true' : undefined}
+        aria-label="Menu điều hướng"
+      >
+        <div className="bh-drawer-head">
+          <div className="bh-drawer-brand">
+            <span className="bh-drawer-badge" aria-hidden="true">AI</span>
+            <div className="bh-drawer-brand-text">
+              <span className="bh-drawer-brand-title">project aic</span>
+              <span className="bh-drawer-brand-sub">blue hour · v0.5</span>
+            </div>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              className="bh-drawer-close"
+              aria-label="Đóng menu"
+              onClick={onClose}
+            >
+              ‹
+            </button>
+          )}
+        </div>
+
+        <div className="bh-drawer-section-label">KHÔNG GIAN</div>
+
+        <nav className="bh-drawer-nav" aria-label="Điều hướng chính">
+          {navItems.map(({ id, label, subtitle, index, Icon }) => {
+            const isActive = id === activeTab;
+            return (
+              <button
+                key={id}
+                type="button"
+                className={`dock-item bh-drawer-item ${isActive ? 'dock-item--active' : ''}`}
+                aria-label={label}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => handleSelect(id)}
+              >
+                <span className="bh-drawer-item-icon" aria-hidden="true">
+                  <Icon size={15} />
+                </span>
+                <span className="bh-drawer-item-copy">
+                  <span className="dock-item-label">{label}</span>
+                  <span className="bh-drawer-item-sub">{subtitle}</span>
+                </span>
+                <span className="bh-drawer-item-index" aria-hidden="true">{index}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="bh-drawer-footer">
+          <div className="bh-drawer-companion">
+            <div className="bh-drawer-companion-top">
+              <div className="bh-drawer-avatar" aria-hidden="true">
+                {characterSpriteUrl ? (
+                  <img src={characterSpriteUrl} alt="" />
+                ) : (
+                  <span>{shortName.slice(0, 1).toUpperCase()}</span>
+                )}
+              </div>
+              <div className="bh-drawer-companion-meta">
+                <span className="bh-drawer-companion-name">{characterName}</span>
+                <span className="bh-drawer-companion-status">
+                  <span
+                    className={`bh-drawer-status-dot ${isOnline ? 'is-online' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>{sidecarStatusText}</span>
+                </span>
+              </div>
+            </div>
+
+            <div className="bh-drawer-companion-stats">
+              <span><strong>{activeMemoryCount}</strong> ký ức</span>
+              <span>{SCENE_LABELS[activeScene] ?? SCENE_LABELS.default}</span>
+            </div>
+          </div>
+
+          <div className="bh-drawer-shortcut">
+            <span>đóng / mở nhanh</span>
+            <kbd className="bh-drawer-kbd">Ctrl + B</kbd>
+          </div>
+        </div>
+      </aside>
+    </>
   );
 };

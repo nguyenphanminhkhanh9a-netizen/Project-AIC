@@ -541,6 +541,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     expect(screen.queryByLabelText('Bảng trạng thái đồng hành')).not.toBeInTheDocument();
 
     // Bond Lv & progressbar in Nhân vật tab
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
     const charPanel = await screen.findByLabelText('Hồ sơ nhân vật');
     await waitFor(() => {
@@ -555,6 +556,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     expect(fill).toHaveStyle({ width: '64%' });
 
     // Memories in Ký ức tab
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const memPanel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
     await waitFor(() => {
@@ -589,6 +591,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     render(<App />);
 
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
     await waitFor(() => {
@@ -606,6 +609,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     render(<App />);
 
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
 
@@ -706,8 +710,11 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     const user = userEvent.setup();
 
     render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Mở khung chat' }));
     await screen.findByLabelText('Khung nhắn tin với Nakano Miku');
 
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
 
@@ -734,6 +741,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     render(<App />);
 
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
 
@@ -794,6 +802,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
     await waitFor(() => {
