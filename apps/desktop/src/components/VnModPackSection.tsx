@@ -243,12 +243,6 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
               disabled={isUpdatingOutfit || !onSelectVnOutfit}
               onChange={(e) => void handleToggleSchedule(e.target.checked)}
             />
-            <span
-              className={`bh-switch-track ${scheduleEnabled ? 'is-on' : ''}`}
-              aria-hidden="true"
-            >
-              <span className="bh-switch-thumb" />
-            </span>
           </label>
         </div>
       )}

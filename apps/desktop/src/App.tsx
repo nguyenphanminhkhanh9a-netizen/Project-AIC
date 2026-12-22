@@ -337,7 +337,12 @@ export function App() {
       return;
     }
     const mq = window.matchMedia('(max-width: 1180px)');
-    const update = () => setIsCompactViewport(mq.matches);
+    const update = () => {
+      setIsCompactViewport(mq.matches);
+      if (mq.matches) {
+        setMenuOpen(false);
+      }
+    };
     update();
     if (typeof mq.addEventListener === 'function') {
       mq.addEventListener('change', update);

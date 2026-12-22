@@ -289,12 +289,6 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
               void handleSaveSettings({ comfort_offer_enabled: e.target.checked })
             }
           />
-          <span
-            className={`bh-switch-track ${settings.comfort_offer_enabled ? 'is-on' : ''}`}
-            aria-hidden="true"
-          >
-            <span className="bh-switch-thumb" />
-          </span>
         </label>
       </div>
 

@@ -349,12 +349,6 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                 void onToggleMemoryEnabled(e.target.checked);
               }}
             />
-            <span
-              className={`bh-switch-track ${memoryEnabled ? 'is-on' : ''}`}
-              aria-hidden="true"
-            >
-              <span className="bh-switch-thumb" />
-            </span>
           </label>
 
           <button
@@ -747,22 +741,22 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
           </section>
 
           <section className="mem-right-section">
-            <h3 className="bh-section-heading">
-              <span className="bh-section-heading-text">lịch sử chỉnh sửa &amp; hoàn tác</span>
-              <span className="bh-section-heading-line" aria-hidden="true" />
+            <h3 className="bh-section-heading bh-section-heading--toggle">
+              <button
+                type="button"
+                className="mem-changelog-toggle"
+                aria-expanded={changelogOpen}
+                aria-label={`Lịch sử chỉnh sửa & Hoàn tác (${changelog.length})`}
+                onClick={() => setChangelogOpen((prev) => !prev)}
+              >
+                <span className="bh-section-heading-text">lịch sử chỉnh sửa &amp; hoàn tác</span>
+                <span className="bh-section-heading-line" aria-hidden="true" />
+                <span className="mem-changelog-count" aria-hidden="true">
+                  {changelog.length}{' '}
+                  {changelogOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
+                </span>
+              </button>
             </h3>
-
-            <button
-              type="button"
-              className="mem-changelog-toggle"
-              aria-expanded={changelogOpen}
-              onClick={() => setChangelogOpen((prev) => !prev)}
-            >
-              <span>Lịch sử chỉnh sửa &amp; Hoàn tác ({changelog.length})</span>
-              <span className="mem-changelog-count">
-                {changelog.length} {changelogOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-              </span>
-            </button>
 
             {changelogOpen && (
               <div className="mem-changelog-body">
