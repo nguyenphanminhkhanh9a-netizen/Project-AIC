@@ -338,9 +338,9 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
             </button>
             <input
               type="search"
-              className="settings-input messenger-inchat-search"
+              className="messenger-inchat-search"
               aria-label="Tìm kiếm phiên trò chuyện"
-              placeholder="Tìm phiên hoặc nội dung tin…"
+              placeholder="Tìm tiếng Việt / Nhật…"
               value={historyQuery}
               onChange={(e) => setHistoryQuery(e.target.value)}
             />
@@ -592,18 +592,18 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
               disabled={draftText.trim().length === 0}
             >
               <svg
-                width="16"
-                height="16"
+                width="14"
+                height="14"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2.3"
+                strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <path d="M22 2 11 13" />
-                <path d="m22 2-7 20-4-9-9-4Z" />
+                <path d="M12 19V5" />
+                <path d="m5 12 7-7 7 7" />
               </svg>
             </button>
           )}

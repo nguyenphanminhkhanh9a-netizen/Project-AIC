@@ -1,0 +1,806 @@
+/* ============================================================================
+ * PROJECT AIC — BLUE HOUR v2 MEMORIES & CHARACTERS SUBPAGES LAYER
+ * Owned exclusively by Worker 2 (Memories & Characters / Songbook / VN).
+ * ============================================================================ */
+
+/* ---------- 1. Shared Flat Editorial Utilities ---------- */
+.bh-text-action {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 0;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 300;
+  cursor: pointer;
+  box-shadow: none;
+  transition: color 0.15s ease;
+}
+
+.bh-text-action:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.bh-text-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.bh-text-action:focus-visible,
+.bh-scene-swatch:focus-visible {
+  outline: 1px solid var(--bh-line-bright);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.bh-text-action--danger:hover:not(:disabled) {
+  color: var(--status-error);
+}
+
+/* Guarantee borderedSubpageBoxes === 0 across Memories & Characters subpages */
+.memory-panel .settings-section,
+.memory-panel .memory-form-section,
+.memory-panel .memory-importance-group,
+.memory-panel .memory-filter-toolbar,
+.memory-panel .memory-search-wrap,
+.memory-panel .memory-cards-section,
+.memory-panel .memory-hud-summary,
+.memory-panel .settings-advanced-wrap,
+.memory-panel .settings-advanced-body,
+.memory-panel .memory-edit-box,
+.memory-panel .memory-changelog-item,
+.memory-panel .journal-empty,
+.characters-panel .wardrobe-top-card,
+.characters-panel .vn-mod-pack-card,
+.characters-panel .songbook-section,
+.characters-panel .songbook-settings-box,
+.characters-panel .songbook-local-dir-row,
+.characters-panel .songbook-upload-form,
+.characters-panel .vn-live-preview-card,
+.characters-panel .vn-live-preview-sprite-box,
+.characters-panel .wardrobe-static-fallback-card,
+.characters-panel .journal-empty {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* ---------- 2. Memories Page (08_memories.png Parity) ---------- */
+.memory-panel .settings-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 24px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.memory-panel .memory-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.memory-panel .memory-header-actions .memory-switch-btn,
+.memory-panel .memory-header-actions .overlay-btn-secondary {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 4px 6px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 300;
+  box-shadow: none;
+}
+
+.memory-panel .memory-header-actions .memory-switch-btn--on {
+  color: var(--text-primary);
+}
+
+.memory-panel .memory-header-actions .memory-switch-btn:hover,
+.memory-panel .memory-header-actions .overlay-btn-secondary:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.memory-panel .memory-form-section {
+  padding: 4px 0 18px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.memory-inline-compose {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--bh-line-strong);
+}
+
+.memory-inline-compose:focus-within {
+  border-bottom-color: var(--text-primary);
+}
+
+.memory-inline-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  font-weight: 300;
+  padding: 6px 0;
+  box-shadow: none;
+}
+
+.memory-inline-input::placeholder {
+  color: var(--text-muted);
+}
+
+.memory-inline-submit {
+  flex-shrink: 0;
+  padding: 7px 18px;
+  font-size: 12.5px;
+}
+
+.memory-compose-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-top: 12px;
+}
+
+.memory-compose-type,
+.memory-compose-importance {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.memory-compose-label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.memory-inline-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='%239aa6b8' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+  border-radius: 0;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 300;
+  padding: 3px 26px 3px 4px;
+  cursor: pointer;
+}
+
+.memory-inline-select option {
+  background: var(--bh-sky-1);
+  color: var(--text-primary);
+}
+
+.memory-panel .memory-importance-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.memory-panel .memory-importance-btn {
+  padding: 3px 10px;
+  font-size: 11.5px;
+}
+
+.memory-panel .memory-filter-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.memory-panel .memory-type-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.memory-panel .memory-filter-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.memory-panel .memory-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.memory-panel .memory-search-icon {
+  position: absolute;
+  left: 2px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.memory-panel .memory-search-input {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 5px 4px 5px 22px;
+  font-size: 12.5px;
+  width: 170px;
+}
+
+.memory-panel .memory-status-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='%239aa6b8' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+  border-radius: 0;
+  padding: 5px 26px 5px 4px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.memory-panel .memory-cards-section {
+  padding-top: 4px;
+}
+
+.memory-panel .memory-card {
+  border-left: 1px solid var(--bh-line);
+  padding: 2px 0 18px 20px;
+  margin-left: 4px;
+}
+
+.memory-panel .memory-card--conflict {
+  border-left-color: var(--status-warn);
+}
+
+.memory-panel .memory-status-pill--conflict {
+  background: rgba(217, 188, 130, 0.12);
+  border: 1px solid rgba(217, 188, 130, 0.35);
+  color: var(--status-warn);
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+  font-size: 11px;
+}
+
+.memory-panel .memory-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.memory-panel .memory-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.memory-panel .memory-card-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.memory-panel .memory-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.memory-panel .memory-edit-box {
+  padding: 8px 0 4px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+/* Right column */
+.bh-memory-right .memory-hud-summary {
+  padding: 4px 0 18px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.bh-memory-right .memory-bond-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bh-memory-right .bond-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.bh-memory-right .memory-turns-count {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.bh-memory-right .memory-topics-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--bh-line);
+}
+
+.bh-memory-right .meta-label {
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.bh-memory-right .memory-topics-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bh-memory-right .memory-topic-chip {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 300;
+}
+
+.bh-memory-safety-note {
+  padding-top: 12px;
+  border-top: 1px solid var(--bh-line);
+}
+
+.bh-memory-safety-text {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.memory-panel .settings-advanced-wrap {
+  padding: 0;
+}
+
+.memory-panel .settings-advanced-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 0;
+  border-bottom: 1px solid var(--bh-line);
+  padding: 12px 0;
+  font-size: 13px;
+  font-weight: 300;
+  color: var(--text-secondary);
+}
+
+.memory-panel .memory-changelog-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+/* ---------- 3. Characters, VN & Songbook (09_characters.png Parity) ---------- */
+.characters-panel .characters-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 24px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.characters-panel .characters-studio-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.18fr);
+  gap: 48px;
+  align-items: start;
+  margin-top: 20px;
+}
+
+.characters-panel .characters-studio-left,
+.characters-panel .characters-studio-right {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+
+.characters-panel .wardrobe-top-card,
+.characters-panel .vn-mod-pack-card,
+.characters-panel .songbook-section,
+.characters-panel .vn-live-preview-card {
+  padding: 0 0 18px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.characters-panel .wardrobe-section-label {
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+
+/* Companion Portrait Cards (<= 0.10 alpha background -> borderedSubpageBoxes === 0) */
+.characters-panel .companion-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.characters-panel .companion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--bh-line);
+  box-shadow: none;
+}
+
+.characters-panel .companion-card--active {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--bh-line-strong);
+}
+
+.characters-panel .companion-card-top {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.characters-panel .companion-avatar-box {
+  width: 100%;
+  height: 128px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  border: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.characters-panel .companion-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.characters-panel .companion-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.characters-panel .companion-name {
+  font-size: 14.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.characters-panel .character-active-badge {
+  font-size: 11px;
+  color: var(--text-secondary);
+  border: 1px solid var(--bh-line-strong);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+  background: transparent;
+}
+
+.characters-panel .companion-switch-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 1px solid var(--bh-line);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: 11px;
+  padding: 2px 9px;
+  cursor: pointer;
+}
+
+.characters-panel .companion-switch-btn:hover:not(:disabled) {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.characters-panel .companion-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* Scene Preview Swatches */
+.bh-scene-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bh-scene-swatch {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--bh-line);
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+  box-shadow: none;
+}
+
+.bh-scene-swatch--active {
+  border-color: var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+}
+
+.bh-scene-swatch-preview {
+  display: block;
+  width: 100%;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  border: 0;
+}
+
+.bh-scene-swatch-preview.stage-scene--default {
+  background: linear-gradient(180deg, #070c16 0%, #101e33 62%, #24344c 100%);
+}
+
+.bh-scene-swatch-preview.stage-scene--cozy_study {
+  background: linear-gradient(180deg, #25292e 0%, #484e56 64%, #7a8088 100%);
+}
+
+.bh-scene-swatch-preview.stage-scene--sunset_warm {
+  background: linear-gradient(180deg, #141a2b 0%, #374664 60%, #9b7d88 100%);
+}
+
+.bh-scene-swatch-label {
+  font-size: 11.5px;
+  font-weight: 300;
+  line-height: 1.3;
+}
+
+/* VN Mod Pack Flat Hairline Section */
+.characters-panel .vn-mod-pack-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.characters-panel .vn-mod-pack-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.characters-panel .vn-mod-pack-badge {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.characters-panel .vn-mod-pack-badge--active {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.characters-panel .vn-mod-pack-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.characters-panel .vn-mod-pack-input {
+  flex: 1 1 200px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+  border-radius: 0;
+  padding: 6px 4px;
+}
+
+/* Songbook Flat Hairline Section */
+.characters-panel .songbook-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.characters-panel .songbook-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.characters-panel .songbook-title-row h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.characters-panel .songbook-add-wrap {
+  margin: 10px 0 12px;
+}
+
+.characters-panel .songbook-add-toggle {
+  font-size: 12px;
+  padding: 5px 12px;
+}
+
+.characters-panel .songbook-upload-form {
+  margin-top: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--bh-line);
+  border-bottom: 1px solid var(--bh-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.characters-panel .songbook-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.characters-panel .songbook-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.characters-panel .songbook-item:first-child {
+  border-top: 1px solid var(--bh-line);
+}
+
+.characters-panel .songbook-item-title {
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.characters-panel .songbook-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.characters-panel .songbook-mood-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='%239aa6b8' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+  border-radius: 0;
+  font-size: 11.5px;
+  padding: 3px 26px 3px 6px;
+}
+
+/* Live Preview Card (Toned down, no bright white CTA glare) */
+.characters-panel .vn-live-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--bh-line);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 16px 0 0;
+}
+
+.characters-panel .vn-live-preview-pill {
+  border: 0;
+  background: rgba(7, 11, 18, 0.56);
+  box-shadow: none;
+}
+
+.characters-panel .character-card,
+.characters-panel .character-portrait-frame,
+.characters-panel .character-card-avatar-wrap {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--bh-line);
+  box-shadow: none;
+}
+
+.characters-panel .vn-live-preview-viewport {
+  height: 220px;
+}
+
+.characters-panel .vn-live-preview-stage-btn {
+  width: 100%;
+  justify-content: center;
+  padding: 8px 16px;
+  font-size: 12.5px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.characters-panel .vn-live-preview-stage-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--text-primary);
+}
+
+@media (max-width: 1180px) {
+  .characters-panel .characters-studio-layout {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+}

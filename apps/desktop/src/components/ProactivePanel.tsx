@@ -240,24 +240,26 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
       className="settings-section proactive-section"
       aria-label="Đồng hành chủ động & Lời nhắc"
     >
-      <div className="settings-section-head">
-        <div>
+      <div className="bh-setting-row">
+        <div className="bh-setting-row-copy">
           <h3 className="settings-section-title">Đồng hành chủ động &amp; Lời nhắc</h3>
           <p className="settings-section-subtitle">
             Mặc định tắt để không làm phiền bạn. Mọi lời nhắc đều tôn trọng giờ yên lặng và giới hạn mỗi ngày.
           </p>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label="Bật đồng hành chủ động"
-          className={`memory-switch-btn ${enabled ? 'memory-switch-btn--on' : 'memory-switch-btn--off'}`}
-          disabled={isSaving}
-          onClick={() => setEnabled((prev) => !prev)}
-        >
-          {enabled ? 'Đồng hành chủ động: BẬT' : 'Đồng hành chủ động: TẮT'}
-        </button>
+        <div className="bh-setting-row-control">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label="Bật đồng hành chủ động"
+            className={`bh-segmented-btn ${enabled ? 'active' : ''}`}
+            disabled={isSaving}
+            onClick={() => setEnabled((prev) => !prev)}
+          >
+            {enabled ? 'Đồng hành chủ động: BẬT' : 'Đồng hành chủ động: TẮT'}
+          </button>
+        </div>
       </div>
 
       {errorMessage && dismissedError !== errorMessage && (
@@ -279,79 +281,90 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
       )}
 
       <form className="proactive-settings-form" onSubmit={handleSaveSettingsSubmit}>
-        <div className="proactive-toggles-grid" role="group" aria-label="Loại kích hoạt chủ động">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={inactivityEnabled}
-            aria-label="Nhắc khi lâu không tương tác"
-            className={`proactive-toggle-chip ${inactivityEnabled ? 'proactive-toggle-chip--on' : ''}`}
-            disabled={isSaving}
-            onClick={() => setInactivityEnabled((prev) => !prev)}
-          >
-            <span>Nhắc khi lâu không tương tác</span>
-            <span className="proactive-toggle-state">{inactivityEnabled ? 'BẬT' : 'TẮT'}</span>
-          </button>
+        <div className="bh-setting-row">
+          <div className="bh-setting-row-copy">
+            <span className="bh-setting-row-title">Loại kích hoạt chủ động</span>
+            <span className="bh-setting-row-sub">Bật hoặc tắt từng tình huống nhắc</span>
+          </div>
+          <div className="bh-setting-row-control" role="group" aria-label="Loại kích hoạt chủ động">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={inactivityEnabled}
+              aria-label="Nhắc khi lâu không tương tác"
+              className={`proactive-toggle-chip ${inactivityEnabled ? 'proactive-toggle-chip--on' : ''}`}
+              disabled={isSaving}
+              onClick={() => setInactivityEnabled((prev) => !prev)}
+            >
+              <span>Nhắc khi lâu không tương tác</span>
+              <span className="proactive-toggle-state">{inactivityEnabled ? 'BẬT' : 'TẮT'}</span>
+            </button>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={remindersEnabled}
-            aria-label="Lời nhắc theo lịch"
-            className={`proactive-toggle-chip ${remindersEnabled ? 'proactive-toggle-chip--on' : ''}`}
-            disabled={isSaving}
-            onClick={() => setRemindersEnabled((prev) => !prev)}
-          >
-            <span>Lời nhắc theo lịch</span>
-            <span className="proactive-toggle-state">{remindersEnabled ? 'BẬT' : 'TẮT'}</span>
-          </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={remindersEnabled}
+              aria-label="Lời nhắc theo lịch"
+              className={`proactive-toggle-chip ${remindersEnabled ? 'proactive-toggle-chip--on' : ''}`}
+              disabled={isSaving}
+              onClick={() => setRemindersEnabled((prev) => !prev)}
+            >
+              <span>Lời nhắc theo lịch</span>
+              <span className="proactive-toggle-state">{remindersEnabled ? 'BẬT' : 'TẮT'}</span>
+            </button>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={bedtimeEnabled}
-            aria-label="Nhắc đi ngủ"
-            className={`proactive-toggle-chip ${bedtimeEnabled ? 'proactive-toggle-chip--on' : ''}`}
-            disabled={isSaving}
-            onClick={() => setBedtimeEnabled((prev) => !prev)}
-          >
-            <span>Nhắc đi ngủ</span>
-            <span className="proactive-toggle-state">{bedtimeEnabled ? 'BẬT' : 'TẮT'}</span>
-          </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={bedtimeEnabled}
+              aria-label="Nhắc đi ngủ"
+              className={`proactive-toggle-chip ${bedtimeEnabled ? 'proactive-toggle-chip--on' : ''}`}
+              disabled={isSaving}
+              onClick={() => setBedtimeEnabled((prev) => !prev)}
+            >
+              <span>Nhắc đi ngủ</span>
+              <span className="proactive-toggle-state">{bedtimeEnabled ? 'BẬT' : 'TẮT'}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="proactive-fields-grid">
-          <label className="settings-field">
-            <span className="settings-field-label">Giờ yên tĩnh bắt đầu (HH:MM)</span>
+        <div className="bh-setting-row">
+          <div className="bh-setting-row-copy">
+            <span className="bh-setting-row-title">Giờ yên tĩnh</span>
+            <span className="bh-setting-row-sub">Không nhắc gì trong khoảng này (HH:MM)</span>
+          </div>
+          <div className="bh-setting-row-control">
             <input
               type="text"
               aria-label="Giờ yên tĩnh bắt đầu"
-              className="settings-input"
+              className="bh-inline-input bh-inline-input--sm"
               value={quietHoursStart}
               onChange={(e) => setQuietHoursStart(e.target.value)}
               placeholder="23:00"
             />
-          </label>
-
-          <label className="settings-field">
-            <span className="settings-field-label">Giờ yên tĩnh kết thúc (HH:MM)</span>
+            <span className="bh-setting-row-sub">—</span>
             <input
               type="text"
               aria-label="Giờ yên tĩnh kết thúc"
-              className="settings-input"
+              className="bh-inline-input bh-inline-input--sm"
               value={quietHoursEnd}
               onChange={(e) => setQuietHoursEnd(e.target.value)}
               placeholder="07:00"
             />
-          </label>
+          </div>
+        </div>
 
-          <label className="settings-field">
-            <span className="settings-field-label">Múi giờ</span>
+        <div className="bh-setting-row">
+          <div className="bh-setting-row-copy">
+            <span className="bh-setting-row-title">Múi giờ</span>
+            <span className="bh-setting-row-sub">Đồng bộ theo giờ địa phương của bạn</span>
+          </div>
+          <div className="bh-setting-row-control">
             <input
               type="text"
               list="proactive-timezones-list"
               aria-label="Múi giờ"
-              className="settings-input"
+              className="bh-inline-input bh-inline-input--md"
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               placeholder="Asia/Ho_Chi_Minh"
@@ -361,26 +374,36 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 <option key={tz} value={tz} />
               ))}
             </datalist>
-          </label>
+          </div>
+        </div>
 
-          <label className="settings-field">
-            <span className="settings-field-label">Giờ đi ngủ (HH:MM)</span>
+        <div className="bh-setting-row">
+          <div className="bh-setting-row-copy">
+            <span className="bh-setting-row-title">Nhắc đi ngủ</span>
+            <span className="bh-setting-row-sub">Giờ đi ngủ (HH:MM)</span>
+          </div>
+          <div className="bh-setting-row-control">
             <input
               type="text"
               aria-label="Giờ đi ngủ"
-              className="settings-input"
+              className="bh-inline-input bh-inline-input--sm"
               value={bedtimeTime}
               onChange={(e) => setBedtimeTime(e.target.value)}
               placeholder="23:30"
             />
-          </label>
+          </div>
+        </div>
 
-          <label className="settings-field">
-            <span className="settings-field-label">Thời gian không tương tác (phút)</span>
+        <div className="bh-setting-row">
+          <div className="bh-setting-row-copy">
+            <span className="bh-setting-row-title">Hỏi thăm khi lâu không trò chuyện</span>
+            <span className="bh-setting-row-sub">Thời gian không tương tác (phút)</span>
+          </div>
+          <div className="bh-setting-row-control">
             <input
               type="number"
               aria-label="Thời gian không tương tác"
-              className="settings-input"
+              className="bh-inline-input bh-inline-input--sm"
               min={1}
               value={inactivityMinutes}
               onChange={(e) => {
@@ -390,14 +413,19 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 }
               }}
             />
-          </label>
+          </div>
+        </div>
 
-          <label className="settings-field">
-            <span className="settings-field-label">Thời gian nghỉ giữa 2 lần (phút)</span>
+        <div className="bh-setting-row">
+          <div className="bh-setting-row-copy">
+            <span className="bh-setting-row-title">Tối đa mỗi ngày &amp; Thời gian nghỉ</span>
+            <span className="bh-setting-row-sub">Nghỉ giữa 2 lần (phút) · Giới hạn tin nhắn/ngày</span>
+          </div>
+          <div className="bh-setting-row-control">
             <input
               type="number"
               aria-label="Thời gian nghỉ giữa 2 lần nhắc"
-              className="settings-input"
+              className="bh-inline-input bh-inline-input--sm"
               min={0}
               value={cooldownMinutes}
               onChange={(e) => {
@@ -407,14 +435,10 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 }
               }}
             />
-          </label>
-
-          <label className="settings-field">
-            <span className="settings-field-label">Giới hạn tin nhắn/ngày</span>
             <input
               type="number"
               aria-label="Giới hạn tin nhắn mỗi ngày"
-              className="settings-input"
+              className="bh-inline-input bh-inline-input--sm"
               min={0}
               value={maxMessagesPerDay}
               onChange={(e) => {
@@ -424,38 +448,41 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 }
               }}
             />
-          </label>
-        </div>
-
-        <div className="settings-actions-row">
-          <button type="submit" className="settings-primary-btn" disabled={isSaving || isLoading}>
-            {isSaving ? 'Đang lưu…' : 'Lưu cài đặt chủ động'}
-          </button>
-          <button
-            type="button"
-            className="overlay-btn-secondary"
-            disabled={isSaving || isLoading}
-            onClick={() => {
-              void onEvaluateTriggers();
-            }}
-          >
-            Kiểm tra kích hoạt ngay
-          </button>
-        </div>
-
-        {lastEvaluateResult && (
-          <div className="proactive-eval-summary">
-            Lần kiểm tra gần nhất: {lastEvaluateResult.evaluated_count} điều kiện ·{' '}
-            {lastEvaluateResult.delivered_count} gửi · {lastEvaluateResult.deferred_count} hoãn ·{' '}
-            {lastEvaluateResult.dropped_count} bỏ qua
           </div>
-        )}
+        </div>
+
+        <div className="bh-setting-row">
+          <div className="bh-setting-row-copy">
+            {lastEvaluateResult && (
+              <span className="bh-setting-row-sub">
+                Lần kiểm tra gần nhất: {lastEvaluateResult.evaluated_count} điều kiện ·{' '}
+                {lastEvaluateResult.delivered_count} gửi · {lastEvaluateResult.deferred_count} hoãn ·{' '}
+                {lastEvaluateResult.dropped_count} bỏ qua
+              </span>
+            )}
+          </div>
+          <div className="bh-setting-row-control">
+            <button
+              type="button"
+              className="overlay-btn-secondary"
+              disabled={isSaving || isLoading}
+              onClick={() => {
+                void onEvaluateTriggers();
+              }}
+            >
+              Kiểm tra kích hoạt ngay
+            </button>
+            <button type="submit" className="settings-primary-btn" disabled={isSaving || isLoading}>
+              {isSaving ? 'Đang lưu…' : 'Lưu cài đặt chủ động'}
+            </button>
+          </div>
+        </div>
       </form>
 
       <div className="proactive-subsection">
-        <div className="settings-section-head">
-          <h4 className="proactive-subsection-title">Quản lý Lời nhắc ({reminders.length})</h4>
-          {isLoading && <span className="preview-tag">Đang đồng bộ…</span>}
+        <div className="bh-settings-group-label">
+          <span>lời nhắc của bạn ({reminders.length})</span>
+          {isLoading && <span className="preview-tag"> · Đang đồng bộ…</span>}
         </div>
 
         <form
@@ -464,24 +491,21 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
             void handleCreateReminderSubmit(e);
           }}
         >
-          <div className="proactive-fields-grid">
-            <label className="settings-field proactive-field-span-2">
-              <span className="settings-field-label">Tiêu đề lời nhắc</span>
+          <div className="bh-setting-row">
+            <div className="bh-setting-row-copy">
               <input
                 type="text"
                 aria-label="Tiêu đề lời nhắc"
-                className="settings-input"
+                className="bh-inline-input bh-inline-input--lg"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder="Ví dụ: Uống nước & nghỉ mắt 5 phút"
               />
-            </label>
-
-            <label className="settings-field">
-              <span className="settings-field-label">Loại lời nhắc</span>
+            </div>
+            <div className="bh-setting-row-control">
               <select
                 aria-label="Loại lời nhắc"
-                className="settings-select"
+                className="bh-inline-select"
                 value={newType}
                 onChange={(e) => setNewType(e.target.value as ReminderType)}
               >
@@ -490,41 +514,33 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 <option value="break">Nghỉ giải lao</option>
                 <option value="custom">Tùy chỉnh</option>
               </select>
-            </label>
 
-            <label className="settings-field">
-              <span className="settings-field-label">Lặp lại</span>
               <select
                 aria-label="Lặp lại lời nhắc"
-                className="settings-select"
+                className="bh-inline-select"
                 value={newRepeatRule}
                 onChange={(e) => setNewRepeatRule(e.target.value as RepeatRule)}
               >
                 <option value="none">Một lần</option>
                 <option value="daily">Hằng ngày</option>
               </select>
-            </label>
 
-            <label className="settings-field proactive-field-span-2">
-              <span className="settings-field-label">Thời gian hẹn</span>
               <input
                 type="datetime-local"
                 aria-label="Thời gian hẹn"
-                className="settings-input"
+                className="bh-inline-input"
                 value={newDueAt}
                 onChange={(e) => setNewDueAt(e.target.value)}
               />
-            </label>
-          </div>
 
-          <div className="settings-actions-row">
-            <button
-              type="submit"
-              className="settings-primary-btn"
-              disabled={isSaving || !newTitle.trim()}
-            >
-              Thêm lời nhắc
-            </button>
+              <button
+                type="submit"
+                className="settings-primary-btn"
+                disabled={isSaving || !newTitle.trim()}
+              >
+                Thêm lời nhắc
+              </button>
+            </div>
           </div>
         </form>
 
@@ -550,39 +566,40 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                   </span>
                 </div>
 
-                <p className="proactive-card-title">{item.title}</p>
-
-                <div className="memory-card-actions">
-                  <button
-                    type="button"
-                    className="btn-glass-subtle"
-                    disabled={isSaving || item.status === 'completed'}
-                    onClick={() => {
-                      void onCompleteReminder(item.id);
-                    }}
-                  >
-                    Hoàn tất
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-glass-subtle"
-                    disabled={isSaving || item.status === 'completed'}
-                    onClick={() => {
-                      void onSnoozeReminder(item.id, 15);
-                    }}
-                  >
-                    Hoãn 15 phút
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-glass-danger"
-                    disabled={isSaving}
-                    onClick={() => {
-                      void onDeleteReminder(item.id);
-                    }}
-                  >
-                    Xóa
-                  </button>
+                <div className="bh-setting-row-top">
+                  <p className="proactive-card-title">{item.title}</p>
+                  <div className="memory-card-actions">
+                    <button
+                      type="button"
+                      className="btn-glass-subtle"
+                      disabled={isSaving || item.status === 'completed'}
+                      onClick={() => {
+                        void onCompleteReminder(item.id);
+                      }}
+                    >
+                      Hoàn tất
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-glass-subtle"
+                      disabled={isSaving || item.status === 'completed'}
+                      onClick={() => {
+                        void onSnoozeReminder(item.id, 15);
+                      }}
+                    >
+                      Hoãn 15 phút
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-glass-danger"
+                      disabled={isSaving}
+                      onClick={() => {
+                        void onDeleteReminder(item.id);
+                      }}
+                    >
+                      Xóa
+                    </button>
+                  </div>
                 </div>
               </article>
             ))}
@@ -591,10 +608,8 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
       </div>
 
       <div className="proactive-subsection">
-        <div className="settings-section-head">
-          <h4 className="proactive-subsection-title">
-            Lịch sử quyết định gần đây ({events.length})
-          </h4>
+        <div className="bh-settings-group-label">
+          Lịch sử quyết định gần đây ({events.length})
         </div>
 
         {events.length === 0 ? (

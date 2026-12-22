@@ -312,22 +312,35 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
       <div className="bh-memory-cols">
         <div className="bh-memory-left">
           <form
-            className="settings-section memory-form-section"
+            className="memory-form-section"
             onSubmit={(e) => {
               void handleCreateSubmit(e);
             }}
           >
-            <div className="settings-section-head">
-              <h3 className="settings-section-title">Thêm ký ức mới</h3>
-              <span className="preview-tag">Bộ lọc an toàn luôn bật</span>
+            <div className="memory-inline-compose">
+              <input
+                type="text"
+                aria-label="Nội dung ký ức"
+                className="memory-inline-input"
+                placeholder="Kể cho nhân vật nghe một điều về bạn…"
+                value={newContent}
+                onChange={(e) => setNewContent(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="settings-primary-btn memory-inline-submit"
+                disabled={isSaving || !newContent.trim()}
+              >
+                Lưu ký ức
+              </button>
             </div>
 
-            <div className="memory-form-grid">
-              <label className="settings-field">
-                <span className="settings-field-label">Loại ký ức</span>
+            <div className="memory-compose-meta">
+              <label className="memory-compose-type">
+                <span className="memory-compose-label">Loại ký ức</span>
                 <select
                   aria-label="Loại ký ức"
-                  className="settings-select"
+                  className="memory-inline-select"
                   value={newType}
                   onChange={(e) => setNewType(e.target.value as M4MemoryType)}
                 >
@@ -339,8 +352,8 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                 </select>
               </label>
 
-              <div className="settings-field">
-                <span className="settings-field-label">Độ quan trọng</span>
+              <div className="memory-compose-importance">
+                <span className="memory-compose-label">Độ quan trọng</span>
                 <div
                   className="memory-importance-group"
                   role="radiogroup"
@@ -363,28 +376,6 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                   })}
                 </div>
               </div>
-
-              <label className="settings-field memory-form-span-2">
-                <span className="settings-field-label">Nội dung ký ức</span>
-                <textarea
-                  aria-label="Nội dung ký ức"
-                  className="settings-input memory-textarea"
-                  rows={2}
-                  placeholder="Ví dụ: Thích uống trà matcha ít đường vào buổi tối..."
-                  value={newContent}
-                  onChange={(e) => setNewContent(e.target.value)}
-                />
-              </label>
-            </div>
-
-            <div className="settings-actions-row">
-              <button
-                type="submit"
-                className="settings-primary-btn"
-                disabled={isSaving || !newContent.trim()}
-              >
-                Lưu ký ức
-              </button>
             </div>
           </form>
 
@@ -540,7 +531,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                             <div className="memory-card-actions">
                               <button
                                 type="button"
-                                className="overlay-btn-secondary"
+                                className="bh-text-action"
                                 disabled={isSaving}
                                 onClick={() => beginEdit(item)}
                               >
@@ -548,7 +539,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                               </button>
                               <button
                                 type="button"
-                                className="btn-glass-danger"
+                                className="bh-text-action bh-text-action--danger"
                                 disabled={isSaving || item.status === 'deleted'}
                                 onClick={() => {
                                   void onDeleteMemory(item.id);
@@ -611,6 +602,13 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
               ) : (
                 <span className="memory-topics-empty">Chưa có chủ đề nổi bật</span>
               )}
+            </div>
+
+            <div className="bh-memory-safety-note">
+              <span className="meta-label">An toàn</span>
+              <p className="bh-memory-safety-text">
+                Bộ lọc luôn bật: thông tin nhạy cảm (mật khẩu, số tài khoản…) không bao giờ được ghi nhớ.
+              </p>
             </div>
           </div>
 

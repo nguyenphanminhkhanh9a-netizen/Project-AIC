@@ -69,6 +69,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
   const [uploading, setUploading] = useState<boolean>(false);
 
   const [localDirInput, setLocalDirInput] = useState<string>('');
+  const [uploadOpen, setUploadOpen] = useState<boolean>(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [titleInput, setTitleInput] = useState<string>('');
   const [artistInput, setArtistInput] = useState<string>('');
@@ -246,6 +247,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
   };
 
   const canScanLocalDir = Boolean(localDirInput.trim()) || settings.has_local_music_dir;
+  const safeVolumePct = Number.isFinite(volumeDraft) ? Math.round(volumeDraft * 100) : 75;
 
   return (
     <section className="wardrobe-top-card songbook-section" aria-label="Hộp Nhạc Đồng Hành">
@@ -285,7 +287,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
 
         <label className="settings-field songbook-volume-field">
           <span className="settings-field-label">
-            Âm lượng nhạc nền mặc định: {Math.round(volumeDraft * 100)}%
+            Âm lượng nhạc nền mặc định: {safeVolumePct}%
           </span>
           <input
             type="range"
@@ -294,7 +296,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
             min={0}
             max={100}
             step={5}
-            value={Math.round(volumeDraft * 100)}
+            value={safeVolumePct}
             disabled={!api}
             onChange={(e) => {
               const nextVol = Number(e.target.value) / 100;
@@ -345,61 +347,74 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
         </div>
       </div>
 
-      <form className="songbook-upload-form" onSubmit={(e) => void handleUpload(e)}>
-        <div className="songbook-upload-row">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".wav,.mp3,.ogg,.flac,audio/wav,audio/mpeg,audio/ogg,audio/flac"
-            aria-label="Chọn tệp nhạc (.wav, .mp3, .ogg, .flac)"
-            className="songbook-file-input"
-            onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-          />
-          <input
-            type="text"
-            className="settings-input songbook-title-input"
-            placeholder="Tên bài nhạc (để trống sẽ tự đọc từ thẻ nhạc)"
-            value={titleInput}
-            onChange={(e) => setTitleInput(e.target.value)}
-          />
-        </div>
-        <div className="songbook-upload-row">
-          <input
-            type="text"
-            className="settings-input"
-            placeholder="Nghệ sĩ (tùy chọn)"
-            value={artistInput}
-            onChange={(e) => setArtistInput(e.target.value)}
-          />
-          <select
-            className="settings-select"
-            aria-label="Tâm trạng bài nhạc"
-            value={moodInput}
-            onChange={(e) => setMoodInput(e.target.value)}
-          >
-            <option value="">Tự phân loại bằng sóng âm (DSP)</option>
-            {MOOD_OPTIONS.map((m) => (
-              <option key={m} value={m}>
-                {MOOD_LABELS_VI[m]}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            className="settings-input"
-            placeholder="Tên gọi phụ (cách nhau dấu phẩy)"
-            value={aliasesInput}
-            onChange={(e) => setAliasesInput(e.target.value)}
-          />
-          <button
-            type="submit"
-            className="btn-accent"
-            disabled={!api || !selectedFile || uploading}
-          >
-            {uploading ? 'Đang phân tích & tải...' : 'Thêm bài nhạc'}
-          </button>
-        </div>
-      </form>
+      <div className="songbook-add-wrap">
+        <button
+          type="button"
+          className="overlay-btn-secondary songbook-add-toggle"
+          aria-expanded={uploadOpen}
+          onClick={() => setUploadOpen((prev) => !prev)}
+        >
+          {uploadOpen ? '− Thu gọn thêm bài nhạc' : '+ Thêm bài nhạc'}
+        </button>
+
+        {uploadOpen && (
+          <form className="songbook-upload-form" onSubmit={(e) => void handleUpload(e)}>
+            <div className="songbook-upload-row">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".wav,.mp3,.ogg,.flac,audio/wav,audio/mpeg,audio/ogg,audio/flac"
+                aria-label="Chọn tệp nhạc (.wav, .mp3, .ogg, .flac)"
+                className="songbook-file-input"
+                onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+              />
+              <input
+                type="text"
+                className="settings-input songbook-title-input"
+                placeholder="Tên bài nhạc (để trống sẽ tự đọc từ thẻ nhạc)"
+                value={titleInput}
+                onChange={(e) => setTitleInput(e.target.value)}
+              />
+            </div>
+            <div className="songbook-upload-row">
+              <input
+                type="text"
+                className="settings-input"
+                placeholder="Nghệ sĩ (tùy chọn)"
+                value={artistInput}
+                onChange={(e) => setArtistInput(e.target.value)}
+              />
+              <select
+                className="settings-select"
+                aria-label="Tâm trạng bài nhạc"
+                value={moodInput}
+                onChange={(e) => setMoodInput(e.target.value)}
+              >
+                <option value="">Tự phân loại bằng sóng âm (DSP)</option>
+                {MOOD_OPTIONS.map((m) => (
+                  <option key={m} value={m}>
+                    {MOOD_LABELS_VI[m]}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                className="settings-input"
+                placeholder="Tên gọi phụ (cách nhau dấu phẩy)"
+                value={aliasesInput}
+                onChange={(e) => setAliasesInput(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn-accent"
+                disabled={!api || !selectedFile || uploading}
+              >
+                {uploading ? 'Đang phân tích & tải...' : 'Thêm bài nhạc'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
 
       {loading ? (
         <p className="settings-hint">Đang tải danh sách nhạc...</p>
@@ -452,7 +467,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                   {isPlayingThis ? (
                     <button
                       type="button"
-                      className="btn-glass-subtle"
+                      className="bh-text-action"
                       onClick={() => onStopMusic?.()}
                     >
                       <IconStop size={13} /> Dừng
@@ -460,7 +475,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                   ) : (
                     <button
                       type="button"
-                      className="btn-glass-subtle"
+                      className="bh-text-action"
                       disabled={!onPlayMusicEntry}
                       onClick={() => void onPlayMusicEntry?.(song)}
                     >
@@ -470,7 +485,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                   {song.source === 'uploaded' && (
                     <button
                       type="button"
-                      className="btn-glass-subtle"
+                      className="bh-text-action bh-text-action--danger"
                       onClick={() => void handleDelete(song)}
                     >
                       Xóa
