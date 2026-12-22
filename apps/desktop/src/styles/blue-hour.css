@@ -870,27 +870,21 @@ body {
   box-shadow: none;
 }
 
-/* In Film mode (centered), anchor music cleanly at bottom-left so it never overlaps BlueHourRightPanel */
+/* In Film mode (centered), anchor music cleanly at top-left so it clears BlueHourRightPanel, StageSubtitleStrip, and left-dock */
 .stage-workspace--centered .music-disc-idle-anchor,
 .stage-workspace--centered .music-disc-widget,
 .stage-workspace--centered .music-disc-collapsed-badge {
   left: 24px;
   right: auto;
-  top: auto;
-  bottom: 24px;
-  z-index: 30;
-}
-
-.stage-workspace--centered .music-quick-drawer {
-  top: auto;
-  bottom: calc(100% + 10px);
-  left: 0;
-  right: auto;
+  top: 16px;
+  bottom: auto;
+  align-items: flex-start;
+  z-index: 34;
 }
 
 .music-disc-idle-anchor,
 .music-disc-widget {
-  z-index: 30;
+  z-index: 34;
 }
 
 .music-disc-mini-trigger {
