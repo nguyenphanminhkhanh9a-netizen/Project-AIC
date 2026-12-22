@@ -177,7 +177,7 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
   return (
     <section className="bh-char-section" aria-label="Trang phục & gói Visual Novel">
       <h3 className="bh-section-heading">
-        <span className="bh-section-heading-text">trang phục &amp; gói visual novel</span>
+        <span className="bh-section-heading-text">Trang phục &amp; gói Visual Novel</span>
         <span className="bh-section-heading-line" aria-hidden="true" />
       </h3>
 
@@ -193,11 +193,11 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
         {isVnMode && (
           <button
             type="button"
-            className="bh-text-action"
+            className="bh-pill-danger"
             disabled={isSavingPack || !onConfigureVnPackPath}
             onClick={() => void handleClearPack()}
           >
-            gỡ
+            × Gỡ gói
           </button>
         )}
       </div>
@@ -263,7 +263,7 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
           disabled={isSavingPack || !onImportVnPackArchive}
           onClick={() => archiveInputRef.current?.click()}
         >
-          nhập gói .aicpack
+          Nhập gói .aicpack
         </button>
         <button
           type="button"
@@ -272,7 +272,7 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
           disabled={isSavingPack}
           onClick={() => setFolderEditorOpen((prev) => !prev)}
         >
-          chọn thư mục…
+          Chọn thư mục…
         </button>
       </div>
 
@@ -299,7 +299,7 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
             disabled={isSavingPack || packPathInput.trim().length === 0 || !onConfigureVnPackPath}
             onClick={() => void handleApplyPack()}
           >
-            {isSavingPack ? 'đang nạp…' : 'áp dụng'}
+            {isSavingPack ? 'Đang nạp…' : 'Áp dụng'}
           </button>
         </div>
       )}

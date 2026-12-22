@@ -157,18 +157,19 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
     );
 
     expect(screen.getByText('Chưa cài gói mở rộng')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bảng tuỳ chỉnh xem trước' }));
     expect(screen.getByText(/Chế độ ảnh chuẩn/i)).toBeInTheDocument();
     expect(screen.queryByText(/Tự tìm ảnh mới/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Tự tách nền/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Mở lại ảnh đã ẩn/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Xoay vòng ảnh mới/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'chọn thư mục…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn thư mục…' }));
     const input = screen.getByLabelText('Đường dẫn thư mục gói Visual Novel');
     fireEvent.change(input, { target: { value: 'D:\\Characters\\miku-vn-pack' } });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'áp dụng' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Áp dụng' }));
     });
 
     expect(onConfigureVnPackPath).toHaveBeenCalledWith('D:\\Characters\\miku-vn-pack');
@@ -241,17 +242,17 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
     expect(onSelectVnOutfit).toHaveBeenCalledWith(null, true);
 
     // Error toast on invalid VN pack path (first mock call rejects 400)
-    fireEvent.click(screen.getByRole('button', { name: 'chọn thư mục…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn thư mục…' }));
     const input = screen.getByLabelText('Đường dẫn thư mục gói Visual Novel');
     fireEvent.change(input, { target: { value: 'D:\\Invalid\\Path' } });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'áp dụng' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Áp dụng' }));
     });
     expect(screen.getByText(/Thư mục thiếu vn_rig\.json/i)).toBeInTheDocument();
 
     // Clear VN pack (second mock call resolves static)
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'gỡ' }));
+      fireEvent.click(screen.getByRole('button', { name: '× Gỡ gói' }));
     });
     expect(onConfigureVnPackPath).toHaveBeenLastCalledWith(null);
   });
@@ -448,11 +449,12 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       />,
     );
 
-    expect(screen.getByText('xem trước trực tiếp')).toBeInTheDocument();
+    expect(screen.getByText('Xem trước trực tiếp')).toBeInTheDocument();
     expect(screen.getByText('Đồng bộ Sân khấu')).toBeInTheDocument();
     expect(screen.getByText('Đồng phục · Bình tĩnh')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Chọn trang phục' })).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bảng tuỳ chỉnh xem trước' }));
     const cycleBtn = screen.getByRole('button', { name: 'Đổi dáng / ánh mắt' });
     const lipSyncBtn = screen.getByRole('button', { name: 'Thử nhép môi' });
     const stageBtn = screen.getByRole('button', { name: /Mở Sân khấu/i });
@@ -491,10 +493,11 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       />,
     );
 
-    expect(screen.getByText('xem trước trực tiếp')).toBeInTheDocument();
+    expect(screen.getByText('Xem trước trực tiếp')).toBeInTheDocument();
     expect(screen.getByText('Sora Kurosaki · Bình tĩnh')).toBeInTheDocument();
     const previewImg = screen.getByAltText('Sora Kurosaki (Bình tĩnh)') as HTMLImageElement;
     expect(previewImg).toHaveAttribute('src', 'blob:sora-static');
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bảng tuỳ chỉnh xem trước' }));
     expect(screen.queryByRole('button', { name: 'Đổi dáng / ánh mắt' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Thử nhép môi' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Mở Sân khấu/i })).toBeInTheDocument();
@@ -617,6 +620,7 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       await Promise.resolve();
     });
 
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bảng tuỳ chỉnh xem trước' }));
     vi.useFakeTimers();
     const lipSyncBtn = screen.getByRole('button', { name: 'Thử nhép môi' });
     fireEvent.click(lipSyncBtn);
@@ -843,5 +847,56 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
     });
     expect(screen.getByTestId('cycle-state').textContent).toBe('pose_a:v2');
     expect(sendVisualStateSpy).toHaveBeenCalled();
+  });
+
+  it('toggles Kiểu 2 preview Cận mặt / Toàn thân and right-edge rail open/close', () => {
+    const vnChar = makeVnCharacter();
+    const vnStateSample = {
+      outfit_id: 'school',
+      emotion: 'neutral',
+      pose_id: 'pose_a',
+      variant_id: 'v1',
+      aspect_ratio: 0.75,
+      eye_rect: { x: 100, y: 100, w: 80, h: 40 },
+      mouth_rect: { x: 100, y: 200, w: 80, h: 40 },
+      body_path: 'body.png',
+      eye_paths: ['e0.png'],
+      mouth_paths: ['m0.png', 'm1.png', 'm2.png'],
+      pose_preload_paths: ['body.png', 'e0.png', 'm0.png', 'm1.png', 'm2.png'],
+    };
+    render(
+      <CharactersPanel
+        character={vnChar}
+        characters={[vnChar]}
+        activeCharacterId="miku_nakano"
+        activeEmotion="neutral"
+        activeAssetId="miku_core_idle_neutral"
+        onnxVoicePackStatus="configured"
+        activeVnState={vnStateSample}
+        loadVnAssetBlob={vi.fn(async () => new Blob(['png'], { type: 'image/png' }))}
+        onCycleVnVariant={vi.fn()}
+        onPreviewAsset={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByLabelText('Bảng tuỳ chỉnh xem trước')).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Góc nhìn xem trước' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bảng tuỳ chỉnh xem trước' }));
+    expect(screen.getByLabelText('Bảng tuỳ chỉnh xem trước')).toBeInTheDocument();
+
+    const closeUpBtn = screen.getByRole('button', { name: 'Cận mặt' });
+    const fullBodyBtn = screen.getByRole('button', { name: 'Toàn thân' });
+    expect(closeUpBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(fullBodyBtn).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(fullBodyBtn);
+    expect(closeUpBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(fullBodyBtn).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thu gọn bảng tuỳ chỉnh xem trước' }));
+    expect(screen.queryByLabelText('Bảng tuỳ chỉnh xem trước')).not.toBeInTheDocument();
   });
 });

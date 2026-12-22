@@ -84,6 +84,7 @@ describe('PR #43 Phase 2: Memory Notebook & Zero-Emoji UI', () => {
     expect(screen.queryByLabelText(/Khóa ký ức/i)).not.toBeInTheDocument();
 
     // Select "Rất quan trọng" (0.95) and submit
+    await user.click(screen.getByRole('button', { name: /\+ Thêm ký ức/i }));
     const importanceGroup = screen.getByRole('radiogroup', { name: 'Độ quan trọng' });
     await user.click(within(importanceGroup).getByRole('radio', { name: 'Rất quan trọng' }));
     await user.type(screen.getByLabelText('Nội dung ký ức'), 'Thích nghe nhạc piano nhẹ');
@@ -160,8 +161,8 @@ describe('PR #43 Phase 2: Memory Notebook & Zero-Emoji UI', () => {
       />,
     );
 
-    expect(screen.getByText('mâu thuẫn')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'giữ cái này' }));
+    expect(screen.getByText('Mâu thuẫn')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Giữ cái này' }));
     expect(onUpdateMemory).toHaveBeenCalledWith('mem-conflict-1', {
       status: 'active',
       reason: 'resolve_conflict',
@@ -180,5 +181,73 @@ describe('PR #43 Phase 2: Memory Notebook & Zero-Emoji UI', () => {
     );
     expect(emojiPattern.test(charsSrc)).toBe(false);
     expect(emojiPattern.test(memSrc)).toBe(false);
+  });
+
+  it('supports PA 1 collapsible composer (Esc close) and >30-day monthly timeline collapse/expand', async () => {
+    const user = userEvent.setup();
+    const recentIso = new Date().toISOString();
+    const oldIso = new Date(Date.now() - 45 * 86_400_000).toISOString();
+    const recentMemory = {
+      id: 'mem-recent-1',
+      character_id: 'miku_nakano',
+      memory_type: 'preference' as const,
+      memory_key: null,
+      content: 'Thích uống trà matcha ấm',
+      confidence: 0.9,
+      importance: 0.7,
+      status: 'active' as const,
+      sensitivity: 'non_sensitive' as const,
+      version: 1,
+      updated_by: 'user' as const,
+      change_reason: 'manual_create',
+      created_at: recentIso,
+      updated_at: recentIso,
+    };
+    const oldMemory = {
+      ...recentMemory,
+      id: 'mem-old-1',
+      content: 'Kỷ niệm cũ từ hơn 1 tháng trước',
+      created_at: oldIso,
+      updated_at: oldIso,
+    };
+
+    render(
+      <MemoryPanel
+        characterName="Nakano Miku"
+        memories={[recentMemory, oldMemory]}
+        relationshipProfile={null}
+        changelog={[]}
+        typeFilter="all"
+        statusFilter="active"
+        isLoading={false}
+        isSaving={false}
+        errorMessage={null}
+        lastErrorCode={null}
+        feedbackMessage={null}
+        onTypeFilterChange={vi.fn()}
+        onStatusFilterChange={vi.fn()}
+        onCreateMemory={vi.fn().mockResolvedValue(true)}
+        onUpdateMemory={vi.fn().mockResolvedValue(true)}
+        onDeleteMemory={vi.fn().mockResolvedValue(true)}
+        onUndoChange={vi.fn().mockResolvedValue(true)}
+        onToggleMemoryEnabled={vi.fn().mockResolvedValue(true)}
+        onExportJson={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    // Composer collapsed by default, opens on + Thêm ký ức, closes on Escape
+    expect(screen.queryByLabelText('Nội dung ký ức')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /\+ Thêm ký ức/i }));
+    const input = screen.getByLabelText('Nội dung ký ức');
+    expect(input).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByLabelText('Nội dung ký ức')).not.toBeInTheDocument();
+
+    // >30 day memory collapsed by default into monthly group, expands on click
+    const collapseBtn = screen.getByRole('button', { name: /1 ký ức đã thu gọn/i });
+    expect(screen.queryByText('Kỷ niệm cũ từ hơn 1 tháng trước')).not.toBeInTheDocument();
+    await user.click(collapseBtn);
+    expect(screen.getByText('Kỷ niệm cũ từ hơn 1 tháng trước')).toBeInTheDocument();
   });
 });

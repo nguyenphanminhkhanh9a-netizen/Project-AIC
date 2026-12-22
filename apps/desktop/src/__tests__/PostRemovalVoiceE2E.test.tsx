@@ -465,7 +465,7 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
 
     await waitFor(() => {
       expect(inspectCalls).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText(/tiếng Nhật có ngữ điệu · sẵn sàng/i)).toBeInTheDocument();
+      expect(screen.getByText(/^sẵn sàng$/i)).toBeInTheDocument();
     });
 
     // Main surface MUST be clean of legacy/technical details while Advanced drawer is closed

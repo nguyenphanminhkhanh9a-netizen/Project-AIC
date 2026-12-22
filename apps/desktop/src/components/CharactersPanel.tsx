@@ -78,15 +78,15 @@ const VN_MOOD_EMOTION_SLOTS: EmotionKey[] = [
 ];
 
 const EMOTION_LABELS_LOWER: Record<string, string> = {
-  neutral: 'bình tĩnh',
-  shy: 'ngại ngùng',
-  happy: 'vui vẻ',
-  pout: 'giận dỗi',
-  comforting: 'an ủi',
-  sad: 'buồn',
-  surprised: 'ngạc nhiên',
-  thinking: 'suy nghĩ',
-  angry: 'tức giận',
+  neutral: 'Bình tĩnh',
+  shy: 'Ngại ngùng',
+  happy: 'Vui vẻ',
+  pout: 'Giận dỗi',
+  comforting: 'An ủi',
+  sad: 'Buồn',
+  surprised: 'Ngạc nhiên',
+  thinking: 'Suy nghĩ',
+  angry: 'Tức giận',
 };
 
 const EMOTION_LABELS_PREVIEW: Record<string, string> = {
@@ -102,9 +102,9 @@ const EMOTION_LABELS_PREVIEW: Record<string, string> = {
 };
 
 const SCENE_OPTIONS: Array<{ id: ScenePresetId; label: string }> = [
-  { id: 'default', label: 'giờ xanh' },
-  { id: 'cozy_study', label: 'sương mù' },
-  { id: 'sunset_warm', label: 'hoàng hôn' },
+  { id: 'default', label: 'Giờ xanh' },
+  { id: 'cozy_study', label: 'Sương mù' },
+  { id: 'sunset_warm', label: 'Hoàng hôn' },
 ];
 
 function isVariantAsset(asset: CharacterAssetSummary): boolean {
@@ -279,7 +279,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     >
       <header className="bh-page-head">
         <div className="bh-page-head-copy">
-          <h2 className="bh-page-title">nhân vật</h2>
+          <h2 className="bh-page-title">Nhân vật</h2>
           <p className="bh-page-sub">
             Chọn người đồng hành, thử biểu cảm, đổi trang phục, khung cảnh và hộp nhạc.
           </p>
@@ -317,7 +317,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
         <div className="char-left-col">
           <section className="bh-char-section" aria-label="Bộ chọn nhân vật">
             <h3 className="bh-section-heading">
-              <span className="bh-section-heading-text">người đồng hành</span>
+              <span className="bh-section-heading-text">Người đồng hành</span>
               <span className="bh-section-heading-line" aria-hidden="true" />
             </h3>
 
@@ -354,7 +354,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                       <strong className="bh-char-card-name">{pack.display_name}</strong>
 
                       {isSelected ? (
-                        <span className="bh-char-card-status">đang ở cùng bạn</span>
+                        <span className="bh-char-card-status">Đang ở cùng bạn</span>
                       ) : onSwitchCharacter ? (
                         <button
                           type="button"
@@ -364,10 +364,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                             void handleSwitchCharacter(pack.character_id);
                           }}
                         >
-                          {isSwitching ? 'đang chuyển…' : 'nhấn để chuyển sang'}
+                          {isSwitching ? 'Đang chuyển…' : 'Nhấn để chuyển sang'}
                         </button>
                       ) : (
-                        <span className="bh-char-card-status">chưa gặp</span>
+                        <span className="bh-char-card-status">Chưa gặp</span>
                       )}
 
                       <button
@@ -377,7 +377,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                       >
                         <span aria-hidden="true">●</span>
                         <span>
-                          {voiceReady ? 'giọng nói sẵn sàng' : 'giọng nói cần kiểm tra'}
+                          {voiceReady ? 'Giọng nói sẵn sàng' : 'Giọng nói cần kiểm tra'}
                         </span>
                       </button>
                     </div>
@@ -390,7 +390,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           {character ? (
             <section className="bh-char-section" aria-label="Thử biểu cảm">
               <h3 className="bh-section-heading">
-                <span className="bh-section-heading-text">thử biểu cảm</span>
+                <span className="bh-section-heading-text">Thử biểu cảm</span>
                 <span className="bh-section-heading-line" aria-hidden="true" />
               </h3>
 
@@ -423,7 +423,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           {character && onSelectScene && (
             <section className="bh-char-section" aria-label="Khung cảnh sân khấu">
               <h3 className="bh-section-heading">
-                <span className="bh-section-heading-text">khung cảnh sân khấu</span>
+                <span className="bh-section-heading-text">Khung cảnh sân khấu</span>
                 <span className="bh-section-heading-line" aria-hidden="true" />
               </h3>
 

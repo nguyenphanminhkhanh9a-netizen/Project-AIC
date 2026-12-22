@@ -169,6 +169,7 @@ describe('v0.5.0 UI Polish regressions (PR #29)', () => {
 
     render(<MemoryHarness connection={CONNECTION} />);
 
+    await userEvent.click(await screen.findByRole('button', { name: /\+ Thêm ký ức/i }));
     const textarea = await screen.findByLabelText('Nội dung ký ức');
     await userEvent.type(textarea, 'mat khau la 12345678');
     expect(textarea).toHaveValue('mat khau la 12345678');
