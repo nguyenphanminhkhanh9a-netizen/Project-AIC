@@ -111,7 +111,7 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
               }}
             >
               <IconRefresh size={13} />
-              <span>{status.state === 'checking' ? 'đang kiểm tra…' : 'kiểm tra bản mới'}</span>
+              <span>{status.state === 'checking' ? 'Đang kiểm tra…' : 'Kiểm tra bản mới'}</span>
             </button>
           )}
           {status.state === 'available' && (
@@ -124,7 +124,7 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
               }}
             >
               <IconDownload size={13} />
-              <span>tải bản cập nhật</span>
+              <span>Tải bản cập nhật</span>
             </button>
           )}
           {status.state === 'ready_to_restart' && (
@@ -135,7 +135,7 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
                 void onRestartToUpdate();
               }}
             >
-              <span>khởi động lại để cập nhật</span>
+              <span>Khởi động lại để cập nhật</span>
               <IconArrowRight size={13} />
             </button>
           )}
@@ -266,7 +266,7 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
             }}
           >
             <IconRefresh size={13} />
-            <span>thử kiểm tra lại</span>
+            <span>Thử kiểm tra lại</span>
           </button>
         </div>
       )}
@@ -278,7 +278,7 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
       >
         <h3 className="bh-section-heading">
           <span className="bh-section-heading-text">
-            có gì mới ở phiên bản v{displayVersion}
+            Có gì mới ở phiên bản v{displayVersion}
           </span>
           <span className="bh-section-heading-line" aria-hidden="true" />
         </h3>

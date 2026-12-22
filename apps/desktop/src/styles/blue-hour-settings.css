@@ -569,6 +569,101 @@
   cursor: not-allowed;
 }
 
+/* ── Kieu 3 Status Ring-Dot + Emotion Tray + Crisp Secondary Button ───────── */
+.settings-byok-panel .bh-row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.settings-byok-panel .bh-row-status.is-ready {
+  color: var(--status-online);
+}
+
+.settings-byok-panel .bh-row-status.is-warn {
+  color: var(--status-warn);
+}
+
+.settings-byok-panel .bh-row-status.is-error {
+  color: var(--status-error);
+}
+
+.settings-byok-panel .bh-ring-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.settings-byok-panel .bh-row-status.is-ready .bh-ring-dot {
+  background: var(--status-online);
+  border-color: var(--status-online);
+}
+
+.settings-byok-panel .bh-row-status-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--bh-line);
+  flex-shrink: 0;
+}
+
+.settings-byok-panel .bh-emotion-tray {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.settings-byok-panel .bh-control-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--bh-line-strong);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.settings-byok-panel .bh-btn-secondary-crisp {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.settings-byok-panel .bh-btn-secondary-crisp:hover:not(:disabled) {
+  border-color: var(--bh-line-bright);
+  background: var(--bh-active-bg);
+}
+
+.settings-byok-panel .bh-btn-secondary-crisp:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .settings-byok-panel .settings-icon-btn {
   display: inline-flex;
   align-items: center;

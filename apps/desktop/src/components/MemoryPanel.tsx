@@ -36,32 +36,32 @@ interface MemoryPanelProps {
 }
 
 const MEMORY_TYPE_OPTIONS: Array<{ id: M4MemoryType; label: string }> = [
-  { id: 'preference', label: 'sở thích' },
-  { id: 'fact', label: 'thông tin' },
-  { id: 'goal', label: 'mục tiêu' },
-  { id: 'routine', label: 'thói quen' },
-  { id: 'relationship', label: 'quan hệ' },
+  { id: 'preference', label: 'Sở thích' },
+  { id: 'fact', label: 'Thông tin' },
+  { id: 'goal', label: 'Mục tiêu' },
+  { id: 'routine', label: 'Thói quen' },
+  { id: 'relationship', label: 'Quan hệ' },
 ];
 
 const MEMORY_TYPE_LABELS: Record<M4MemoryType, string> = {
-  preference: 'sở thích',
-  fact: 'thông tin',
-  goal: 'mục tiêu',
-  routine: 'thói quen',
-  relationship: 'quan hệ',
+  preference: 'Sở thích',
+  fact: 'Thông tin',
+  goal: 'Mục tiêu',
+  routine: 'Thói quen',
+  relationship: 'Quan hệ',
 };
 
 const MEMORY_TYPE_FILTERS: Array<{ id: M4MemoryType | 'all'; label: string }> = [
-  { id: 'all', label: 'tất cả' },
+  { id: 'all', label: 'Tất cả' },
   ...MEMORY_TYPE_OPTIONS,
 ];
 
 const MEMORY_STATUS_LABELS: Record<M4MemoryStatus, string> = {
-  active: 'hoạt động',
-  low_confidence: 'tin cậy thấp',
-  conflict: 'mâu thuẫn',
-  superseded: 'đã thay thế',
-  deleted: 'đã xoá',
+  active: 'Hoạt động',
+  low_confidence: 'Tin cậy thấp',
+  conflict: 'Mâu thuẫn',
+  superseded: 'Đã thay thế',
+  deleted: 'Đã xoá',
 };
 
 const IMPORTANCE_LEVELS: Array<{ id: string; level: 1 | 2 | 3; label: string; value: number }> = [
@@ -145,28 +145,45 @@ function formatTimelineTime(iso: string): string {
   return `${date.getDate()} tháng ${date.getMonth() + 1}`;
 }
 
-function getTimelineGroupLabel(iso: string, now: Date): string {
+interface TimelineGroupInfo {
+  key: string;
+  label: string;
+  isMonthly: boolean;
+}
+
+function getTimelineGroupInfo(iso: string, now: Date): TimelineGroupInfo {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
-    return 'gần đây';
+    return { key: 'recent', label: 'Gần đây', isMonthly: false };
   }
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const diffDays = Math.round((startOfToday - startOfDate) / 86_400_000);
 
   if (diffDays <= 0) {
-    return date.getHours() >= 18 ? 'tối nay' : 'hôm nay';
+    const isEvening = date.getHours() >= 18;
+    return {
+      key: isEvening ? 'tonight' : 'today',
+      label: isEvening ? 'Tối nay' : 'Hôm nay',
+      isMonthly: false,
+    };
   }
   if (diffDays === 1) {
-    return 'hôm qua';
+    return { key: 'yesterday', label: 'Hôm qua', isMonthly: false };
   }
   if (diffDays <= 7) {
-    return 'tuần này';
+    return { key: 'this_week', label: 'Tuần này', isMonthly: false };
   }
   if (diffDays <= 30) {
-    return 'tuần trước';
+    return { key: 'last_week', label: 'Tuần trước', isMonthly: false };
   }
-  return 'lần đầu gặp';
+  const yyyy = date.getFullYear();
+  const month = date.getMonth() + 1;
+  return {
+    key: `month-${yyyy}-${String(month).padStart(2, '0')}`,
+    label: yyyy === now.getFullYear() ? `Tháng ${month}` : `Tháng ${month}/${yyyy}`,
+    isMonthly: true,
+  };
 }
 
 function computeCompanionDays(memories: MemoryPublic[], totalTurns: number): number {
@@ -204,8 +221,10 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
   onBackToStage,
 }) => {
   const shortName = resolveCharacterShortName(characterName);
-  const shortLower = shortName.toLowerCase();
 
+  const [composerOpen, setComposerOpen] = useState(false);
+  const composeInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [expandedMonths, setExpandedMonths] = useState<Record<string, boolean>>({});
   const [newType, setNewType] = useState<M4MemoryType>('preference');
   const [newContent, setNewContent] = useState('');
   const [newImportance, setNewImportance] = useState<number>(0.7);
@@ -237,6 +256,12 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
     }
   }, [errorMessage, lastErrorCode]);
 
+  useEffect(() => {
+    if (composerOpen) {
+      composeInputRef.current?.focus();
+    }
+  }, [composerOpen]);
+
   const totalTurns = relationshipProfile?.total_turns ?? 0;
   const preferredTopics = relationshipProfile?.preferred_topics ?? [];
   const memoryEnabled = relationshipProfile?.memory_enabled ?? true;
@@ -244,6 +269,14 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
     () => memories.filter((item) => item.status === 'active').length,
     [memories],
   );
+  const hasConflict = useMemo(
+    () => memories.some((item) => item.status === 'conflict'),
+    [memories],
+  );
+  const isFiltering =
+    searchQuery.trim().length > 0 ||
+    typeFilter !== 'all' ||
+    (statusFilter !== 'all' && statusFilter !== 'active');
   const companionDays = useMemo(
     () => computeCompanionDays(memories, totalTurns),
     [memories, totalTurns],
@@ -259,17 +292,27 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
 
   const timelineGroups = useMemo(() => {
     const now = new Date();
-    const groups: Array<{ label: string; items: MemoryPublic[] }> = [];
-    const indexByLabel = new Map<string, number>();
+    const groups: Array<{
+      key: string;
+      label: string;
+      isMonthly: boolean;
+      items: MemoryPublic[];
+    }> = [];
+    const indexByKey = new Map<string, number>();
 
     for (const item of filteredMemories) {
-      const label = getTimelineGroupLabel(item.created_at || item.updated_at, now);
-      const existingIdx = indexByLabel.get(label);
+      const info = getTimelineGroupInfo(item.created_at || item.updated_at, now);
+      const existingIdx = indexByKey.get(info.key);
       if (existingIdx !== undefined) {
         groups[existingIdx].items.push(item);
       } else {
-        indexByLabel.set(label, groups.length);
-        groups.push({ label, items: [item] });
+        indexByKey.set(info.key, groups.length);
+        groups.push({
+          key: info.key,
+          label: info.label,
+          isMonthly: info.isMonthly,
+          items: [item],
+        });
       }
     }
     return groups;
@@ -289,6 +332,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
     if (ok) {
       setNewContent('');
       setNewImportance(0.7);
+      setComposerOpen(false);
     }
   };
 
@@ -329,14 +373,14 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
     >
       <header className="bh-page-head">
         <div className="bh-page-head-copy">
-          <h2 className="bh-page-title">những điều {shortLower} nhớ</h2>
+          <h2 className="bh-page-title">Những điều {shortName} nhớ</h2>
           <p className="bh-page-sub">
             Những mảnh nhỏ về bạn để trò chuyện tự nhiên hơn. Bạn toàn quyền sửa hoặc xoá.
           </p>
         </div>
         <div className="bh-page-head-actions">
           <label className="bh-switch-label">
-            <span className="bh-switch-text">ghi nhớ tự động</span>
+            <span className="bh-switch-text">Ghi nhớ tự động</span>
             <input
               type="checkbox"
               role="switch"
@@ -360,7 +404,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
             }}
           >
             <IconDownload size={13} />
-            <span>sao lưu .json</span>
+            <span>Sao lưu .json</span>
           </button>
 
           <button type="button" className="bh-ghost-pill" onClick={onBackToStage}>
@@ -390,79 +434,103 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
 
       <div className="mem-grid">
         <div className="mem-left-col">
-          <form
-            className="mem-compose"
-            onSubmit={(e) => {
-              void handleCreateSubmit(e);
-            }}
-          >
-            <div className="mem-compose-row">
-              <input
-                type="text"
-                aria-label="Nội dung ký ức"
-                className="mem-compose-input"
-                placeholder={`kể cho ${shortLower} nghe một điều về bạn…`}
-                value={newContent}
-                onChange={(e) => setNewContent(e.target.value)}
-              />
-              <button
-                type="submit"
-                className="bh-pill-primary"
-                disabled={isSaving || !newContent.trim()}
-              >
-                {isSaving ? 'đang lưu…' : 'lưu'}
-              </button>
-            </div>
+          <div className="mem-list-head">
+            <h3 className="bh-section-heading">
+              <span className="bh-section-heading-text">Ký ức đã lưu</span>
+              <span className="bh-section-heading-line" aria-hidden="true" />
+            </h3>
+            <button
+              type="button"
+              className={`mem-add-toggle ${composerOpen ? 'is-open' : ''}`}
+              aria-expanded={composerOpen}
+              onClick={() => setComposerOpen((prev) => !prev)}
+            >
+              {composerOpen ? '× Đóng lại' : '+ Thêm ký ức'}
+            </button>
+          </div>
 
-            <div className="mem-compose-meta">
-              <div className="mem-type-radios" role="radiogroup" aria-label="Loại ký ức">
-                {MEMORY_TYPE_OPTIONS.map((opt) => {
-                  const isSelected = newType === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      className={`bh-chip ${isSelected ? 'is-active' : ''}`}
-                      onClick={() => setNewType(opt.id)}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+          {composerOpen && (
+            <form
+              className="mem-compose mem-compose-zone"
+              onSubmit={(e) => {
+                void handleCreateSubmit(e);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setComposerOpen(false);
+                }
+              }}
+            >
+              <div className="mem-compose-row">
+                <input
+                  ref={composeInputRef}
+                  type="text"
+                  aria-label="Nội dung ký ức"
+                  className="mem-compose-input"
+                  placeholder={`Kể cho ${shortName} nghe một điều về bạn…`}
+                  value={newContent}
+                  onChange={(e) => setNewContent(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="bh-pill-outline"
+                  disabled={isSaving || !newContent.trim()}
+                >
+                  {isSaving ? 'Đang lưu…' : 'Lưu'}
+                </button>
               </div>
 
-              <div className="mem-importance-picker">
-                <span className="mem-importance-label">quan trọng</span>
-                <div
-                  className="mem-importance-dots"
-                  role="radiogroup"
-                  aria-label="Độ quan trọng"
-                >
-                  {IMPORTANCE_LEVELS.map((lvl) => {
-                    const isSelected = newImpLevel === lvl.level;
-                    const isLit = newImpLevel >= lvl.level;
-                    const isCoral = newImpLevel === 3 && lvl.level === 3;
+              <div className="mem-compose-meta">
+                <div className="mem-type-radios" role="radiogroup" aria-label="Loại ký ức">
+                  {MEMORY_TYPE_OPTIONS.map((opt) => {
+                    const isSelected = newType === opt.id;
                     return (
                       <button
-                        key={lvl.id}
+                        key={opt.id}
                         type="button"
                         role="radio"
                         aria-checked={isSelected}
-                        aria-label={lvl.label}
-                        title={lvl.label}
-                        className={`mem-dot-btn ${isLit ? 'is-lit' : ''} ${isCoral ? 'is-coral' : ''}`}
-                        onClick={() => setNewImportance(lvl.value)}
+                        className={`bh-chip ${isSelected ? 'is-active' : ''}`}
+                        onClick={() => setNewType(opt.id)}
                       >
-                        <span className="mem-dot-circle" aria-hidden="true" />
+                        {opt.label}
                       </button>
                     );
                   })}
                 </div>
+
+                <div className="mem-importance-picker">
+                  <span className="mem-importance-label">Quan trọng</span>
+                  <div
+                    className="mem-importance-dots"
+                    role="radiogroup"
+                    aria-label="Độ quan trọng"
+                  >
+                    {IMPORTANCE_LEVELS.map((lvl) => {
+                      const isSelected = newImpLevel === lvl.level;
+                      const isLit = newImpLevel >= lvl.level;
+                      const isCoral = newImpLevel === 3 && lvl.level === 3;
+                      return (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={isSelected}
+                          aria-label={lvl.label}
+                          title={lvl.label}
+                          className={`mem-dot-btn ${isLit ? 'is-lit' : ''} ${isCoral ? 'is-coral' : ''}`}
+                          onClick={() => setNewImportance(lvl.value)}
+                        >
+                          <span className="mem-dot-circle" aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
-            </div>
-          </form>
+            </form>
+          )}
 
           <div className="mem-filter-bar" aria-label="Bộ lọc ký ức">
             <div className="mem-filter-chips" role="group" aria-label="Lọc theo loại">
@@ -489,11 +557,19 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                   type="search"
                   aria-label="Tìm trong ký ức"
                   className="mem-search-input"
-                  placeholder="tìm…"
+                  placeholder="Tìm…"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </label>
+
+              {hasConflict && (
+                <span
+                  className="mem-conflict-dot"
+                  title="Có ký ức đang mâu thuẫn"
+                  aria-label="Có ký ức đang mâu thuẫn"
+                />
+              )}
 
               <select
                 aria-label="Lọc theo trạng thái"
@@ -501,12 +577,12 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                 value={statusFilter}
                 onChange={(e) => onStatusFilterChange(e.target.value as M4MemoryStatus | 'all')}
               >
-                <option value="all">trạng thái: tất cả</option>
-                <option value="active">trạng thái: hoạt động</option>
-                <option value="conflict">trạng thái: mâu thuẫn</option>
-                <option value="low_confidence">trạng thái: tin cậy thấp</option>
-                <option value="superseded">trạng thái: đã thay thế</option>
-                <option value="deleted">trạng thái: đã xoá</option>
+                <option value="all">Trạng thái: Tất cả</option>
+                <option value="active">Trạng thái: Hoạt động</option>
+                <option value="conflict">Trạng thái: Mâu thuẫn</option>
+                <option value="low_confidence">Trạng thái: Tin cậy thấp</option>
+                <option value="superseded">Trạng thái: Đã thay thế</option>
+                <option value="deleted">Trạng thái: Đã xoá</option>
               </select>
             </div>
           </div>
@@ -514,7 +590,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
           <div className="memory-cards-section">
             {isLoading && (
               <div className="mem-sync-row">
-                <span className="mem-sync-note">đang đồng bộ ký ức…</span>
+                <span className="mem-sync-note">Đang đồng bộ ký ức…</span>
               </div>
             )}
 
@@ -526,17 +602,56 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
               </div>
             ) : (
               <div className="mem-timeline">
-                {timelineGroups.map((group) => (
-                  <div key={group.label} className="mem-tl-group">
-                    <div className="mem-tl-day">{group.label}</div>
-                    {group.items.map((item) => {
-                      const isEditing = editingId === item.id;
-                      const isUserOwned = item.updated_by === 'user';
-                      const isConflict = item.status === 'conflict';
-                      const impLevel = getImportanceLevel(item.importance);
-                      const sourceLabel = isUserOwned ? 'bạn tự thêm' : 'tự ghi nhớ';
-                      const typeLabel = MEMORY_TYPE_LABELS[item.memory_type] ?? item.memory_type;
-                      const timeLabel = formatTimelineTime(item.updated_at || item.created_at);
+                {timelineGroups.map((group) => {
+                  const isGroupExpanded =
+                    !group.isMonthly || isFiltering || Boolean(expandedMonths[group.key]);
+
+                  if (group.isMonthly && !isGroupExpanded) {
+                    return (
+                      <div key={group.key} className="mem-tl-group">
+                        <button
+                          type="button"
+                          className="mem-tl-month-collapsed"
+                          onClick={() =>
+                            setExpandedMonths((prev) => ({ ...prev, [group.key]: true }))
+                          }
+                        >
+                          <span>
+                            {group.label} · {group.items.length} ký ức đã thu gọn
+                          </span>
+                          <span className="mem-tl-month-expand">Mở rộng ›</span>
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={group.key} className="mem-tl-group">
+                      <div className="mem-tl-day">
+                        <span>{group.label}</span>
+                        <span className="mem-tl-day-right">
+                          {group.isMonthly && !isFiltering && (
+                            <button
+                              type="button"
+                              className="mem-tl-month-collapse-btn"
+                              onClick={() =>
+                                setExpandedMonths((prev) => ({ ...prev, [group.key]: false }))
+                              }
+                            >
+                              Thu gọn
+                            </button>
+                          )}
+                          <span className="mem-tl-day-count">{group.items.length} mục</span>
+                        </span>
+                      </div>
+                      {group.items.map((item) => {
+                        const isEditing = editingId === item.id;
+                        const isUserOwned = item.updated_by === 'user';
+                        const isConflict = item.status === 'conflict';
+                        const impLevel = getImportanceLevel(item.importance);
+                        const sourceLabel = isUserOwned ? 'Bạn tự thêm' : 'Tự ghi nhớ';
+                        const typeLabel = MEMORY_TYPE_LABELS[item.memory_type] ?? item.memory_type;
+                        const timeLabel = formatTimelineTime(item.updated_at || item.created_at);
 
                       return (
                         <article
@@ -573,7 +688,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                                       void saveEdit(item.id);
                                     }}
                                   >
-                                    lưu
+                                    Lưu
                                   </button>
                                   <button
                                     type="button"
@@ -581,7 +696,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                                     disabled={isSaving}
                                     onClick={cancelEdit}
                                   >
-                                    huỷ
+                                    Huỷ
                                   </button>
                                 </div>
                               </div>
@@ -625,7 +740,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                                 <p className="mem-tl-text">
                                   <span>{item.content}</span>
                                   {isConflict && (
-                                    <span className="mem-conflict-badge">mâu thuẫn</span>
+                                    <span className="mem-conflict-badge">Mâu thuẫn</span>
                                   )}
                                   {!isConflict && item.status !== 'active' && (
                                     <span className="mem-status-badge">
@@ -647,7 +762,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                                         });
                                       }}
                                     >
-                                      giữ cái này
+                                      Giữ cái này
                                     </button>
                                   ) : (
                                     <button
@@ -656,7 +771,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                                       disabled={isSaving}
                                       onClick={() => beginEdit(item)}
                                     >
-                                      sửa
+                                      Sửa
                                     </button>
                                   )}
                                   <button
@@ -667,7 +782,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                                       void onDeleteMemory(item.id);
                                     }}
                                   >
-                                    xoá
+                                    Xoá
                                   </button>
                                 </div>
                               </div>
@@ -680,8 +795,9 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                         </article>
                       );
                     })}
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -690,7 +806,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
         <aside className="mem-right-col" aria-label="Tóm tắt Hồ sơ Quan hệ">
           <section className="mem-right-section">
             <h3 className="bh-section-heading">
-              <span className="bh-section-heading-text">hành trình bên nhau</span>
+              <span className="bh-section-heading-text">Hành trình bên nhau</span>
               <span className="bh-section-heading-line" aria-hidden="true" />
             </h3>
 
@@ -712,7 +828,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
 
           <section className="mem-right-section">
             <h3 className="bh-section-heading">
-              <span className="bh-section-heading-text">chủ đề bạn hay nhắc</span>
+              <span className="bh-section-heading-text">Chủ đề bạn hay nhắc</span>
               <span className="bh-section-heading-line" aria-hidden="true" />
             </h3>
 
@@ -725,13 +841,13 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                 ))}
               </div>
             ) : (
-              <p className="mem-muted-copy">chưa có chủ đề nổi bật</p>
+              <p className="mem-muted-copy">Chưa có chủ đề nổi bật</p>
             )}
           </section>
 
           <section className="mem-right-section">
             <h3 className="bh-section-heading">
-              <span className="bh-section-heading-text">an toàn</span>
+              <span className="bh-section-heading-text">An toàn</span>
               <span className="bh-section-heading-line" aria-hidden="true" />
             </h3>
             <p className="mem-muted-copy">
@@ -749,7 +865,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                 aria-label={`Lịch sử chỉnh sửa & Hoàn tác (${changelog.length})`}
                 onClick={() => setChangelogOpen((prev) => !prev)}
               >
-                <span className="bh-section-heading-text">lịch sử chỉnh sửa &amp; hoàn tác</span>
+                <span className="bh-section-heading-text">Lịch sử chỉnh sửa &amp; Hoàn tác</span>
                 <span className="bh-section-heading-line" aria-hidden="true" />
                 <span className="mem-changelog-count" aria-hidden="true">
                   {changelog.length}{' '}

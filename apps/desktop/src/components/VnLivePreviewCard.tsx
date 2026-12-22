@@ -41,6 +41,8 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
   const isVnMode = character?.render_mode === 'vn_layered';
   const [isLipSyncTesting, setIsLipSyncTesting] = useState(false);
   const [previewMouthLevel, setPreviewMouthLevel] = useState<MouthLevel>(0);
+  const [railOpen, setRailOpen] = useState(false);
+  const [isCloseUp, setIsCloseUp] = useState(true);
 
   useEffect(() => {
     setIsLipSyncTesting(false);
@@ -102,18 +104,28 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
   return (
     <aside className="bh-preview-section" aria-label="Xem trước trực tiếp nhân vật">
       <h3 className="bh-section-heading">
-        <span className="bh-section-heading-text">xem trước trực tiếp</span>
+        <span className="bh-section-heading-text">Xem trước trực tiếp</span>
         <span className="bh-section-heading-line" aria-hidden="true" />
       </h3>
 
-      <div className="bh-preview-frame">
+      <div className={`bh-preview-frame ${railOpen ? 'is-rail-open' : ''}`}>
         <div className={`bh-preview-viewport stage-scene--${activeScene}`}>
+          <button
+            type="button"
+            className="bh-preview-zoom-pill"
+            onClick={() => setIsCloseUp((prev) => !prev)}
+            aria-pressed={isCloseUp}
+            title={isCloseUp ? 'Chuyển sang toàn thân' : 'Chuyển sang cận mặt'}
+          >
+            {isCloseUp ? 'Cận mặt' : 'Toàn thân'}
+          </button>
+
           <span className="bh-preview-sync-pill">
             <span className="bh-preview-sync-dot" aria-hidden="true" />
             <span>Đồng bộ Sân khấu</span>
           </span>
 
-          <div className="bh-preview-sprite-box">
+          <div className={`bh-preview-sprite-box ${isCloseUp ? 'is-closeup' : ''}`}>
             {canRenderVn && character && activeVnState && loadVnAssetBlob ? (
               <VnLayeredSprite
                 vnState={activeVnState}
@@ -138,40 +150,84 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
           </div>
 
           <div className="bh-preview-meta-pill">{pillLabel}</div>
+
+          {!railOpen && (
+            <button
+              type="button"
+              className="bh-preview-rail-handle"
+              aria-label="Mở bảng tuỳ chỉnh xem trước"
+              title="Tuỳ chỉnh"
+              onClick={() => setRailOpen(true)}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path
+                  d="M7.5 2.5L4 6L7.5 9.5"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
         </div>
 
-        <div className="bh-preview-actions">
-          {isVnMode ? (
-            <div className="bh-preview-vn-btns">
+        {railOpen && (
+          <div className="bh-preview-rail" aria-label="Bảng tuỳ chỉnh xem trước">
+            <div className="bh-preview-rail-head">
+              <span className="bh-preview-rail-title">Tuỳ chỉnh</span>
               <button
                 type="button"
-                className="bh-pill-subtle"
-                disabled={!onCycleVnVariant || !activeVnState}
-                onClick={() => onCycleVnVariant?.()}
+                className="bh-preview-rail-close"
+                aria-label="Thu gọn bảng tuỳ chỉnh xem trước"
+                onClick={() => setRailOpen(false)}
               >
-                Đổi dáng / ánh mắt
-              </button>
-              <button
-                type="button"
-                className={`bh-pill-subtle ${isLipSyncTesting ? 'is-active' : ''}`}
-                aria-pressed={isLipSyncTesting}
-                disabled={!activeVnState}
-                onClick={() => setIsLipSyncTesting((prev) => !prev)}
-              >
-                Thử nhép môi
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path
+                    d="M4.5 2.5L8 6L4.5 9.5"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
             </div>
-          ) : (
-            <span className="bh-preview-static-note">
-              Chế độ ảnh chuẩn · nhập gói .aicpack bên dưới để bật nháy mắt &amp; nhép môi
-            </span>
-          )}
 
-          <button type="button" className="bh-preview-stage-link" onClick={onBackToStage}>
-            <span>Mở Sân khấu</span>
-            <span aria-hidden="true">›</span>
-          </button>
-        </div>
+            <div className="bh-preview-rail-body">
+              {isVnMode ? (
+                <>
+                  <button
+                    type="button"
+                    className="bh-pill-subtle"
+                    disabled={!onCycleVnVariant || !activeVnState}
+                    onClick={() => onCycleVnVariant?.()}
+                  >
+                    Đổi dáng / ánh mắt
+                  </button>
+                  <button
+                    type="button"
+                    className={`bh-pill-subtle ${isLipSyncTesting ? 'is-active' : ''}`}
+                    aria-pressed={isLipSyncTesting}
+                    disabled={!activeVnState}
+                    onClick={() => setIsLipSyncTesting((prev) => !prev)}
+                  >
+                    Thử nhép môi
+                  </button>
+                </>
+              ) : (
+                <span className="bh-preview-static-note">
+                  Chế độ ảnh chuẩn · nhập gói .aicpack bên dưới để bật nháy mắt &amp; nhép môi
+                </span>
+              )}
+            </div>
+
+            <button type="button" className="bh-preview-stage-link" onClick={onBackToStage}>
+              <span>Mở Sân khấu</span>
+              <span aria-hidden="true">›</span>
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   );

@@ -209,7 +209,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     const keyInput = screen.getByPlaceholderText(/Nhập khoá/i) as HTMLInputElement;
     expect(keyInput.type).toBe('password');
 
-    const saveBtn = screen.getByRole('button', { name: 'lưu và thử kết nối' });
+    const saveBtn = screen.getByRole('button', { name: 'Lưu và thử kết nối' });
     expect(saveBtn).toBeDisabled();
 
     await user.type(keyInput, 'AIzaSyMockFrontendTestKey1234567890');
@@ -235,7 +235,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     expect(sessionSetSpy).not.toHaveBeenCalled();
 
     // Delete credential
-    const deleteBtn = screen.getByRole('button', { name: 'xoá khoá' });
+    const deleteBtn = screen.getByRole('button', { name: 'Xoá khoá' });
     await user.click(deleteBtn);
 
     await waitFor(() => {
@@ -346,7 +346,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
 
     await user.selectOptions(modelSelect, 'gemini-2.0-flash');
 
-    const saveModelBtn = screen.getByRole('button', { name: 'lưu mô hình' });
+    const saveModelBtn = screen.getByRole('button', { name: 'Lưu mô hình' });
     await user.click(saveModelBtn);
 
     await waitFor(() => {

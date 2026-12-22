@@ -116,7 +116,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     expect(screen.getByRole('switch', { name: 'Nói thành tiếng' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Giọng có hồn' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /tải bộ cảm xúc \(623 MB\)/i })).toBeInTheDocument();
-    expect(screen.getByText('Nghe thử')).toBeInTheDocument();
+    expect(screen.getAllByText('Nghe thử').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('button', { name: /vui vẻ/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /nghe/i })).toBeInTheDocument();
 
@@ -302,7 +302,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     // 3. Preview emotion uses custom text entered inside Advanced drawer
     const emoSelect = screen.getByLabelText(/Cảm xúc nghe thử đầy đủ/i);
     fireEvent.change(emoSelect, { target: { value: 'shy' } });
-    fireEvent.click(screen.getByRole('button', { name: /^nghe$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Nghe thử$/i }));
     await waitFor(() => {
       expect(onPreviewOnnxVoice).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -698,7 +698,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     // Toggle Soul Engine switch, preview and save
     const soulToggle = screen.getByRole('switch', { name: 'Giọng có hồn' });
     fireEvent.click(soulToggle);
-    fireEvent.click(screen.getByRole('button', { name: /^nghe$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Nghe thử$/i }));
     await waitFor(() => {
       expect(onPreviewOnnxVoice).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1244,7 +1244,7 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
     expect(screen.queryByText(/Tốc độ nói \(/i)).toBeNull();
 
     // Preview in auto mode sends prosody_mode: 'auto' without numeric overrides
-    fireEvent.click(screen.getByRole('button', { name: /^nghe$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Nghe thử$/i }));
     await waitFor(() => {
       expect(onPreviewOnnxVoice).toHaveBeenCalledWith(
         expect.objectContaining({ prosody_mode: 'auto' }),

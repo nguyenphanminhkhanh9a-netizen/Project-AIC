@@ -194,9 +194,10 @@ describe('M3 Task 3.1: Expressive Visuals, Overlay Auto-Fade & CharactersPanel',
       />,
     );
 
-    expect(screen.getByRole('heading', { name: 'nhân vật' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Nhân vật' })).toBeInTheDocument();
     expect(screen.getByText('Nakano Miku')).toBeInTheDocument();
     expect(screen.getByText(/giọng nói sẵn sàng/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bảng tuỳ chỉnh xem trước' }));
     expect(screen.getByText(/Chế độ ảnh chuẩn/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /ngại ngùng/i }));

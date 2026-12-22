@@ -418,7 +418,7 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     );
 
     const charPanel = screen.getByLabelText('Hồ sơ nhân vật');
-    expect(within(charPanel).getByText('đang ở cùng bạn')).toBeInTheDocument();
+    expect(within(charPanel).getByText('Đang ở cùng bạn')).toBeInTheDocument();
     expect(within(charPanel).queryByText(/Thân thiết Lv/i)).not.toBeInTheDocument();
 
     await user.click(within(charPanel).getAllByRole('button', { name: /vui vẻ/i })[0]);

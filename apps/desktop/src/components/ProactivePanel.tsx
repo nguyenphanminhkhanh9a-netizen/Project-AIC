@@ -410,15 +410,15 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
 
         <div className="settings-actions-row">
           <button type="submit" className="settings-primary-btn" disabled={isSaving || isLoading}>
-            {isSaving ? 'đang lưu…' : 'lưu cài đặt'}
+            {isSaving ? 'Đang lưu…' : 'Lưu cài đặt'}
           </button>
-          {isLoading && <span className="bh-inline-unit">đang đồng bộ…</span>}
+          {isLoading && <span className="bh-inline-unit">Đang đồng bộ…</span>}
         </div>
       </form>
 
       <div className="proactive-subsection">
         <h3 className="bh-section-heading bh-section-heading--spaced">
-          <span className="bh-section-heading-text">lời nhắc của bạn</span>
+          <span className="bh-section-heading-text">Lời nhắc của bạn</span>
           <span className="bh-section-heading-line" aria-hidden="true" />
         </h3>
 
@@ -472,7 +472,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               className="overlay-btn-secondary"
               disabled={isSaving || !newTitle.trim()}
             >
-              thêm
+              Thêm
             </button>
           </div>
         </form>
@@ -507,7 +507,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                         void onSnoozeReminder(item.id, 15);
                       }}
                     >
-                      hoãn 15′
+                      Hoãn 15′
                     </button>
                     <button
                       type="button"
@@ -517,7 +517,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                         void onCompleteReminder(item.id);
                       }}
                     >
-                      xong
+                      Xong
                     </button>
                     <button
                       type="button"
@@ -527,7 +527,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                         void onDeleteReminder(item.id);
                       }}
                     >
-                      xoá
+                      Xoá
                     </button>
                   </div>
                 </article>
@@ -539,7 +539,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
 
       <details className="bh-advanced-details" aria-label="Nhật ký hỏi thăm và nâng cao">
         <summary className="bh-advanced-summary">
-          <span>nhật ký hỏi thăm &amp; nâng cao ({events.length})</span>
+          <span>Nhật ký hỏi thăm &amp; nâng cao ({events.length})</span>
           <IconChevronRight size={14} />
         </summary>
 
@@ -604,7 +604,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                   void onEvaluateTriggers();
                 }}
               >
-                kiểm tra điều kiện ngay
+                Kiểm tra điều kiện ngay
               </button>
             </div>
           </div>

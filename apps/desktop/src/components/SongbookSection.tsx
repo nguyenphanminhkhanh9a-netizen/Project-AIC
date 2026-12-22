@@ -266,7 +266,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
   return (
     <section className="bh-char-section songbook-section" aria-label="Hộp Nhạc Đồng Hành">
       <h3 className="bh-section-heading">
-        <span className="bh-section-heading-text">hộp nhạc đồng hành</span>
+        <span className="bh-section-heading-text">Hộp nhạc đồng hành</span>
         <span className="bh-section-heading-line" aria-hidden="true" />
         <span className="bh-section-heading-meta">{songs.length} bài nhạc</span>
       </h3>
@@ -324,11 +324,11 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
         </div>
         <button
           type="button"
-          className="bh-text-action"
+          className="bh-pill-subtle bh-pill-compact"
           aria-expanded={dirEditorOpen}
           onClick={() => setDirEditorOpen((prev) => !prev)}
         >
-          đổi
+          Đổi
         </button>
       </div>
 
@@ -419,7 +419,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                       className="bh-text-action bh-text-action--bright"
                       onClick={() => onStopMusic?.()}
                     >
-                      dừng
+                      Dừng
                     </button>
                   ) : (
                     <button
@@ -428,7 +428,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                       disabled={!onPlayMusicEntry}
                       onClick={() => void onPlayMusicEntry?.(song)}
                     >
-                      phát
+                      Phát
                     </button>
                   )}
 
@@ -438,7 +438,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                       className="bh-text-action bh-text-action--danger"
                       onClick={() => void handleDelete(song)}
                     >
-                      xoá
+                      Xoá
                     </button>
                   )}
                 </div>
@@ -455,7 +455,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
           aria-expanded={uploadOpen}
           onClick={() => setUploadOpen((prev) => !prev)}
         >
-          {uploadOpen ? '− thu gọn thêm nhạc' : '+ thêm bài nhạc'}
+          {uploadOpen ? '− Thu gọn thêm nhạc' : '+ Thêm bài nhạc'}
         </button>
 
         {uploadOpen && (

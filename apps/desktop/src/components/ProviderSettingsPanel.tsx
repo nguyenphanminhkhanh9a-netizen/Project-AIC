@@ -183,10 +183,10 @@ const STATUS_LABELS: Record<ProviderProfileStatus, { label: string }> = {
 };
 
 const VOICE_PREVIEW_CHIPS: Array<{ emotion: EmotionKey; label: string }> = [
-  { emotion: 'neutral', label: 'bình tĩnh' },
-  { emotion: 'happy', label: 'vui vẻ' },
-  { emotion: 'sad', label: 'buồn' },
-  { emotion: 'shy', label: 'ngại ngùng' },
+  { emotion: 'neutral', label: 'Bình tĩnh' },
+  { emotion: 'happy', label: 'Vui vẻ' },
+  { emotion: 'sad', label: 'Buồn' },
+  { emotion: 'shy', label: 'Ngại ngùng' },
 ];
 
 function inferFrontendProsodyMode(extra: Record<string, unknown>): OnnxProsodyMode {
@@ -260,7 +260,6 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   onBackToStage,
 }) => {
   const shortName = characterId === 'sora_kurosaki' ? 'Sora' : 'Miku';
-  const shortLower = shortName.toLowerCase();
 
   const subTabs: Array<{ id: SettingsSubTabId; label: string; subtitle: string }> = [
     {
@@ -674,11 +673,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
   const voiceReadyStatusText = activeOnnxPackInspection
     ? activeOnnxPackInspection.ready
-      ? 'sẵn sàng'
-      : 'cần nhập gói giọng'
+      ? 'Sẵn sàng'
+      : 'Cần nhập gói giọng'
     : isAutoInspecting
-      ? 'đang kiểm tra…'
-      : 'sẵn sàng khi cài gói giọng';
+      ? 'Đang kiểm tra…'
+      : 'Sẵn sàng khi cài gói giọng';
 
   const currentStatus: ProviderProfileStatus = selectedBrainProfile?.status ?? 'missing';
   const statusInfo = STATUS_LABELS[currentStatus];
@@ -753,16 +752,16 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   };
 
   const statusChipLabel = isLoading
-    ? 'đang tải…'
+    ? 'Đang tải…'
     : currentStatus === 'configured'
-      ? `${currentPreset.shortName} · đã kết nối`
+      ? `${currentPreset.shortName} · Đã kết nối`
       : statusInfo.label;
 
   return (
     <section className="dock-panel-overlay settings-byok-panel" aria-label="Cài đặt">
       <div className="settings-header-row">
         <div>
-          <h2 className="panel-heading">cài đặt</h2>
+          <h2 className="panel-heading">Cài đặt</h2>
           <p className="settings-section-subtitle">
             Tùy chỉnh cách đồng hành, giọng nói, sticker màn hình và lời nhắc.
           </p>
@@ -921,7 +920,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     {(isLocalOllama || hasCredential) && onSaveModelOnly && (
                       <button
                         type="button"
-                        className="overlay-btn-secondary"
+                        className="bh-btn-secondary-crisp"
                         disabled={
                           (!isLocalOllama && !vaultAvailable) ||
                           isSubmitting ||
@@ -938,7 +937,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                           });
                         }}
                       >
-                        lưu mô hình
+                        <IconCheck size={13} />
+                        <span>Lưu mô hình</span>
                       </button>
                     )}
                   </div>
@@ -950,16 +950,17 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       <span className="bh-setting-row-title">Địa chỉ máy chủ cục bộ</span>
                       <span className="bh-setting-row-sub">
                         <span
-                          className={`settings-status-chip ${
+                          className={`bh-row-status ${
                             currentStatus === 'configured'
-                              ? ''
+                              ? 'is-ready'
                               : currentStatus === 'connection_failed'
-                                ? 'settings-status-chip--error'
-                                : ''
+                                ? 'is-error'
+                                : 'is-warn'
                           }`}
                           data-testid="provider-status-badge"
                         >
-                          {statusChipLabel}
+                          <span className="bh-ring-dot" aria-hidden="true" />
+                          <span>{statusChipLabel}</span>
                         </span>
                       </span>
                     </div>
@@ -981,16 +982,16 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         <span className="bh-setting-row-title">Khoá kết nối</span>
                         <span className="bh-setting-row-sub">
                           <span
-                            className={`settings-status-chip ${
+                            className={`bh-row-status ${
                               currentStatus === 'configured'
-                                ? 'onnx-status-pill--ok'
+                                ? 'is-ready'
                                 : currentStatus === 'connection_failed'
-                                  ? 'settings-status-chip--error'
-                                  : ''
+                                  ? 'is-error'
+                                  : 'is-warn'
                             }`}
                             data-testid="provider-status-badge"
                           >
-                            {currentStatus === 'configured' && <IconCheck size={11} />}
+                            <span className="bh-ring-dot" aria-hidden="true" />
                             <span>{statusChipLabel}</span>
                           </span>
                         </span>
@@ -1049,7 +1050,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
                 <div className="settings-actions-row">
                   <button type="submit" className="settings-primary-btn" disabled={!canSubmit}>
-                    {isSubmitting ? 'đang kiểm tra…' : 'lưu và thử kết nối'}
+                    {isSubmitting ? 'Đang kiểm tra…' : 'Lưu và thử kết nối'}
                   </button>
 
                   {!isLocalOllama && (currentPreset.keyUrl || hasCredential) && (
@@ -1073,7 +1074,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                           onClick={handleDelete}
                         >
                           <IconTrash size={13} />
-                          <span>xoá khoá</span>
+                          <span>Xoá khoá</span>
                         </button>
                       )}
                     </div>
@@ -1083,7 +1084,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
               <details className="bh-advanced-details" aria-label="Cài đặt nâng cao">
                 <summary className="bh-advanced-summary">
-                  <span>nâng cao › địa chỉ máy chủ, chẩn đoán</span>
+                  <span>Nâng cao › địa chỉ máy chủ, chẩn đoán</span>
                   <IconChevronRight size={14} />
                 </summary>
                 <div className="settings-advanced-body">
@@ -1142,7 +1143,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
               {onSaveAndTestTtsOnnx && (
                 <div className="settings-section" aria-label={`Giọng của ${shortName}`}>
                   <h3 className="bh-section-heading">
-                    <span className="bh-section-heading-text">giọng của {shortLower}</span>
+                    <span className="bh-section-heading-text">Giọng của {shortName}</span>
                     <span className="bh-section-heading-line" aria-hidden="true" />
                   </h3>
 
@@ -1150,10 +1151,19 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     <div className="bh-setting-row-copy">
                       <span className="bh-setting-row-title">Nói thành tiếng</span>
                       <span className="bh-setting-row-sub">
-                        {shortName} đọc câu trả lời bằng tiếng Nhật có ngữ điệu · {voiceReadyStatusText}
+                        {shortName} đọc câu trả lời bằng tiếng Nhật có ngữ điệu
                       </span>
                     </div>
                     <div className="bh-setting-row-control">
+                      <span
+                        className={`bh-row-status ${
+                          activeOnnxPackInspection?.ready ? 'is-ready' : 'is-warn'
+                        }`}
+                      >
+                        <span className="bh-ring-dot" aria-hidden="true" />
+                        <span>{voiceReadyStatusText}</span>
+                      </span>
+                      <span className="bh-row-status-sep" aria-hidden="true" />
                       <input
                         type="checkbox"
                         role="switch"
@@ -1171,34 +1181,42 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       <span className="bh-setting-row-title">Giọng có hồn</span>
                       <span className="bh-setting-row-sub">
                         Tự điều chỉnh cảm xúc giọng đọc theo từng câu chuyện
-                        {onnxBertStatus?.ready ? ' · đã sẵn sàng' : ''}
                       </span>
                     </div>
                     <div className="bh-setting-row-control">
-                      {!onnxBertStatus?.ready && onDownloadOnnxBert && (
-                        onnxBertStatus?.state === 'downloading' ||
+                      {onnxBertStatus?.ready ? (
+                        <>
+                          <span className="bh-row-status is-ready">
+                            <span className="bh-ring-dot" aria-hidden="true" />
+                            <span>Đã sẵn sàng</span>
+                          </span>
+                          <span className="bh-row-status-sep" aria-hidden="true" />
+                        </>
+                      ) : (
+                        onDownloadOnnxBert &&
+                        (onnxBertStatus?.state === 'downloading' ||
                         onnxBertStatus?.state === 'verifying' ? (
                           <button
                             type="button"
-                            className="overlay-btn-secondary"
+                            className="bh-btn-secondary-crisp"
                             onClick={() => {
                               void onCancelOnnxBertDownload?.();
                             }}
                           >
-                            hủy tải ({Math.round(onnxBertStatus.progress_percent)}%)
+                            Hủy tải ({Math.round(onnxBertStatus.progress_percent)}%)
                           </button>
                         ) : (
                           <button
                             type="button"
-                            className="overlay-btn-secondary"
+                            className="bh-btn-secondary-crisp"
                             disabled={isOnnxBusy}
                             onClick={() => {
                               void onDownloadOnnxBert(onnxBertDir.trim() || null);
                             }}
                           >
-                            tải bộ cảm xúc (623 MB)
+                            Tải bộ cảm xúc (623 MB)
                           </button>
-                        )
+                        ))
                       )}
                       <input
                         type="checkbox"
@@ -1218,30 +1236,33 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       <span className="bh-setting-row-sub">Chọn cảm xúc rồi bấm nghe</span>
                     </div>
                     <div className="bh-setting-row-control">
-                      {VOICE_PREVIEW_CHIPS.map((chip) => {
-                        const isSelected = onnxPreviewEmotion === chip.emotion;
-                        return (
-                          <button
-                            key={chip.emotion}
-                            type="button"
-                            className={`bh-chip ${isSelected ? 'is-active' : ''}`}
-                            aria-pressed={isSelected}
-                            onClick={() => setOnnxPreviewEmotion(chip.emotion)}
-                          >
-                            {chip.label}
-                          </button>
-                        );
-                      })}
+                      <div className="bh-emotion-tray" role="group" aria-label="Chọn cảm xúc nghe thử">
+                        {VOICE_PREVIEW_CHIPS.map((chip) => {
+                          const isSelected = onnxPreviewEmotion === chip.emotion;
+                          return (
+                            <button
+                              key={chip.emotion}
+                              type="button"
+                              className={`bh-chip ${isSelected ? 'is-active' : ''}`}
+                              aria-pressed={isSelected}
+                              onClick={() => setOnnxPreviewEmotion(chip.emotion)}
+                            >
+                              {chip.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="bh-control-divider" aria-hidden="true" />
                       <button
                         type="button"
-                        className="overlay-btn-secondary"
+                        className="bh-btn-secondary-crisp"
                         disabled={isOnnxBusy || !onPreviewOnnxVoice}
                         onClick={() => {
                           void handlePreviewOnnxVoice();
                         }}
                       >
                         {isPreviewPlaying ? <IconStop size={12} /> : <IconPlay size={12} />}
-                        <span>{isPreviewPlaying ? 'dừng' : 'nghe'}</span>
+                        <span>{isPreviewPlaying ? 'Dừng' : 'Nghe thử'}</span>
                       </button>
                     </div>
                   </div>
@@ -1274,17 +1295,17 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         void handleSaveOnnxSettings();
                       }}
                     >
-                      {isSubmitting ? 'đang lưu…' : 'lưu cài đặt giọng'}
+                      {isSubmitting ? 'Đang lưu…' : 'Lưu cài đặt giọng'}
                     </button>
 
                     {(!activeOnnxPackInspection?.ready || lastImportedOnnxOk) && (
                       <button
                         type="button"
-                        className="overlay-btn-secondary"
+                        className="bh-btn-secondary-crisp"
                         disabled={isSubmitting || isOnnxBusy || !onImportOnnxVoicePack}
                         onClick={() => onnxArchiveInputRef.current?.click()}
                       >
-                        nhập gói giọng…
+                        Nhập gói giọng…
                       </button>
                     )}
                   </div>
@@ -1301,7 +1322,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       }}
                     >
                       <span>
-                        nâng cao › gói giọng, thư mục &amp; tốc độ đọc
+                        Nâng cao › gói giọng, thư mục &amp; tốc độ đọc
                         {hasCustomAdvancedOnnx ? ' · đang tuỳ chỉnh' : ''}
                       </span>
                       <IconChevronRight size={14} />
@@ -1675,7 +1696,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
               {(onSaveSttByok || audioOutput) && (
                 <div className="settings-section" aria-label="Lắng nghe bạn">
                   <h3 className="bh-section-heading bh-section-heading--spaced">
-                    <span className="bh-section-heading-text">lắng nghe bạn</span>
+                    <span className="bh-section-heading-text">Lắng nghe bạn</span>
                     <span className="bh-section-heading-line" aria-hidden="true" />
                   </h3>
 
@@ -1845,11 +1866,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       <div className="settings-actions-row">
                         <button
                           type="button"
-                          className="overlay-btn-secondary"
+                          className="settings-primary-btn"
                           disabled={isSubmitting}
                           onClick={handleSaveStt}
                         >
-                          {isSubmitting ? 'đang lưu…' : 'lưu cài đặt micro'}
+                          {isSubmitting ? 'Đang lưu…' : 'Lưu cài đặt micro'}
                         </button>
                       </div>
 
@@ -1864,7 +1885,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                             setSttAdvancedOpen((prev) => !prev);
                           }}
                         >
-                          <span>nâng cao › mô hình nhận diện &amp; phần cứng</span>
+                          <span>Nâng cao › mô hình nhận diện &amp; phần cứng</span>
                           <IconChevronRight size={14} />
                         </summary>
                         <div className="settings-advanced-body">
@@ -2055,13 +2076,22 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 <div className="bh-setting-row-control">
                   <button
                     type="button"
-                    className="overlay-btn-secondary"
+                    className="bh-btn-secondary-crisp"
                     disabled={!onResetOverlayGeometry}
                     onClick={() => {
                       void onResetOverlayGeometry?.();
                     }}
                   >
-                    đặt lại mặc định
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path
+                        d="M3.5 6.5A5 5 0 1 1 4.2 11.2M3.5 3.5V6.5H6.5"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>Đặt lại mặc định</span>
                   </button>
                 </div>
               </div>

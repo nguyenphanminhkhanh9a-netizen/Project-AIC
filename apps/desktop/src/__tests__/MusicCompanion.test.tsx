@@ -173,7 +173,7 @@ describe('SongbookSection (Hộp Nhạc Đồng Hành)', () => {
       expect(screen.getByText(/Sakura Study/)).toBeInTheDocument();
     });
 
-    expect(screen.getByText('hộp nhạc đồng hành')).toBeInTheDocument();
+    expect(screen.getByText('Hộp nhạc đồng hành')).toBeInTheDocument();
     expect(screen.getByText(/MyMusic/)).toBeInTheDocument();
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
 
@@ -369,7 +369,7 @@ describe('Round 2 UI Regression Guards', () => {
     expect(screen.getByLabelText('Đổi tâm trạng cho Default Theme')).toBeDisabled();
 
     // Open folder editor via "đổi", then click "Quét thư mục" with empty input to rescan via GET without wiping local_music_dir
-    fireEvent.click(screen.getByRole('button', { name: 'đổi' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đổi' }));
     const callsBefore = getCalls;
     fireEvent.click(screen.getByRole('button', { name: 'Quét thư mục' }));
     await waitFor(() => {

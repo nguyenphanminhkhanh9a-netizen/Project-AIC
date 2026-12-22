@@ -544,7 +544,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
     const charPanel = await screen.findByLabelText('Hồ sơ nhân vật');
-    expect(within(charPanel).getByText('đang ở cùng bạn')).toBeInTheDocument();
+    expect(within(charPanel).getByText('Đang ở cùng bạn')).toBeInTheDocument();
     expect(within(charPanel).queryByText(/Thân thiết Lv/i)).not.toBeInTheDocument();
 
     // Switch directly to Ký ức via pinned menu (no need to re-click Menu)
@@ -607,8 +607,9 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
 
     // 1. Create manual memory (memory_key hidden -> always null)
+    await user.click(within(panel).getByRole('button', { name: /\+ Thêm ký ức/i }));
     const typeRadios = within(panel).getByRole('radiogroup', { name: 'Loại ký ức' });
-    await user.click(within(typeRadios).getByRole('radio', { name: 'thói quen' }));
+    await user.click(within(typeRadios).getByRole('radio', { name: 'Thói quen' }));
     await user.type(
       within(panel).getByLabelText('Nội dung ký ức'),
       'Thường nghe nhạc lofi lúc 22h tối',
@@ -642,7 +643,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     await user.selectOptions(within(panel).getByLabelText('Lọc theo trạng thái'), 'active');
     const typeFilterGroup = within(panel).getByRole('group', { name: 'Lọc theo loại' });
-    await user.click(within(typeFilterGroup).getByRole('button', { name: 'thói quen' }));
+    await user.click(within(typeFilterGroup).getByRole('button', { name: 'Thói quen' }));
     await waitFor(() => {
       expect(
         store.listCalls.some(
@@ -655,7 +656,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     // Reset filter to all
     await user.selectOptions(within(panel).getByLabelText('Lọc theo trạng thái'), 'all');
-    await user.click(within(typeFilterGroup).getByRole('button', { name: 'tất cả' }));
+    await user.click(within(typeFilterGroup).getByRole('button', { name: 'Tất cả' }));
     await waitFor(() => {
       expect(within(panel).getByText('Đang ôn thi JLPT N2 trong năm nay')).toBeInTheDocument();
     });
@@ -664,12 +665,12 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     const targetCard = within(panel)
       .getByText('Thường nghe nhạc lofi lúc 22h tối')
       .closest('article') as HTMLElement;
-    await user.click(within(targetCard).getByRole('button', { name: 'sửa' }));
+    await user.click(within(targetCard).getByRole('button', { name: 'Sửa' }));
 
     const editInput = within(panel).getByLabelText('Chỉnh sửa nội dung ký ức');
     await user.clear(editInput);
     await user.type(editInput, 'Thường nghe nhạc jazz nhẹ lúc 22h30');
-    await user.click(within(targetCard).getByRole('button', { name: 'lưu' }));
+    await user.click(within(targetCard).getByRole('button', { name: 'Lưu' }));
 
     await waitFor(() => {
       expect(store.patchBodies.length).toBe(1);
@@ -686,7 +687,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     const editedCard = within(panel)
       .getByText('Thường nghe nhạc jazz nhẹ lúc 22h30')
       .closest('article') as HTMLElement;
-    await user.click(within(editedCard).getByRole('button', { name: 'xoá' }));
+    await user.click(within(editedCard).getByRole('button', { name: 'Xoá' }));
 
     await waitFor(() => {
       expect(store.deletedIds).toContain(store.memories[0].id);
@@ -713,6 +714,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
 
     const sensitiveInput = 'AIzaSyFakeSecretKey1234567890';
+    await user.click(within(panel).getByRole('button', { name: /\+ Thêm ký ức/i }));
     await user.type(within(panel).getByLabelText('Nội dung ký ức'), sensitiveInput);
     await user.click(within(panel).getByRole('button', { name: /^lưu$/i }));
 
