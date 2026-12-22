@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,34 +16,38 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders FloatingLeftDock in Option A monochrome monolith layout with quick phim/chat switch on stage', async () => {
+  it('renders FloatingLeftDock as Dashboard Drawer PA2 with 4 nav items, companion card, and NO phim/chat switch inside', async () => {
     const user = userEvent.setup();
     const onSelectTab = vi.fn();
-    const onToggleChatCollapsed = vi.fn();
+    const onClose = vi.fn();
 
     render(
       <FloatingLeftDock
         activeTab="stage"
         onSelectTab={onSelectTab}
-        chatCollapsed={false}
-        onToggleChatCollapsed={onToggleChatCollapsed}
+        isOpen={true}
+        onClose={onClose}
+        characterName="Nakano Miku"
+        activeMemoryCount={24}
       />,
     );
 
-    const dockContainer = screen.getByRole('navigation', { name: 'Điều hướng chính' }).parentElement!;
-    expect(dockContainer).toHaveClass('bh-option-a-left');
+    const drawer = screen.getByRole('dialog', { name: 'Menu điều hướng' });
+    expect(drawer).toHaveClass('bh-dashboard-drawer');
     const nav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
     expect(within(nav).getByRole('button', { name: 'Sân khấu' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('button', { name: 'Ký ức' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Nhân vật' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Cài đặt' })).toBeInTheDocument();
+    expect(within(drawer).queryByRole('button', { name: /phim/i })).not.toBeInTheDocument();
+    expect(within(drawer).getByText('Ctrl + B')).toBeInTheDocument();
 
     await user.click(within(nav).getByRole('button', { name: 'Ký ức' }));
     expect(onSelectTab).toHaveBeenCalledWith('memory');
+    expect(onClose).toHaveBeenCalledTimes(1);
 
-    const modeBtn = within(dockContainer).getByRole('button', { name: /phim/i });
-    await user.click(modeBtn);
-    expect(onToggleChatCollapsed).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it('renders BlueHourRightPanel (Option A2) with Scene + Scrim + Memories and ZERO emotion buttons', async () => {
@@ -227,7 +231,7 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     expect(container.querySelectorAll('.bh-scene-trees polygon')).toHaveLength(0);
   });
 
-  it('renders borderless Film Mode hairline composer when chatCollapsed=true, blocks concurrent submits while thinking, and keeps dialogueJa scoped to Film Mode', async () => {
+  it('renders Voice-First Dynamic Morph Style 2 when chatCollapsed=true, expands quick-text on Nhắn chữ, blocks concurrent submits, and keeps dialogueJa scoped to Film Mode', async () => {
     const user = userEvent.setup();
     const onSendMessage = vi.fn();
 
@@ -246,6 +250,9 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
 
     expect(screen.getByText('無理しないでね。')).toBeInTheDocument();
     expect(screen.getByText('“Hôm nay mình mệt quá”')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nhắn nhanh với Miku')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Nhắn chữ/i }));
     const input = screen.getByLabelText('Nhắn nhanh với Miku');
     await user.type(input, 'Chào Miku{Enter}');
     expect(onSendMessage).toHaveBeenCalledWith('Chào Miku');
@@ -266,6 +273,10 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     expect(screen.getByLabelText('Nhắn nhanh với Miku')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Gửi tin nhắn nhanh' })).toBeDisabled();
 
+    // Pressing Escape collapses back to Voice-First mode
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByLabelText('Nhắn nhanh với Miku')).not.toBeInTheDocument();
+
     rerender(
       <StageSubtitleStrip
         characterDisplayName="Nakano Miku"
@@ -281,6 +292,109 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
 
     expect(screen.queryByText('無理しないでね。')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Nhắn nhanh với Miku')).not.toBeInTheDocument();
+  });
+
+  it('supports BlueHourRightPanel defaultCollapsed=true and closes on outside click and Escape', async () => {
+    const user = userEvent.setup();
+    render(
+      <BlueHourRightPanel
+        activeScene="default"
+        scrimOpacity={0.1}
+        activeMemoryCount={12}
+        characterShortName="Miku"
+        defaultCollapsed={true}
+        onSelectScene={vi.fn()}
+        onChangeScrimOpacity={vi.fn()}
+        onOpenMemories={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByLabelText('Bảng không gian sân khấu')).not.toBeInTheDocument();
+    const reopenBtn = screen.getByRole('button', { name: 'Mở bảng không gian' });
+    await user.click(reopenBtn);
+    expect(screen.getByLabelText('Bảng không gian sân khấu')).toBeInTheDocument();
+
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByLabelText('Bảng không gian sân khấu')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Mở bảng không gian' }));
+    expect(screen.getByLabelText('Bảng không gian sân khấu')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByLabelText('Bảng không gian sân khấu')).not.toBeInTheDocument();
+  });
+
+  it('pulses Dynamic Morph Mic V2 for 2400ms on mount/enable and cancels cleanly on Mic OFF or Nhắn chữ', () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(
+        <StageSubtitleStrip
+          characterDisplayName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          dialogueVi="Mình đang lắng nghe."
+          chatCollapsed={true}
+          handsFreeEnabled={true}
+          onToggleHandsFree={vi.fn()}
+        />,
+      );
+
+      const micBtn = screen.getByRole('button', { name: 'Micro tự động: BẬT' });
+      expect(micBtn).toHaveAttribute('data-morph-state', 'pulse');
+      expect(screen.getByText('Đang lắng nghe')).toBeInTheDocument();
+      expect(screen.getByText('nói chuyện tự động')).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(2400);
+      });
+      expect(micBtn).toHaveAttribute('data-morph-state', 'rest');
+      expect(screen.getByText('đang lắng nghe')).toBeInTheDocument();
+
+      // Toggling false -> true triggers a fresh 2400ms pulse, cancelled immediately by Nhắn chữ
+      rerender(
+        <StageSubtitleStrip
+          characterDisplayName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          dialogueVi="Mình đang lắng nghe."
+          chatCollapsed={true}
+          handsFreeEnabled={false}
+          onToggleHandsFree={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole('button', { name: 'Micro tự động: TẮT' })).toHaveAttribute('data-morph-state', 'off');
+
+      rerender(
+        <StageSubtitleStrip
+          characterDisplayName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          dialogueVi="Mình đang lắng nghe."
+          chatCollapsed={true}
+          handsFreeEnabled={true}
+          onToggleHandsFree={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole('button', { name: 'Micro tự động: BẬT' })).toHaveAttribute('data-morph-state', 'pulse');
+
+      fireEvent.click(screen.getByRole('button', { name: /Nhắn chữ/i }));
+      expect(screen.getByRole('button', { name: 'Micro tự động: BẬT' })).toHaveAttribute('data-morph-state', 'compact');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens quick-text pill via / shortcut when focus is not in an input and skips when focus is inside input', () => {
+    render(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="Bình tĩnh"
+        dialogueVi="Mình đang lắng nghe."
+        chatCollapsed={true}
+        handsFreeEnabled={false}
+        onSendMessage={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByLabelText('Nhắn nhanh với Miku')).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: '/' });
+    expect(screen.getByLabelText('Nhắn nhanh với Miku')).toBeInTheDocument();
   });
 
   it('closes Sticker Popover on outside click, reopens via caret without toggling overlay, and toggles overlay via Hiện Sticker row', async () => {

@@ -8,7 +8,7 @@ import {
 } from './components/FloatingToast';
 import { CompanionStage } from './components/CompanionStage';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
-import { IconAlert, IconX } from './components/Icons';
+import { IconAlert, IconChatBubble, IconX } from './components/Icons';
 import { MemoryPanel } from './components/MemoryPanel';
 import { MessengerChatPanel } from './components/MessengerChatPanel';
 import { ProviderSettingsPanel, type SettingsSubTabId } from './components/ProviderSettingsPanel';
@@ -38,9 +38,13 @@ export function App() {
   const [activeTab, setActiveTab] = useState<DockTabId>('stage');
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsSubTabId>('brain');
   const [settingsTabNavNonce, setSettingsTabNavNonce] = useState(0);
-  const [chatCollapsed, setChatCollapsed] = useState(false);
+  const [chatCollapsed, setChatCollapsed] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [rightPanelCollapsed, setRightPanelCollapsed] = useState(true);
   const [chatWidthPx, setChatWidthPx] = useState(388);
   const [isResizingChat, setIsResizingChat] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const sceneButtonRef = useRef<HTMLButtonElement | null>(null);
   const [backdropScrim, setBackdropScrim] = useState<number>(() => {
     try {
       const saved = window.localStorage?.getItem('aic_backdrop_scrim');
@@ -311,6 +315,23 @@ export function App() {
       });
   };
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        setMenuOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'stage' || !chatCollapsed) {
+      setRightPanelCollapsed(true);
+    }
+  }, [activeTab, chatCollapsed]);
+
   const characterName = character?.display_name ?? 'Nakano Miku';
 
   const onnxProfile = providerSettings.profiles.find(
@@ -375,6 +396,16 @@ export function App() {
   const lastUserMessage =
     history.find((entry) => entry.role === 'user')?.textVi?.trim() ?? null;
 
+  const activeMemoryCount = memoryState.memories.filter((item) => item.status === 'active').length;
+  const isSidecarOnline = sidecarStatus.state === 'ready' && health?.status === 'healthy';
+  const drawerStatusText = isSidecarOnline
+    ? activeLlmProfile?.provider
+      ? `Đã kết nối · ${activeLlmProfile.provider}`
+      : 'Đã kết nối'
+    : sidecarStatus.state === 'starting'
+      ? 'Đang khởi chạy…'
+      : 'Mất kết nối';
+
   return (
     <ToastProvider>
       <div className={`app-shell ${activeTab !== 'stage' ? 'app-shell--subpage' : ''}`}>
@@ -394,9 +425,13 @@ export function App() {
         voiceState={voiceState}
         overlayState={overlayState}
         appUpdateStatus={appUpdater.status}
-        showOpenChatButton={activeTab === 'stage' && chatCollapsed}
-        isThinking={isThinking}
-        onOpenChat={() => setChatCollapsed(false)}
+        menuOpen={menuOpen}
+        onToggleMenu={() => setMenuOpen((prev) => !prev)}
+        menuButtonRef={menuButtonRef}
+        showSceneButton={activeTab === 'stage' && chatCollapsed}
+        scenePanelOpen={!rightPanelCollapsed}
+        onToggleScenePanel={() => setRightPanelCollapsed((prev) => !prev)}
+        sceneButtonRef={sceneButtonRef}
         onOpenUpdatesTab={() => {
           setSettingsInitialTab('updates');
           setSettingsTabNavNonce((n) => n + 1);
@@ -610,9 +645,30 @@ export function App() {
         <FloatingLeftDock
           activeTab={activeTab}
           onSelectTab={setActiveTab}
-          chatCollapsed={chatCollapsed}
-          onToggleChatCollapsed={() => setChatCollapsed((prev) => !prev)}
+          isOpen={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          returnFocusRef={menuButtonRef}
+          characterName={characterName}
+          characterSpriteUrl={spriteUrl}
+          sidecarStatusText={drawerStatusText}
+          isOnline={isSidecarOnline}
+          activeMemoryCount={activeMemoryCount}
+          activeScene={activeScene}
         />
+
+        {activeTab === 'stage' && chatCollapsed && (
+          <button
+            type="button"
+            className="bh-stage-chat-fab"
+            aria-label="Mở khung chat"
+            title="Mở khung trò chuyện"
+            onClick={() => setChatCollapsed(false)}
+          >
+            {isThinking && <span className="messenger-reopen-dot" aria-hidden="true" />}
+            <IconChatBubble size={15} />
+            <span>Trò chuyện</span>
+          </button>
+        )}
 
         {activeTab === 'settings' ? (
           <ProviderSettingsPanel
@@ -725,8 +781,13 @@ export function App() {
           <BlueHourRightPanel
             activeScene={activeScene}
             scrimOpacity={backdropScrim}
-            activeMemoryCount={memoryState.memories.filter((item) => item.status === 'active').length}
+            activeMemoryCount={activeMemoryCount}
             characterShortName={characterName === 'Nakano Miku' ? 'Miku' : characterName.split(' ')[0] || characterName}
+            defaultCollapsed={true}
+            collapsed={rightPanelCollapsed}
+            onCollapsedChange={setRightPanelCollapsed}
+            hideTrigger={true}
+            triggerRef={sceneButtonRef}
             onSelectScene={selectScene}
             onChangeScrimOpacity={handleBackdropScrimChange}
             onOpenMemories={() => setActiveTab('memory')}

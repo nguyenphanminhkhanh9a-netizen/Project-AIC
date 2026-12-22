@@ -12,9 +12,11 @@ import type {
 import {
   IconArrowRight,
   IconDownload,
+  IconMenu,
   IconMouseLock,
   IconPin,
   IconRefresh,
+  IconScene,
 } from './Icons';
 
 interface TopGlassHeaderProps {
@@ -74,9 +76,13 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   wsConnected,
   overlayState,
   appUpdateStatus = null,
-  showOpenChatButton = false,
-  isThinking = false,
-  onOpenChat,
+  menuOpen = false,
+  onToggleMenu,
+  menuButtonRef,
+  showSceneButton = false,
+  scenePanelOpen = false,
+  onToggleScenePanel,
+  sceneButtonRef,
   onOpenUpdatesTab,
   onRestartToUpdate,
   onToggleOverlay,
@@ -158,6 +164,20 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   return (
     <header className="top-header">
       <div className="brand-group">
+        {onToggleMenu && (
+          <button
+            ref={menuButtonRef}
+            type="button"
+            className="bh-menu-trigger"
+            aria-expanded={menuOpen}
+            aria-controls="bh-dashboard-drawer"
+            title="Mở menu điều hướng (Ctrl+B)"
+            onClick={onToggleMenu}
+          >
+            <IconMenu size={16} />
+            <span>Menu</span>
+          </button>
+        )}
         <div className={pillClass} role="status" aria-live="polite" title={technicalTooltip}>
           <span className="status-dot" aria-hidden="true" />
           <span className="bh-status-text">{statusText}</span>
@@ -207,16 +227,18 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
           </span>
         )}
 
-        {showOpenChatButton && onOpenChat && (
+        {showSceneButton && onToggleScenePanel && (
           <button
+            ref={sceneButtonRef}
             type="button"
-            className="bh-header-text-btn"
-            aria-label="Mở khung chat"
-            title="Mở lại khung trò chuyện"
-            onClick={onOpenChat}
+            className={`bh-scene-trigger ${scenePanelOpen ? 'is-active' : ''}`}
+            aria-label="Mở bảng không gian"
+            aria-expanded={scenePanelOpen}
+            title="Tùy chỉnh khung cảnh & lớp phủ"
+            onClick={onToggleScenePanel}
           >
-            {isThinking && <span className="messenger-reopen-dot" aria-hidden="true" />}
-            <span>khung chat</span>
+            <IconScene size={14} />
+            <span>Khung cảnh</span>
           </button>
         )}
 

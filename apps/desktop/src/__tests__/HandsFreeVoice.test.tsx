@@ -446,7 +446,10 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
       expect(screen.getByText(/Quyền truy cập micro bị từ chối/i)).toBeTruthy();
     });
 
-    // Text input remains enabled and functional
+    // Text input remains enabled and functional (open Messenger chat panel)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mở khung chat' }));
+    });
     const input = screen.getByLabelText('Nhập tin nhắn cho Nakano Miku') as HTMLInputElement;
     expect(input.disabled).toBe(false);
     fireEvent.change(input, { target: { value: 'Nhắn bằng phím vẫn ổn!' } });
@@ -533,7 +536,7 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/Đang nhận diện giọng nói…/i)).toBeTruthy();
+      expect(screen.getByText(/Đang nhận diện/i)).toBeTruthy();
     });
 
     // Speak/noise again while transcribing -> must NOT prematurely send user.turn.cancel

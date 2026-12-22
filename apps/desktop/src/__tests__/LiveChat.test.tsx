@@ -323,6 +323,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
       expect(screen.getByText(/Đã kết nối/)).toBeInTheDocument();
     });
 
+    await user.click(screen.getByRole('button', { name: 'Mở khung chat' }));
     const input = screen.getByLabelText('Nhập tin nhắn cho Nakano Miku') as HTMLInputElement;
     await user.type(input, 'Hôm nay Miku thích uống gì?{enter}');
 
@@ -435,6 +436,7 @@ describe('Live Chat, Overlay Sync & Journal (M1 Task 1.2)', () => {
     expect(screen.queryByText('Hôm nay cậu thế nào?')).not.toBeInTheDocument();
     expect(createdSpy).not.toHaveBeenCalled();
 
+    await user.click(screen.getByRole('button', { name: 'Mở khung chat' }));
     await user.click(screen.getByRole('button', { name: 'Lịch sử' }));
     const savedBtn = await screen.findByRole('button', { name: /^Hôm nay cậu thế nào\?/i });
     await user.click(savedBtn);

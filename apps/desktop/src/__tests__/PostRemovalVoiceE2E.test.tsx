@@ -455,10 +455,11 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
     // Wait for both Main Window and OverlayApp WebSockets & initial boot fetches to settle
     await waitFor(() => {
       expect(E2eFakeWebSocket.instances).toHaveLength(2);
-      expect(screen.getByRole('button', { name: /Cài đặt/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Menu/i })).toBeInTheDocument();
     });
 
     // 1. Open Settings -> Giọng nói & Micro: silent auto-inspect fires automatically -> "Sẵn sàng"
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: /Cài đặt/i }));
     await user.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
 
