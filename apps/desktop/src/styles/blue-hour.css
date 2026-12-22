@@ -631,6 +631,7 @@ body {
 }
 
 .stage-mic-pill.handsfree-btn--hearing {
+  background: rgba(233, 183, 168, 0.22);
   border-color: var(--bh-accent-coral);
   box-shadow: 0 0 0 2px rgba(233, 183, 168, 0.22);
 }
@@ -782,12 +783,19 @@ body {
 }
 
 .chat-bubble-row:hover .chat-bubble-text-ja,
-.chat-bubble-row:focus-within .chat-bubble-text-ja {
+.chat-bubble-row:focus-within .chat-bubble-text-ja,
+.chat-bubble-row:focus .chat-bubble-text-ja {
   max-height: 14rem;
   opacity: 0.78;
   margin-top: 8px;
   padding-top: 6px;
   border-top: 1px solid var(--bh-line);
+}
+
+.chat-bubble-row:focus-visible {
+  outline: 1px solid var(--bh-line-strong);
+  outline-offset: 3px;
+  border-radius: var(--radius-md);
 }
 
 .messenger-composer {
@@ -848,11 +856,11 @@ body {
   border: 0;
 }
 
-/* ---------- 7. Music Disc Widget (Quiet Monochrome Blue Hour) ---------- */
+/* ---------- 7. Music Disc Widget (Quiet Monochrome Blue Hour — Zero Overlap with Right Panel) ---------- */
 .music-disc-widget,
 .music-disc-mini-trigger,
 .music-disc-collapsed-badge,
-.music-disc-drawer {
+.music-quick-drawer {
   border-radius: var(--radius-md);
   background: var(--bh-panel-bg);
   backdrop-filter: var(--blur-glass);
@@ -860,6 +868,29 @@ body {
   border: 1px solid var(--bh-line);
   color: var(--text-secondary);
   box-shadow: none;
+}
+
+/* In Film mode (centered), anchor music cleanly at bottom-left so it never overlaps BlueHourRightPanel */
+.stage-workspace--centered .music-disc-idle-anchor,
+.stage-workspace--centered .music-disc-widget,
+.stage-workspace--centered .music-disc-collapsed-badge {
+  left: 24px;
+  right: auto;
+  top: auto;
+  bottom: 24px;
+  z-index: 30;
+}
+
+.stage-workspace--centered .music-quick-drawer {
+  top: auto;
+  bottom: calc(100% + 10px);
+  left: 0;
+  right: auto;
+}
+
+.music-disc-idle-anchor,
+.music-disc-widget {
+  z-index: 30;
 }
 
 .music-disc-mini-trigger {
@@ -882,12 +913,14 @@ body {
 }
 
 /* ---------- 8. Sub-Pages (Memory · Characters · Settings · Proactive · Updater) ---------- */
-/* Ensure clean clearance past 152px Option A Left Block (24 + 152 + 20 = 196px) */
+/* Override .dock-panel-overlay left/right cleanly (zero double-offset, zero off-screen clipping) */
 .memory-panel,
 .characters-panel,
 .settings-byok-panel {
-  margin-left: 196px;
-  width: calc(100% - 220px);
+  left: 196px;
+  right: 24px;
+  margin-left: 0;
+  width: auto;
   max-width: 1180px;
   border-radius: var(--radius-md);
   background: var(--bh-surface-strong);
@@ -895,6 +928,16 @@ body {
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--bh-line);
   box-shadow: none;
+}
+
+/* Align Stage insets cleanly past 152px Option A Left Block */
+.proactive-notice-banner,
+.stage-workspace--messenger .stage-subtitle-strip {
+  left: 196px;
+}
+
+.stage-workspace--messenger .character-stage-slot {
+  left: 196px;
 }
 
 .memory-panel h2,
@@ -1047,7 +1090,14 @@ select.settings-input {
   .memory-panel,
   .characters-panel,
   .settings-byok-panel {
-    margin-left: 164px;
-    width: calc(100% - 180px);
+    left: 164px;
+    right: 14px;
+    margin-left: 0;
+    width: auto;
+  }
+  .proactive-notice-banner,
+  .stage-workspace--messenger .stage-subtitle-strip,
+  .stage-workspace--messenger .character-stage-slot {
+    left: 164px;
   }
 }

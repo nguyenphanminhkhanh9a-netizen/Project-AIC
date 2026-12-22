@@ -43,11 +43,11 @@ export const BlueHourSnowCanvas: React.FC<BlueHourSnowCanvasProps> = ({ active }
       return;
     }
 
-    let width = window.innerWidth || 1280;
-    let height = window.innerHeight || 720;
+    let width = canvas.clientWidth || window.innerWidth || 1280;
+    let height = canvas.clientHeight || window.innerHeight || 720;
     const resize = () => {
-      width = window.innerWidth || 1280;
-      height = window.innerHeight || 720;
+      width = canvas.clientWidth || window.innerWidth || 1280;
+      height = canvas.clientHeight || window.innerHeight || 720;
       canvas.width = width;
       canvas.height = height;
     };
@@ -65,6 +65,7 @@ export const BlueHourSnowCanvas: React.FC<BlueHourSnowCanvasProps> = ({ active }
     let running = !document.hidden;
 
     const tick = () => {
+      rafId = 0;
       if (!running || !ctx) {
         return;
       }
@@ -85,27 +86,35 @@ export const BlueHourSnowCanvas: React.FC<BlueHourSnowCanvasProps> = ({ active }
       rafId = window.requestAnimationFrame(tick);
     };
 
-    const handleVisibility = () => {
-      running = !document.hidden;
-      if (running) {
+    const scheduleNext = () => {
+      if (running && rafId === 0) {
         rafId = window.requestAnimationFrame(tick);
-      } else if (rafId) {
+      }
+    };
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
     };
 
+    const handleVisibility = () => {
+      running = !document.hidden;
+      if (running) {
+        scheduleNext();
+      } else {
+        stopLoop();
+      }
+    };
+
     window.addEventListener('resize', resize);
     document.addEventListener('visibilitychange', handleVisibility);
-    if (running) {
-      rafId = window.requestAnimationFrame(tick);
-    }
+    scheduleNext();
 
     return () => {
       running = false;
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-      }
+      stopLoop();
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', handleVisibility);
     };

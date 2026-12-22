@@ -67,7 +67,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   mouthLevel = 0,
   emotionLabel,
   scene = 'default',
-  scrimOpacity = 0.22,
+  scrimOpacity = 0.1,
   effects = [],
   transitionMs = 260,
   loadVnAssetBlob,

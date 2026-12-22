@@ -62,6 +62,7 @@
   --accent-pink-soft: rgba(236, 239, 244, 0.09);
   --accent-pink-gradient: linear-gradient(180deg, #eceff4 0%, #dde2ea 100%);
   --accent-lavender: #8692a3;
+  --accent-sakura: #eceff4;
 
   /* Muted Semantic Status */
   --status-online: #8fb3a0;
@@ -75,7 +76,7 @@
   --text-primary: #eceff4;
   --text-secondary: #b5becb;
   --text-muted: #8692a3;
-  --text-faint: #5c6878;
+  --text-faint: #7c899c;
   --text-on-accent: #080c14;
   --text-watermark: rgba(236, 239, 244, 0.025);
 
@@ -104,6 +105,6 @@
   --shadow-accent: none;
   --blur-glass: blur(16px);
 
-  /* Adaptive Backdrop Scrim (adjustable 0..0.7 in Option A2 panel) */
-  --bh-scrim-alpha: 0.22;
+  /* Adaptive Backdrop Scrim (adjustable 0..0.7 in Option A2 panel, step 0.05) */
+  --bh-scrim-alpha: 0.1;
 }

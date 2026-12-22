@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BlueHourRightPanel } from '../components/BlueHourRightPanel';
+import { BlueHourSnowCanvas } from '../components/BlueHourSnowCanvas';
+import { ChatBubble } from '../components/ChatBubble';
 import { CompanionStage } from '../components/CompanionStage';
 import { FloatingLeftDock } from '../components/FloatingLeftDock';
 
@@ -88,7 +90,7 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     expect(screen.getByLabelText('Bảng không gian sân khấu')).toBeInTheDocument();
   });
 
-  it('applies adaptive scrim alpha and renders snow canvas on Blue Hour scene only', () => {
+  it('applies adaptive scrim alpha and renders snow canvas on default and sunset_warm scenes only', () => {
     const { container, rerender } = render(
       <CompanionStage
         characterName="Nakano Miku"
@@ -110,10 +112,94 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
         characterName="Nakano Miku"
         spriteUrl="blob:miku"
         emotionLabel="An ủi"
+        scene="sunset_warm"
+        scrimOpacity={0.2}
+      />,
+    );
+    expect(container.querySelector('.bh-snow-canvas')).not.toBeNull();
+
+    rerender(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="An ủi"
         scene="cozy_study"
         scrimOpacity={0.2}
       />,
     );
     expect(container.querySelector('.bh-snow-canvas')).toBeNull();
+  });
+
+  it('makes assistant ChatBubble with Japanese text keyboard-focusable so hover/focus reveal works accessibly', () => {
+    const { container } = render(
+      <>
+        <ChatBubble
+          characterName="Nakano Miku"
+          entry={{
+            id: 'a-1',
+            timestamp: '21:26',
+            role: 'assistant',
+            speaker: 'Nakano Miku',
+            textVi: 'Nghỉ ngơi đi nhé.',
+            textJa: 'ゆっくり休んでね。',
+            emotionLabel: 'An ủi',
+          }}
+        />
+        <ChatBubble
+          characterName="Nakano Miku"
+          entry={{
+            id: 'u-1',
+            timestamp: '21:25',
+            role: 'user',
+            speaker: 'Bạn',
+            textVi: 'Mình mệt quá',
+            textJa: 'Mình mệt quá',
+            emotionLabel: 'Bạn',
+          }}
+        />
+      </>,
+    );
+
+    const rows = container.querySelectorAll('article.chat-bubble-row');
+    expect(rows[0]).toHaveAttribute('tabindex', '0');
+    expect(rows[1]).not.toHaveAttribute('tabindex');
+  });
+
+  it('guards BlueHourSnowCanvas against duplicate requestAnimationFrame loops across visibilitychange events', () => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Chrome/130.0');
+    const mockCtx = {
+      clearRect: vi.fn(),
+      beginPath: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      fillStyle: '',
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      mockCtx as unknown as CanvasRenderingContext2D,
+    );
+    let nextId = 1;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => nextId++);
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    const { unmount } = render(<BlueHourSnowCanvas active={true} />);
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+
+    // Repeated visibilitychange while visible must NOT schedule duplicate rAF loops
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+
+    // Hiding cancels the pending rAF; becoming visible again schedules exactly 1 new frame
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(rafSpy).toHaveBeenCalledTimes(2);
+
+    unmount();
+    expect(cancelSpy).toHaveBeenCalledTimes(2);
   });
 });

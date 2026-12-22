@@ -1,4 +1,4 @@
-﻿*,
+*,
 *::before,
 *::after {
   box-sizing: border-box;
@@ -1433,7 +1433,7 @@ body.overlay-mode #root {
 }
 
 .handsfree-btn--hearing {
-  background: linear-gradient(135deg, var(--accent-pink), #d8437f);
+  background: linear-gradient(135deg, var(--accent-pink), var(--bh-accent-coral-soft));
   color: #fff;
   box-shadow: 0 0 calc(18px * var(--mic-ring-scale, 1)) rgba(236, 239, 244, 0.72);
   transform: scale(calc(1 + (var(--mic-ring-scale, 1) - 1) * 0.14));
@@ -2872,7 +2872,7 @@ body.overlay-mode #root {
 }
 
 .stage-subtitle-strip--active {
-  border-color: rgba(255, 118, 168, 0.52);
+  border-color: rgba(236, 239, 244, 0.52);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
     0 14px 36px rgba(236, 239, 244, 0.2);
@@ -3020,7 +3020,7 @@ body.overlay-mode #root {
 
 .messenger-resize-handle:hover,
 .messenger-resize-handle:focus-visible {
-  background: rgba(255, 118, 168, 0.45);
+  background: rgba(236, 239, 244, 0.45);
   box-shadow: 0 0 12px rgba(236, 239, 244, 0.55);
   outline: none;
 }
@@ -6100,7 +6100,7 @@ body.overlay-mode #root {
   align-items: center;
   justify-content: center;
   background: rgba(236, 239, 244, 0.22);
-  color: var(--accent-sakura, #ff8ab4);
+  color: var(--accent-sakura, var(--text-primary));
 }
 
 .music-disc-body {
@@ -6153,7 +6153,7 @@ body.overlay-mode #root {
   border: 1px solid rgba(236, 239, 244, 0.36);
   background: var(--bg-surface, rgba(20, 18, 28, 0.86));
   backdrop-filter: blur(12px);
-  color: var(--accent-sakura, #ff8ab4);
+  color: var(--accent-sakura, var(--text-primary));
   cursor: pointer;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
 }
@@ -6310,7 +6310,7 @@ body.overlay-mode #root {
 }
 
 .music-ducked-tag {
-  color: var(--accent-sakura, #ff8ab4);
+  color: var(--accent-sakura, var(--text-primary));
 }
 
 .music-disc-progress-row {
@@ -6328,7 +6328,7 @@ body.overlay-mode #root {
 .music-disc-seek {
   flex: 1;
   min-width: 0;
-  accent-color: var(--accent-sakura, #ff8ab4);
+  accent-color: var(--accent-sakura, var(--text-primary));
 }
 
 .music-disc-controls {
@@ -6364,7 +6364,7 @@ body.overlay-mode #root {
 
 .music-disc-volume input[type='range'] {
   width: 56px;
-  accent-color: var(--accent-sakura, #ff8ab4);
+  accent-color: var(--accent-sakura, var(--text-primary));
 }
 
 .songbook-local-dir-row {
@@ -6395,7 +6395,7 @@ body.overlay-mode #root {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--accent-sakura, #ff8ab4);
+  color: var(--accent-sakura, var(--text-primary));
 }
 
 .songbook-stats-pill {
@@ -6528,9 +6528,9 @@ body.overlay-mode #root {
 }
 
 .header-update-pill--available {
-  border-color: rgba(244, 143, 177, 0.5);
-  background: rgba(244, 143, 177, 0.14);
-  color: #ffd8e8;
+  border-color: rgba(236, 239, 244, 0.5);
+  background: rgba(236, 239, 244, 0.14);
+  color: var(--text-primary);
 }
 
 .header-update-pill--downloading {
@@ -6544,9 +6544,9 @@ body.overlay-mode #root {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  background: rgba(244, 143, 177, 0.14);
-  border: 1px solid rgba(244, 143, 177, 0.35);
-  color: #ffd8e8;
+  background: rgba(236, 239, 244, 0.14);
+  border: 1px solid rgba(236, 239, 244, 0.35);
+  color: var(--text-primary);
 }
 
 .updater-meta-card,
@@ -6707,7 +6707,7 @@ body.overlay-mode #root {
 .updater-progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #f48fb1 0%, #86efac 100%);
+  background: linear-gradient(90deg, var(--text-primary) 0%, #86efac 100%);
   transition: width 0.2s ease;
 }
 
@@ -6732,8 +6732,8 @@ body.overlay-mode #root {
 }
 
 .onnx-prosody-mode-btn.is-active {
-  border-color: rgba(244, 143, 177, 0.55);
-  background: rgba(244, 143, 177, 0.14);
+  border-color: rgba(236, 239, 244, 0.55);
+  background: rgba(236, 239, 244, 0.14);
   color: var(--text-primary, #f6f2fa);
 }
 
@@ -6758,8 +6758,8 @@ body.overlay-mode #root {
   margin-top: 10px;
   padding: 10px 12px;
   border-radius: 12px;
-  background: rgba(244, 143, 177, 0.08);
-  border: 1px solid rgba(244, 143, 177, 0.28);
+  background: rgba(236, 239, 244, 0.08);
+  border: 1px solid rgba(236, 239, 244, 0.28);
 }
 
 .onnx-post-import-copy {
@@ -6811,7 +6811,7 @@ body.overlay-mode #root {
   padding: 16px 18px;
   border-radius: 16px;
   background: rgba(20, 18, 30, 0.96);
-  border: 1px solid rgba(244, 143, 177, 0.4);
+  border: 1px solid rgba(236, 239, 244, 0.4);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
   backdrop-filter: blur(14px);
   display: flex;
@@ -6837,7 +6837,7 @@ body.overlay-mode #root {
   padding: 20px 22px;
   border-radius: 16px;
   background: rgba(20, 18, 30, 0.96);
-  border: 1px solid rgba(244, 143, 177, 0.35);
+  border: 1px solid rgba(236, 239, 244, 0.35);
   box-shadow: 0 20px 54px rgba(0, 0, 0, 0.55);
   display: flex;
   flex-direction: column;
@@ -6857,8 +6857,8 @@ body.overlay-mode #root {
   width: 32px;
   height: 32px;
   border-radius: 10px;
-  background: rgba(244, 143, 177, 0.16);
-  color: #f48fb1;
+  background: rgba(236, 239, 244, 0.16);
+  color: var(--text-primary);
 }
 
 .soul-setup-modal-title {

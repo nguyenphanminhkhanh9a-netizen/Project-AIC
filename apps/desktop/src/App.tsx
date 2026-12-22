@@ -44,14 +44,16 @@ export function App() {
   const [backdropScrim, setBackdropScrim] = useState<number>(() => {
     try {
       const saved = window.localStorage?.getItem('aic_backdrop_scrim');
-      const parsed = saved !== null ? Number(saved) : NaN;
-      if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 0.7) {
-        return parsed;
+      if (saved !== null && saved.trim() !== '') {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 0.7) {
+          return parsed;
+        }
       }
     } catch {
       // ignore storage read errors in restricted environments
     }
-    return 0.08;
+    return 0.1;
   });
 
   const handleBackdropScrimChange = useCallback((nextOpacity: number) => {
