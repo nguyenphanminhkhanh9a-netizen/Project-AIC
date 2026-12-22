@@ -34,9 +34,13 @@ interface TopGlassHeaderProps {
   voiceState?: VoicePipelineState;
   overlayState: OverlayState;
   appUpdateStatus?: AppUpdateStatus | null;
-  showOpenChatButton?: boolean;
-  isThinking?: boolean;
-  onOpenChat?: () => void;
+  menuOpen?: boolean;
+  onToggleMenu?: () => void;
+  menuButtonRef?: React.RefObject<HTMLButtonElement>;
+  showSceneButton?: boolean;
+  scenePanelOpen?: boolean;
+  onToggleScenePanel?: () => void;
+  sceneButtonRef?: React.RefObject<HTMLButtonElement>;
   onOpenUpdatesTab?: () => void;
   onRestartToUpdate?: () => void;
   onToggleOverlay: () => void;

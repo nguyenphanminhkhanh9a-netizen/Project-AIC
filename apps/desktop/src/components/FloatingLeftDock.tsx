@@ -8,7 +8,7 @@ export interface FloatingLeftDockProps {
   onSelectTab: (tab: DockTabId) => void;
   isOpen?: boolean;
   onClose?: () => void;
-  returnFocusRef?: React.RefObject<HTMLButtonElement | null>;
+  returnFocusRef?: React.RefObject<HTMLButtonElement>;
   characterName?: string;
   characterSpriteUrl?: string | null;
   sidecarStatusText?: string;

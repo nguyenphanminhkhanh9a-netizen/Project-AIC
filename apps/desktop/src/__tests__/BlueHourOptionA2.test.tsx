@@ -380,7 +380,7 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     }
   });
 
-  it('opens quick-text pill via / shortcut when focus is not in an input and skips when focus is inside input', () => {
+  it('opens quick-text pill via / shortcut when focus is not in an input and skips when an aria-modal dialog is open', () => {
     render(
       <StageSubtitleStrip
         characterDisplayName="Nakano Miku"
@@ -392,7 +392,17 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
       />,
     );
 
-    expect(screen.queryByLabelText('Nhắn nhanh với Miku')).not.toBeInTheDocument();
+    // When an aria-modal dialog/drawer is open, pressing / must NOT open quick-text
+    const modal = document.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.appendChild(modal);
+    try {
+      fireEvent.keyDown(window, { key: '/' });
+      expect(screen.queryByLabelText('Nhắn nhanh với Miku')).not.toBeInTheDocument();
+    } finally {
+      modal.remove();
+    }
+
     fireEvent.keyDown(window, { key: '/' });
     expect(screen.getByLabelText('Nhắn nhanh với Miku')).toBeInTheDocument();
   });

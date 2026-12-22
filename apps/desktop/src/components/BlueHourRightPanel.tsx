@@ -11,7 +11,7 @@ export interface BlueHourRightPanelProps {
   collapsed?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
   hideTrigger?: boolean;
-  triggerRef?: React.RefObject<HTMLButtonElement | null>;
+  triggerRef?: React.RefObject<HTMLButtonElement>;
   onSelectScene: (scene: ScenePresetId) => void;
   onChangeScrimOpacity: (opacity: number) => void;
   onOpenMemories: () => void;

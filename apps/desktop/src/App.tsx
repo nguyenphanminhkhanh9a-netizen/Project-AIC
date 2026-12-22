@@ -43,8 +43,8 @@ export function App() {
   const [rightPanelCollapsed, setRightPanelCollapsed] = useState(true);
   const [chatWidthPx, setChatWidthPx] = useState(388);
   const [isResizingChat, setIsResizingChat] = useState(false);
-  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
-  const sceneButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const sceneButtonRef = useRef<HTMLButtonElement>(null);
   const [backdropScrim, setBackdropScrim] = useState<number>(() => {
     try {
       const saved = window.localStorage?.getItem('aic_backdrop_scrim');
@@ -396,11 +396,20 @@ export function App() {
   const lastUserMessage =
     history.find((entry) => entry.role === 'user')?.textVi?.trim() ?? null;
 
+  const DRAWER_PROVIDER_NAMES: Record<string, string> = {
+    groq: 'Groq',
+    openrouter: 'OpenRouter',
+    ollama: 'Ollama',
+    gemini: 'Gemini',
+  };
+  const drawerProviderLabel = activeLlmProfile?.provider
+    ? (DRAWER_PROVIDER_NAMES[activeLlmProfile.provider] ?? activeLlmProfile.provider)
+    : null;
   const activeMemoryCount = memoryState.memories.filter((item) => item.status === 'active').length;
   const isSidecarOnline = sidecarStatus.state === 'ready' && health?.status === 'healthy';
   const drawerStatusText = isSidecarOnline
-    ? activeLlmProfile?.provider
-      ? `Đã kết nối · ${activeLlmProfile.provider}`
+    ? drawerProviderLabel
+      ? `Đã kết nối · ${drawerProviderLabel}`
       : 'Đã kết nối'
     : sidecarStatus.state === 'starting'
       ? 'Đang khởi chạy…'

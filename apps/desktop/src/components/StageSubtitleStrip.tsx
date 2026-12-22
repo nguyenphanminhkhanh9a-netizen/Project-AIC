@@ -163,6 +163,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
         !event.ctrlKey &&
         !event.metaKey &&
         !event.altKey &&
+        document.querySelector('[aria-modal="true"]') === null &&
         !isEditableTarget(event.target)
       ) {
         event.preventDefault();
@@ -297,18 +298,23 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
                   <span className="bh-vf-ring-1" aria-hidden="true" />
                 </>
               )}
-              <span className={`bh-vf-mic-core ${handsFreeEnabled ? 'is-on' : 'is-off'}`} aria-hidden="true">
-                {handsFreeEnabled ? <IconMic size={17} /> : <IconMicOff size={17} />}
-              </span>
-              {handsFreeEnabled && isPulsing && !textExpanded && (
-                <span className="bh-vf-pulse-copy">
+              <span className="bh-vf-inner">
+                <span className="bh-vf-core-slot" aria-hidden="true">
+                  <span className={`bh-vf-mic-core ${handsFreeEnabled ? 'is-on' : 'is-off'}`}>
+                    {handsFreeEnabled ? <IconMic size={17} /> : <IconMicOff size={17} />}
+                  </span>
+                </span>
+                <span
+                  className="bh-vf-pulse-copy"
+                  aria-hidden={!(handsFreeEnabled && isPulsing && !textExpanded)}
+                >
                   <span className="bh-vf-pulse-title">Đang lắng nghe</span>
                   <span className="bh-vf-pulse-sub">
                     <span className="bh-vf-coral-dot" aria-hidden="true" />
                     <span>nói chuyện tự động</span>
                   </span>
                 </span>
-              )}
+              </span>
             </button>
 
             {!textExpanded ? (
@@ -415,7 +421,9 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
             }
             onClick={handleMicClick}
           >
-            <span className="stage-mic-dot" aria-hidden="true" />
+            <span className={`bh-chat-mic-badge ${handsFreeEnabled ? 'is-on' : 'is-off'}`} aria-hidden="true">
+              {handsFreeEnabled ? <IconMic size={12} /> : <IconMicOff size={12} />}
+            </span>
             <span>{handsFreeEnabled ? 'Micro tự động: BẬT' : 'Micro tự động: TẮT'}</span>
           </button>
 

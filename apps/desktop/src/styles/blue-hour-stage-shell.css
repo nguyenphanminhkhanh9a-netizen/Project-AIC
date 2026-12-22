@@ -491,13 +491,12 @@
   color: var(--text-primary);
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   box-shadow: none;
   cursor: pointer;
   transition:
     width 520ms cubic-bezier(0.22, 1, 0.36, 1),
     height 320ms ease,
-    padding 320ms ease,
     background 220ms ease,
     border-color 220ms ease;
 }
@@ -514,9 +513,6 @@
 
 .bh-vf-mic-btn.is-pulsing {
   width: 232px;
-  padding: 0 16px 0 9px;
-  justify-content: flex-start;
-  gap: 12px;
   background: var(--bh-surface-strong);
   border-color: var(--bh-line-strong);
 }
@@ -524,6 +520,33 @@
 .bh-vf-mic-btn.is-compact {
   width: 50px;
   height: 50px;
+}
+
+.bh-vf-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.bh-vf-core-slot {
+  width: 58px;
+  height: 58px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  transition: width 320ms ease, height 320ms ease;
+}
+
+.bh-vf-mic-btn.is-pulsing .bh-vf-core-slot {
+  width: 52px;
+}
+
+.bh-vf-mic-btn.is-compact .bh-vf-core-slot {
+  width: 48px;
+  height: 48px;
 }
 
 .bh-vf-ring-1,
@@ -589,7 +612,37 @@
   align-items: flex-start;
   gap: 2px;
   min-width: 0;
+  padding-right: 16px;
   white-space: nowrap;
+  opacity: 0;
+  transform: translateX(-8px);
+  pointer-events: none;
+  transition: opacity 260ms ease, transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bh-vf-mic-btn.is-pulsing .bh-vf-pulse-copy {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.bh-chat-mic-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.bh-chat-mic-badge.is-on {
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+}
+
+.bh-chat-mic-badge.is-off {
+  background: transparent;
+  color: var(--text-muted);
 }
 
 .bh-vf-pulse-title {
@@ -751,6 +804,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bh-vf-mic-btn,
+  .bh-vf-core-slot,
+  .bh-vf-pulse-copy,
   .bh-vf-ring-1,
   .bh-vf-ring-2,
   .bh-vf-mic-core {
