@@ -145,15 +145,15 @@ def filter_whisper_transcript(
             compression_ratio = _as_optional_float(seg.get("compression_ratio"))
             avg_logprob = _as_optional_float(seg.get("avg_logprob"))
 
-            if no_speech_prob is not None and no_speech_prob >= 0.60:
+            if no_speech_prob is not None and no_speech_prob >= 0.78:
                 continue
             if compression_ratio is not None and compression_ratio > 2.4:
                 continue
             if (
                 avg_logprob is not None
-                and avg_logprob <= -0.90
+                and avg_logprob <= -1.15
                 and no_speech_prob is not None
-                and no_speech_prob >= 0.40
+                and no_speech_prob >= 0.55
             ):
                 continue
 

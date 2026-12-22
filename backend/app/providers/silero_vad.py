@@ -41,9 +41,10 @@ MIN_DECODABLE_WAV_SAMPLE_RATE = 4000
 MAX_DECODABLE_WAV_SAMPLE_RATE = 384000
 MAX_DECODABLE_16K_SAMPLES = SILERO_SAMPLE_RATE * 65
 
-DEFAULT_SPEECH_THRESHOLD = 0.45
-DEFAULT_NEG_THRESHOLD = 0.30
-DEFAULT_MIN_SPEECH_MS = 180
+DEFAULT_SPEECH_THRESHOLD = 0.38
+DEFAULT_NEG_THRESHOLD = 0.22
+DEFAULT_MIN_SPEECH_MS = 150
+DEFAULT_MIN_SILENCE_MS = 120
 DEFAULT_PRE_PAD_MS = 200
 DEFAULT_POST_PAD_MS = 250
 
@@ -181,6 +182,7 @@ class SileroVadSpeechGate:
         speech_threshold: float = DEFAULT_SPEECH_THRESHOLD,
         neg_threshold: float = DEFAULT_NEG_THRESHOLD,
         min_speech_ms: int = DEFAULT_MIN_SPEECH_MS,
+        min_silence_ms: int = DEFAULT_MIN_SILENCE_MS,
         pre_pad_ms: int = DEFAULT_PRE_PAD_MS,
         post_pad_ms: int = DEFAULT_POST_PAD_MS,
         session_factory: Callable[[Path], Any] | None = None,
@@ -192,6 +194,7 @@ class SileroVadSpeechGate:
         self._speech_threshold = float(speech_threshold)
         self._neg_threshold = float(neg_threshold)
         self._min_speech_ms = max(32, int(min_speech_ms))
+        self._min_silence_samples = max(0, round(min_silence_ms * SILERO_SAMPLE_RATE / 1000.0))
         self._pre_pad_samples = max(0, round(pre_pad_ms * SILERO_SAMPLE_RATE / 1000.0))
         self._post_pad_samples = max(0, round(post_pad_ms * SILERO_SAMPLE_RATE / 1000.0))
         self._session_factory = session_factory or _default_session_factory
@@ -271,6 +274,7 @@ class SileroVadSpeechGate:
         max_prob = 0.0
         in_speech = False
         seg_start = 0
+        temp_end = 0
         valid_segments: list[tuple[int, int]] = []
 
         try:
@@ -297,22 +301,27 @@ class SileroVadSpeechGate:
 
                     max_prob = max(max_prob, prob)
 
-                    if not in_speech:
-                        if prob >= self._speech_threshold:
+                    if prob >= self._speech_threshold:
+                        if not in_speech:
                             in_speech = True
                             seg_start = start
-                    elif prob < self._neg_threshold:
-                        seg_end = min(start, n_samples)
-                        seg_ms = round((seg_end - seg_start) * 1000.0 / SILERO_SAMPLE_RATE)
-                        if seg_ms >= self._min_speech_ms:
-                            valid_segments.append((seg_start, seg_end))
-                        in_speech = False
+                        temp_end = 0
+                    elif in_speech and prob < self._neg_threshold:
+                        if temp_end == 0:
+                            temp_end = start
+                        if (start - temp_end) >= self._min_silence_samples:
+                            seg_end = min(temp_end, n_samples)
+                            seg_ms = round((seg_end - seg_start) * 1000.0 / SILERO_SAMPLE_RATE)
+                            if seg_ms >= self._min_speech_ms:
+                                valid_segments.append((seg_start, seg_end))
+                            in_speech = False
+                            temp_end = 0
         except Exception as exc:  # noqa: BLE001 - never break voice turn on ORT runtime error
             logger.warning("Silero VAD inference error (%s); bypassing.", type(exc).__name__)
             return self._bypass()
 
         if in_speech:
-            seg_end = n_samples
+            seg_end = min(temp_end, n_samples) if temp_end > 0 else n_samples
             seg_ms = round((seg_end - seg_start) * 1000.0 / SILERO_SAMPLE_RATE)
             if seg_ms >= self._min_speech_ms:
                 valid_segments.append((seg_start, seg_end))

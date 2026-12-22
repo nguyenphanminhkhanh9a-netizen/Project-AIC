@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import wave
@@ -270,6 +271,28 @@ class TestSileroVadSpeechGate:
         gate.evaluate_wav_speech(raw_wav, "audio/wav")
         assert mock_sess.calls[0]["state_sum"] == 0.0
 
+    def test_hangover_bridges_short_two_syllable_dip_into_single_valid_segment(self) -> None:
+        # Simulate short Vietnamese 2-syllable command ("Dừng lại"):
+        # Syllable 1: windows 10..12 (96ms), inter-syllable dip: windows 13..14 (64ms < 120ms hangover),
+        # Syllable 2: windows 15..17 (96ms) -> bridged into 1 valid segment (256ms >= 150ms)
+        probs = [0.02] * 40
+        for idx in (10, 11, 12, 15, 16, 17):
+            probs[idx] = 0.85
+        mock_sess = _DeterministicMockSileroSession(probs)
+
+        gate = SileroVadSpeechGate(
+            model_path=SILERO_VAD_MODEL_PATH,
+            expected_sha256=SILERO_VAD_EXPECTED_SHA256,
+            session_factory=lambda _p: mock_sess,
+        )
+        raw_wav = _make_wav_bytes(np.zeros(40 * 512, dtype=np.float32))
+        decision = gate.evaluate_wav_speech(raw_wav, "audio/wav")
+
+        assert decision.bypassed is False
+        assert decision.has_speech is True
+        assert decision.speech_ms == 256
+        assert decision.trimmed_wav_bytes is not None
+
 
 class TestOrchestratorSileroGateIntegration:
     """Verify ConversationOrchestrator short-circuits non-speech WAV before STT/LLM/SQLite."""
@@ -385,6 +408,136 @@ class TestOrchestratorSileroGateIntegration:
         assert outcome.transcript.provider == "silero_vad_gate"
         assert len(strategy.stt_calls) == 0
 
+    async def test_noise_does_not_cancel_previous_turn_but_real_transcript_cancels_old_turn_only(
+        self, tmp_path: Path
+    ) -> None:
+        db = DatabaseManager(str(tmp_path / "cancel_protect.db"))
+        hub = SessionHub()
+        conv_id = "conv-noise-protect"
+
+        old_cancelled = asyncio.Event()
+
+        async def _old_turn_worker() -> None:
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                old_cancelled.set()
+                raise
+
+        old_task = asyncio.create_task(_old_turn_worker())
+        hub.register_turn_task(conv_id, old_task, turn_id="turn-old")
+
+        class _TranscriptThenLlmStrategy:
+            mode: AIAccessMode = AIAccessMode.BYOK_DIRECT
+
+            def __init__(self) -> None:
+                self.next_transcript = ""
+
+            async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
+                if request.capability == AICapability.STT:
+                    return AIExecutionResult(
+                        capability=AICapability.STT,
+                        route_used=AIAccessMode.BYOK_DIRECT,
+                        success=True,
+                        data={
+                            "transcript": {
+                                "text": self.next_transcript,
+                                "detected_language": "vi-VN" if self.next_transcript else "und",
+                                "language_confidence": 0.9 if self.next_transcript else 0.0,
+                                "provider": "mock_stt",
+                                "duration_ms": 900,
+                            }
+                        },
+                    )
+                if request.capability == AICapability.LLM:
+                    return AIExecutionResult(
+                        capability=AICapability.LLM,
+                        route_used=AIAccessMode.BYOK_DIRECT,
+                        success=True,
+                        data={
+                            "assistant_turn": {
+                                "text": "わかったよ。",
+                                "output_language": "ja-JP",
+                                "subtitle_translations": {"vi-VN": "Mình hiểu rồi."},
+                                "emotion": {"label": "neutral", "intensity": 0.5},
+                            }
+                        },
+                    )
+                return AIExecutionResult(
+                    capability=request.capability,
+                    route_used=AIAccessMode.BYOK_DIRECT,
+                    success=False,
+                    error_message="TTS disabled in test",
+                )
+
+        strategy = _TranscriptThenLlmStrategy()
+        router = AIAccessRouter()
+        router.register_strategy(strategy)
+        router.set_route(AICapability.STT, AIAccessMode.BYOK_DIRECT)
+        router.set_route(AICapability.LLM, AIAccessMode.BYOK_DIRECT)
+        router.set_route(AICapability.TTS, AIAccessMode.BYOK_DIRECT)
+
+        orchestrator = ConversationOrchestrator(
+            db_manager=db,
+            ai_router=router,
+            session_hub=hub,
+            audio_store=EphemeralAudioStore(),
+            characters_dir=CHARACTERS_DIR,
+            speech_gate=SileroVadSpeechGate(),
+        )
+
+        # 1) Noise audio clip rejected by Silero VAD -> must NOT cancel old_task
+        rng = np.random.default_rng(19)
+        noise_wav = _make_wav_bytes(rng.normal(0.0, 0.04, 16000).astype(np.float32))
+        noise_outcome = await orchestrator.handle_user_audio(
+            conversation_id=conv_id,
+            audio_bytes=noise_wav,
+            mime_type="audio/wav",
+            duration_ms=1000,
+            turn_id="turn-noise",
+        )
+        assert noise_outcome.ignored_empty is True
+        await asyncio.sleep(0)
+        assert not old_task.cancelled()
+        assert not hub.is_turn_cancelled(conv_id, "turn-old")
+
+        # 2) Empty STT transcript -> must NOT cancel old_task
+        strategy.next_transcript = ""
+        empty_outcome = await orchestrator.handle_user_audio(
+            conversation_id=conv_id,
+            audio_bytes=_header_only_wav_stub(),
+            mime_type="audio/wav",
+            duration_ms=900,
+            turn_id="turn-empty",
+        )
+        assert empty_outcome.ignored_empty is True
+        await asyncio.sleep(0)
+        assert not old_task.cancelled()
+        assert not hub.is_turn_cancelled(conv_id, "turn-old")
+
+        # 3) Real non-empty transcript -> cancels old_task WITHOUT self-cancelling turn-new
+        strategy.next_transcript = "Dừng lại"
+
+        async def _run_new_turn() -> Any:
+            return await orchestrator.handle_user_audio(
+                conversation_id=conv_id,
+                audio_bytes=_header_only_wav_stub(),
+                mime_type="audio/wav",
+                duration_ms=900,
+                turn_id="turn-new",
+            )
+
+        new_task = asyncio.create_task(_run_new_turn())
+        hub.register_turn_task(conv_id, new_task, turn_id="turn-new")
+        real_outcome = await new_task
+
+        await asyncio.wait_for(old_cancelled.wait(), timeout=2.0)
+        assert old_task.cancelled()
+        assert hub.is_turn_cancelled(conv_id, "turn-old")
+        assert not hub.is_turn_cancelled(conv_id, "turn-new")
+        assert real_outcome.ignored_empty is False
+        assert real_outcome.turn_outcome is not None
+
 
 class TestWhisperAntiHallucinationV2AndProviders:
     """Verify Ghiền Mì Gõ filter, segment stripping, Groq temperature=0, and Local Whisper compat."""
@@ -456,6 +609,40 @@ class TestWhisperAntiHallucinationV2AndProviders:
                 duration_ms=1100,
             )
             == "ha ha ha"
+        )
+        # Real short Vietnamese commands under loud music (elevated no_speech_prob ~0.68) MUST be preserved
+        assert (
+            filter_whisper_transcript(
+                "Dừng lại",
+                segments=[{"text": "Dừng lại", "no_speech_prob": 0.68, "avg_logprob": -0.75}],
+                duration_ms=850,
+            )
+            == "Dừng lại"
+        )
+        assert (
+            filter_whisper_transcript(
+                "Tắt nhạc đi",
+                segments=[{"text": "Tắt nhạc đi", "no_speech_prob": 0.68, "avg_logprob": -0.75}],
+                duration_ms=1100,
+            )
+            == "Tắt nhạc đi"
+        )
+        # Low-confidence fillers & Ghiền Mì Gõ remain 100% blocked
+        assert (
+            filter_whisper_transcript(
+                "Okay.",
+                segments=[{"text": "Okay.", "no_speech_prob": 0.68, "avg_logprob": -0.4}],
+                duration_ms=1800,
+            )
+            == ""
+        )
+        assert (
+            filter_whisper_transcript(
+                "hmm...",
+                segments=[{"text": "hmm...", "no_speech_prob": 0.48, "avg_logprob": -1.1}],
+                duration_ms=1600,
+            )
+            == ""
         )
 
     async def test_groq_stt_sends_temperature_zero_in_multipart_form(self) -> None:
