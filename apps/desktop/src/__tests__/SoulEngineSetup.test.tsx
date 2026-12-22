@@ -354,7 +354,7 @@ describe('SoulEngineSetupModal & Degraded-Mode Notice', () => {
     fireEvent.click(screen.getByRole('button', { name: /Khôi phục trong Cài đặt/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: /Giọng nói & Micro/i })).toHaveAttribute(
+      expect(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i })).toHaveAttribute(
         'aria-selected',
         'true',
       );

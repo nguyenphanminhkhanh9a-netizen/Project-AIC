@@ -76,16 +76,17 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 24px;
-  padding-bottom: 20px;
+  padding-bottom: 18px;
   margin-bottom: 24px;
   border-bottom: 1px solid var(--bh-line);
 }
 
 .settings-byok-panel .panel-heading {
   font-family: var(--font-serif);
-  font-size: 36px;
-  font-weight: 300;
+  font-size: 34px;
+  font-weight: 400;
   line-height: 1.1;
+  letter-spacing: 0.01em;
   color: var(--text-primary);
   margin: 0 0 6px;
 }
@@ -119,7 +120,7 @@
 /* ── Two-Column Settings Shell ────────────────────────────────────────────── */
 .settings-byok-panel .settings-shell {
   display: grid;
-  grid-template-columns: 200px minmax(0, 720px);
+  grid-template-columns: 220px minmax(0, 720px);
   gap: 44px;
   align-items: start;
 }
@@ -348,7 +349,52 @@
   margin: 0;
 }
 
-/* ── Editorial 1px Hairline Rows ──────────────────────────────────────────── */
+/* ── Editorial 1px Hairline Rows & Unified Section Headings ─────────────────── */
+.settings-byok-panel .bh-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  font-weight: 500;
+}
+
+.settings-byok-panel .bh-section-heading--spaced {
+  margin-top: 32px;
+}
+
+.settings-byok-panel .bh-section-heading::before {
+  content: '';
+  width: 2.5px;
+  height: 16px;
+  border-radius: 2px;
+  background: #eceff4;
+  box-shadow: 0 0 8px rgba(236, 239, 244, 0.32);
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.settings-byok-panel .bh-section-heading-text {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: 0.015em;
+  text-transform: none;
+  color: #f6f8fc;
+  white-space: nowrap;
+}
+
+.settings-byok-panel .bh-section-heading-line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(236, 239, 244, 0.24) 0%,
+    rgba(236, 239, 244, 0.05) 100%
+  );
+  margin-top: 3px;
+}
+
 .bh-settings-group-label {
   font-size: 11.5px;
   font-weight: 400;
@@ -423,12 +469,13 @@
   padding: 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--bh-line);
-  background: rgba(255, 255, 255, 0.03);
+  background-color: rgba(255, 255, 255, 0.03);
   color: var(--text-primary);
+  font-family: var(--font-sans);
   font-size: 12.5px;
   font-weight: 400;
   outline: none;
-  transition: border-color 140ms ease, background 140ms ease;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .settings-byok-panel .settings-input:focus,
@@ -436,7 +483,26 @@
 .bh-inline-input:focus,
 .bh-inline-select:focus {
   border-color: var(--bh-line-strong);
-  background: rgba(255, 255, 255, 0.05);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.settings-byok-panel input[type='time']::-webkit-calendar-picker-indicator,
+.settings-byok-panel input[type='datetime-local']::-webkit-calendar-picker-indicator {
+  filter: invert(0.82);
+  opacity: 0.65;
+  cursor: pointer;
+}
+
+.bh-inline-unit {
+  font-size: 12px;
+  font-weight: 300;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.bh-inline-sep {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .settings-byok-panel .settings-select,
@@ -826,7 +892,21 @@
   border-color: rgba(214, 147, 141, 0.35);
 }
 
-/* ── Updater Flat Rows ────────────────────────────────────────────────────── */
+/* ── Updater Flat Rows & Typography Lock (Zero Faux-Bold 700) ─────────────── */
+.settings-byok-panel .updater-panel,
+.settings-byok-panel .updater-panel p,
+.settings-byok-panel .updater-panel li,
+.settings-byok-panel .updater-panel span:not(.bh-section-heading-text),
+.settings-byok-panel .updater-panel button,
+.settings-byok-panel .updater-panel strong,
+.settings-byok-panel .updater-panel h4 {
+  font-family: var(--font-sans);
+}
+
+.settings-byok-panel .updater-panel strong {
+  font-weight: 500;
+}
+
 .settings-byok-panel .updater-meta-card,
 .settings-byok-panel .updater-status-card,
 .settings-byok-panel .updater-release-card,
@@ -839,7 +919,111 @@
 .settings-byok-panel .updater-status-card {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
+  padding: 12px 14px;
+  margin-top: 10px;
+  border: 1px solid var(--bh-line);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 300;
+}
+
+.settings-byok-panel .updater-status-card p {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 300;
+  line-height: 1.5;
+}
+
+.settings-byok-panel .updater-status-card--ok {
+  border-color: rgba(143, 179, 160, 0.28);
+  color: var(--status-online);
+}
+
+.settings-byok-panel .updater-status-card--ready {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.settings-byok-panel .updater-status-card--error {
+  border-color: rgba(214, 147, 141, 0.35);
+  color: var(--status-error);
+}
+
+.settings-byok-panel .updater-restart-cta,
+.settings-byok-panel .updater-restart-cta--blue {
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  border-color: var(--bh-invert-bg);
+  box-shadow: none;
+  font-weight: 500;
+}
+
+.settings-byok-panel .updater-release-title {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+
+.settings-byok-panel .updater-release-date {
+  font-size: 11.5px;
+  font-weight: 300;
+  color: var(--text-muted);
+}
+
+.settings-byok-panel .updater-changelog-card {
+  padding-top: 26px;
+  border-bottom: 0;
+}
+
+.settings-byok-panel .updater-changelog-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-byok-panel .updater-release-notes-heading {
+  margin: 0 0 6px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+}
+
+.settings-byok-panel .updater-release-notes-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-byok-panel .updater-release-notes-list li,
+.settings-byok-panel .updater-release-notes-para,
+.settings-byok-panel .updater-release-empty {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 300;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.settings-byok-panel .updater-release-notes-list li::marker {
+  color: var(--text-faint);
+}
+
+.settings-byok-panel .updater-progress-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
 }
 
 .settings-byok-panel .updater-progress-track {
@@ -853,6 +1037,97 @@
 .settings-byok-panel .updater-progress-fill {
   height: 100%;
   background: var(--bh-invert-bg);
+}
+
+.settings-byok-panel .settings-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 0 6px;
+}
+
+.settings-byok-panel .settings-actions-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-byok-panel .bh-inline-link-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 300;
+  color: var(--text-muted);
+}
+
+.settings-byok-panel .bh-key-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-byok-panel .bh-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 300;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.settings-byok-panel .bh-chip:hover {
+  color: var(--text-secondary);
+  border-color: var(--bh-line-strong);
+}
+
+.settings-byok-panel .bh-chip.is-active {
+  color: var(--text-primary);
+  border-color: var(--bh-line-bright);
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.settings-byok-panel .settings-guide-note {
+  margin: 16px 0 0;
+  font-size: 12px;
+  font-weight: 300;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.settings-byok-panel .proactive-quick-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--bh-line-strong);
+}
+
+.settings-byok-panel .proactive-quick-input {
+  flex: 1 1 130px;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 300;
+  padding: 4px 0;
+}
+
+.settings-byok-panel .proactive-quick-input::placeholder {
+  color: var(--text-muted);
 }
 
 .settings-byok-panel .settings-guide-list {

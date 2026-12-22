@@ -277,7 +277,7 @@ describe('PR #62: In-App Updater UI, Hook & Security Invariants', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra bản cập nhật/i }));
+    fireEvent.click(screen.getByRole('button', { name: /kiểm tra bản mới/i }));
     expect(onCheck).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('switch'));
@@ -353,7 +353,7 @@ describe('PR #62: In-App Updater UI, Hook & Security Invariants', () => {
         onToggleAutoCheck={onToggleAuto}
       />,
     );
-    expect(screen.getByText(/Chế độ phát triển/i)).toBeInTheDocument();
+    expect(screen.getByText(/Đang chạy bản phát triển/i)).toBeInTheDocument();
 
     rerender(
       <AppUpdatePanel
@@ -554,7 +554,8 @@ describe('PR #62: In-App Updater UI, Hook & Security Invariants', () => {
 
     expect(screen.getByText(/Thay đổi trong bản cập nhật v0\.6\.0/i)).toBeInTheDocument();
     expect(screen.getByText(/Đọc tên bài hát tiếng Anh bằng Katakana tự nhiên\./i)).toBeInTheDocument();
-    expect(screen.getByText(/Có gì mới ở phiên bản hiện tại \(v0\.5\.0\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/có gì mới ở phiên bản v0\.5\.0/i)).toBeInTheDocument();
+    expect(screen.queryByText(/ed25519/i)).toBeNull();
     expect(container.querySelector('script')).toBeNull();
     expect(container.querySelector('img')).toBeNull();
 

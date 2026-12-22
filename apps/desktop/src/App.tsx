@@ -756,9 +756,13 @@ export function App() {
             onRefreshModels={providerSettings.refreshAvailableModels}
             onDeleteCredential={providerSettings.deleteCredential}
             overlayAutoShowOnMinimize={overlayState.autoShowOnMinimize ?? true}
+            overlayAlwaysOnTop={overlayState.alwaysOnTop}
+            overlayClickThrough={overlayState.clickThrough}
             onToggleOverlayAutoShow={(enabled) => {
               void setOverlayAutoShow(enabled).then(setOverlayState);
             }}
+            onToggleOverlayAlwaysOnTop={handleToggleAlwaysOnTop}
+            onToggleOverlayClickThrough={handleToggleClickThrough}
             onResetOverlayGeometry={() => {
               void resetOverlayGeometry().then(setOverlayState);
             }}

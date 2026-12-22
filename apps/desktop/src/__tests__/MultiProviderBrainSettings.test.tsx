@@ -152,25 +152,25 @@ describe('Multi-Provider Fast Brain Settings & Header Indicator', () => {
     render(<MultiBrainHarness connection={connection} />);
 
     // Click Ollama Local source radio & verify no API key field
-    const ollamaRadio = await screen.findByRole('radio', { name: /Chạy trực tiếp trên máy \(Local\)/i });
+    const ollamaRadio = await screen.findByRole('radio', { name: /Chạy trên máy này/i });
     await user.click(ollamaRadio);
 
-    expect(screen.getByLabelText(/Ollama Loopback URL/i)).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText(/Nhập khóa API/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Địa chỉ máy chủ cục bộ/i)).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/Nhập khoá/i)).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Lưu & Kiểm tra Ollama Local/i }));
+    await user.click(screen.getByRole('button', { name: /lưu và thử kết nối/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Đã kết nối thành công tới Ollama Local/i)).toBeInTheDocument();
     });
 
-    // Switch to Giọng nói & Micro sub-tab, select 'auto' and click Groq Whisper STT button
-    await user.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
-    const langSelect = screen.getByLabelText('Ngôn ngữ nói ưu tiên') as HTMLSelectElement;
+    // Switch to Giọng nói & lắng nghe sub-tab, select 'auto' and save mic settings
+    await user.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
+    const langSelect = screen.getByLabelText('Ngôn ngữ bạn nói') as HTMLSelectElement;
     expect(langSelect.value).toBe('vi');
     await user.selectOptions(langSelect, 'auto');
 
-    await user.click(screen.getByRole('button', { name: /Dùng Groq Whisper STT/i }));
+    await user.click(screen.getByRole('button', { name: /lưu cài đặt micro/i }));
     await waitFor(() => {
       expect(
         upsertCalls.some(

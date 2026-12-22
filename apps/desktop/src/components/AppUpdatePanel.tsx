@@ -10,7 +10,6 @@ import {
   IconCheck,
   IconDownload,
   IconRefresh,
-  IconShield,
 } from './Icons';
 
 interface AppUpdatePanelProps {
@@ -82,91 +81,113 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
     status.state === 'downloading' ||
     status.state === 'ready_to_restart';
 
+  const displayVersion = status.currentVersion || '0.5.0';
+
+  const versionSubline = [
+    `v${displayVersion}`,
+    status.signingConfigured
+      ? 'đã xác thực chữ ký số'
+      : 'bản phát triển · tự cập nhật chỉ kích hoạt trên bản phát hành chính thức',
+    status.lastCheckedAt ? `kiểm tra lúc ${status.lastCheckedAt}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
-    <div className="settings-section updater-panel" aria-label="Cập nhật ứng dụng">
-      <div className="settings-section-head">
-        <div>
-          <h3 className="settings-section-title">Cập nhật ứng dụng</h3>
-          <p className="settings-section-subtitle">
-            Kiểm tra bản phát hành mới và cài đặt an toàn với chữ ký số ed25519
-          </p>
+    <div className="settings-section updater-panel" aria-label="Cập nhật">
+      <div className="bh-setting-row">
+        <div className="bh-setting-row-copy">
+          <span className="bh-setting-row-title">Phiên bản hiện tại</span>
+          <span className="bh-setting-row-sub">{versionSubline}</span>
         </div>
-        <span className="updater-version-badge">Phiên bản v{status.currentVersion}</span>
+        <div className="bh-setting-row-control">
+          {showCheckButton && (
+            <button
+              type="button"
+              className="overlay-btn-secondary"
+              disabled={isBusy}
+              onClick={() => {
+                void onCheckForUpdates();
+              }}
+            >
+              <IconRefresh size={13} />
+              <span>{status.state === 'checking' ? 'đang kiểm tra…' : 'kiểm tra bản mới'}</span>
+            </button>
+          )}
+          {status.state === 'available' && (
+            <button
+              type="button"
+              className="overlay-btn-secondary"
+              disabled={isBusy}
+              onClick={() => {
+                void onDownloadUpdate();
+              }}
+            >
+              <IconDownload size={13} />
+              <span>tải bản cập nhật</span>
+            </button>
+          )}
+          {status.state === 'ready_to_restart' && (
+            <button
+              type="button"
+              className="settings-primary-btn updater-restart-cta"
+              onClick={() => {
+                void onRestartToUpdate();
+              }}
+            >
+              <span>khởi động lại để cập nhật</span>
+              <IconArrowRight size={13} />
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="updater-meta-card">
-        <div className="bh-setting-row">
-          <div className="bh-setting-row-copy">
-            <span className="bh-setting-row-title">
-              <IconShield size={14} />{' '}
-              {status.signingConfigured
-                ? 'Xác thực chữ ký số ed25519 đã kích hoạt'
-                : 'Chế độ phát triển (chưa gắn khóa chữ ký số)'}
-            </span>
-            {status.lastCheckedAt && (
-              <span className="bh-setting-row-sub">
-                Kiểm tra lần cuối: {status.lastCheckedAt}
-              </span>
-            )}
-          </div>
-          <div className="bh-setting-row-control">
-            <label className="bh-switch-label">
-              <span>Tự động kiểm tra bản cập nhật khi mở ứng dụng</span>
-              <input
-                type="checkbox"
-                role="switch"
-                className="bh-switch-input"
-                aria-checked={status.autoCheckOnStartup}
-                checked={status.autoCheckOnStartup}
-                onChange={(e) => {
-                  void onToggleAutoCheck(e.target.checked);
-                }}
-              />
-            </label>
-          </div>
+      <div className="bh-setting-row">
+        <div className="bh-setting-row-copy">
+          <span className="bh-setting-row-title">Tự kiểm tra khi mở ứng dụng</span>
+          <span className="bh-setting-row-sub">
+            Thông báo nhẹ trên thanh trên cùng khi có bản phát hành mới
+          </span>
+        </div>
+        <div className="bh-setting-row-control">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="Tự kiểm tra khi mở ứng dụng"
+            className="bh-switch-input"
+            aria-checked={status.autoCheckOnStartup}
+            checked={status.autoCheckOnStartup}
+            onChange={(e) => {
+              void onToggleAutoCheck(e.target.checked);
+            }}
+          />
         </div>
       </div>
 
       {status.state === 'unconfigured' && (
-        <div className="updater-status-card updater-status-card--muted" role="status">
-          <IconShield size={16} />
+        <div className="updater-status-card" role="status">
           <p>
             {status.message ??
-              'Bản phát triển chưa gắn khóa chữ ký phát hành (Signing Public Key). Tính năng tự cập nhật chỉ kích hoạt trên bản phát hành đã ký số ed25519.'}
+              'Đang chạy bản phát triển. Tính năng tự cập nhật sẽ tự động bật trên bản phát hành chính thức.'}
           </p>
         </div>
       )}
 
       {status.state === 'up_to_date' && (
         <div className="updater-status-card updater-status-card--ok" role="status">
-          <IconCheck size={16} />
-          <p>{status.message ?? 'Bạn đang sử dụng phiên bản mới nhất.'}</p>
+          <div className="bh-setting-row-control">
+            <IconCheck size={15} />
+            <p>{status.message ?? 'Bạn đang sử dụng phiên bản mới nhất.'}</p>
+          </div>
         </div>
       )}
 
       {status.state === 'available' && status.latestVersion && (
         <div className="updater-release-card" role="region" aria-label="Thông tin bản cập nhật mới">
-          <div className="updater-release-header">
-            <div>
-              <strong className="updater-release-title">
-                Phiên bản mới v{status.latestVersion}
-              </strong>
-              {status.publishedAt && (
-                <span className="updater-release-date">Phát hành: {status.publishedAt}</span>
-              )}
-            </div>
-            <button
-              type="button"
-              className="settings-primary-btn"
-              disabled={isBusy}
-              onClick={() => {
-                void onDownloadUpdate();
-              }}
-            >
-              <IconDownload size={14} />
-              <span>Tải bản cập nhật</span>
-            </button>
-          </div>
+          <span className="updater-release-title">Phiên bản mới v{status.latestVersion}</span>
+          {status.publishedAt && (
+            <span className="updater-release-date">Phát hành: {status.publishedAt}</span>
+          )}
         </div>
       )}
 
@@ -195,26 +216,14 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
 
       {status.state === 'ready_to_restart' && (
         <div className="updater-status-card updater-status-card--ready" role="status">
-          <IconCheck size={16} />
-          <div className="updater-ready-copy">
-            <strong>
-              Đã tải xong{status.latestVersion ? ` v${status.latestVersion}` : ''} và xác thực
-              chữ ký số thành công.
-            </strong>
-            <span>
+          <div className="bh-setting-row-copy">
+            <span className="bh-setting-row-title">
+              Đã tải xong{status.latestVersion ? ` v${status.latestVersion}` : ''} và xác thực chữ ký số thành công.
+            </span>
+            <span className="bh-setting-row-sub">
               Ứng dụng sẽ đóng sạch tiến trình nền và tự khởi động lại sang phiên bản mới.
             </span>
           </div>
-          <button
-            type="button"
-            className="settings-primary-btn updater-restart-cta updater-restart-cta--blue"
-            onClick={() => {
-              void onRestartToUpdate();
-            }}
-          >
-            <span>Khởi động lại để cập nhật</span>
-            <IconArrowRight size={14} />
-          </button>
         </div>
       )}
 
@@ -224,27 +233,29 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
           role="region"
           aria-label="Chi tiết thay đổi bản cập nhật"
         >
-          <strong className="updater-release-title">
+          <span className="updater-release-title">
             Thay đổi trong bản cập nhật
             {status.latestVersion ? ` v${status.latestVersion}` : ''}
-          </strong>
+          </span>
           <ReleaseNotesBody markdown={status.releaseNotes} />
         </div>
       )}
 
       {status.state === 'restarting' && (
-        <div className="updater-status-card updater-status-card--muted" role="status">
-          <IconRefresh size={16} />
+        <div className="updater-status-card" role="status">
           <p>{status.message ?? 'Đang đóng tiến trình nền và khởi động lại để cập nhật…'}</p>
         </div>
       )}
 
       {status.state === 'error' && (
         <div className="updater-status-card updater-status-card--error" role="alert">
-          <IconAlert size={16} />
-          <div className="updater-error-copy">
-            <strong>Kiểm tra hoặc tải bản cập nhật chưa thành công</strong>
-            <span>{status.errorMessage ?? 'Đã xảy ra lỗi không xác định.'}</span>
+          <div className="bh-setting-row-copy">
+            <span className="bh-setting-row-title">
+              <IconAlert size={14} /> Kiểm tra hoặc tải bản cập nhật chưa thành công
+            </span>
+            <span className="bh-setting-row-sub">
+              {status.errorMessage ?? 'Đã xảy ra lỗi không xác định.'}
+            </span>
           </div>
           <button
             type="button"
@@ -254,38 +265,23 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
               void onCheckForUpdates();
             }}
           >
-            <IconRefresh size={14} />
-            <span>Thử kiểm tra lại</span>
-          </button>
-        </div>
-      )}
-
-      {showCheckButton && (
-        <div className="settings-actions-row">
-          <button
-            type="button"
-            className="overlay-btn-secondary"
-            disabled={isBusy}
-            onClick={() => {
-              void onCheckForUpdates();
-            }}
-          >
-            <IconRefresh size={14} />
-            <span>
-              {status.state === 'checking' ? 'Đang kiểm tra…' : 'Kiểm tra bản cập nhật'}
-            </span>
+            <IconRefresh size={13} />
+            <span>thử kiểm tra lại</span>
           </button>
         </div>
       )}
 
       <div
-        className="updater-release-card updater-changelog-card"
+        className="updater-changelog-card"
         role="region"
         aria-label="Có gì mới ở phiên bản hiện tại"
       >
-        <strong className="updater-release-title">
-          Có gì mới ở phiên bản hiện tại (v{status.currentVersion})
-        </strong>
+        <h3 className="bh-section-heading">
+          <span className="bh-section-heading-text">
+            có gì mới ở phiên bản v{displayVersion}
+          </span>
+          <span className="bh-section-heading-line" aria-hidden="true" />
+        </h3>
         <div className="updater-changelog-groups">
           {CURRENT_VERSION_RELEASE_NOTES.map((group) => (
             <div key={group.title} className="updater-changelog-group">

@@ -86,7 +86,7 @@ export const CURRENT_VERSION_RELEASE_NOTES: ReleaseNoteSectionGroup[] = [
     title: 'Sửa lỗi & An toàn',
     items: [
       'Ngăn vòng lặp tải lại danh sách nhạc ở tab Nhân vật và bảo vệ ghi file đồng thời bằng khóa an toàn.',
-      'Xác thực chữ ký số ed25519 khi cập nhật và hiển thị ghi chú phát hành an toàn bằng React JSX thuần.',
+      'Xác thực chữ ký số an toàn khi cập nhật và hiển thị ghi chú phát hành rõ ràng.',
     ],
   },
 ];

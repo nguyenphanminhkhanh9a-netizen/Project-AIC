@@ -575,12 +575,10 @@ describe('Windows Audio Output Detection, Music Policy & 2-Stage Smart Barge-In 
     fireEvent.change(screen.getByLabelText('Thiết bị nghe'), { target: { value: 'speaker' } });
     expect(updatePreferences).toHaveBeenCalledWith({ outputMode: 'speaker' });
 
-    fireEvent.change(screen.getByLabelText('Nhạc nền khi bạn nói'), {
-      target: { value: 'keep_full' },
-    });
+    fireEvent.click(screen.getByRole('switch', { name: 'Tự giảm nhạc nền khi bạn nói' }));
     expect(updatePreferences).toHaveBeenCalledWith({ musicDuckMode: 'keep_full' });
 
-    fireEvent.click(screen.getByRole('switch', { name: 'Ngắt lời thông minh 2 nhịp' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Cho phép ngắt lời khi Miku đang nói' }));
     expect(updatePreferences).toHaveBeenCalledWith({ smartBargeInEnabled: false });
 
     // Re-render with speaker + keep_full -> warning must appear

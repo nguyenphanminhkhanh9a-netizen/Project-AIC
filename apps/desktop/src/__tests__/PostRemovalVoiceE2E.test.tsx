@@ -458,19 +458,20 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
       expect(screen.getByRole('button', { name: /Menu/i })).toBeInTheDocument();
     });
 
-    // 1. Open Settings -> Giọng nói & Micro: silent auto-inspect fires automatically -> "Sẵn sàng"
+    // 1. Open Settings -> Giọng nói & lắng nghe: silent auto-inspect fires automatically -> "sẵn sàng"
     await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: /Cài đặt/i }));
-    await user.click(screen.getByRole('tab', { name: /Giọng nói & Micro/i }));
+    await user.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
     await waitFor(() => {
       expect(inspectCalls).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText('Sẵn sàng')).toBeInTheDocument();
+      expect(screen.getByText(/tiếng Nhật có ngữ điệu · sẵn sàng/i)).toBeInTheDocument();
     });
 
     // Main surface MUST be clean of legacy/technical details while Advanced drawer is closed
-    const advancedBtn = screen.getByRole('button', { name: /Tùy chỉnh nâng cao/i });
-    expect(advancedBtn).toHaveAttribute('aria-expanded', 'false');
+    const advancedSummary = screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i);
+    const advancedDetails = advancedSummary.closest('details') as HTMLDetailsElement;
+    expect(advancedDetails.open).toBe(false);
     expect(screen.queryByText(/GPT-SoVITS/i)).toBeNull();
     expect(screen.queryByText(/Cloud TTS/i)).toBeNull();
     expect(screen.queryByText(/voice\.onnx/i)).toBeNull();
@@ -479,8 +480,8 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
     expect(screen.queryByText(/SHA-256:/i)).toBeNull();
 
     // 2. Advanced badge visible while collapsed; saving preserves all persisted advanced fields
-    expect(screen.getByText('Đang dùng tùy chỉnh')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Lưu & Kích hoạt ONNX/i }));
+    expect(screen.getByText(/đang tuỳ chỉnh/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /lưu cài đặt giọng/i }));
     await waitFor(() => {
       expect(postProfileBodies).toHaveLength(1);
     });
@@ -492,15 +493,15 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
     expect(savedExtra.sdp_ratio).toBe(0.35);
 
     // Expand Advanced drawer -> technical path & diagnostics appear -> close -> return to Stage
-    await user.click(advancedBtn);
-    expect(advancedBtn).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('characters/miku_nakano/voice/voice.onnx')).toBeInTheDocument();
+    await user.click(advancedSummary);
+    expect(advancedDetails.open).toBe(true);
+    expect(screen.getByText(/characters\/miku_nakano\/voice\/voice\.onnx/)).toBeInTheDocument();
     expect(screen.getByText(/Runtime: DmlExecutionProvider \/ CPUExecutionProvider/i)).toBeInTheDocument();
     expect(screen.getByText(/G2P: Sẵn sàng/i)).toBeInTheDocument();
     expect(screen.getByText(/SHA-256: Đã xác minh/i)).toBeInTheDocument();
 
-    await user.click(advancedBtn);
-    expect(advancedBtn).toHaveAttribute('aria-expanded', 'false');
+    await user.click(advancedSummary);
+    expect(advancedDetails.open).toBe(false);
     await user.click(screen.getByRole('button', { name: /Quay lại Sân khấu/i }));
 
     await waitFor(() => {
