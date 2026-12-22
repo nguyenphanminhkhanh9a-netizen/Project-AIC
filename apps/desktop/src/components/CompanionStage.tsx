@@ -1,7 +1,4 @@
 import React from 'react';
-import cozyStudyScene from '../assets/scenes/cozy-study.svg';
-import sakuraNightScene from '../assets/scenes/sakura-night.svg';
-import sunsetWarmScene from '../assets/scenes/sunset-warm.svg';
 import type {
   ActiveMusicState,
   MouthLevel,
@@ -12,14 +9,12 @@ import type {
   VnRenderState,
 } from '../lib/types';
 import { AvatarStage } from './AvatarStage';
+import { BlueHourSceneBackdrop } from './BlueHourSceneBackdrop';
+import { BlueHourSnowCanvas } from './BlueHourSnowCanvas';
 import { EmotionEffectsLayer } from './EmotionEffectsLayer';
 import { MusicDiscWidget } from './MusicDiscWidget';
 
-const SCENE_BACKGROUNDS: Record<ScenePresetId, { url: string; label: string }> = {
-  default: { url: sakuraNightScene, label: 'Đêm Anh Đào' },
-  cozy_study: { url: cozyStudyScene, label: 'Góc Học Tập Đêm' },
-  sunset_warm: { url: sunsetWarmScene, label: 'Hoàng Hôn Ấm' },
-};
+const SCENE_IDS: ScenePresetId[] = ['default', 'cozy_study', 'sunset_warm'];
 
 interface CompanionStageProps {
   characterId?: string;
@@ -30,6 +25,8 @@ interface CompanionStageProps {
   mouthLevel?: MouthLevel;
   emotionLabel: string;
   scene?: ScenePresetId;
+  scrimOpacity?: number;
+  subpageActive?: boolean;
   effects?: string[];
   transitionMs?: number;
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
@@ -65,6 +62,8 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   mouthLevel = 0,
   emotionLabel,
   scene = 'default',
+  scrimOpacity = 0.1,
+  subpageActive = false,
   effects = [],
   transitionMs = 260,
   loadVnAssetBlob,
@@ -84,13 +83,13 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
 
   return (
     <div
-      className={`stage-backdrop stage-scene--${scene}`}
+      className={`stage-backdrop stage-scene--${scene} ${subpageActive ? 'stage-backdrop--subpage' : ''}`}
       data-scene={scene}
+      style={{ '--bh-scrim-alpha': String(scrimOpacity) } as React.CSSProperties}
       aria-label="Sân khấu nhân vật"
     >
       <div className="stage-scene-layers" aria-hidden="true">
-        {(Object.keys(SCENE_BACKGROUNDS) as ScenePresetId[]).map((sceneId) => {
-          const item = SCENE_BACKGROUNDS[sceneId];
+        {SCENE_IDS.map((sceneId) => {
           const isActive = scene === sceneId;
           return (
             <div
@@ -99,14 +98,16 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
                 isActive ? 'is-active' : ''
               }`}
               data-scene-layer={sceneId}
-              style={{ backgroundImage: `url(${item.url})` }}
-            />
+            >
+              <BlueHourSceneBackdrop sceneId={sceneId} />
+            </div>
           );
         })}
       </div>
+      <div className="bh-stage-scrim" aria-hidden="true" />
+      <BlueHourSnowCanvas active={scene === 'default' || scene === 'sunset_warm'} />
       <div className="stage-vignette" aria-hidden="true" />
-      <div className="aura-pink" aria-hidden="true" />
-      <div className="aura-lavender" aria-hidden="true" />
+      <div className="bh-stage-bottom-fog" aria-hidden="true" />
       <EmotionEffectsLayer effects={effects} />
       <p className="stage-watermark" aria-hidden="true">
         {stageKanji}

@@ -1,0 +1,284 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BlueHourRightPanel } from '../components/BlueHourRightPanel';
+import { BlueHourSnowCanvas } from '../components/BlueHourSnowCanvas';
+import { ChatBubble } from '../components/ChatBubble';
+import { CompanionStage } from '../components/CompanionStage';
+import { FloatingLeftDock } from '../components/FloatingLeftDock';
+import { StageSubtitleStrip } from '../components/StageSubtitleStrip';
+
+describe('Blue Hour v2 + Option A2 Redesign', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('renders FloatingLeftDock in Option A monochrome monolith layout with quick phim/chat switch on stage', async () => {
+    const user = userEvent.setup();
+    const onSelectTab = vi.fn();
+    const onToggleChatCollapsed = vi.fn();
+
+    render(
+      <FloatingLeftDock
+        activeTab="stage"
+        onSelectTab={onSelectTab}
+        chatCollapsed={false}
+        onToggleChatCollapsed={onToggleChatCollapsed}
+      />,
+    );
+
+    const dockContainer = screen.getByRole('navigation', { name: 'Điều hướng chính' }).parentElement!;
+    expect(dockContainer).toHaveClass('bh-option-a-left');
+    const nav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
+    expect(within(nav).getByRole('button', { name: 'Sân khấu' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('button', { name: 'Ký ức' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Nhân vật' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Cài đặt' })).toBeInTheDocument();
+
+    await user.click(within(nav).getByRole('button', { name: 'Ký ức' }));
+    expect(onSelectTab).toHaveBeenCalledWith('memory');
+
+    const modeBtn = within(dockContainer).getByRole('button', { name: /phim/i });
+    await user.click(modeBtn);
+    expect(onToggleChatCollapsed).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders BlueHourRightPanel (Option A2) with Scene + Scrim + Memories and ZERO emotion buttons', async () => {
+    const user = userEvent.setup();
+    const onSelectScene = vi.fn();
+    const onChangeScrimOpacity = vi.fn();
+    const onOpenMemories = vi.fn();
+
+    render(
+      <BlueHourRightPanel
+        activeScene="default"
+        scrimOpacity={0.25}
+        activeMemoryCount={24}
+        characterShortName="Miku"
+        onSelectScene={onSelectScene}
+        onChangeScrimOpacity={onChangeScrimOpacity}
+        onOpenMemories={onOpenMemories}
+      />,
+    );
+
+    const panel = screen.getByLabelText('Bảng không gian sân khấu');
+    // Option A2 strictly excludes emotion control buttons on Stage
+    expect(within(panel).queryByRole('button', { name: 'Bình tĩnh' })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Ngại ngùng' })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Vui vẻ' })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Giận dỗi' })).not.toBeInTheDocument();
+
+    // Scene switching
+    await user.click(within(panel).getByRole('button', { name: 'Sương mù' }));
+    expect(onSelectScene).toHaveBeenCalledWith('cozy_study');
+
+    // Adaptive backdrop scrim slider
+    const slider = within(panel).getByLabelText('Độ tối lớp phủ bảo vệ nền');
+    fireEvent.change(slider, { target: { value: '45' } });
+    expect(onChangeScrimOpacity).toHaveBeenCalledWith(0.45);
+
+    // Memory link
+    expect(within(panel).getByText('24')).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: /24/ }));
+    expect(onOpenMemories).toHaveBeenCalledTimes(1);
+
+    // Collapse & reopen
+    await user.click(within(panel).getByRole('button', { name: 'Ẩn bảng không gian' }));
+    expect(screen.queryByLabelText('Bảng không gian sân khấu')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Mở bảng không gian' }));
+    expect(screen.getByLabelText('Bảng không gian sân khấu')).toBeInTheDocument();
+  });
+
+  it('applies adaptive scrim alpha and renders snow canvas on default and sunset_warm scenes only', () => {
+    const { container, rerender } = render(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="An ủi"
+        scene="default"
+        scrimOpacity={0.4}
+      />,
+    );
+
+    const stage = container.querySelector('.stage-backdrop');
+    expect(stage).toHaveStyle('--bh-scrim-alpha: 0.4');
+    expect(container.querySelector('.bh-stage-scrim')).not.toBeNull();
+    expect(container.querySelector('.bh-stage-bottom-fog')).not.toBeNull();
+    expect(container.querySelector('.bh-snow-canvas')).not.toBeNull();
+
+    rerender(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="An ủi"
+        scene="sunset_warm"
+        scrimOpacity={0.2}
+      />,
+    );
+    expect(container.querySelector('.bh-snow-canvas')).not.toBeNull();
+
+    rerender(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="An ủi"
+        scene="cozy_study"
+        scrimOpacity={0.2}
+      />,
+    );
+    expect(container.querySelector('.bh-snow-canvas')).toBeNull();
+  });
+
+  it('makes assistant ChatBubble with Japanese text keyboard-focusable so hover/focus reveal works accessibly', () => {
+    const { container } = render(
+      <>
+        <ChatBubble
+          characterName="Nakano Miku"
+          entry={{
+            id: 'a-1',
+            timestamp: '21:26',
+            role: 'assistant',
+            speaker: 'Nakano Miku',
+            textVi: 'Nghỉ ngơi đi nhé.',
+            textJa: 'ゆっくり休んでね。',
+            emotionLabel: 'An ủi',
+          }}
+        />
+        <ChatBubble
+          characterName="Nakano Miku"
+          entry={{
+            id: 'u-1',
+            timestamp: '21:25',
+            role: 'user',
+            speaker: 'Bạn',
+            textVi: 'Mình mệt quá',
+            textJa: 'Mình mệt quá',
+            emotionLabel: 'Bạn',
+          }}
+        />
+      </>,
+    );
+
+    const rows = container.querySelectorAll('article.chat-bubble-row');
+    expect(rows[0]).toHaveAttribute('tabindex', '0');
+    expect(rows[1]).not.toHaveAttribute('tabindex');
+  });
+
+  it('guards BlueHourSnowCanvas against duplicate requestAnimationFrame loops across visibilitychange events', () => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Chrome/130.0');
+    const mockCtx = {
+      clearRect: vi.fn(),
+      beginPath: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      fillStyle: '',
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      mockCtx as unknown as CanvasRenderingContext2D,
+    );
+    let nextId = 1;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => nextId++);
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    const { unmount } = render(<BlueHourSnowCanvas active={true} />);
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+
+    // Repeated visibilitychange while visible must NOT schedule duplicate rAF loops
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+
+    // Hiding cancels the pending rAF; becoming visible again schedules exactly 1 new frame
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(rafSpy).toHaveBeenCalledTimes(2);
+
+    unmount();
+    expect(cancelSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders inline BlueHourSceneBackdrop pine forest and moon as collapsed single-path SVG layers', () => {
+    const { container } = render(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="Bình tĩnh"
+        scene="default"
+      />,
+    );
+
+    const defaultLayer = container.querySelector('[data-scene-layer="default"]');
+    expect(defaultLayer?.querySelector('.bh-scene-moon')).not.toBeNull();
+    const farPath = defaultLayer?.querySelector('.bh-trees-far path');
+    const nearPath = defaultLayer?.querySelector('.bh-trees-near path');
+    expect(farPath).toHaveAttribute('data-tree-count', '46');
+    expect(nearPath).toHaveAttribute('data-tree-count', '22');
+    expect(farPath?.getAttribute('d')?.length ?? 0).toBeGreaterThan(200);
+    expect(nearPath?.getAttribute('d')?.length ?? 0).toBeGreaterThan(200);
+    // Regression guard: collapsed path architecture keeps DOM lightweight (0 individual <polygon> nodes)
+    expect(container.querySelectorAll('.bh-scene-trees polygon')).toHaveLength(0);
+  });
+
+  it('renders borderless Film Mode hairline composer when chatCollapsed=true, blocks concurrent submits while thinking, and keeps dialogueJa scoped to Film Mode', async () => {
+    const user = userEvent.setup();
+    const onSendMessage = vi.fn();
+
+    const { rerender } = render(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="An ủi"
+        dialogueVi="Đừng ép mình quá nhé."
+        dialogueJa="無理しないでね。"
+        lastUserMessage="Hôm nay mình mệt quá"
+        chatCollapsed={true}
+        isThinking={false}
+        onSendMessage={onSendMessage}
+      />,
+    );
+
+    expect(screen.getByText('無理しないでね。')).toBeInTheDocument();
+    expect(screen.getByText('“Hôm nay mình mệt quá”')).toBeInTheDocument();
+    const input = screen.getByLabelText('Nhắn nhanh với Miku');
+    await user.type(input, 'Chào Miku{Enter}');
+    expect(onSendMessage).toHaveBeenCalledWith('Chào Miku');
+
+    // Thinking state must disable Film Mode input & submit to prevent concurrent turns
+    rerender(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="An ủi"
+        dialogueVi="Đừng ép mình quá nhé."
+        dialogueJa="無理しないでね。"
+        lastUserMessage="Hôm nay mình mệt quá"
+        chatCollapsed={true}
+        isThinking={true}
+        onSendMessage={onSendMessage}
+      />,
+    );
+    expect(screen.getByLabelText('Nhắn nhanh với Miku')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Gửi tin nhắn nhanh' })).toBeDisabled();
+
+    rerender(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="An ủi"
+        dialogueVi="Đừng ép mình quá nhé."
+        dialogueJa="無理しないでね。"
+        lastUserMessage="Hôm nay mình mệt quá"
+        chatCollapsed={false}
+        isThinking={false}
+        onSendMessage={onSendMessage}
+      />,
+    );
+
+    expect(screen.queryByText('無理しないでね。')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Nhắn nhanh với Miku')).not.toBeInTheDocument();
+  });
+});

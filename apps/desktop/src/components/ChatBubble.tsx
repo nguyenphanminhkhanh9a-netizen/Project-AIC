@@ -25,6 +25,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
     <article
       className={`chat-bubble-row ${isUser ? 'chat-bubble-row--user' : 'chat-bubble-row--assistant'}`}
       data-role={isUser ? 'user' : 'assistant'}
+      tabIndex={showJapanese ? 0 : undefined}
     >
       {!isUser && (
         <div className="chat-bubble-avatar" aria-hidden="true">

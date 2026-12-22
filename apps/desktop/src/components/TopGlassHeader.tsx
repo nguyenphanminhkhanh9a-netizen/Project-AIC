@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type {
   AIAccessMode,
   AppUpdateStatus,
   HealthResponse,
   OverlayState,
   PublicConfigResponse,
+  ScenePresetId,
   SidecarLifecycleState,
   VoicePipelineState,
 } from '../lib/types';
@@ -14,12 +15,11 @@ import {
   IconMouseLock,
   IconPin,
   IconRefresh,
-  IconSpark,
-  IconSticker,
 } from './Icons';
 
 interface TopGlassHeaderProps {
   characterName: string;
+  activeScene?: ScenePresetId;
   sidecarState: SidecarLifecycleState;
   host: string | null;
   port: number | null;
@@ -32,6 +32,9 @@ interface TopGlassHeaderProps {
   voiceState?: VoicePipelineState;
   overlayState: OverlayState;
   appUpdateStatus?: AppUpdateStatus | null;
+  showOpenChatButton?: boolean;
+  isThinking?: boolean;
+  onOpenChat?: () => void;
   onOpenUpdatesTab?: () => void;
   onRestartToUpdate?: () => void;
   onToggleOverlay: () => void;
@@ -46,8 +49,21 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   gemini: 'Gemini',
 };
 
+const SCENE_MOOD_TEXT: Record<ScenePresetId, string> = {
+  default: 'tuyết rơi nhẹ',
+  cozy_study: 'sương mù',
+  sunset_warm: 'hoàng hôn',
+};
+
+function formatClockHHMM(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   characterName,
+  activeScene = 'default',
   sidecarState,
   host,
   port,
@@ -58,12 +74,24 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   wsConnected,
   overlayState,
   appUpdateStatus = null,
+  showOpenChatButton = false,
+  isThinking = false,
+  onOpenChat,
   onOpenUpdatesTab,
   onRestartToUpdate,
   onToggleOverlay,
   onToggleAlwaysOnTop,
   onToggleClickThrough,
 }) => {
+  const [clockText, setClockText] = useState(() => formatClockHHMM(new Date()));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setClockText(formatClockHHMM(new Date()));
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const isOnline = sidecarState === 'ready' && health?.status === 'healthy';
   const pillClass = isOnline
     ? 'status-pill status-pill--online'
@@ -98,13 +126,16 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   return (
     <header className="top-header">
       <div className="brand-group">
-        <div className="brand-badge" aria-hidden="true">
-          <IconSpark size={16} />
+        <div className={pillClass} role="status" aria-live="polite" title={technicalTooltip}>
+          <span className="status-dot" aria-hidden="true" />
+          <span className="bh-status-text">{statusText}</span>
         </div>
-        <div>
-          <h1 className="brand-title">Project AIC</h1>
-          <p className="brand-subtitle">{characterName}</p>
-        </div>
+        <span className="bh-header-sep" aria-hidden="true">·</span>
+        <h1 className="brand-title brand-subtitle">{characterName}</h1>
+        <span className="bh-header-sep" aria-hidden="true">·</span>
+        <span className="bh-header-meta">{clockText}</span>
+        <span className="bh-header-sep" aria-hidden="true">·</span>
+        <span className="bh-header-meta">{SCENE_MOOD_TEXT[activeScene] ?? SCENE_MOOD_TEXT.default}</span>
       </div>
 
       <div className="header-pills">
@@ -144,10 +175,18 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
           </span>
         )}
 
-        <div className={pillClass} role="status" aria-live="polite" title={technicalTooltip}>
-          <span className="status-dot" aria-hidden="true" />
-          <span>{statusText}</span>
-        </div>
+        {showOpenChatButton && onOpenChat && (
+          <button
+            type="button"
+            className="bh-header-text-btn"
+            aria-label="Mở khung chat"
+            title="Mở lại khung trò chuyện"
+            onClick={onOpenChat}
+          >
+            {isThinking && <span className="messenger-reopen-dot" aria-hidden="true" />}
+            <span>khung chat</span>
+          </button>
+        )}
 
         <div className="overlay-controls-group" aria-label="Điều khiển Sticker Overlay">
           {showContextualStickerControls && (
@@ -159,7 +198,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
                 title="Giữ Sticker luôn nổi trên cùng"
                 onClick={onToggleAlwaysOnTop}
               >
-                <IconPin size={13} />
+                <IconPin size={12} />
                 <span>Luôn nổi</span>
               </button>
 
@@ -170,7 +209,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
                 title="Khóa chạm xuyên chuột vào Sticker (tắt tại đây nếu muốn kéo thả lại)"
                 onClick={onToggleClickThrough}
               >
-                <IconMouseLock size={13} />
+                <IconMouseLock size={12} />
                 <span>Khóa chạm</span>
               </button>
             </>
@@ -178,12 +217,12 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
 
           <button
             type="button"
-            className="overlay-btn"
+            className="overlay-btn bh-header-text-btn"
             aria-pressed={overlayState.visible}
             onClick={onToggleOverlay}
           >
-            <IconSticker size={14} />
             <span>{overlayState.visible ? 'Ẩn Sticker' : 'Mở Sticker'}</span>
+            <span className="bh-header-caret" aria-hidden="true">▾</span>
           </button>
         </div>
       </div>

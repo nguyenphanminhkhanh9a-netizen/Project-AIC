@@ -5,6 +5,7 @@ import { OverlayApp } from './OverlayApp';
 import { OverlayDismissApp } from './OverlayDismissApp';
 import './styles/tokens.css';
 import './styles/global.css';
+import './styles/blue-hour.css';
 
 const windowRole = new URLSearchParams(window.location.search).get('window');
 const isOverlayWindow = windowRole === 'overlay';
