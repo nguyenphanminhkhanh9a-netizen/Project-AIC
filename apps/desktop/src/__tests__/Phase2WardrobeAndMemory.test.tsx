@@ -87,7 +87,7 @@ describe('PR #43 Phase 2: Memory Notebook & Zero-Emoji UI', () => {
     const importanceGroup = screen.getByRole('radiogroup', { name: 'Độ quan trọng' });
     await user.click(within(importanceGroup).getByRole('radio', { name: 'Rất quan trọng' }));
     await user.type(screen.getByLabelText('Nội dung ký ức'), 'Thích nghe nhạc piano nhẹ');
-    await user.click(screen.getByRole('button', { name: 'Lưu ký ức' }));
+    await user.click(screen.getByRole('button', { name: /^lưu$/i }));
 
     await waitFor(() => {
       expect(onCreateMemory).toHaveBeenCalledWith({
@@ -108,11 +108,64 @@ describe('PR #43 Phase 2: Memory Notebook & Zero-Emoji UI', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText(/Đã thêm · Bạn/)).toBeInTheDocument();
-    expect(screen.getByText(/Thêm thủ công/)).toBeInTheDocument();
+    expect(screen.getByText(/Đã thêm · bạn/i)).toBeInTheDocument();
+    expect(screen.getByText(/thêm thủ công/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Hoàn tác' }));
+    await user.click(screen.getByRole('button', { name: /^hoàn tác$/i }));
     expect(onUndoChange).toHaveBeenCalledWith('log-10');
+  });
+
+  it('renders conflicted memory with mâu thuẫn badge and resolves it via giữ cái này', async () => {
+    const user = userEvent.setup();
+    const onUpdateMemory = vi.fn().mockResolvedValue(true);
+
+    render(
+      <MemoryPanel
+        characterName="Nakano Miku"
+        memories={[
+          {
+            id: 'mem-conflict-1',
+            character_id: 'miku_nakano',
+            memory_type: 'routine',
+            memory_key: 'sleep_time',
+            content: 'Bạn thích thức khuya chơi game.',
+            confidence: 0.75,
+            importance: 0.7,
+            status: 'conflict',
+            sensitivity: 'non_sensitive',
+            version: 1,
+            updated_by: 'auto_extractor',
+            change_reason: 'auto_extract',
+            created_at: '2026-12-10T21:00:00Z',
+            updated_at: '2026-12-10T21:00:00Z',
+          },
+        ]}
+        relationshipProfile={null}
+        changelog={[]}
+        statusFilter="all"
+        typeFilter="all"
+        isLoading={false}
+        isSaving={false}
+        errorMessage={null}
+        feedbackMessage={null}
+        onStatusFilterChange={vi.fn()}
+        onTypeFilterChange={vi.fn()}
+        onCreateMemory={vi.fn().mockResolvedValue(true)}
+        onUpdateMemory={onUpdateMemory}
+        onDeleteMemory={vi.fn().mockResolvedValue(true)}
+        onUndoChange={vi.fn().mockResolvedValue(true)}
+        onToggleMemoryEnabled={vi.fn().mockResolvedValue(true)}
+        onExportJson={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('mâu thuẫn')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'giữ cái này' }));
+    expect(onUpdateMemory).toHaveBeenCalledWith('mem-conflict-1', {
+      status: 'active',
+      reason: 'resolve_conflict',
+    });
   });
 
   it('contains zero OS emojis in CharactersPanel.tsx and MemoryPanel.tsx', () => {

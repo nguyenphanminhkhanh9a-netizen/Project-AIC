@@ -173,7 +173,7 @@ describe('v0.5.0 UI Polish regressions (PR #29)', () => {
     await userEvent.type(textarea, 'mat khau la 12345678');
     expect(textarea).toHaveValue('mat khau la 12345678');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Lưu ký ức' }));
+    await userEvent.click(screen.getByRole('button', { name: /^lưu$/i }));
 
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('bộ lọc an toàn');

@@ -785,14 +785,30 @@
   padding: 78px 56px 52px 72px;
 }
 
+.app-shell[data-menu-pinned='true'] .top-header {
+  padding-left: 324px;
+}
+
+.app-shell[data-menu-pinned='true'] .dock-panel-overlay.memory-panel,
+.app-shell[data-menu-pinned='true'] .dock-panel-overlay.characters-panel,
+.app-shell[data-menu-pinned='true'] .dock-panel-overlay.settings-byok-panel {
+  padding-left: 324px;
+}
+
 .proactive-notice-banner {
   left: 24px;
 }
 
 @media (max-width: 1180px) {
+  .app-shell[data-menu-pinned='true'] .top-header {
+    padding-left: 24px;
+  }
   .dock-panel-overlay.memory-panel,
   .dock-panel-overlay.characters-panel,
-  .dock-panel-overlay.settings-byok-panel {
+  .dock-panel-overlay.settings-byok-panel,
+  .app-shell[data-menu-pinned='true'] .dock-panel-overlay.memory-panel,
+  .app-shell[data-menu-pinned='true'] .dock-panel-overlay.characters-panel,
+  .app-shell[data-menu-pinned='true'] .dock-panel-overlay.settings-byok-panel {
     padding: 74px 28px 40px 28px;
   }
   .stage-subtitle-strip.bh-film-stage--chat-open,

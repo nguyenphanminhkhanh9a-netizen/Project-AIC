@@ -130,7 +130,7 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     await user.click(autoMicBtn);
     expect(onToggleHandsFree).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole('button', { name: 'Âm thanh: BẬT' }));
+    await user.click(screen.getByRole('button', { name: 'Giọng: Bật' }));
     expect(onToggleMute).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole('button', { name: '+ Mới' }));
@@ -418,16 +418,13 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     );
 
     const charPanel = screen.getByLabelText('Hồ sơ nhân vật');
-    expect(within(charPanel).getByText('Thân thiết Lv.6')).toBeInTheDocument();
-    expect(within(charPanel).getByRole('progressbar', { name: 'Độ thân thiết Nakano Miku' })).toHaveAttribute(
-      'aria-valuenow',
-      '48',
-    );
+    expect(within(charPanel).getByText('đang ở cùng bạn')).toBeInTheDocument();
+    expect(within(charPanel).queryByText(/Thân thiết Lv/i)).not.toBeInTheDocument();
 
-    await user.click(within(charPanel).getAllByRole('button', { name: 'Vui vẻ' })[0]);
+    await user.click(within(charPanel).getAllByRole('button', { name: /vui vẻ/i })[0]);
     expect(onSelectEmotion).toHaveBeenCalledWith('happy');
 
-    await user.click(screen.getByRole('button', { name: 'Hoàng hôn ấm' }));
+    await user.click(screen.getByRole('button', { name: /hoàng hôn/i }));
     expect(onSelectScene).toHaveBeenCalledWith('sunset_warm');
   });
 

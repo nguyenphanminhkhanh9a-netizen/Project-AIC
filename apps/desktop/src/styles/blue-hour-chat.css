@@ -31,28 +31,30 @@
   -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 1) 42px);
 }
 
-/* ---------- 2. Single-Row Chat Header & Borderless Inline Actions ---------- */
+/* ---------- 2. Crisp 2-Tier Chat Header & Prominent Collapse Button ---------- */
 .messenger-header {
   border-bottom: 1px solid var(--bh-line);
   padding: 14px 20px 12px 14px;
 }
 
-.messenger-header-main {
-  flex-wrap: wrap;
+.messenger-header-top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 10px;
+  gap: 12px;
 }
 
 .messenger-peer {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  align-items: center;
   gap: 10px;
 }
 
 .messenger-avatar-wrap {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-pill);
   overflow: hidden;
   border: 1px solid var(--bh-line-strong);
@@ -71,67 +73,114 @@
 }
 
 .messenger-peer-name {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 400;
   letter-spacing: 0.03em;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .messenger-peer-status {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 300;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.messenger-header-actions {
-  width: auto;
-  flex: 0 0 auto;
-  justify-content: flex-end;
+.messenger-collapse-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background 150ms ease, border-color 150ms ease;
 }
 
-.messenger-header-actions .messenger-icon-btn,
+.messenger-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: var(--bh-line-bright);
+}
+
+.messenger-header-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--bh-line);
+}
+
+.messenger-tool-btn,
 .messenger-inchat-journal-bar .messenger-icon-btn {
-  padding: 2px 0;
-  border: 0;
-  border-radius: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--bh-line);
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-muted);
-  font-size: 11px;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
   font-weight: 300;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   white-space: nowrap;
   box-shadow: none;
-  transition: color 160ms ease;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background 150ms ease;
 }
 
-.messenger-header-actions .messenger-icon-btn:hover,
+.messenger-tool-btn.is-on {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.messenger-tool-btn:hover,
 .messenger-inchat-journal-bar .messenger-icon-btn:hover {
-  border-color: transparent;
-  background: transparent;
+  border-color: var(--bh-line-strong);
+  background: var(--bh-hover-bg);
   color: var(--text-primary);
 }
 
-.messenger-header-actions .messenger-icon-btn--active {
-  background: transparent;
-  border-color: transparent;
-  color: var(--text-primary);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  text-decoration-color: var(--bh-line-strong);
+.messenger-tool-btn--active {
+  background: var(--bh-invert-bg);
+  border-color: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  font-weight: 400;
 }
 
-.messenger-header-actions .messenger-collapse-btn {
-  margin-left: 2px;
-  font-size: 13px;
-  line-height: 1;
+.messenger-tool-btn--active:hover {
+  background: #ffffff;
+  color: #060a12;
+}
+
+.messenger-history-count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
 
 /* ---------- 3. Editorial Chat Thread, Messages & Hover-Only JP ---------- */

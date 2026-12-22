@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidecarApiClient } from '../lib/apiClient';
+import { resolveCharacterShortName } from '../lib/characterDisplay';
 import type {
   ActiveMusicState,
   MusicMood,
@@ -14,7 +15,6 @@ import {
   IconPlay,
   IconSkipForward,
   IconStop,
-  IconVolume,
   IconX,
 } from './Icons';
 
@@ -22,6 +22,7 @@ export interface MusicDiscWidgetProps {
   activeMusic: ActiveMusicState | null;
   playbackState: MusicPlaybackState;
   characterId?: string;
+  characterName?: string;
   connection?: SidecarConnectionInfo | null;
   showIdleTrigger?: boolean;
   onPlayMusicEntry?: (song: SongEntry) => void | Promise<void>;
@@ -32,41 +33,41 @@ export interface MusicDiscWidgetProps {
   onVolumeChange?: (volume: number) => void;
 }
 
-const MOOD_LABELS_VI: Record<MusicMood, string> = {
+const MOOD_LABELS_LOWER: Record<MusicMood, string> = {
+  soothing: 'êm dịu',
+  melancholy: 'trầm lắng',
+  chill: 'thư giãn',
+  upbeat: 'sôi động',
+};
+
+const MOOD_LABELS_PREVIEW: Record<MusicMood, string> = {
   soothing: 'Êm dịu',
   melancholy: 'Trầm lắng',
   chill: 'Thư giãn',
   upbeat: 'Sôi động',
 };
 
-function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) {
-    return '0:00';
-  }
-  const total = Math.floor(seconds);
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
 export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
   activeMusic,
   playbackState,
   characterId = 'miku_nakano',
+  characterName = 'Nakano Miku',
   connection = null,
   showIdleTrigger = true,
   onPlayMusicEntry,
   onTogglePause,
   onStop,
   onNext,
-  onSeek,
   onVolumeChange,
 }) => {
+  const shortLower = resolveCharacterShortName(characterName).toLowerCase();
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerSongs, setDrawerSongs] = useState<SongEntry[]>([]);
   const [drawerLoading, setDrawerLoading] = useState(false);
+  const [selectedMood, setSelectedMood] = useState<'all' | MusicMood>('all');
   const drawerRootRef = useRef<HTMLDivElement | null>(null);
+  const prevSongIdRef = useRef<string | null>(activeMusic?.songId ?? null);
 
   const loadDrawerSongs = useCallback(async () => {
     if (!connection) {
@@ -86,12 +87,17 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
   }, [characterId, connection]);
 
   useEffect(() => {
-    if (activeMusic) {
-      setDrawerOpen(false);
-    } else {
-      setIsCollapsed(false);
+    const nextId = activeMusic?.songId ?? null;
+    if (nextId !== prevSongIdRef.current) {
+      if (nextId !== null) {
+        setDrawerOpen(false);
+        setIsCollapsed(false);
+      } else {
+        setIsCollapsed(false);
+      }
+      prevSongIdRef.current = nextId;
     }
-  }, [activeMusic]);
+  }, [activeMusic?.songId]);
 
   useEffect(() => {
     if (!drawerOpen) {
@@ -119,160 +125,196 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
     };
   }, [drawerOpen, loadDrawerSongs]);
 
+  const moodTabs = useMemo(() => {
+    const tabs: Array<{ id: 'all' | MusicMood; label: string }> = [
+      { id: 'all', label: 'tất cả' },
+      { id: 'chill', label: 'thư giãn' },
+      { id: 'upbeat', label: 'sôi động' },
+    ];
+    if (drawerSongs.some((s) => s.mood === 'soothing')) {
+      tabs.push({ id: 'soothing', label: 'êm dịu' });
+    }
+    if (drawerSongs.some((s) => s.mood === 'melancholy')) {
+      tabs.push({ id: 'melancholy', label: 'trầm lắng' });
+    }
+    return tabs;
+  }, [drawerSongs]);
+
+  const filteredDrawerSongs = useMemo(() => {
+    if (selectedMood === 'all') {
+      return drawerSongs;
+    }
+    return drawerSongs.filter((song) => song.mood === selectedMood);
+  }, [drawerSongs, selectedMood]);
+
+  const renderDrawer = () => {
+    if (!drawerOpen) {
+      return null;
+    }
+    return (
+      <div
+        className="bh-music-drawer music-quick-drawer"
+        role="dialog"
+        aria-label="Chọn bài nhạc phát nhanh"
+        data-testid="music-quick-drawer"
+      >
+        <div className="bh-music-drawer-head">
+          <span className="bh-music-drawer-title">hộp nhạc</span>
+          <button
+            type="button"
+            className="music-disc-btn"
+            aria-label="Đóng danh sách nhạc"
+            onClick={() => setDrawerOpen(false)}
+          >
+            <IconX size={13} />
+          </button>
+        </div>
+
+        <div className="bh-music-drawer-tabs" role="tablist" aria-label="Lọc nhạc theo tâm trạng">
+          {moodTabs.map((tab) => {
+            const isActive = selectedMood === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                className={`bh-music-drawer-tab ${isActive ? 'is-active' : ''}`}
+                onClick={() => setSelectedMood(tab.id)}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {drawerLoading ? (
+          <p className="music-quick-drawer-empty">Đang tải bài nhạc…</p>
+        ) : filteredDrawerSongs.length === 0 ? (
+          <p className="music-quick-drawer-empty">
+            Chưa có bài nhạc nào. Hãy thêm nhạc trong tab Nhân vật.
+          </p>
+        ) : (
+          <ul className="bh-music-drawer-list">
+            {filteredDrawerSongs.map((song) => {
+              const isCurrent = activeMusic?.songId === song.id;
+              const subLabel =
+                song.artist || (song.source === 'builtin' ? 'mặc định' : 'thư mục máy');
+              return (
+                <li key={song.id} className="bh-music-drawer-li">
+                  <button
+                    type="button"
+                    className={`bh-music-drawer-row ${isCurrent ? 'is-playing' : ''}`}
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      void onPlayMusicEntry?.(song);
+                    }}
+                  >
+                    <span className="bh-music-drawer-row-copy">
+                      <span className="bh-music-drawer-row-title">{song.title}</span>
+                      <span className="bh-music-drawer-row-sub">{subLabel}</span>
+                    </span>
+                    <span className="bh-music-drawer-row-status">
+                      {isCurrent ? '● đang phát' : MOOD_LABELS_LOWER[song.mood]}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    );
+  };
+
   if (!activeMusic) {
     if (!showIdleTrigger) {
       return null;
     }
     return (
       <div className="music-disc-idle-anchor" ref={drawerRootRef}>
+        {renderDrawer()}
         <button
           type="button"
           className="music-disc-mini-trigger"
-          aria-label="Mở Hộp Nhạc nhanh"
+          aria-label="Mở hộp nhạc"
           aria-expanded={drawerOpen}
           data-testid="music-disc-mini-trigger"
           onClick={() => setDrawerOpen((prev) => !prev)}
         >
           <IconMusicNote size={16} />
         </button>
-
-        {drawerOpen && (
-          <div
-            className="music-quick-drawer"
-            role="dialog"
-            aria-label="Chọn bài nhạc phát nhanh"
-            data-testid="music-quick-drawer"
-          >
-            <div className="music-quick-drawer-header">
-              <strong>Hộp Nhạc Đồng Hành</strong>
-              <button
-                type="button"
-                className="music-disc-btn"
-                aria-label="Đóng danh sách nhạc"
-                onClick={() => setDrawerOpen(false)}
-              >
-                <IconX size={13} />
-              </button>
-            </div>
-            {drawerLoading ? (
-              <p className="music-quick-drawer-empty">Đang tải bài nhạc...</p>
-            ) : drawerSongs.length === 0 ? (
-              <p className="music-quick-drawer-empty">
-                Chưa có bài nhạc nào. Hãy thêm nhạc trong tab Nhân vật.
-              </p>
-            ) : (
-              <ul className="music-quick-drawer-list">
-                {drawerSongs.map((song) => (
-                  <li key={song.id}>
-                    <button
-                      type="button"
-                      className="music-quick-drawer-item"
-                      onClick={() => {
-                        setDrawerOpen(false);
-                        void onPlayMusicEntry?.(song);
-                      }}
-                    >
-                      <span className="music-quick-drawer-item-title">{song.title}</span>
-                      <span className={`music-mood-pill music-mood-pill--${song.mood}`}>
-                        {MOOD_LABELS_VI[song.mood]}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
       </div>
     );
   }
 
   if (isCollapsed) {
     return (
-      <button
-        type="button"
-        className="music-disc-collapsed-badge"
-        aria-label="Mở rộng trình phát nhạc"
-        data-testid="music-disc-collapsed-badge"
-        title={activeMusic.title}
-        onClick={() => setIsCollapsed(false)}
-      >
-        <span
-          className={`music-disc-vinyl music-disc-vinyl--mini ${
-            playbackState.isPlaying ? 'is-spinning' : ''
-          }`}
-          aria-hidden="true"
+      <div className="music-disc-idle-anchor" ref={drawerRootRef}>
+        {renderDrawer()}
+        <button
+          type="button"
+          className="music-disc-collapsed-badge"
+          aria-label="Mở rộng trình phát nhạc"
+          data-testid="music-disc-collapsed-badge"
+          title={activeMusic.title}
+          onClick={() => setIsCollapsed(false)}
         >
-          <span className="music-disc-core">
-            <IconMusicNote size={12} />
+          <span
+            className={`music-disc-vinyl music-disc-vinyl--mini ${
+              playbackState.isPlaying ? 'is-spinning' : ''
+            }`}
+            aria-hidden="true"
+          >
+            <span className="music-disc-core">
+              <IconMusicNote size={12} />
+            </span>
           </span>
-        </span>
-      </button>
+        </button>
+      </div>
     );
   }
 
-  const totalDuration =
-    playbackState.durationS > 0 ? playbackState.durationS : (activeMusic.durationS ?? 0);
-  const currentTime = Math.min(playbackState.currentTimeS, totalDuration || playbackState.currentTimeS);
-  const moodLabel = MOOD_LABELS_VI[activeMusic.mood] ?? 'Thư giãn';
+  const moodPreview = MOOD_LABELS_PREVIEW[activeMusic.mood] ?? 'Thư giãn';
+  const moodLower = MOOD_LABELS_LOWER[activeMusic.mood] ?? 'thư giãn';
+  const subText = playbackState.isDucked
+    ? `${moodPreview} · Giảm nhẹ khi nói`
+    : `${moodLower} · tự giảm khi ${shortLower} nói`;
 
   return (
-    <aside
-      className="music-disc-widget"
-      aria-label="Hộp Nhạc Đồng Hành đang phát"
-      data-testid="music-disc-widget"
-    >
-      <div
-        className={`music-disc-vinyl ${playbackState.isPlaying ? 'is-spinning' : ''}`}
-        aria-hidden="true"
+    <div className="music-disc-idle-anchor bh-music-anchor" ref={drawerRootRef}>
+      {renderDrawer()}
+      <aside
+        className="bh-music-strip music-disc-widget"
+        aria-label="Hộp Nhạc Đồng Hành đang phát"
+        data-testid="music-disc-widget"
       >
-        <div className="music-disc-core">
-          <IconMusicNote size={14} />
-        </div>
-      </div>
-
-      <div className="music-disc-body">
-        <div className="music-disc-meta-row">
-          <div className="music-disc-meta">
-            <strong className="music-disc-title" title={activeMusic.title}>
-              {activeMusic.title}
-            </strong>
-            <span className="music-disc-sub">
-              {activeMusic.artist ? `${activeMusic.artist} · ` : ''}
-              <span className={`music-mood-pill music-mood-pill--${activeMusic.mood}`}>
-                {moodLabel}
-              </span>
-              {playbackState.isDucked && (
-                <span className="music-ducked-tag"> · Giảm nhẹ khi nói</span>
-              )}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="music-disc-btn music-disc-collapse-btn"
-            aria-label="Thu gọn trình phát nhạc"
-            onClick={() => setIsCollapsed(true)}
+        <button
+          type="button"
+          className="bh-music-strip-track"
+          aria-expanded={drawerOpen}
+          title="Mở danh sách hộp nhạc"
+          onClick={() => setDrawerOpen((prev) => !prev)}
+        >
+          <span
+            className={`music-disc-vinyl ${playbackState.isPlaying ? 'is-spinning' : ''}`}
+            aria-hidden="true"
           >
-            <IconChevronDown size={13} />
-          </button>
-        </div>
+            <span className="music-disc-core">
+              <IconMusicNote size={13} />
+            </span>
+          </span>
 
-        <div className="music-disc-progress-row">
-          <span className="music-disc-time">{formatTime(currentTime)}</span>
-          <input
-            type="range"
-            className="music-disc-seek"
-            aria-label="Tua thời gian bài nhạc"
-            min={0}
-            max={totalDuration > 0 ? Math.ceil(totalDuration) : 100}
-            value={totalDuration > 0 ? Math.floor(currentTime) : 0}
-            disabled={totalDuration <= 0 || !onSeek}
-            onChange={(e) => onSeek?.(Number(e.target.value))}
-          />
-          <span className="music-disc-time">{formatTime(totalDuration)}</span>
-        </div>
+          <span className="bh-music-strip-meta">
+            <strong className="bh-music-strip-title" title={activeMusic.title}>
+              {activeMusic.title}
+              {activeMusic.artist ? ` — ${activeMusic.artist}` : ''}
+            </strong>
+            <span className="bh-music-strip-sub">{subText}</span>
+          </span>
+        </button>
 
-        <div className="music-disc-controls">
+        <div className="bh-music-strip-controls">
           <button
             type="button"
             className="music-disc-btn"
@@ -303,19 +345,27 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
           </button>
 
           {onVolumeChange && (
-            <label className="music-disc-volume" aria-label="Âm lượng nhạc nền">
-              <IconVolume size={13} />
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(playbackState.volume * 100)}
-                onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
-              />
-            </label>
+            <input
+              type="range"
+              className="bh-music-strip-vol"
+              aria-label="Âm lượng nhạc nền"
+              min={0}
+              max={100}
+              value={Math.round(playbackState.volume * 100)}
+              onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
+            />
           )}
+
+          <button
+            type="button"
+            className="music-disc-btn"
+            aria-label="Thu gọn trình phát nhạc"
+            onClick={() => setIsCollapsed(true)}
+          >
+            <IconChevronDown size={13} />
+          </button>
         </div>
-      </div>
-    </aside>
+      </aside>
+    </div>
   );
 };

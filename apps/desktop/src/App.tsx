@@ -41,6 +41,12 @@ export function App() {
   const [chatCollapsed, setChatCollapsed] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [rightPanelCollapsed, setRightPanelCollapsed] = useState(true);
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(max-width: 1180px)').matches;
+  });
   const [chatWidthPx, setChatWidthPx] = useState(388);
   const [isResizingChat, setIsResizingChat] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -327,6 +333,34 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(max-width: 1180px)');
+    const update = () => {
+      setIsCompactViewport(mq.matches);
+      if (mq.matches) {
+        setMenuOpen(false);
+      }
+    };
+    update();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    mq.addListener(update);
+    return () => mq.removeListener(update);
+  }, []);
+
+  const handleSelectTab = useCallback(
+    (nextTab: DockTabId) => {
+      setActiveTab(nextTab);
+      setMenuOpen(nextTab !== 'stage' && !isCompactViewport);
+    },
+    [isCompactViewport],
+  );
+
+  useEffect(() => {
     if (activeTab !== 'stage' || !chatCollapsed) {
       setRightPanelCollapsed(true);
     }
@@ -415,9 +449,14 @@ export function App() {
       ? 'Đang khởi chạy…'
       : 'Mất kết nối';
 
+  const isMenuPinned = activeTab !== 'stage' && menuOpen && !isCompactViewport;
+
   return (
     <ToastProvider>
-      <div className={`app-shell ${activeTab !== 'stage' ? 'app-shell--subpage' : ''}`}>
+      <div
+        className={`app-shell ${activeTab !== 'stage' ? 'app-shell--subpage' : ''}`}
+        data-menu-pinned={isMenuPinned ? 'true' : undefined}
+      >
         <ToastViewport />
         <TopGlassHeader
         characterName={characterName}
@@ -435,6 +474,7 @@ export function App() {
         overlayState={overlayState}
         appUpdateStatus={appUpdater.status}
         menuOpen={menuOpen}
+        hideMenuButton={isMenuPinned}
         onToggleMenu={() => setMenuOpen((prev) => !prev)}
         menuButtonRef={menuButtonRef}
         showSceneButton={activeTab === 'stage' && chatCollapsed}
@@ -444,7 +484,7 @@ export function App() {
         onOpenUpdatesTab={() => {
           setSettingsInitialTab('updates');
           setSettingsTabNavNonce((n) => n + 1);
-          setActiveTab('settings');
+          handleSelectTab('settings');
         }}
         onRestartToUpdate={() => {
           void appUpdater.restartToUpdate();
@@ -485,7 +525,7 @@ export function App() {
               onClick={() => {
                 setSettingsInitialTab('voice');
                 setSettingsTabNavNonce((n) => n + 1);
-                setActiveTab('settings');
+                handleSelectTab('settings');
                 clearSoulEngineDegraded();
               }}
             >
@@ -582,7 +622,7 @@ export function App() {
             onCancelTurn={cancelActiveTurn}
             onOpenSettings={() => {
               clearMissingKeyError();
-              setActiveTab('settings');
+              handleSelectTab('settings');
             }}
             onPlaceholderAction={notifyPlaceholder}
           />
@@ -603,7 +643,7 @@ export function App() {
                 type="button"
                 className="settings-primary-btn proactive-notice-btn"
                 onClick={() => {
-                  setActiveTab('stage');
+                  handleSelectTab('stage');
                   dismissProactiveNotice();
                 }}
               >
@@ -653,8 +693,9 @@ export function App() {
 
         <FloatingLeftDock
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={handleSelectTab}
           isOpen={menuOpen}
+          pinnedMode={activeTab !== 'stage' && !isCompactViewport}
           onClose={() => setMenuOpen(false)}
           returnFocusRef={menuButtonRef}
           characterName={characterName}
@@ -728,7 +769,7 @@ export function App() {
             tabNavNonce={settingsTabNavNonce}
             onBackToStage={() => {
               clearMissingKeyError();
-              setActiveTab('stage');
+              handleSelectTab('stage');
             }}
           />
         ) : activeTab === 'character' ? (
@@ -761,11 +802,12 @@ export function App() {
             onPlayMusicEntry={(song) => playMusicEntry(song, 'manual')}
             onStopMusic={() => stopMusic(260)}
             onMusicVolumeSync={setMusicVolume}
-            onOpenSettings={() => setActiveTab('settings')}
-            onBackToStage={() => setActiveTab('stage')}
+            onOpenSettings={() => handleSelectTab('settings')}
+            onBackToStage={() => handleSelectTab('stage')}
           />
         ) : activeTab === 'memory' ? (
           <MemoryPanel
+            characterName={characterName}
             memories={memoryState.memories}
             relationshipProfile={memoryState.relationshipProfile}
             changelog={memoryState.changelog}
@@ -784,7 +826,7 @@ export function App() {
             onUndoChange={memoryState.undoChange}
             onToggleMemoryEnabled={memoryState.toggleMemoryEnabled}
             onExportJson={memoryState.exportJson}
-            onBackToStage={() => setActiveTab('stage')}
+            onBackToStage={() => handleSelectTab('stage')}
           />
         ) : chatCollapsed ? (
           <BlueHourRightPanel
@@ -799,7 +841,7 @@ export function App() {
             triggerRef={sceneButtonRef}
             onSelectScene={selectScene}
             onChangeScrimOpacity={handleBackdropScrimChange}
-            onOpenMemories={() => setActiveTab('memory')}
+            onOpenMemories={() => handleSelectTab('memory')}
           />
         ) : (
           <MessengerChatPanel
@@ -833,7 +875,7 @@ export function App() {
             onResizeKeyDown={handleChatResizeKeyDown}
             onOpenSettings={() => {
               clearMissingKeyError();
-              setActiveTab('settings');
+              handleSelectTab('settings');
             }}
             onPlaceholderAction={notifyPlaceholder}
           />

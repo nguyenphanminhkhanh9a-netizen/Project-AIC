@@ -16,6 +16,7 @@ import type {
   VoicePipelineState,
 } from '../lib/types';
 import { ChatBubble } from './ChatBubble';
+import { IconVolume } from './Icons';
 
 export interface MessengerChatPanelProps {
   characterId?: string;
@@ -229,7 +230,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
       />
 
       <header className="messenger-header">
-        <div className="messenger-header-main">
+        <div className="messenger-header-top">
           <div className="messenger-peer">
             <div className="messenger-avatar-wrap">
               {spriteUrl ? (
@@ -247,83 +248,76 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
             </div>
             <div className="messenger-peer-info">
               <h2 className="messenger-peer-name">{characterDisplayName}</h2>
-              <p className="messenger-peer-status" role="status" aria-live="polite">
+              <p
+                className="messenger-peer-status"
+                role="status"
+                aria-live="polite"
+                data-latency={latencyLabel ?? undefined}
+                title={latencyLabel ? `Độ trễ phản hồi (NFR-03): ${latencyLabel}` : undefined}
+              >
                 {statusLabel}
               </p>
             </div>
           </div>
 
-          <div className="messenger-header-actions">
-            {onToggleMute && (
-              <button
-                type="button"
-                className="messenger-icon-btn"
-                aria-pressed={isMuted}
-                title={isMuted ? 'Bật lại âm thanh giọng nói' : 'Tắt âm thanh giọng nói'}
-                onClick={onToggleMute}
-              >
-                {isMuted ? 'Âm thanh: TẮT' : 'Âm thanh: BẬT'}
-              </button>
-            )}
+          {onCollapseChat && (
             <button
               type="button"
-              className={`messenger-icon-btn ${viewMode === 'history' ? 'messenger-icon-btn--active' : ''}`}
-              aria-pressed={viewMode === 'history'}
-              title="Xem lịch sử các phiên trò chuyện theo ngày"
-              onClick={() => {
-                setViewMode((prev) => (prev === 'chat' ? 'history' : 'chat'));
-              }}
+              className="messenger-collapse-btn"
+              aria-label="Thu gọn khung chat"
+              title="Thu gọn khung chat để đưa nhân vật ra giữa"
+              onClick={onCollapseChat}
             >
-              Lịch sử
+              <span>Thu gọn</span>
+              <span aria-hidden="true">›</span>
             </button>
-            {onNewConversation && (
-              <button
-                type="button"
-                className="messenger-icon-btn"
-                title="Bắt đầu cuộc hội thoại mới"
-                onClick={() => {
-                  setViewMode('chat');
-                  onNewConversation();
-                  focusComposerInput();
-                }}
-              >
-                + Mới
-              </button>
-            )}
-            {onCollapseChat && (
-              <button
-                type="button"
-                className="messenger-icon-btn messenger-collapse-btn"
-                aria-label="Thu gọn khung chat"
-                title="Thu gọn khung chat để đưa nhân vật ra giữa"
-                onClick={onCollapseChat}
-              >
-                »
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
-        {(latencyLabel || viewMode === 'history') && (
-          <div className="messenger-header-sub">
-            {latencyLabel ? (
-              <span
-                className="vn-latency-pill"
-                data-testid="latency-pill"
-                title="Độ trễ phản hồi (NFR-03)"
-              >
-                {latencyLabel}
-              </span>
-            ) : (
-              <span aria-hidden="true" />
-            )}
-            {viewMode === 'history' && (
-              <span className="messenger-history-count">
-                {totalSessionCount} phiên đã lưu
-              </span>
-            )}
-          </div>
-        )}
+        <div className="messenger-header-toolbar">
+          {onToggleMute && (
+            <button
+              type="button"
+              className={`messenger-tool-btn ${!isMuted ? 'is-on' : ''}`}
+              aria-pressed={isMuted}
+              title={isMuted ? 'Bật lại âm thanh giọng nói' : 'Tắt âm thanh giọng nói'}
+              onClick={onToggleMute}
+            >
+              <IconVolume size={13} />
+              <span>{isMuted ? 'Giọng: Tắt' : 'Giọng: Bật'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`messenger-tool-btn ${viewMode === 'history' ? 'messenger-tool-btn--active' : ''}`}
+            aria-pressed={viewMode === 'history'}
+            title="Xem lịch sử các phiên trò chuyện theo ngày"
+            onClick={() => {
+              setViewMode((prev) => (prev === 'chat' ? 'history' : 'chat'));
+            }}
+          >
+            Lịch sử
+          </button>
+          {onNewConversation && (
+            <button
+              type="button"
+              className="messenger-tool-btn"
+              title="Bắt đầu cuộc hội thoại mới"
+              onClick={() => {
+                setViewMode('chat');
+                onNewConversation();
+                focusComposerInput();
+              }}
+            >
+              + Mới
+            </button>
+          )}
+          {viewMode === 'history' && (
+            <span className="messenger-history-count">
+              {totalSessionCount} phiên đã lưu
+            </span>
+          )}
+        </div>
       </header>
 
       {viewMode === 'history' ? (

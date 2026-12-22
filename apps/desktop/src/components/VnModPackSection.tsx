@@ -37,17 +37,18 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
 }) => {
   const isVnMode = character.render_mode === 'vn_layered';
   const [packPathInput, setPackPathInput] = useState('');
+  const [folderEditorOpen, setFolderEditorOpen] = useState(false);
   const [isSavingPack, setIsSavingPack] = useState(false);
   const [isUpdatingOutfit, setIsUpdatingOutfit] = useState(false);
   const archiveInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setPackPathInput('');
+    setFolderEditorOpen(false);
   }, [character.character_id]);
 
   const outfitCount =
     character.vn_outfits?.length ?? readSummaryNumber(character.vn_rig_summary, 'outfit_count');
-  const poseCount = readSummaryNumber(character.vn_rig_summary, 'pose_count');
   const defaultOutfit = readSummaryString(character.vn_rig_summary, 'default_outfit');
   const activeOutfit = character.active_vn_outfit ?? defaultOutfit;
   const scheduleEnabled = Boolean(character.vn_schedule_enabled);
@@ -61,6 +62,7 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
     try {
       const updated = await onConfigureVnPackPath(trimmed);
       setPackPathInput('');
+      setFolderEditorOpen(false);
       onNotify({
         variant: 'success',
         title: `Đã bật gói Visual Novel cho ${updated.display_name}.`,
@@ -173,132 +175,132 @@ export const VnModPackSection: React.FC<VnModPackSectionProps> = ({
   };
 
   return (
-    <section className="vn-mod-pack-card" aria-label="Gói Visual Novel (Mod Pack)">
-      <div className="vn-mod-pack-header">
-        <div className="vn-mod-pack-title-row">
-          <h3 className="settings-section-title">Gói Visual Novel (Mod Pack)</h3>
-          <span
-            className={`vn-mod-pack-badge ${
-              isVnMode ? 'vn-mod-pack-badge--active' : 'vn-mod-pack-badge--static'
-            }`}
-          >
-            {isVnMode ? 'VN 3 lớp · Đang bật' : 'Ảnh tĩnh mặc định'}
+    <section className="bh-char-section" aria-label="Trang phục & gói Visual Novel">
+      <h3 className="bh-section-heading">
+        <span className="bh-section-heading-text">trang phục &amp; gói visual novel</span>
+        <span className="bh-section-heading-line" aria-hidden="true" />
+      </h3>
+
+      <div className="bh-hairline-row">
+        <div className="bh-hairline-copy">
+          <span className="bh-hairline-title">Gói đang dùng</span>
+          <span className="bh-hairline-sub">
+            {isVnMode
+              ? `${character.vn_pack_folder_name ?? 'gói mặc định'} · ${outfitCount} trang phục`
+              : 'Chưa cài gói mở rộng'}
           </span>
         </div>
-
-        {isVnMode && (
-          <div className="vn-mod-pack-meta-chips">
-            {character.vn_pack_folder_name && (
-              <span className="vn-mod-pack-meta-chip">{character.vn_pack_folder_name}</span>
-            )}
-            <span className="vn-mod-pack-meta-chip">{outfitCount} trang phục</span>
-            <span className="vn-mod-pack-meta-chip">{poseCount} tư thế</span>
-          </div>
-        )}
-      </div>
-
-      <div className="vn-mod-pack-input-row">
-        <input
-          type="text"
-          className="settings-input vn-mod-pack-input"
-          aria-label="Đường dẫn thư mục gói Visual Novel"
-          placeholder="Ví dụ: D:\Characters\miku-vn-pack"
-          value={packPathInput}
-          disabled={isSavingPack}
-          onChange={(e) => setPackPathInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              void handleApplyPack();
-            }
-          }}
-        />
-        <button
-          type="button"
-          className="btn-primary-sakura vn-mod-pack-apply-btn"
-          disabled={isSavingPack || packPathInput.trim().length === 0 || !onConfigureVnPackPath}
-          onClick={() => void handleApplyPack()}
-        >
-          {isSavingPack ? 'Đang nạp...' : 'Áp dụng gói VN'}
-        </button>
-        <input
-          ref={archiveInputRef}
-          type="file"
-          accept=".aicpack,.zip"
-          hidden
-          aria-label="Chọn file gói .aicpack hoặc .zip"
-          onChange={(e) => void handleImportArchiveChange(e)}
-        />
-        <button
-          type="button"
-          className="overlay-btn-secondary vn-mod-pack-import-btn"
-          disabled={isSavingPack || !onImportVnPackArchive}
-          onClick={() => archiveInputRef.current?.click()}
-        >
-          Nhập file .aicpack / .zip
-        </button>
         {isVnMode && (
           <button
             type="button"
-            className="overlay-btn-secondary vn-mod-pack-clear-btn"
+            className="bh-text-action"
             disabled={isSavingPack || !onConfigureVnPackPath}
             onClick={() => void handleClearPack()}
           >
-            Gỡ gói VN
+            gỡ
           </button>
         )}
       </div>
 
-      {isVnMode && (
-        <div className="vn-mod-pack-controls">
-          {character.vn_outfits && character.vn_outfits.length > 0 && (
-            <div className="vn-mod-pack-outfits-wrap">
-              <div className="wardrobe-section-label">
-                TRANG PHỤC ({character.vn_outfits.length} BỘ)
-              </div>
-              <div className="vn-mod-pack-outfits">
-                {character.vn_outfits.map((outfit) => {
-                  const isActive = !scheduleEnabled && activeOutfit === outfit.outfit_id;
-                  return (
-                    <button
-                      key={outfit.outfit_id}
-                      type="button"
-                      className={`wardrobe-chip ${isActive ? 'wardrobe-chip--active' : ''}`}
-                      aria-pressed={isActive}
-                      disabled={isUpdatingOutfit || !onSelectVnOutfit}
-                      onClick={() => void handleSelectOutfit(outfit.outfit_id)}
-                    >
-                      {outfit.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+      {isVnMode && character.vn_outfits && character.vn_outfits.length > 0 && (
+        <div className="bh-outfit-row" role="group" aria-label="Chọn trang phục">
+          {character.vn_outfits.map((outfit) => {
+            const isActive = !scheduleEnabled && activeOutfit === outfit.outfit_id;
+            return (
+              <button
+                key={outfit.outfit_id}
+                type="button"
+                className={`bh-chip ${isActive ? 'is-active' : ''}`}
+                aria-pressed={isActive}
+                disabled={isUpdatingOutfit || !onSelectVnOutfit}
+                onClick={() => void handleSelectOutfit(outfit.outfit_id)}
+              >
+                {outfit.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-          <label className="vn-toggle-switch">
+      {isVnMode && (
+        <div className="bh-hairline-row">
+          <div className="bh-hairline-copy">
+            <span className="bh-hairline-title">Tự đổi trang phục theo giờ</span>
+            <span className="bh-hairline-sub">
+              {scheduleEnabled
+                ? 'sáng 6–12h · chiều 12–17h · hoàng hôn · đêm'
+                : 'đang giữ cố định trang phục bạn chọn'}
+            </span>
+          </div>
+          <label className="bh-switch-label">
             <input
               type="checkbox"
-              className="vn-toggle-switch-input"
+              role="switch"
+              aria-checked={scheduleEnabled}
+              aria-label="Tự đổi trang phục theo khung giờ"
+              className="bh-switch-input"
               checked={scheduleEnabled}
               disabled={isUpdatingOutfit || !onSelectVnOutfit}
               onChange={(e) => void handleToggleSchedule(e.target.checked)}
             />
-            <span
-              className={`vn-toggle-switch-track ${scheduleEnabled ? 'is-on' : ''}`}
-              aria-hidden="true"
-            >
-              <span className="vn-toggle-switch-thumb" />
-            </span>
-            <span className="vn-toggle-switch-copy">
-              <span className="vn-toggle-switch-title">Tự đổi trang phục theo khung giờ</span>
-              <span className="vn-toggle-switch-sub">
-                {scheduleEnabled
-                  ? 'Sáng 6–12h · Chiều 12–17h · Hoàng hôn 17–20h · Đêm 20–6h'
-                  : 'Đang giữ cố định trang phục bạn chọn'}
-              </span>
-            </span>
           </label>
+        </div>
+      )}
+
+      <input
+        ref={archiveInputRef}
+        type="file"
+        accept=".aicpack,.zip"
+        hidden
+        aria-label="Chọn file gói .aicpack hoặc .zip"
+        onChange={(e) => void handleImportArchiveChange(e)}
+      />
+
+      <div className="bh-modpack-actions">
+        <button
+          type="button"
+          className="bh-pill-outline"
+          disabled={isSavingPack || !onImportVnPackArchive}
+          onClick={() => archiveInputRef.current?.click()}
+        >
+          nhập gói .aicpack
+        </button>
+        <button
+          type="button"
+          className="bh-pill-subtle"
+          aria-expanded={folderEditorOpen}
+          disabled={isSavingPack}
+          onClick={() => setFolderEditorOpen((prev) => !prev)}
+        >
+          chọn thư mục…
+        </button>
+      </div>
+
+      {folderEditorOpen && (
+        <div className="bh-inline-path-row">
+          <input
+            type="text"
+            className="bh-line-input"
+            aria-label="Đường dẫn thư mục gói Visual Novel"
+            placeholder="Ví dụ: D:\Characters\miku-vn-pack"
+            value={packPathInput}
+            disabled={isSavingPack}
+            onChange={(e) => setPackPathInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleApplyPack();
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="bh-pill-outline"
+            disabled={isSavingPack || packPathInput.trim().length === 0 || !onConfigureVnPackPath}
+            onClick={() => void handleApplyPack()}
+          >
+            {isSavingPack ? 'đang nạp…' : 'áp dụng'}
+          </button>
         </div>
       )}
     </section>

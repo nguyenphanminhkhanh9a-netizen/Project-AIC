@@ -194,12 +194,12 @@ describe('M3 Task 3.1: Expressive Visuals, Overlay Auto-Fade & CharactersPanel',
       />,
     );
 
-    expect(screen.getByText('Nhân vật & Visual Novel Studio')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'nhân vật' })).toBeInTheDocument();
     expect(screen.getByText('Nakano Miku')).toBeInTheDocument();
-    expect(screen.getByText('Giọng nói: Sẵn sàng')).toBeInTheDocument();
-    expect(screen.getByText('Chế độ ảnh tĩnh dự phòng')).toBeInTheDocument();
+    expect(screen.getByText(/giọng nói sẵn sàng/i)).toBeInTheDocument();
+    expect(screen.getByText(/Chế độ ảnh chuẩn/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Ngại ngùng/i }));
+    fireEvent.click(screen.getByRole('button', { name: /ngại ngùng/i }));
     expect(onSelectEmotion).toHaveBeenCalledWith('shy');
   });
 });

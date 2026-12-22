@@ -375,8 +375,11 @@ describe('Streaming Audio Queue, Echo Guard & NFR-03 Latency (M2 Task 2.2)', () 
       fireEvent.click(screen.getByRole('button', { name: 'Mở khung chat' }));
     });
 
-    // NFR-03 latency badge rendered cleanly
-    expect(screen.getByTestId('latency-pill').textContent).toBe('STT 0.4s · LLM 1.1s · TTS 0.6s');
+    // NFR-03 latency stored cleanly in status tooltip/data-latency (no noisy header pill)
+    expect(screen.queryByTestId('latency-pill')).toBeNull();
+    const peerStatus = document.querySelector('.messenger-peer-status') as HTMLElement;
+    expect(peerStatus).toHaveAttribute('data-latency', 'STT 0.4s · LLM 1.1s · TTS 0.6s');
+    expect(peerStatus).toHaveAttribute('title', 'Độ trễ phản hồi (NFR-03): STT 0.4s · LLM 1.1s · TTS 0.6s');
 
     // While Miku is speaking and Echo Guard is ON, RMS 0.04 must NOT trigger barge-in
     currentRms = 0.04;

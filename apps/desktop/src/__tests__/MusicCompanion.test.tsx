@@ -74,9 +74,9 @@ describe('MusicDiscWidget', () => {
     );
 
     expect(screen.getByTestId('music-disc-widget')).toBeInTheDocument();
-    expect(screen.getByText('Midnight Rain')).toBeInTheDocument();
-    expect(screen.getByText('Êm dịu')).toBeInTheDocument();
-    expect(screen.getByText(/Giảm nhẹ khi nói/)).toBeInTheDocument();
+    expect(screen.getByText(/Midnight Rain/)).toBeInTheDocument();
+    expect(screen.getByText(/Êm dịu/)).toBeInTheDocument();
+    expect(screen.getByText(/Giảm nhẹ khi nói/i)).toBeInTheDocument();
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
 
     fireEvent.click(screen.getByLabelText('Tạm dừng nhạc'));
@@ -173,7 +173,7 @@ describe('SongbookSection (Hộp Nhạc Đồng Hành)', () => {
       expect(screen.getByText(/Sakura Study/)).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Hộp Nhạc Đồng Hành')).toBeInTheDocument();
+    expect(screen.getByText('hộp nhạc đồng hành')).toBeInTheDocument();
     expect(screen.getByText(/MyMusic/)).toBeInTheDocument();
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
 
@@ -189,7 +189,7 @@ describe('SongbookSection (Hộp Nhạc Đồng Hành)', () => {
     });
 
     // Play button triggers callback
-    fireEvent.click(screen.getByRole('button', { name: /Phát/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^phát$/i }));
     expect(onPlayMusicEntry).toHaveBeenCalledTimes(1);
   });
 });
@@ -368,7 +368,8 @@ describe('Round 2 UI Regression Guards', () => {
     // Builtin track mood select must be disabled
     expect(screen.getByLabelText('Đổi tâm trạng cho Default Theme')).toBeDisabled();
 
-    // Clicking "Quét thư mục" with empty input rescans via GET without wiping local_music_dir
+    // Open folder editor via "đổi", then click "Quét thư mục" with empty input to rescan via GET without wiping local_music_dir
+    fireEvent.click(screen.getByRole('button', { name: 'đổi' }));
     const callsBefore = getCalls;
     fireEvent.click(screen.getByRole('button', { name: 'Quét thư mục' }));
     await waitFor(() => {

@@ -44,6 +44,10 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
 
     await user.click(within(nav).getByRole('button', { name: 'Ký ức' }));
     expect(onSelectTab).toHaveBeenCalledWith('memory');
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.click(within(nav).getByRole('button', { name: 'Sân khấu' }));
+    expect(onSelectTab).toHaveBeenCalledWith('stage');
     expect(onClose).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -449,5 +453,37 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     // Clicking "Hiện Sticker" row inside popover triggers onToggleOverlay
     await user.click(screen.getByRole('button', { name: 'Hiện Sticker' }));
     expect(onToggleOverlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders FloatingLeftDock in pinnedMode without scrim, aria-modal, or Escape-to-close', async () => {
+    const user = userEvent.setup();
+    const onSelectTab = vi.fn();
+    const onClose = vi.fn();
+
+    const { container } = render(
+      <FloatingLeftDock
+        activeTab="memory"
+        onSelectTab={onSelectTab}
+        isOpen={true}
+        pinnedMode={true}
+        onClose={onClose}
+        characterName="Nakano Miku"
+        activeMemoryCount={12}
+      />,
+    );
+
+    expect(container.querySelector('.bh-drawer-scrim')).toBeNull();
+    const navAside = screen.getByRole('navigation', { name: 'Menu điều hướng' });
+    expect(navAside).toHaveClass('bh-dashboard-drawer--pinned');
+    expect(navAside).not.toHaveAttribute('aria-modal');
+
+    // Escape does not close pinned menu
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Selecting another subpage does not auto-close pinned menu
+    await user.click(screen.getByRole('button', { name: 'Nhân vật' }));
+    expect(onSelectTab).toHaveBeenCalledWith('character');
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
