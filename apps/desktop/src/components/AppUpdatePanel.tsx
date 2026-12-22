@@ -95,34 +95,36 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
       </div>
 
       <div className="updater-meta-card">
-        <div className="updater-meta-row">
-          <div className="updater-meta-item">
-            <IconShield size={15} />
-            <span>
+        <div className="bh-setting-row">
+          <div className="bh-setting-row-copy">
+            <span className="bh-setting-row-title">
+              <IconShield size={14} />{' '}
               {status.signingConfigured
                 ? 'Xác thực chữ ký số ed25519 đã kích hoạt'
                 : 'Chế độ phát triển (chưa gắn khóa chữ ký số)'}
             </span>
+            {status.lastCheckedAt && (
+              <span className="bh-setting-row-sub">
+                Kiểm tra lần cuối: {status.lastCheckedAt}
+              </span>
+            )}
           </div>
-          {status.lastCheckedAt && (
-            <span className="updater-last-checked">
-              Kiểm tra lần cuối: {status.lastCheckedAt}
-            </span>
-          )}
+          <div className="bh-setting-row-control">
+            <label className="bh-switch-label">
+              <span>Tự động kiểm tra bản cập nhật khi mở ứng dụng</span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="bh-switch-input"
+                aria-checked={status.autoCheckOnStartup}
+                checked={status.autoCheckOnStartup}
+                onChange={(e) => {
+                  void onToggleAutoCheck(e.target.checked);
+                }}
+              />
+            </label>
+          </div>
         </div>
-
-        <label className="disclosure-checkbox-row">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-checked={status.autoCheckOnStartup}
-            checked={status.autoCheckOnStartup}
-            onChange={(e) => {
-              void onToggleAutoCheck(e.target.checked);
-            }}
-          />
-          <span>Tự động kiểm tra bản cập nhật khi mở ứng dụng</span>
-        </label>
       </div>
 
       {status.state === 'unconfigured' && (

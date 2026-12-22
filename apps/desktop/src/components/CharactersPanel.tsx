@@ -402,6 +402,77 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           </div>
 
           {character && (
+            <div className="wardrobe-top-card wardrobe-controls-card">
+              <div className="wardrobe-control-col">
+                <div className="wardrobe-section-label">THỬ BIỂU CẢM</div>
+                <div className="wardrobe-chip-grid">
+                  {(character?.render_mode === 'vn_layered'
+                    ? VN_MOOD_EMOTION_SLOTS
+                    : dynamicEmotionList
+                  ).map((emotionKey) => {
+                    const isSelected = activeEmotion === emotionKey;
+                    return (
+                      <button
+                        key={emotionKey}
+                        type="button"
+                        className={`wardrobe-chip ${isSelected ? 'wardrobe-chip--active' : ''}`}
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          onSelectEmotion?.(emotionKey);
+                        }}
+                      >
+                        {EMOTION_LABELS_VI[emotionKey] ?? emotionKey}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {onSelectScene && (
+                <div className="wardrobe-control-col">
+                  <div className="wardrobe-section-label">KHUNG CẢNH SÂN KHẤU</div>
+                  <div className="bh-scene-swatch-grid">
+                    {SCENE_OPTIONS.map((sceneOpt) => {
+                      const isActiveScene = activeScene === sceneOpt.id;
+                      return (
+                        <button
+                          key={sceneOpt.id}
+                          type="button"
+                          className={`bh-scene-swatch ${isActiveScene ? 'bh-scene-swatch--active' : ''}`}
+                          aria-pressed={isActiveScene}
+                          onClick={() => onSelectScene(sceneOpt.id)}
+                        >
+                          <span
+                            className={`bh-scene-swatch-preview stage-scene--${sceneOpt.id}`}
+                            aria-hidden="true"
+                          />
+                          <span className="bh-scene-swatch-label">{sceneOpt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {character && character.render_mode !== 'vn_layered' ? (
+            <div className="wardrobe-static-fallback-card" aria-label="Chế độ ảnh tĩnh dự phòng">
+              <h3 className="settings-section-title">Chế độ ảnh tĩnh dự phòng</h3>
+              <p className="wardrobe-static-fallback-desc">
+                Nhân vật hiện đang dùng bộ ảnh tĩnh mặc định. Hãy nạp gói Visual Novel (.aicpack
+                hoặc thư mục) ở mục trên để mở khóa chớp mắt, nhép môi và 9 biểu cảm đầy đủ.
+              </p>
+            </div>
+          ) : !character ? (
+            <div className="journal-empty">
+              Đang tải dữ liệu gói nhân vật từ Backend sidecar…
+            </div>
+          ) : null}
+        </div>
+
+        <div className="characters-studio-right">
+          {character && (
             <VnModPackSection
               character={character}
               onConfigureVnPackPath={onConfigureVnPackPath}
@@ -432,71 +503,6 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
             onNotify={handleSongbookNotify}
           />
 
-          <div className="wardrobe-top-card wardrobe-controls-card">
-            <div className="wardrobe-control-col">
-              <div className="wardrobe-section-label">THỬ BIỂU CẢM &amp; CẢNH NỀN</div>
-              <div className="wardrobe-chip-grid">
-                {(character?.render_mode === 'vn_layered'
-                  ? VN_MOOD_EMOTION_SLOTS
-                  : dynamicEmotionList
-                ).map((emotionKey) => {
-                  const isSelected = activeEmotion === emotionKey;
-                  return (
-                    <button
-                      key={emotionKey}
-                      type="button"
-                      className={`wardrobe-chip ${isSelected ? 'wardrobe-chip--active' : ''}`}
-                      aria-pressed={isSelected}
-                      onClick={() => {
-                        onSelectEmotion?.(emotionKey);
-                      }}
-                    >
-                      {EMOTION_LABELS_VI[emotionKey] ?? emotionKey}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {onSelectScene && (
-              <div className="wardrobe-control-col">
-                <div className="wardrobe-section-label">CẢNH NỀN SÂN KHẤU</div>
-                <div className="wardrobe-chip-grid">
-                  {SCENE_OPTIONS.map((sceneOpt) => {
-                    const isActiveScene = activeScene === sceneOpt.id;
-                    return (
-                      <button
-                        key={sceneOpt.id}
-                        type="button"
-                        className={`wardrobe-chip ${isActiveScene ? 'wardrobe-chip--active' : ''}`}
-                        aria-pressed={isActiveScene}
-                        onClick={() => onSelectScene(sceneOpt.id)}
-                      >
-                        {sceneOpt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {character && character.render_mode !== 'vn_layered' ? (
-            <div className="wardrobe-static-fallback-card" aria-label="Chế độ ảnh tĩnh dự phòng">
-              <h3 className="settings-section-title">Chế độ ảnh tĩnh dự phòng</h3>
-              <p className="wardrobe-static-fallback-desc">
-                Nhân vật hiện đang dùng bộ ảnh tĩnh mặc định. Hãy nạp gói Visual Novel (.aicpack
-                hoặc thư mục) ở mục trên để mở khóa chớp mắt, nhép môi và 9 biểu cảm đầy đủ.
-              </p>
-            </div>
-          ) : !character ? (
-            <div className="journal-empty">
-              Đang tải dữ liệu gói nhân vật từ Backend sidecar…
-            </div>
-          ) : null}
-        </div>
-
-        <div className="characters-studio-right">
           <VnLivePreviewCard
             character={character}
             activeEmotion={activeEmotion}

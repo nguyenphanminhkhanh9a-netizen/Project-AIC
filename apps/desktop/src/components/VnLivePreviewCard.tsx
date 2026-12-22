@@ -164,7 +164,7 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
 
         <button
           type="button"
-          className="btn-primary-sakura vn-live-preview-stage-btn"
+          className="overlay-btn-secondary vn-live-preview-stage-btn"
           onClick={onBackToStage}
         >
           Mở toàn màn hình Sân khấu

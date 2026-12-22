@@ -84,6 +84,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   onToggleClickThrough,
 }) => {
   const [clockText, setClockText] = useState(() => formatClockHHMM(new Date()));
+  const [popoverDismissed, setPopoverDismissed] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -91,6 +92,25 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
     }, 30_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const showContextualStickerControls = overlayState.visible || overlayState.clickThrough;
+
+  useEffect(() => {
+    setPopoverDismissed(false);
+  }, [overlayState.visible, overlayState.clickThrough]);
+
+  useEffect(() => {
+    if (!showContextualStickerControls || popoverDismissed) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPopoverDismissed(true);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showContextualStickerControls, popoverDismissed]);
 
   const isOnline = sidecarState === 'ready' && health?.status === 'healthy';
   const pillClass = isOnline
@@ -120,8 +140,6 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   const technicalTooltip = `Sidecar ${host ?? '127.0.0.1'}${port ? `:${port}` : ''}${
     wsConnected ? ' · WS' : ''
   } · ${langParts.join('/')} · ${effectiveMode}`;
-
-  const showContextualStickerControls = overlayState.visible || overlayState.clickThrough;
 
   return (
     <header className="top-header">
@@ -189,41 +207,86 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
         )}
 
         <div className="overlay-controls-group" aria-label="Điều khiển Sticker Overlay">
-          {showContextualStickerControls && (
-            <>
-              <button
-                type="button"
-                className={`overlay-toggle-chip ${overlayState.alwaysOnTop ? 'overlay-toggle-chip--active' : ''}`}
-                aria-pressed={overlayState.alwaysOnTop}
-                title="Giữ Sticker luôn nổi trên cùng"
-                onClick={onToggleAlwaysOnTop}
-              >
-                <IconPin size={12} />
-                <span>Luôn nổi</span>
-              </button>
-
-              <button
-                type="button"
-                className={`overlay-toggle-chip ${overlayState.clickThrough ? 'overlay-toggle-chip--active' : ''}`}
-                aria-pressed={overlayState.clickThrough}
-                title="Khóa chạm xuyên chuột vào Sticker (tắt tại đây nếu muốn kéo thả lại)"
-                onClick={onToggleClickThrough}
-              >
-                <IconMouseLock size={12} />
-                <span>Khóa chạm</span>
-              </button>
-            </>
-          )}
-
           <button
             type="button"
             className="overlay-btn bh-header-text-btn"
             aria-pressed={overlayState.visible}
-            onClick={onToggleOverlay}
+            aria-expanded={showContextualStickerControls && !popoverDismissed}
+            onClick={() => {
+              setPopoverDismissed(false);
+              onToggleOverlay();
+            }}
           >
             <span>{overlayState.visible ? 'Ẩn Sticker' : 'Mở Sticker'}</span>
             <span className="bh-header-caret" aria-hidden="true">▾</span>
           </button>
+
+          {showContextualStickerControls && !popoverDismissed && (
+            <div
+              className="bh-sticker-popover"
+              role="region"
+              aria-label="Tùy chọn Sticker trên màn hình"
+            >
+              <div className="bh-sticker-popover-title">Sticker trên màn hình</div>
+
+              <div className="bh-sticker-popover-status">
+                <span className="bh-sticker-popover-label">Hiện Sticker</span>
+                <span
+                  className={`bh-switch ${overlayState.visible ? 'bh-switch--on' : ''}`}
+                  aria-hidden="true"
+                >
+                  <span className="bh-switch-thumb" />
+                </span>
+              </div>
+
+              <button
+                type="button"
+                className={`bh-sticker-popover-row overlay-toggle-chip ${
+                  overlayState.alwaysOnTop ? 'overlay-toggle-chip--active' : ''
+                }`}
+                aria-pressed={overlayState.alwaysOnTop}
+                title="Giữ Sticker luôn nổi trên cùng"
+                onClick={onToggleAlwaysOnTop}
+              >
+                <span className="bh-sticker-popover-row-text">
+                  <IconPin size={12} />
+                  <span>Luôn nổi</span>
+                </span>
+                <span
+                  className={`bh-switch ${overlayState.alwaysOnTop ? 'bh-switch--on' : ''}`}
+                  aria-hidden="true"
+                >
+                  <span className="bh-switch-thumb" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`bh-sticker-popover-row overlay-toggle-chip ${
+                  overlayState.clickThrough ? 'overlay-toggle-chip--active' : ''
+                }`}
+                aria-pressed={overlayState.clickThrough}
+                title="Khóa chạm xuyên chuột vào Sticker (tắt tại đây nếu muốn kéo thả lại)"
+                onClick={onToggleClickThrough}
+              >
+                <span className="bh-sticker-popover-row-main">
+                  <span className="bh-sticker-popover-row-text">
+                    <IconMouseLock size={12} />
+                    <span>Khóa chạm</span>
+                  </span>
+                  <span className="bh-sticker-popover-sub">
+                    bật thì không kéo Sticker được
+                  </span>
+                </span>
+                <span
+                  className={`bh-switch ${overlayState.clickThrough ? 'bh-switch--on' : ''}`}
+                  aria-hidden="true"
+                >
+                  <span className="bh-switch-thumb" />
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </header>

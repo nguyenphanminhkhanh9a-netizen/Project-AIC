@@ -6,6 +6,9 @@ import { OverlayDismissApp } from './OverlayDismissApp';
 import './styles/tokens.css';
 import './styles/global.css';
 import './styles/blue-hour.css';
+import './styles/blue-hour-chat.css';
+import './styles/blue-hour-pages.css';
+import './styles/blue-hour-settings.css';
 
 const windowRole = new URLSearchParams(window.location.search).get('window');
 const isOverlayWindow = windowRole === 'overlay';

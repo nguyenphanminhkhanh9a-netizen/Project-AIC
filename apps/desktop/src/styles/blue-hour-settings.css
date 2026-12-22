@@ -1,0 +1,808 @@
+/* ============================================================================
+ * PROJECT AIC — BLUE HOUR v2 SETTINGS PANELS LAYER
+ * Owned exclusively by Worker 3 (Brain, Voice & Mic, Reminders, Sticker, Updates).
+ * Editorial hairline rows, zero heavy boxes, zero box-shadow, zero native grey buttons.
+ * ============================================================================ */
+
+/* ── Panel Shell & Header ─────────────────────────────────────────────────── */
+.dock-panel-overlay.settings-byok-panel {
+  box-shadow: none;
+}
+
+.settings-byok-panel button,
+.settings-byok-panel input,
+.settings-byok-panel select {
+  appearance: none;
+  -webkit-appearance: none;
+  box-shadow: none;
+  font-family: var(--font-sans);
+}
+
+.settings-byok-panel .settings-header-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.settings-byok-panel .panel-heading {
+  font-family: var(--font-serif);
+  font-size: 36px;
+  font-weight: 300;
+  line-height: 1.1;
+  color: var(--text-primary);
+  margin: 0 0 6px;
+}
+
+.settings-byok-panel .overlay-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.settings-byok-panel .overlay-btn-secondary:hover:not(:disabled) {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.settings-byok-panel .overlay-btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── Two-Column Settings Shell ────────────────────────────────────────────── */
+.settings-byok-panel .settings-shell {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 720px);
+  gap: 44px;
+  align-items: start;
+}
+
+.settings-byok-panel .settings-sidebar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.settings-byok-panel .settings-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-byok-panel .settings-nav-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.settings-byok-panel .settings-nav-item:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.settings-byok-panel .settings-nav-item--active {
+  color: var(--text-primary);
+  border-left-color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.settings-byok-panel .settings-nav-icon {
+  display: none;
+}
+
+.settings-byok-panel .settings-nav-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-byok-panel .settings-nav-title {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.settings-byok-panel .settings-nav-sub {
+  font-size: 11px;
+  font-weight: 300;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.settings-byok-panel .settings-vault-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 0 0;
+  margin-top: 4px;
+  border: 0;
+  border-top: 1px solid var(--bh-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 300;
+  line-height: 1.5;
+  box-shadow: none;
+}
+
+.settings-byok-panel .settings-vault-icon {
+  display: none;
+}
+
+.settings-byok-panel .settings-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+/* ── Flatten All Legacy Section/Form/Card Containers ─────────────────────── */
+.settings-byok-panel .settings-section,
+.settings-byok-panel .settings-byok-form,
+.settings-byok-panel .proactive-section,
+.settings-byok-panel .proactive-settings-form,
+.settings-byok-panel .proactive-subsection,
+.settings-byok-panel .proactive-reminder-form,
+.settings-byok-panel .updater-panel,
+.settings-byok-panel .updater-meta-card,
+.settings-byok-panel .updater-release-card,
+.settings-byok-panel .updater-progress-card,
+.settings-byok-panel .updater-status-card,
+.settings-byok-panel .updater-changelog-card,
+.settings-byok-panel .settings-ok-bar,
+.settings-byok-panel .settings-advanced-wrap,
+.settings-byok-panel .onnx-studio-stack,
+.settings-byok-panel .onnx-post-import-hint,
+.settings-byok-panel .proactive-eval-summary {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.settings-byok-panel .settings-section {
+  padding: 0 0 12px;
+  border-bottom: 0;
+}
+
+.settings-byok-panel .settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 0 12px;
+  margin-bottom: 0;
+}
+
+.settings-byok-panel .settings-section-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+  margin: 0 0 3px;
+}
+
+.settings-byok-panel .settings-section-subtitle {
+  font-size: 12px;
+  font-weight: 300;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.45;
+}
+
+/* ── 2 Clean AI Source Cards (Brain Tab) ──────────────────────────────────── */
+.settings-byok-panel .settings-mode-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 4px 0 16px;
+}
+
+.settings-byok-panel .access-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.settings-byok-panel .access-mode-card:hover {
+  border-color: var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.settings-byok-panel .access-mode-card.active {
+  border-color: var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.settings-byok-panel .access-mode-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.settings-byok-panel .access-mode-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.settings-byok-panel .access-mode-badge {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: transparent;
+}
+
+.settings-byok-panel .access-mode-card.active .access-mode-badge {
+  color: var(--text-secondary);
+  border-color: var(--bh-line-strong);
+}
+
+.settings-byok-panel .access-mode-desc {
+  font-size: 12px;
+  font-weight: 300;
+  color: var(--text-muted);
+  line-height: 1.45;
+  margin: 0;
+}
+
+/* ── Editorial 1px Hairline Rows ──────────────────────────────────────────── */
+.bh-settings-group-label {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-muted);
+  letter-spacing: 0.03em;
+  padding: 20px 0 8px;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.bh-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 13px 0;
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+  background: transparent;
+}
+
+.bh-setting-row--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.bh-setting-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+}
+
+.bh-setting-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bh-setting-row-title {
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+
+.bh-setting-row-sub {
+  font-size: 12px;
+  font-weight: 300;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.bh-setting-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+/* ── Compact Inputs, Selects, Buttons in Hairline Rows ────────────────────── */
+.settings-byok-panel .settings-input,
+.settings-byok-panel .settings-select,
+.bh-inline-input,
+.bh-inline-select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 400;
+  outline: none;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.settings-byok-panel .settings-input:focus,
+.settings-byok-panel .settings-select:focus,
+.bh-inline-input:focus,
+.bh-inline-select:focus {
+  border-color: var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.bh-inline-select option,
+.settings-byok-panel .settings-select option {
+  background: #0b1322;
+  color: var(--text-primary);
+}
+
+.bh-inline-input--sm {
+  width: 78px;
+  text-align: center;
+  font-family: var(--font-mono);
+}
+
+.bh-inline-input--md {
+  width: 190px;
+}
+
+.bh-inline-input--lg {
+  width: 240px;
+}
+
+.settings-byok-panel .settings-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-invert-bg);
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.settings-byok-panel .settings-primary-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.settings-byok-panel .settings-primary-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.settings-byok-panel .settings-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.settings-byok-panel .settings-icon-btn:hover:not(:disabled) {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.settings-byok-panel .settings-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(214, 147, 141, 0.35);
+  background: transparent;
+  color: var(--status-error);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.settings-byok-panel .settings-danger-btn:hover:not(:disabled) {
+  background: rgba(214, 147, 141, 0.08);
+}
+
+.settings-byok-panel .settings-external-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.settings-byok-panel .settings-external-link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+/* ── Pill Toggle Switch ───────────────────────────────────────────────────── */
+.bh-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.bh-switch-input {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+  flex-shrink: 0;
+}
+
+.bh-switch-input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition: transform 150ms ease, background 150ms ease;
+}
+
+.bh-switch-input:checked {
+  background: var(--bh-invert-bg);
+  border-color: var(--bh-invert-bg);
+}
+
+.bh-switch-input:checked::after {
+  transform: translateX(16px);
+  background: var(--bh-invert-ink);
+}
+
+/* ── Status Chips & Pills ─────────────────────────────────────────────────── */
+.settings-byok-panel .settings-status-chip,
+.settings-byok-panel .onnx-status-pill,
+.settings-byok-panel .proactive-status-pill,
+.settings-byok-panel .proactive-decision-pill,
+.settings-byok-panel .capability-tag,
+.settings-byok-panel .memory-meta-pill,
+.settings-byok-panel .proactive-reason-pill,
+.settings-byok-panel .updater-version-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.settings-byok-panel .onnx-status-pill--ok,
+.settings-byok-panel .proactive-decision--delivered {
+  color: var(--status-online);
+  border-color: rgba(143, 179, 160, 0.35);
+}
+
+.settings-byok-panel .onnx-status-pill--warn,
+.settings-byok-panel .proactive-decision--deferred {
+  color: var(--status-warn);
+  border-color: rgba(217, 188, 130, 0.35);
+}
+
+.settings-byok-panel .settings-status-chip--error,
+.settings-byok-panel .proactive-decision--dropped {
+  color: var(--status-error);
+  border-color: rgba(214, 147, 141, 0.35);
+}
+
+/* ── Segmented Flat Pills (STT Mode, Prosody Mode, Proactive Toggles) ─────── */
+.bh-segmented-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bh-segmented-btn,
+.settings-byok-panel .onnx-prosody-mode-btn,
+.settings-byok-panel .proactive-toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.bh-segmented-btn.active,
+.settings-byok-panel .onnx-prosody-mode-btn.is-active,
+.settings-byok-panel .proactive-toggle-chip--on {
+  border-color: var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+/* ── Collapsible Advanced Sections ────────────────────────────────────────── */
+.bh-advanced-details {
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+  padding: 12px 0;
+  background: transparent;
+}
+
+.bh-advanced-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.bh-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.bh-advanced-summary:hover {
+  color: var(--text-secondary);
+}
+
+.settings-byok-panel .settings-advanced-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.settings-byok-panel .settings-advanced-toggle:hover {
+  color: var(--text-secondary);
+}
+
+.settings-byok-panel .settings-advanced-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-byok-panel .settings-advanced-body {
+  padding: 12px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: transparent;
+  border: 0;
+}
+
+.settings-byok-panel .onnx-advanced-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--bh-line);
+  background: transparent;
+}
+
+.settings-byok-panel .onnx-advanced-group-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.settings-byok-panel .settings-runtime-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding-top: 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+/* ── Proactive & Reminders Flat Rows ──────────────────────────────────────── */
+.settings-byok-panel .proactive-list,
+.settings-byok-panel .proactive-events-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.settings-byok-panel .proactive-card,
+.settings-byok-panel .proactive-event-row,
+.settings-byok-panel .journal-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 0;
+  border: 0;
+  border-bottom: 1px solid var(--bh-line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-byok-panel .journal-empty {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.settings-byok-panel .proactive-card-top,
+.settings-byok-panel .proactive-event-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.settings-byok-panel .proactive-card-title {
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.settings-byok-panel .memory-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-byok-panel .btn-glass-subtle,
+.settings-byok-panel .btn-glass-danger {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.settings-byok-panel .btn-glass-subtle:hover:not(:disabled) {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.settings-byok-panel .btn-glass-danger {
+  color: var(--status-error);
+  border-color: rgba(214, 147, 141, 0.35);
+}
+
+/* ── Updater Flat Rows ────────────────────────────────────────────────────── */
+.settings-byok-panel .updater-meta-card,
+.settings-byok-panel .updater-status-card,
+.settings-byok-panel .updater-release-card,
+.settings-byok-panel .updater-progress-card,
+.settings-byok-panel .updater-changelog-card {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.settings-byok-panel .updater-status-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-byok-panel .updater-progress-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.settings-byok-panel .updater-progress-fill {
+  height: 100%;
+  background: var(--bh-invert-bg);
+}
+
+.settings-byok-panel .settings-guide-list {
+  margin: 0;
+  padding: 12px 0 12px 18px;
+  border-bottom: 1px solid var(--bh-line);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 300;
+  line-height: 1.65;
+}
+
+@media (max-width: 980px) {
+  .settings-byok-panel .settings-shell {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .settings-byok-panel .settings-sidebar {
+    position: static;
+  }
+  .settings-byok-panel .settings-mode-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
