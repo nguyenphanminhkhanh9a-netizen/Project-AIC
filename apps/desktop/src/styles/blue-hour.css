@@ -7,6 +7,7 @@
 /* ---------- 0. Global Calm Base & Safe Chrome Resets ---------- */
 html,
 body {
+  color-scheme: dark;
   background: var(--bh-sky-1);
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -1447,29 +1448,24 @@ body {
 }
 
 .messenger-composer {
-  border-top: 0;
+  border-top: 1px solid var(--bh-line);
   background: transparent;
-  padding: 12px 20px 20px;
+  padding: 12px 20px 18px;
 }
 
-.messenger-composer-bar {
+.messenger-composer .composer-input {
   border-radius: 0;
   border: 0;
   border-bottom: 1px solid var(--bh-line-strong);
-  background: transparent;
-  padding: 6px 0;
-}
-
-.composer-input {
-  border-radius: 0;
-  border: 0;
+  padding: 8px 2px;
   background: transparent;
   color: var(--text-primary);
   font-weight: 300;
+  transition: border-color 160ms ease;
 }
 
-.composer-input:focus {
-  border-color: transparent;
+.messenger-composer .composer-input:focus {
+  border-bottom-color: var(--text-primary);
   box-shadow: none;
   outline: none;
 }
@@ -1962,6 +1958,18 @@ select.settings-input {
 .memory-textarea:focus {
   border-color: var(--bh-line-strong);
   box-shadow: none;
+}
+
+.settings-select option,
+select.settings-input option {
+  background: var(--bh-sky-1);
+  color: var(--text-primary);
+}
+
+/* High-contrast dark thumb on light monochrome switch track when toggled ON */
+.vn-toggle-switch-track.is-on .vn-toggle-switch-thumb,
+.wardrobe-switch-track.is-on .wardrobe-switch-thumb {
+  background: var(--bh-invert-ink);
 }
 
 .settings-advanced-toggle {
