@@ -7,6 +7,7 @@ export interface FloatingLeftDockProps {
   activeTab: DockTabId;
   onSelectTab: (tab: DockTabId) => void;
   isOpen?: boolean;
+  pinnedMode?: boolean;
   onClose?: () => void;
   returnFocusRef?: React.RefObject<HTMLButtonElement>;
   characterName?: string;
@@ -27,6 +28,7 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
   activeTab,
   onSelectTab,
   isOpen = true,
+  pinnedMode = false,
   onClose,
   returnFocusRef,
   characterName = 'Nakano Miku',
@@ -41,6 +43,10 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
   const shortName = resolveCharacterShortName(characterName);
 
   useEffect(() => {
+    if (pinnedMode) {
+      wasOpenRef.current = isOpen;
+      return;
+    }
     if (isOpen) {
       const firstTarget =
         drawerRef.current?.querySelector<HTMLElement>('button[aria-current="page"]') ??
@@ -50,10 +56,10 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
       returnFocusRef?.current?.focus();
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, returnFocusRef]);
+  }, [isOpen, pinnedMode, returnFocusRef]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || pinnedMode) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -84,7 +90,7 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, pinnedMode, onClose]);
 
   if (!isOpen) {
     return null;
@@ -129,12 +135,14 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
 
   const handleSelect = (tab: DockTabId) => {
     onSelectTab(tab);
-    onClose?.();
+    if (!pinnedMode && tab === 'stage') {
+      onClose?.();
+    }
   };
 
   return (
     <>
-      {onClose && (
+      {!pinnedMode && onClose && (
         <div
           className="bh-drawer-scrim"
           aria-hidden="true"
@@ -144,9 +152,9 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
       <aside
         ref={drawerRef}
         id="bh-dashboard-drawer"
-        className="left-dock bh-dashboard-drawer"
-        role="dialog"
-        aria-modal={onClose ? 'true' : undefined}
+        className={`left-dock bh-dashboard-drawer ${pinnedMode ? 'bh-dashboard-drawer--pinned' : ''}`}
+        role={pinnedMode ? 'navigation' : 'dialog'}
+        aria-modal={!pinnedMode && onClose ? 'true' : undefined}
         aria-label="Menu điều hướng"
       >
         <div className="bh-drawer-head">

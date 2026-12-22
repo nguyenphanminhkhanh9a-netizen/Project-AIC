@@ -100,75 +100,78 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
   const effectiveMouthLevel: MouthLevel = isLipSyncTesting ? previewMouthLevel : mouthLevel;
 
   return (
-    <aside className="vn-live-preview-card" aria-label="Xem trước trực tiếp nhân vật">
-      <div className="vn-live-preview-header">
-        <span className="vn-live-preview-eyebrow">XEM TRƯỚC TRỰC TIẾP</span>
-        <span className="vn-live-preview-sync-pill">
-          <span className="vn-live-preview-sync-dot" aria-hidden="true" />
-          <span>Đồng bộ Sân khấu</span>
-        </span>
-      </div>
+    <aside className="bh-preview-section" aria-label="Xem trước trực tiếp nhân vật">
+      <h3 className="bh-section-heading">
+        <span className="bh-section-heading-text">xem trước trực tiếp</span>
+        <span className="bh-section-heading-line" aria-hidden="true" />
+      </h3>
 
-      <div className={`vn-live-preview-viewport stage-scene--${activeScene}`}>
-        <div className="vn-live-preview-sprite-box">
-          {canRenderVn && character && activeVnState && loadVnAssetBlob ? (
-            <VnLayeredSprite
-              vnState={activeVnState}
-              characterId={character.character_id}
-              characterName={character.display_name}
-              emotionLabel={emotionLabel}
-              isSpeaking={effectiveIsSpeaking}
-              mouthLevel={effectiveMouthLevel}
-              loadVnAssetBlob={loadVnAssetBlob}
-              className="vn-live-preview-layered"
-            />
-          ) : spriteUrl ? (
-            <img
-              src={spriteUrl}
-              alt={`${character?.display_name ?? 'Nhân vật'} (${emotionLabel})`}
-              className="vn-live-preview-static-img"
-              draggable={false}
-            />
-          ) : (
-            <div className="vn-live-preview-empty">Đang tải khung xem trước…</div>
-          )}
+      <div className="bh-preview-frame">
+        <div className={`bh-preview-viewport stage-scene--${activeScene}`}>
+          <span className="bh-preview-sync-pill">
+            <span className="bh-preview-sync-dot" aria-hidden="true" />
+            <span>Đồng bộ Sân khấu</span>
+          </span>
+
+          <div className="bh-preview-sprite-box">
+            {canRenderVn && character && activeVnState && loadVnAssetBlob ? (
+              <VnLayeredSprite
+                vnState={activeVnState}
+                characterId={character.character_id}
+                characterName={character.display_name}
+                emotionLabel={emotionLabel}
+                isSpeaking={effectiveIsSpeaking}
+                mouthLevel={effectiveMouthLevel}
+                loadVnAssetBlob={loadVnAssetBlob}
+                className="vn-live-preview-layered"
+              />
+            ) : spriteUrl ? (
+              <img
+                src={spriteUrl}
+                alt={`${character?.display_name ?? 'Nhân vật'} (${emotionLabel})`}
+                className="bh-preview-static-img"
+                draggable={false}
+              />
+            ) : (
+              <div className="bh-preview-empty">Đang tải khung xem trước…</div>
+            )}
+          </div>
+
+          <div className="bh-preview-meta-pill">{pillLabel}</div>
         </div>
 
-        <div className="vn-live-preview-pill">{pillLabel}</div>
-      </div>
+        <div className="bh-preview-actions">
+          {isVnMode ? (
+            <div className="bh-preview-vn-btns">
+              <button
+                type="button"
+                className="bh-pill-subtle"
+                disabled={!onCycleVnVariant || !activeVnState}
+                onClick={() => onCycleVnVariant?.()}
+              >
+                Đổi dáng / ánh mắt
+              </button>
+              <button
+                type="button"
+                className={`bh-pill-subtle ${isLipSyncTesting ? 'is-active' : ''}`}
+                aria-pressed={isLipSyncTesting}
+                disabled={!activeVnState}
+                onClick={() => setIsLipSyncTesting((prev) => !prev)}
+              >
+                Thử nhép môi
+              </button>
+            </div>
+          ) : (
+            <span className="bh-preview-static-note">
+              Chế độ ảnh chuẩn · nhập gói .aicpack bên dưới để bật nháy mắt &amp; nhép môi
+            </span>
+          )}
 
-      <div className="vn-live-preview-actions">
-        {isVnMode && (
-          <div className="vn-live-preview-vn-btns">
-            <button
-              type="button"
-              className="overlay-btn-secondary vn-live-preview-action-btn"
-              disabled={!onCycleVnVariant || !activeVnState}
-              onClick={() => onCycleVnVariant?.()}
-            >
-              Đổi dáng / ánh mắt
-            </button>
-            <button
-              type="button"
-              className={`overlay-btn-secondary vn-live-preview-action-btn ${
-                isLipSyncTesting ? 'is-active' : ''
-              }`}
-              aria-pressed={isLipSyncTesting}
-              disabled={!activeVnState}
-              onClick={() => setIsLipSyncTesting((prev) => !prev)}
-            >
-              Thử nhép môi
-            </button>
-          </div>
-        )}
-
-        <button
-          type="button"
-          className="overlay-btn-secondary vn-live-preview-stage-btn"
-          onClick={onBackToStage}
-        >
-          Mở toàn màn hình Sân khấu
-        </button>
+          <button type="button" className="bh-preview-stage-link" onClick={onBackToStage}>
+            <span>Mở Sân khấu</span>
+            <span aria-hidden="true">›</span>
+          </button>
+        </div>
       </div>
     </aside>
   );

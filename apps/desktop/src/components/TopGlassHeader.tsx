@@ -35,6 +35,7 @@ interface TopGlassHeaderProps {
   overlayState: OverlayState;
   appUpdateStatus?: AppUpdateStatus | null;
   menuOpen?: boolean;
+  hideMenuButton?: boolean;
   onToggleMenu?: () => void;
   menuButtonRef?: React.RefObject<HTMLButtonElement>;
   showSceneButton?: boolean;
@@ -81,6 +82,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   overlayState,
   appUpdateStatus = null,
   menuOpen = false,
+  hideMenuButton = false,
   onToggleMenu,
   menuButtonRef,
   showSceneButton = false,
@@ -168,7 +170,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   return (
     <header className="top-header">
       <div className="brand-group">
-        {onToggleMenu && (
+        {onToggleMenu && !hideMenuButton && (
           <button
             ref={menuButtonRef}
             type="button"

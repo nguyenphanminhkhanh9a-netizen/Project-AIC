@@ -531,7 +531,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders live Bond Lv, bond_xp progress, and top active memories in Nhân vật & Ký ức without FloatingRightHud or M2 Preview fallbacks', async () => {
+  it('renders live journey stats and top active memories in Nhân vật & Ký ức without Bond Lv or M2 Preview fallbacks', async () => {
     const store = createInitialStore();
     vi.stubGlobal('fetch', installStatefulFetchStub(store));
     const user = userEvent.setup();
@@ -540,23 +540,14 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     expect(screen.queryByLabelText('Bảng trạng thái đồng hành')).not.toBeInTheDocument();
 
-    // Bond Lv & progressbar in Nhân vật tab
+    // Nhân vật tab opens with pinned menu & zero Bond Lv
     await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
     const charPanel = await screen.findByLabelText('Hồ sơ nhân vật');
-    await waitFor(() => {
-      expect(within(charPanel).getByText('Thân thiết Lv.4')).toBeInTheDocument();
-    });
+    expect(within(charPanel).getByText('đang ở cùng bạn')).toBeInTheDocument();
+    expect(within(charPanel).queryByText(/Thân thiết Lv/i)).not.toBeInTheDocument();
 
-    const progress = within(charPanel).getByRole('progressbar', {
-      name: 'Độ thân thiết Nakano Miku',
-    });
-    expect(progress).toHaveAttribute('aria-valuenow', '64');
-    const fill = progress.querySelector('.bond-fill') as HTMLElement;
-    expect(fill).toHaveStyle({ width: '64%' });
-
-    // Memories in Ký ức tab
-    await user.click(screen.getByRole('button', { name: /Menu/i }));
+    // Switch directly to Ký ức via pinned menu (no need to re-click Menu)
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const memPanel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
     await waitFor(() => {
@@ -564,15 +555,17 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
         within(memPanel).getByText(/Thích uống matcha latte ít đường vào buổi chiều/),
       ).toBeInTheDocument();
       expect(within(memPanel).getByText(/Đang ôn thi JLPT N2 trong năm nay/)).toBeInTheDocument();
+      expect(within(memPanel).getByText('18')).toBeInTheDocument();
+      expect(within(memPanel).getByText('trò chuyện')).toBeInTheDocument();
     });
 
-    // Ensure legacy M2 static fallbacks are completely gone
+    // Ensure Bond Lv and legacy M2 static fallbacks are completely gone
     expect(screen.queryByText(/M2 Preview/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Bond Lv\.3/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Bond Lv/i)).not.toBeInTheDocument();
     expect(screen.queryByText('78%')).not.toBeInTheDocument();
   });
 
-  it('shows Bond Lv.2 and paused switch in Ký ức when memory_enabled is false', async () => {
+  it('shows paused switch in Ký ức when memory_enabled is false', async () => {
     const store = createInitialStore({
       profile: {
         character_id: 'miku_nakano',
@@ -595,7 +588,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
     await waitFor(() => {
-      expect(within(panel).getByText(/Bond Lv\.2/)).toBeInTheDocument();
+      expect(within(panel).getByText('5')).toBeInTheDocument();
       expect(
         within(panel).getByRole('switch', { name: 'Bật/Tắt ghi nhớ tự động' }),
       ).toHaveAttribute('aria-checked', 'false');
@@ -614,12 +607,13 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
 
     // 1. Create manual memory (memory_key hidden -> always null)
-    await user.selectOptions(within(panel).getByLabelText('Loại ký ức'), 'routine');
+    const typeRadios = within(panel).getByRole('radiogroup', { name: 'Loại ký ức' });
+    await user.click(within(typeRadios).getByRole('radio', { name: 'thói quen' }));
     await user.type(
       within(panel).getByLabelText('Nội dung ký ức'),
       'Thường nghe nhạc lofi lúc 22h tối',
     );
-    await user.click(within(panel).getByRole('button', { name: 'Lưu ký ức' }));
+    await user.click(within(panel).getByRole('button', { name: /^lưu$/i }));
 
     await waitFor(() => {
       expect(store.createBodies.length).toBe(1);
@@ -648,7 +642,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     await user.selectOptions(within(panel).getByLabelText('Lọc theo trạng thái'), 'active');
     const typeFilterGroup = within(panel).getByRole('group', { name: 'Lọc theo loại' });
-    await user.click(within(typeFilterGroup).getByRole('button', { name: 'Thói quen' }));
+    await user.click(within(typeFilterGroup).getByRole('button', { name: 'thói quen' }));
     await waitFor(() => {
       expect(
         store.listCalls.some(
@@ -661,7 +655,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     // Reset filter to all
     await user.selectOptions(within(panel).getByLabelText('Lọc theo trạng thái'), 'all');
-    await user.click(within(typeFilterGroup).getByRole('button', { name: 'Tất cả' }));
+    await user.click(within(typeFilterGroup).getByRole('button', { name: 'tất cả' }));
     await waitFor(() => {
       expect(within(panel).getByText('Đang ôn thi JLPT N2 trong năm nay')).toBeInTheDocument();
     });
@@ -670,12 +664,12 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     const targetCard = within(panel)
       .getByText('Thường nghe nhạc lofi lúc 22h tối')
       .closest('article') as HTMLElement;
-    await user.click(within(targetCard).getByRole('button', { name: 'Sửa' }));
+    await user.click(within(targetCard).getByRole('button', { name: 'sửa' }));
 
-    const editTextarea = within(panel).getByLabelText('Chỉnh sửa nội dung ký ức');
-    await user.clear(editTextarea);
-    await user.type(editTextarea, 'Thường nghe nhạc jazz nhẹ lúc 22h30');
-    await user.click(within(panel).getByRole('button', { name: 'Lưu' }));
+    const editInput = within(panel).getByLabelText('Chỉnh sửa nội dung ký ức');
+    await user.clear(editInput);
+    await user.type(editInput, 'Thường nghe nhạc jazz nhẹ lúc 22h30');
+    await user.click(within(targetCard).getByRole('button', { name: 'lưu' }));
 
     await waitFor(() => {
       expect(store.patchBodies.length).toBe(1);
@@ -692,7 +686,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     const editedCard = within(panel)
       .getByText('Thường nghe nhạc jazz nhẹ lúc 22h30')
       .closest('article') as HTMLElement;
-    await user.click(within(editedCard).getByRole('button', { name: 'Xóa' }));
+    await user.click(within(editedCard).getByRole('button', { name: 'xoá' }));
 
     await waitFor(() => {
       expect(store.deletedIds).toContain(store.memories[0].id);
@@ -720,7 +714,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     const sensitiveInput = 'AIzaSyFakeSecretKey1234567890';
     await user.type(within(panel).getByLabelText('Nội dung ký ức'), sensitiveInput);
-    await user.click(within(panel).getByRole('button', { name: 'Lưu ký ức' }));
+    await user.click(within(panel).getByRole('button', { name: /^lưu$/i }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/bộ lọc an toàn/i);
@@ -752,15 +746,15 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     expect(changelogToggle).toHaveAttribute('aria-expanded', 'false');
     await user.click(changelogToggle);
     expect(changelogToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(within(panel).getByText(/Đã thêm · Tự động/)).toBeInTheDocument();
-    await user.click(within(panel).getByRole('button', { name: 'Hoàn tác' }));
+    expect(within(panel).getByText(/Đã thêm · tự động/i)).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: /^hoàn tác$/i }));
 
     await waitFor(() => {
       expect(store.undoLogIds).toEqual(['log-1']);
       expect(
         within(panel).getByText('Thích uống trà xanh rang hojicha vào buổi tối'),
       ).toBeInTheDocument();
-      expect(within(panel).getByText(/Đã hoàn tác · Bạn/)).toBeInTheDocument();
+      expect(within(panel).getByText(/Đã hoàn tác · bạn/i)).toBeInTheDocument();
     });
 
     // 2. Toggle memory_enabled -> PATCH /api/v1/memories/settings
@@ -783,7 +777,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     createObjSpy.mockClear();
     revokeObjSpy.mockClear();
 
-    await user.click(within(panel).getByRole('button', { name: /Sao lưu \(\.json\)/i }));
+    await user.click(within(panel).getByRole('button', { name: /sao lưu \.json/i }));
 
     await waitFor(() => {
       expect(store.exportCalls).toBe(1);
@@ -806,7 +800,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
     await waitFor(() => {
-      expect(within(panel).getByText(/Bond Lv\.4/)).toBeInTheDocument();
+      expect(within(panel).getByText('18')).toBeInTheDocument();
     });
 
     const listCallsBeforeTurn = store.listCalls.length;
@@ -860,7 +854,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     await waitFor(() => {
       expect(store.listCalls.length).toBeGreaterThan(listCallsBeforeTurn);
-      expect(within(panel).getByText(/Bond Lv\.5/)).toBeInTheDocument();
+      expect(within(panel).getByText('19')).toBeInTheDocument();
       expect(within(panel).getByText('Thích đi dạo công viên cuối tuần')).toBeInTheDocument();
     });
   });

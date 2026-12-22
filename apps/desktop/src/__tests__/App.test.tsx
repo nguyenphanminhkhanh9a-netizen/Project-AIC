@@ -259,11 +259,11 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
 
     await user.click(screen.getByRole('button', { name: /Menu/i }));
     await user.click(screen.getByRole('button', { name: /Nhân vật/i }));
-    expect(screen.getByText('Nhân vật & Visual Novel Studio')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'nhân vật' })).toBeInTheDocument();
 
-    await user.click(screen.getAllByRole('button', { name: 'Vui vẻ' })[0]);
+    await user.click(screen.getAllByRole('button', { name: /vui vẻ/i })[0]);
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: 'Vui vẻ' })[0]).toHaveAttribute(
+      expect(screen.getAllByRole('button', { name: /vui vẻ/i })[0]).toHaveAttribute(
         'aria-pressed',
         'true',
       );

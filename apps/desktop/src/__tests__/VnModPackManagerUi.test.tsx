@@ -156,18 +156,19 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       />,
     );
 
-    expect(screen.getByText('Ảnh tĩnh mặc định')).toBeInTheDocument();
-    expect(screen.getByText('Chế độ ảnh tĩnh dự phòng')).toBeInTheDocument();
+    expect(screen.getByText('Chưa cài gói mở rộng')).toBeInTheDocument();
+    expect(screen.getByText(/Chế độ ảnh chuẩn/i)).toBeInTheDocument();
     expect(screen.queryByText(/Tự tìm ảnh mới/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Tự tách nền/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Mở lại ảnh đã ẩn/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Xoay vòng ảnh mới/i)).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: 'chọn thư mục…' }));
     const input = screen.getByLabelText('Đường dẫn thư mục gói Visual Novel');
     fireEvent.change(input, { target: { value: 'D:\\Characters\\miku-vn-pack' } });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Áp dụng gói VN' }));
+      fireEvent.click(screen.getByRole('button', { name: 'áp dụng' }));
     });
 
     expect(onConfigureVnPackPath).toHaveBeenCalledWith('D:\\Characters\\miku-vn-pack');
@@ -202,22 +203,19 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       />,
     );
 
-    expect(screen.getByText('VN 3 lớp · Đang bật')).toBeInTheDocument();
-    expect(screen.getByText('miku-vn-pack')).toBeInTheDocument();
-    expect(screen.getByText('2 trang phục')).toBeInTheDocument();
-    expect(screen.getByText('6 tư thế')).toBeInTheDocument();
+    expect(screen.getByText(/miku-vn-pack · 2 trang phục/)).toBeInTheDocument();
 
     // 9 mood buttons are rendered in VN mode
     for (const label of [
-      'Bình tĩnh',
-      'Vui vẻ',
-      'Ngại ngùng',
-      'Giận dỗi',
-      'An ủi',
-      'Buồn bã',
-      'Ngạc nhiên',
-      'Suy nghĩ',
-      'Tức giận',
+      /^bình tĩnh$/i,
+      /^vui vẻ$/i,
+      /^ngại ngùng$/i,
+      /^giận dỗi$/i,
+      /^an ủi$/i,
+      /^buồn$/i,
+      /^ngạc nhiên$/i,
+      /^suy nghĩ$/i,
+      /^tức giận$/i,
     ]) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
     }
@@ -234,25 +232,26 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
     expect(onSelectVnOutfit).toHaveBeenCalledWith('bluedress_day', false);
 
     // Schedule toggle
-    const scheduleCheckbox = screen.getByRole('checkbox', {
+    const scheduleSwitch = screen.getByRole('switch', {
       name: /Tự đổi trang phục theo khung giờ/i,
     });
     await act(async () => {
-      fireEvent.click(scheduleCheckbox);
+      fireEvent.click(scheduleSwitch);
     });
     expect(onSelectVnOutfit).toHaveBeenCalledWith(null, true);
 
     // Error toast on invalid VN pack path (first mock call rejects 400)
+    fireEvent.click(screen.getByRole('button', { name: 'chọn thư mục…' }));
     const input = screen.getByLabelText('Đường dẫn thư mục gói Visual Novel');
     fireEvent.change(input, { target: { value: 'D:\\Invalid\\Path' } });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Áp dụng gói VN' }));
+      fireEvent.click(screen.getByRole('button', { name: 'áp dụng' }));
     });
     expect(screen.getByText(/Thư mục thiếu vn_rig\.json/i)).toBeInTheDocument();
 
     // Clear VN pack (second mock call resolves static)
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Gỡ gói VN' }));
+      fireEvent.click(screen.getByRole('button', { name: 'gỡ' }));
     });
     expect(onConfigureVnPackPath).toHaveBeenLastCalledWith(null);
   });
@@ -449,14 +448,14 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       />,
     );
 
-    expect(screen.getByText('XEM TRƯỚC TRỰC TIẾP')).toBeInTheDocument();
+    expect(screen.getByText('xem trước trực tiếp')).toBeInTheDocument();
     expect(screen.getByText('Đồng bộ Sân khấu')).toBeInTheDocument();
     expect(screen.getByText('Đồng phục · Bình tĩnh')).toBeInTheDocument();
-    expect(screen.getByText('TRANG PHỤC (2 BỘ)')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Chọn trang phục' })).toBeInTheDocument();
 
     const cycleBtn = screen.getByRole('button', { name: 'Đổi dáng / ánh mắt' });
     const lipSyncBtn = screen.getByRole('button', { name: 'Thử nhép môi' });
-    const stageBtn = screen.getByRole('button', { name: 'Mở toàn màn hình Sân khấu' });
+    const stageBtn = screen.getByRole('button', { name: /Mở Sân khấu/i });
 
     expect(cycleBtn).toBeInTheDocument();
     expect(lipSyncBtn).toHaveAttribute('aria-pressed', 'false');
@@ -492,13 +491,13 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       />,
     );
 
-    expect(screen.getByText('XEM TRƯỚC TRỰC TIẾP')).toBeInTheDocument();
+    expect(screen.getByText('xem trước trực tiếp')).toBeInTheDocument();
     expect(screen.getByText('Sora Kurosaki · Bình tĩnh')).toBeInTheDocument();
     const previewImg = screen.getByAltText('Sora Kurosaki (Bình tĩnh)') as HTMLImageElement;
     expect(previewImg).toHaveAttribute('src', 'blob:sora-static');
     expect(screen.queryByRole('button', { name: 'Đổi dáng / ánh mắt' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Thử nhép môi' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Mở toàn màn hình Sân khấu' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Mở Sân khấu/i })).toBeInTheDocument();
   });
 
   it('toggles schedule switch ON/OFF with dynamic subtitle and clears schedule when selecting outfit', async () => {
@@ -524,11 +523,11 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       />,
     );
 
-    const toggleOff = screen.getByRole('checkbox', {
+    const toggleOff = screen.getByRole('switch', {
       name: /Tự đổi trang phục theo khung giờ/i,
     }) as HTMLInputElement;
     expect(toggleOff.checked).toBe(false);
-    expect(screen.getByText('Đang giữ cố định trang phục bạn chọn')).toBeInTheDocument();
+    expect(screen.getByText('đang giữ cố định trang phục bạn chọn')).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(toggleOff);
@@ -550,12 +549,12 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
       />,
     );
 
-    const toggleOn = screen.getByRole('checkbox', {
+    const toggleOn = screen.getByRole('switch', {
       name: /Tự đổi trang phục theo khung giờ/i,
     }) as HTMLInputElement;
     expect(toggleOn.checked).toBe(true);
     expect(
-      screen.getByText('Sáng 6–12h · Chiều 12–17h · Hoàng hôn 17–20h · Đêm 20–6h'),
+      screen.getByText('sáng 6–12h · chiều 12–17h · hoàng hôn · đêm'),
     ).toBeInTheDocument();
 
     await act(async () => {

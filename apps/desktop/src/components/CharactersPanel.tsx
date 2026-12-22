@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { resolveCharacterShortKanji } from '../lib/characterDisplay';
+import { resolveCharacterShortKanji, resolveCharacterShortName } from '../lib/characterDisplay';
 import type {
   ActiveMusicState,
   CharacterAssetSummary,
@@ -77,7 +77,19 @@ const VN_MOOD_EMOTION_SLOTS: EmotionKey[] = [
   'angry',
 ];
 
-const EMOTION_LABELS_VI: Record<string, string> = {
+const EMOTION_LABELS_LOWER: Record<string, string> = {
+  neutral: 'bình tĩnh',
+  shy: 'ngại ngùng',
+  happy: 'vui vẻ',
+  pout: 'giận dỗi',
+  comforting: 'an ủi',
+  sad: 'buồn',
+  surprised: 'ngạc nhiên',
+  thinking: 'suy nghĩ',
+  angry: 'tức giận',
+};
+
+const EMOTION_LABELS_PREVIEW: Record<string, string> = {
   neutral: 'Bình tĩnh',
   shy: 'Ngại ngùng',
   happy: 'Vui vẻ',
@@ -90,21 +102,10 @@ const EMOTION_LABELS_VI: Record<string, string> = {
 };
 
 const SCENE_OPTIONS: Array<{ id: ScenePresetId; label: string }> = [
-  { id: 'default', label: 'Đêm hoa anh đào' },
-  { id: 'cozy_study', label: 'Góc học tập đêm' },
-  { id: 'sunset_warm', label: 'Hoàng hôn ấm' },
+  { id: 'default', label: 'giờ xanh' },
+  { id: 'cozy_study', label: 'sương mù' },
+  { id: 'sunset_warm', label: 'hoàng hôn' },
 ];
-
-function formatVoiceChipLabel(status: OnnxVoicePackStatus): string {
-  switch (status) {
-    case 'configured':
-      return 'Giọng nói: Sẵn sàng';
-    case 'failed':
-      return 'Giọng nói: Cần kiểm tra';
-    default:
-      return 'Giọng nói: Chưa cấu hình';
-  }
-}
 
 function isVariantAsset(asset: CharacterAssetSummary): boolean {
   return asset.tags.includes('variant') || /_v\d+$/.test(asset.asset_id);
@@ -128,7 +129,6 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   activeCharacterId,
   activeEmotion,
   activeScene = 'default',
-  relationshipProfile = null,
   onnxVoicePackStatus,
   onSelectEmotion,
   onSwitchCharacter,
@@ -160,6 +160,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   }, [character, characters]);
 
   const currentCharacterId = activeCharacterId ?? character?.character_id ?? 'miku_nakano';
+  const currentShortName = resolveCharacterShortName(character?.display_name ?? 'Nakano Miku');
   const [switchingCharacterId, setSwitchingCharacterId] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<StatusToastState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -186,20 +187,18 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     [],
   );
 
-  // Dynamically combine core emotion list with any extra emotions present in assets
   const dynamicEmotionList = useMemo(() => {
     const seen = new Set<string>(EMOTION_SLOTS);
     const list: EmotionKey[] = [...EMOTION_SLOTS];
     for (const asset of assets) {
       if (asset.emotion && !seen.has(asset.emotion)) {
         seen.add(asset.emotion);
-        list.push(asset.emotion);
+        list.push(asset.emotion as EmotionKey);
       }
     }
     return list;
   }, [assets]);
 
-  // Load companion avatars for the switcher cards
   useEffect(() => {
     if (!onLoadThumbnail) {
       setThumbnails({});
@@ -258,9 +257,6 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     };
   }, [availableCharacters, onLoadThumbnail]);
 
-  const activeBondLevel = relationshipProfile?.bond_level ?? 1;
-  const activeBondXp = Math.max(0, Math.min(100, Math.round(relationshipProfile?.bond_xp ?? 0)));
-
   const handleSwitchCharacter = async (targetCharacterId: string) => {
     if (!onSwitchCharacter || targetCharacterId === currentCharacterId) {
       return;
@@ -281,27 +277,20 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
       className="dock-panel-overlay characters-panel"
       aria-label="Hồ sơ nhân vật"
     >
-      <div className="characters-panel-header">
-        <div>
-          <h2 className="characters-panel-title">Nhân vật &amp; Visual Novel Studio</h2>
-          <p className="characters-panel-sub">
-            Chọn người đồng hành, nạp gói Visual Novel và thử nhanh biểu cảm trực tiếp
+      <header className="bh-page-head">
+        <div className="bh-page-head-copy">
+          <h2 className="bh-page-title">nhân vật</h2>
+          <p className="bh-page-sub">
+            Chọn người đồng hành, thử biểu cảm, đổi trang phục, khung cảnh và hộp nhạc.
           </p>
         </div>
-        <div className="characters-header-actions">
-          <button
-            type="button"
-            className={`voice-pack-pill status-${onnxVoicePackStatus}`}
-            onClick={onOpenSettings}
-          >
-            {formatVoiceChipLabel(onnxVoicePackStatus)}
-          </button>
-          <button type="button" className="overlay-btn-secondary" onClick={onBackToStage}>
-            <IconArrowLeft size={14} />
+        <div className="bh-page-head-actions">
+          <button type="button" className="bh-ghost-pill" onClick={onBackToStage}>
+            <IconArrowLeft size={13} />
             <span>Quay lại Sân khấu</span>
           </button>
         </div>
-      </div>
+      </header>
 
       {errorMessage && (
         <FloatingToastBanner
@@ -324,11 +313,15 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
         />
       )}
 
-      <div className="characters-studio-layout">
-        <div className="characters-studio-left">
-          <div className="wardrobe-top-card" aria-label="Bộ chọn nhân vật">
-            <div className="wardrobe-section-label">NGƯỜI ĐỒNG HÀNH</div>
-            <div className="companion-cards-grid">
+      <div className="char-grid">
+        <div className="char-left-col">
+          <section className="bh-char-section" aria-label="Bộ chọn nhân vật">
+            <h3 className="bh-section-heading">
+              <span className="bh-section-heading-text">người đồng hành</span>
+              <span className="bh-section-heading-line" aria-hidden="true" />
+            </h3>
+
+            <div className="bh-char-cards-grid">
               {availableCharacters.map((pack) => {
                 const isSelected = pack.character_id === currentCharacterId;
                 const isSwitching = switchingCharacterId === pack.character_id;
@@ -337,141 +330,140 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                   ? thumbnails[`${pack.character_id}:${avatarAsset.asset_id}`]
                   : undefined;
                 const initials = resolveCharacterShortKanji(pack.character_id, pack.display_name);
-                const packBondLevel = isSelected ? activeBondLevel : 1;
-                const packBondXp = isSelected ? activeBondXp : 0;
+                const voiceReady = isSelected && onnxVoicePackStatus === 'configured';
 
                 return (
                   <article
                     key={pack.character_id}
-                    className={`companion-card ${isSelected ? 'companion-card--active' : ''}`}
+                    className={`bh-char-card ${isSelected ? 'is-active' : ''}`}
                     aria-label={`Thẻ nhân vật ${pack.display_name}`}
                   >
-                    <div className="companion-card-top">
-                      <div className="companion-avatar-box">
-                        {avatarUrl ? (
-                          <img
-                            src={avatarUrl}
-                            alt={pack.display_name}
-                            className="companion-avatar-img"
-                          />
-                        ) : (
-                          <span className="companion-avatar-fallback">{initials}</span>
-                        )}
-                      </div>
-                      <div className="companion-identity">
-                        <div className="companion-name-row">
-                          <strong className="companion-name">{pack.display_name}</strong>
-                          {isSelected ? (
-                            <span className="character-active-badge">Đang chọn</span>
-                          ) : (
-                            onSwitchCharacter && (
-                              <button
-                                type="button"
-                                className="companion-switch-btn"
-                                disabled={switchingCharacterId !== null}
-                                onClick={() => {
-                                  void handleSwitchCharacter(pack.character_id);
-                                }}
-                              >
-                                {isSwitching ? 'Đang chuyển…' : 'Chuyển sang'}
-                              </button>
-                            )
-                          )}
-                        </div>
-                        <p className="companion-desc">{pack.description}</p>
-                      </div>
+                    <div className="bh-char-portrait">
+                      {avatarUrl ? (
+                        <img
+                          src={avatarUrl}
+                          alt={pack.display_name}
+                          className="bh-char-portrait-img"
+                        />
+                      ) : (
+                        <span className="bh-char-portrait-kanji">{initials}</span>
+                      )}
                     </div>
 
-                    <div className="companion-bond-row">
-                      <span className="companion-bond-label">Thân thiết Lv.{packBondLevel}</span>
-                      <div
-                        className="bond-track companion-bond-track"
-                        role="progressbar"
-                        aria-label={`Độ thân thiết ${pack.display_name}`}
-                        aria-valuenow={packBondXp}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
+                    <div className="bh-char-card-body">
+                      <strong className="bh-char-card-name">{pack.display_name}</strong>
+
+                      {isSelected ? (
+                        <span className="bh-char-card-status">đang ở cùng bạn</span>
+                      ) : onSwitchCharacter ? (
+                        <button
+                          type="button"
+                          className="bh-char-switch-btn"
+                          disabled={switchingCharacterId !== null}
+                          onClick={() => {
+                            void handleSwitchCharacter(pack.character_id);
+                          }}
+                        >
+                          {isSwitching ? 'đang chuyển…' : 'nhấn để chuyển sang'}
+                        </button>
+                      ) : (
+                        <span className="bh-char-card-status">chưa gặp</span>
+                      )}
+
+                      <button
+                        type="button"
+                        className={`bh-char-voice-line ${voiceReady ? 'is-ready' : 'is-warn'}`}
+                        onClick={onOpenSettings}
                       >
-                        <div className="bond-fill" style={{ width: `${packBondXp}%` }} />
-                      </div>
+                        <span aria-hidden="true">●</span>
+                        <span>
+                          {voiceReady ? 'giọng nói sẵn sàng' : 'giọng nói cần kiểm tra'}
+                        </span>
+                      </button>
                     </div>
                   </article>
                 );
               })}
             </div>
-          </div>
+          </section>
 
-          {character && (
-            <div className="wardrobe-top-card wardrobe-controls-card">
-              <div className="wardrobe-control-col">
-                <div className="wardrobe-section-label">THỬ BIỂU CẢM</div>
-                <div className="wardrobe-chip-grid">
-                  {(character?.render_mode === 'vn_layered'
-                    ? VN_MOOD_EMOTION_SLOTS
-                    : dynamicEmotionList
-                  ).map((emotionKey) => {
-                    const isSelected = activeEmotion === emotionKey;
-                    return (
-                      <button
-                        key={emotionKey}
-                        type="button"
-                        className={`wardrobe-chip ${isSelected ? 'wardrobe-chip--active' : ''}`}
-                        aria-pressed={isSelected}
-                        onClick={() => {
-                          onSelectEmotion?.(emotionKey);
-                        }}
-                      >
-                        {EMOTION_LABELS_VI[emotionKey] ?? emotionKey}
-                      </button>
-                    );
-                  })}
-                </div>
+          {character ? (
+            <section className="bh-char-section" aria-label="Thử biểu cảm">
+              <h3 className="bh-section-heading">
+                <span className="bh-section-heading-text">thử biểu cảm</span>
+                <span className="bh-section-heading-line" aria-hidden="true" />
+              </h3>
+
+              <div className="bh-emotion-chips">
+                {(character.render_mode === 'vn_layered'
+                  ? VN_MOOD_EMOTION_SLOTS
+                  : dynamicEmotionList
+                ).map((emotionKey) => {
+                  const isSelected = activeEmotion === emotionKey;
+                  return (
+                    <button
+                      key={emotionKey}
+                      type="button"
+                      className={`bh-chip ${isSelected ? 'is-active' : ''}`}
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        onSelectEmotion?.(emotionKey);
+                      }}
+                    >
+                      {EMOTION_LABELS_LOWER[emotionKey] ?? emotionKey}
+                    </button>
+                  );
+                })}
               </div>
-
-              {onSelectScene && (
-                <div className="wardrobe-control-col">
-                  <div className="wardrobe-section-label">KHUNG CẢNH SÂN KHẤU</div>
-                  <div className="bh-scene-swatch-grid">
-                    {SCENE_OPTIONS.map((sceneOpt) => {
-                      const isActiveScene = activeScene === sceneOpt.id;
-                      return (
-                        <button
-                          key={sceneOpt.id}
-                          type="button"
-                          className={`bh-scene-swatch ${isActiveScene ? 'bh-scene-swatch--active' : ''}`}
-                          aria-pressed={isActiveScene}
-                          onClick={() => onSelectScene(sceneOpt.id)}
-                        >
-                          <span
-                            className={`bh-scene-swatch-preview stage-scene--${sceneOpt.id}`}
-                            aria-hidden="true"
-                          />
-                          <span className="bh-scene-swatch-label">{sceneOpt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+            </section>
+          ) : (
+            <p className="mem-muted-copy">Đang tải dữ liệu gói nhân vật từ Backend sidecar…</p>
           )}
 
-          {character && character.render_mode !== 'vn_layered' ? (
-            <div className="wardrobe-static-fallback-card" aria-label="Chế độ ảnh tĩnh dự phòng">
-              <h3 className="settings-section-title">Chế độ ảnh tĩnh dự phòng</h3>
-              <p className="wardrobe-static-fallback-desc">
-                Nhân vật hiện đang dùng bộ ảnh tĩnh mặc định. Hãy nạp gói Visual Novel (.aicpack
-                hoặc thư mục) ở cột bên phải để mở khóa chớp mắt, nhép môi và 9 biểu cảm đầy đủ.
-              </p>
-            </div>
-          ) : !character ? (
-            <div className="journal-empty">
-              Đang tải dữ liệu gói nhân vật từ Backend sidecar…
-            </div>
-          ) : null}
+          {character && onSelectScene && (
+            <section className="bh-char-section" aria-label="Khung cảnh sân khấu">
+              <h3 className="bh-section-heading">
+                <span className="bh-section-heading-text">khung cảnh sân khấu</span>
+                <span className="bh-section-heading-line" aria-hidden="true" />
+              </h3>
+
+              <div className="bh-scene-swatches">
+                {SCENE_OPTIONS.map((sceneOpt) => {
+                  const isActiveScene = activeScene === sceneOpt.id;
+                  return (
+                    <button
+                      key={sceneOpt.id}
+                      type="button"
+                      className={`bh-scene-card stage-scene--${sceneOpt.id} ${
+                        isActiveScene ? 'is-active' : ''
+                      }`}
+                      aria-pressed={isActiveScene}
+                      onClick={() => onSelectScene(sceneOpt.id)}
+                    >
+                      <span className="bh-scene-card-label">{sceneOpt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
 
-        <div className="characters-studio-right">
+        <div className="char-right-col">
+          <VnLivePreviewCard
+            character={character}
+            activeEmotion={activeEmotion}
+            emotionLabel={EMOTION_LABELS_PREVIEW[activeEmotion] ?? activeEmotion}
+            activeScene={activeScene}
+            activeVnState={activeVnState}
+            spriteUrl={spriteUrl}
+            isSpeaking={isSpeaking}
+            mouthLevel={mouthLevel}
+            loadVnAssetBlob={loadVnAssetBlob}
+            onCycleVnVariant={onCycleVnVariant}
+            onBackToStage={onBackToStage}
+          />
+
           {character && (
             <VnModPackSection
               character={character}
@@ -495,26 +487,13 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
 
           <SongbookSection
             characterId={currentCharacterId}
+            characterShortName={currentShortName}
             connection={connection}
             activeMusic={activeMusic}
             onPlayMusicEntry={onPlayMusicEntry}
             onStopMusic={onStopMusic}
             onMusicVolumeSync={onMusicVolumeSync}
             onNotify={handleSongbookNotify}
-          />
-
-          <VnLivePreviewCard
-            character={character}
-            activeEmotion={activeEmotion}
-            emotionLabel={EMOTION_LABELS_VI[activeEmotion] ?? activeEmotion}
-            activeScene={activeScene}
-            activeVnState={activeVnState}
-            spriteUrl={spriteUrl}
-            isSpeaking={isSpeaking}
-            mouthLevel={mouthLevel}
-            loadVnAssetBlob={loadVnAssetBlob}
-            onCycleVnVariant={onCycleVnVariant}
-            onBackToStage={onBackToStage}
           />
         </div>
       </div>

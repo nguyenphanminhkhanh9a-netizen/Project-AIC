@@ -118,6 +118,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           activeMusic={activeMusic}
           playbackState={musicPlaybackState}
           characterId={characterId}
+          characterName={characterName}
           connection={connection}
           onPlayMusicEntry={onPlayMusicEntry}
           onTogglePause={onToggleMusicPause}
