@@ -490,12 +490,15 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   const currentPoseBlobsReady = isPoseReady(currentShell.poseKey, currentShell.vnState);
 
   const reportCurrentVisualReady = useCallback(() => {
+    if (!currentPoseBlobsReady) {
+      return;
+    }
     if (lastReportedReadyKeyRef.current === currentReadyKey) {
       return;
     }
     lastReportedReadyKeyRef.current = currentReadyKey;
     visualReadyCbRef.current?.(currentReadyKey);
-  }, [currentReadyKey]);
+  }, [currentPoseBlobsReady, currentReadyKey]);
 
   useEffect(() => {
     if (!currentPoseBlobsReady || !currentBodySrc) {

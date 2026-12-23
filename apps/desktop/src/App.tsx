@@ -257,7 +257,7 @@ export function App() {
   const visualReady = dataHydrated
     ? character?.render_mode === 'vn_layered'
       ? expectedVnKey
-        ? readyVisualKey === expectedVnKey
+        ? readyVisualKey === expectedVnKey || (spriteUrl !== null && readyVisualKey === spriteUrl)
         : vnFallbackReady
       : spriteUrl
         ? readyVisualKey === spriteUrl
@@ -992,7 +992,6 @@ export function App() {
           }}
           onSkip={() => {
             setBootSkipped(true);
-            setBootDismissed(true);
           }}
           onRevealed={() => {
             setBootDismissed(true);

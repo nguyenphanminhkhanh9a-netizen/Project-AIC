@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AvatarStage } from '../components/AvatarStage';
 import { StartupBootCurtain } from '../components/StartupBootCurtain';
 import { VnLayeredSprite } from '../components/VnLayeredSprite';
 import type { VnRenderState } from '../lib/types';
@@ -171,5 +172,116 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
     await waitFor(() => {
       expect(onVisualReady).toHaveBeenCalledWith('miku_nakano:uniform:stand:body.png');
     });
+  });
+
+  it('M-1: does not fire onVisualReady on body img load until eye/mouth blobs are also ready', async () => {
+    vi.useRealTimers();
+    const onVisualReady = vi.fn();
+    let resolveEye!: (b: Blob) => void;
+    const loadVnAssetBlob = vi.fn(
+      (_charId: string, relPath: string) =>
+        new Promise<Blob>((resolve) => {
+          if (relPath === 'eye_open.png') {
+            resolveEye = resolve;
+          } else {
+            resolve(new Blob(['ok'], { type: 'image/png' }));
+          }
+        }),
+    );
+    URL.createObjectURL = vi.fn(() => 'blob:mock-vn-layer');
+    URL.revokeObjectURL = vi.fn();
+
+    const vnState: VnRenderState = {
+      render_mode: 'vn_layered',
+      outfit_id: 'uniform',
+      pose_id: 'stand',
+      variant_id: 'v0',
+      emotion: 'neutral',
+      intensity: 0.5,
+      body_path: 'body.png',
+      eye_paths: ['eye_open.png'],
+      mouth_paths: ['mouth_closed.png'],
+      eye_rect: { x: 10, y: 10, w: 20, h: 10 },
+      mouth_rect: { x: 12, y: 24, w: 16, h: 8 },
+      canvas: { width: 100, height: 200 },
+      blink: false,
+      idle_decay_seconds: 25,
+    };
+
+    render(
+      <VnLayeredSprite
+        vnState={vnState}
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Bình tĩnh"
+        isSpeaking={false}
+        mouthLevel={0}
+        loadVnAssetBlob={loadVnAssetBlob}
+        onVisualReady={onVisualReady}
+      />,
+    );
+
+    const bodyImg = await waitFor(() => {
+      const el = document.querySelector('img[data-vn-layer="body"]');
+      expect(el).not.toBeNull();
+      return el as HTMLImageElement;
+    });
+
+    fireEvent.load(bodyImg);
+    expect(onVisualReady).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveEye(new Blob(['eye'], { type: 'image/png' }));
+    });
+
+    await waitFor(() => {
+      expect(onVisualReady).toHaveBeenCalledWith('miku_nakano:uniform:stand:body.png');
+    });
+  });
+
+  it('M-2: fires onVisualReady(spriteUrl) when VnLayeredSprite fails body load and AvatarStage falls back to AnimatedCharacterSprite', async () => {
+    vi.useRealTimers();
+    const onVisualReady = vi.fn();
+    const loadVnAssetBlob = vi.fn(async () => {
+      throw new Error('body load failed');
+    });
+
+    const vnState: VnRenderState = {
+      render_mode: 'vn_layered',
+      outfit_id: 'uniform',
+      pose_id: 'stand',
+      variant_id: 'v0',
+      emotion: 'neutral',
+      intensity: 0.5,
+      body_path: 'missing_body.png',
+      eye_paths: ['eye_open.png'],
+      mouth_paths: ['mouth_closed.png'],
+      eye_rect: { x: 10, y: 10, w: 20, h: 10 },
+      mouth_rect: { x: 12, y: 24, w: 16, h: 8 },
+      canvas: { width: 100, height: 200 },
+      blink: false,
+      idle_decay_seconds: 25,
+    };
+
+    render(
+      <AvatarStage
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Bình tĩnh"
+        spriteUrl="blob:fallback-sprite"
+        vnState={vnState}
+        loadVnAssetBlob={loadVnAssetBlob}
+        onVisualReady={onVisualReady}
+      />,
+    );
+
+    const fallbackImg = await waitFor(() => {
+      const el = document.querySelector('img[src="blob:fallback-sprite"]');
+      expect(el).not.toBeNull();
+      return el as HTMLImageElement;
+    });
+
+    fireEvent.load(fallbackImg);
+    expect(onVisualReady).toHaveBeenCalledWith('blob:fallback-sprite');
   });
 });
