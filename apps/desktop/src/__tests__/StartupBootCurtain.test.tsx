@@ -1,8 +1,16 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from '../App';
 import { AvatarStage } from '../components/AvatarStage';
 import { StartupBootCurtain } from '../components/StartupBootCurtain';
 import { VnLayeredSprite } from '../components/VnLayeredSprite';
+import {
+  BOOT_VARIANTS,
+  BOOT_VARIANT_STORAGE_KEY,
+  getBootVariantByIndex,
+  getNextBootVariantIndex,
+  resolveBootVariantIndex,
+} from '../lib/bootCurtainRenderer';
 import type { VnRenderState } from '../lib/types';
 
 describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
@@ -73,7 +81,12 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
     expect(onRevealed).not.toHaveBeenCalled();
 
     act(() => {
-      vi.advanceTimersByTime(520);
+      vi.advanceTimersByTime(759);
+    });
+    expect(onRevealed).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
 
     expect(onRevealed).toHaveBeenCalledTimes(1);
@@ -283,5 +296,104 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
 
     fireEvent.load(fallbackImg);
     expect(onVisualReady).toHaveBeenCalledWith('blob:fallback-sprite');
+  });
+
+  it('cycles boot variant indices 0 -> 1 -> 2 -> 3 -> 0 safely for null, negative, and invalid values', () => {
+    expect(resolveBootVariantIndex(null)).toBe(0);
+    expect(resolveBootVariantIndex('abc')).toBe(0);
+    expect(resolveBootVariantIndex('-5')).toBe(0);
+    expect(resolveBootVariantIndex('5')).toBe(1);
+
+    expect(getBootVariantByIndex(0)).toBe('a1');
+    expect(getBootVariantByIndex(1)).toBe('a2');
+    expect(getBootVariantByIndex(2)).toBe('a3');
+    expect(getBootVariantByIndex(3)).toBe('a4');
+    expect(getBootVariantByIndex(4)).toBe('a1');
+    expect(getBootVariantByIndex(-1)).toBe('a4');
+
+    expect(getNextBootVariantIndex(0)).toBe(1);
+    expect(getNextBootVariantIndex(1)).toBe(2);
+    expect(getNextBootVariantIndex(2)).toBe(3);
+    expect(getNextBootVariantIndex(3)).toBe(0);
+  });
+
+  it('renders all 4 variants (a1..a4) with kanji, 01/03 counter, zero dialog/status roles, and null-canvas safety', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+
+    for (const variant of BOOT_VARIANTS) {
+      const { unmount } = render(
+        <StartupBootCurtain
+          ready={false}
+          step={1}
+          hasError={false}
+          timedOut={false}
+          characterName="Nakano Miku"
+          variant={variant}
+          onRetry={vi.fn()}
+          onSkip={vi.fn()}
+        />,
+      );
+
+      const curtain = screen.getByTestId('startup-boot-curtain');
+      expect(curtain).toHaveAttribute('data-boot-variant', variant);
+      expect(screen.getByText('中野 三玖')).toBeInTheDocument();
+      expect(screen.getByText('01 / 03')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByRole('status')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('never writes boot variant to localStorage on mount or click, and persists next index only on pagehide', () => {
+    vi.useRealTimers();
+    const store = new Map<string, string>();
+    const setItemMock = vi.fn((k: string, v: string) => {
+      store.set(k, v);
+    });
+    const mockStorage = {
+      getItem: vi.fn((k: string) => store.get(k) ?? null),
+      setItem: setItemMock,
+      removeItem: vi.fn((k: string) => {
+        store.delete(k);
+      }),
+      clear: vi.fn(() => store.clear()),
+      key: vi.fn(() => null),
+      get length() {
+        return store.size;
+      },
+    } as unknown as Storage;
+
+    const origDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: mockStorage,
+    });
+
+    try {
+      const { unmount } = render(<App />);
+      const curtain = screen.getByTestId('startup-boot-curtain');
+      expect(curtain).toHaveAttribute('data-boot-variant', 'a1');
+
+      fireEvent.click(curtain);
+      expect(setItemMock).not.toHaveBeenCalled();
+
+      act(() => {
+        window.dispatchEvent(new Event('pagehide'));
+      });
+      expect(setItemMock).toHaveBeenCalledTimes(1);
+      expect(setItemMock).toHaveBeenCalledWith(BOOT_VARIANT_STORAGE_KEY, '1');
+
+      // Second pagehide in the same session is a no-op
+      act(() => {
+        window.dispatchEvent(new Event('pagehide'));
+      });
+      expect(setItemMock).toHaveBeenCalledTimes(1);
+
+      unmount();
+    } finally {
+      if (origDescriptor) {
+        Object.defineProperty(window, 'localStorage', origDescriptor);
+      }
+    }
   });
 });

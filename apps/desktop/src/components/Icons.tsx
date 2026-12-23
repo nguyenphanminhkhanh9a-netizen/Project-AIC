@@ -297,6 +297,13 @@ export const IconPause: React.FC<IconProps> = ({ size = 14, className }) => (
   </svg>
 );
 
+export const IconSkipBack: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseSvgProps(size, className)}>
+    <polygon points="19 4 9 12 19 20 19 4" />
+    <line x1="5" y1="5" x2="5" y2="19" />
+  </svg>
+);
+
 export const IconSkipForward: React.FC<IconProps> = ({ size = 14, className }) => (
   <svg {...baseSvgProps(size, className)}>
     <polygon points="5 4 15 12 5 20 5 4" />

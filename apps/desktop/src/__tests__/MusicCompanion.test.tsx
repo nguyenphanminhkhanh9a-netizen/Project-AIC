@@ -88,6 +88,44 @@ describe('MusicDiscWidget', () => {
     fireEvent.click(screen.getByLabelText('Tắt nhạc'));
     expect(onStop).toHaveBeenCalledTimes(1);
   });
+
+  it('supports skip-back (Bài trước) in mini-strip and 440px morphed player card plus coral stop button', async () => {
+    const onPrev = vi.fn();
+    const onStop = vi.fn();
+
+    const { container } = render(
+      <MusicDiscWidget
+        activeMusic={baseTrack}
+        playbackState={basePlayback}
+        onTogglePause={vi.fn()}
+        onStop={onStop}
+        onNext={vi.fn()}
+        onPrev={onPrev}
+        onSeek={vi.fn()}
+        onVolumeChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText('Bài trước'));
+    expect(onPrev).toHaveBeenCalledTimes(1);
+    expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
+
+    // Open morphed drawer + player card
+    fireEvent.click(screen.getByTitle('Mở danh sách hộp nhạc'));
+    await waitFor(() => {
+      expect(screen.getByTestId('music-quick-drawer')).toBeInTheDocument();
+    });
+
+    const coralStopBtn = container.querySelector('.bh-music-stop-coral') as HTMLButtonElement;
+    expect(coralStopBtn).not.toBeNull();
+    expect(coralStopBtn).toHaveAttribute('aria-label', 'Tắt nhạc');
+
+    fireEvent.click(screen.getByLabelText('Bài trước'));
+    expect(onPrev).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(coralStopBtn);
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('SongbookSection (Hộp Nhạc Đồng Hành)', () => {

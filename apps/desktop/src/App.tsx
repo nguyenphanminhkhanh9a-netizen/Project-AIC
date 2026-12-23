@@ -25,6 +25,12 @@ import { useProactive } from './hooks/useProactive';
 import { useProviderSettings } from './hooks/useProviderSettings';
 import { useSidecarSession } from './hooks/useSidecarSession';
 import {
+  BOOT_VARIANT_STORAGE_KEY,
+  getBootVariantByIndex,
+  getNextBootVariantIndex,
+  resolveBootVariantIndex,
+} from './lib/bootCurtainRenderer';
+import {
   getOverlayState,
   listenOverlayStateChanged,
   resetOverlayGeometry,
@@ -59,6 +65,39 @@ export function App() {
   const [readyVisualKey, setReadyVisualKey] = useState<string | null>(null);
   const [vnFallbackReady, setVnFallbackReady] = useState(false);
   const [nullSpriteReady, setNullSpriteReady] = useState(false);
+  const [bootVariantIdx] = useState<number>(() => {
+    try {
+      return resolveBootVariantIndex(
+        window.localStorage?.getItem(BOOT_VARIANT_STORAGE_KEY) ?? null,
+      );
+    } catch {
+      return 0;
+    }
+  });
+  const bootVariant = getBootVariantByIndex(bootVariantIdx);
+  const persistedBootNextRef = useRef(false);
+  useEffect(() => {
+    const persistNext = () => {
+      if (persistedBootNextRef.current) {
+        return;
+      }
+      persistedBootNextRef.current = true;
+      try {
+        window.localStorage?.setItem(
+          BOOT_VARIANT_STORAGE_KEY,
+          String(getNextBootVariantIndex(bootVariantIdx)),
+        );
+      } catch {
+        // ignore storage write errors
+      }
+    };
+    window.addEventListener('pagehide', persistNext);
+    window.addEventListener('beforeunload', persistNext);
+    return () => {
+      window.removeEventListener('pagehide', persistNext);
+      window.removeEventListener('beforeunload', persistNext);
+    };
+  }, [bootVariantIdx]);
   const [backdropScrim, setBackdropScrim] = useState<number>(() => {
     try {
       const saved = window.localStorage?.getItem('aic_backdrop_scrim');
@@ -178,6 +217,7 @@ export function App() {
     setMusicMicDucked,
     seekMusic,
     playNextMusic,
+    playPrevMusic,
     clearMissingKeyError,
     notifyPlaceholder,
     clearToastMessage,
@@ -708,6 +748,7 @@ export function App() {
           onToggleMusicPause={toggleMusicPause}
           onStopMusic={() => stopMusic(260)}
           onNextMusic={playNextMusic}
+          onPrevMusic={playPrevMusic}
           onSeekMusic={seekMusic}
           onMusicVolumeChange={setMusicVolume}
         />
@@ -1008,6 +1049,7 @@ export function App() {
           timedOut={bootTimedOut}
           characterName={characterName}
           version={health?.version ?? sidecarStatus.version ?? '0.5.0'}
+          variant={bootVariant}
           onRetry={() => {
             setBootTimedOut(false);
             setBootRetryNonce((n) => n + 1);

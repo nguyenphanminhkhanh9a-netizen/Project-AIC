@@ -1,4 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {
+  BOOT_VARIANT_LABELS,
+  startBootCanvasEngine,
+  type BootCanvasController,
+  type BootVariantId,
+} from '../lib/bootCurtainRenderer';
 import { resolveCharacterFullKanji } from '../lib/characterDisplay';
 
 export interface StartupBootCurtainProps {
@@ -8,12 +14,15 @@ export interface StartupBootCurtainProps {
   timedOut: boolean;
   characterName: string;
   version?: string;
+  variant?: BootVariantId;
   onRetry: () => void;
   onSkip: () => void;
   onRevealed?: () => void;
 }
 
 type BootPhase = 'loading' | 'revealing' | 'done';
+
+export const REVEAL_DURATION_MS = 760;
 
 function formatShortVersion(version?: string): string {
   const raw = (version ?? '0.5.0').trim().replace(/^v/i, '');
@@ -24,6 +33,19 @@ function formatShortVersion(version?: string): string {
   return `v${raw || '0.5'}`;
 }
 
+function renderMaskedWord(text: string, baseDelayMs = 80, stepMs = 42): React.ReactNode {
+  return [...text].map((ch, idx) => (
+    <span key={`${idx}-${ch}`} className="bh-boot-mask-line">
+      <span
+        className="bh-boot-mask-glyph"
+        style={{ animationDelay: `${baseDelayMs + idx * stepMs}ms` }}
+      >
+        {ch === ' ' ? '\u00A0' : ch}
+      </span>
+    </span>
+  ));
+}
+
 export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
   ready,
   step,
@@ -31,6 +53,7 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
   timedOut,
   characterName,
   version = '0.5.0',
+  variant = 'a1',
   onRetry,
   onSkip,
   onRevealed,
@@ -38,6 +61,42 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
   const [phase, setPhase] = useState<BootPhase>('loading');
   const revealedCbRef = useRef(onRevealed);
   revealedCbRef.current = onRevealed;
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<BootCanvasController | null>(null);
+  const progressFillRef = useRef<HTMLSpanElement | null>(null);
+  const progressPctRef = useRef<HTMLSpanElement | null>(null);
+
+  const kanji = resolveCharacterFullKanji(characterName);
+  const coreLabel = kanji.replace(/\s+/g, '').slice(-2) || characterName.slice(0, 2);
+
+  useEffect(() => {
+    if (phase === 'done' || !canvasRef.current) {
+      return;
+    }
+    const controller = startBootCanvasEngine(canvasRef.current, variant, {
+      coreLabel,
+      onProgressPercent: (pct) => {
+        if (progressFillRef.current) {
+          progressFillRef.current.style.width = `${pct}%`;
+        }
+        if (progressPctRef.current) {
+          progressPctRef.current.textContent = `${String(pct).padStart(2, '0')}%`;
+        }
+      },
+    });
+    engineRef.current = controller;
+    return () => {
+      controller.destroy();
+      if (engineRef.current === controller) {
+        engineRef.current = null;
+      }
+    };
+  }, [coreLabel, phase, variant]);
+
+  useEffect(() => {
+    const target = ready ? 1.0 : step === 1 ? 0.34 : step === 2 ? 0.7 : 0.94;
+    engineRef.current?.setTargetProgress(target);
+  }, [ready, step]);
 
   useEffect(() => {
     if (!ready || phase !== 'loading') {
@@ -62,7 +121,7 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
     const timer = window.setTimeout(() => {
       setPhase('done');
       revealedCbRef.current?.();
-    }, 520);
+    }, REVEAL_DURATION_MS);
     return () => {
       window.clearTimeout(timer);
     };
@@ -72,10 +131,9 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
     return null;
   }
 
-  const kanji = resolveCharacterFullKanji(characterName);
   const shortVersion = formatShortVersion(version);
   const stepLabel = `0${step} / 03`;
-  const progressPct = step === 1 ? '33%' : step === 2 ? '66%' : '100%';
+  const initialPct = step === 1 ? '34%' : step === 2 ? '70%' : ready ? '100%' : '94%';
 
   let statusMessage = 'Đang đánh thức hệ thống…';
   if (hasError) {
@@ -90,28 +148,84 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
 
   return (
     <div
-      className={`bh-boot-curtain ${phase === 'revealing' ? 'is-revealing' : ''}`.trim()}
+      className={`bh-boot-curtain bh-boot-curtain--${variant} ${
+        phase === 'revealing' ? 'is-revealing' : ''
+      }`.trim()}
       data-testid="startup-boot-curtain"
+      data-boot-variant={variant}
       aria-busy={phase === 'loading'}
     >
-      <div className="bh-boot-wing bh-boot-wing--left">
-        <div className="bh-boot-left-brand" aria-hidden="true">
-          <span className="bh-boot-title">project aic</span>
-          <span className="bh-boot-character">{characterName.toUpperCase()}</span>
+      {variant === 'a1' && (
+        <>
+          <div className="bh-boot-wing bh-boot-wing--left" aria-hidden="true" />
+          <div className="bh-boot-wing bh-boot-wing--right" aria-hidden="true" />
+        </>
+      )}
+      {variant === 'a2' && <div className="bh-boot-solid bh-boot-solid--a2" aria-hidden="true" />}
+      {variant === 'a3' && <div className="bh-boot-solid bh-boot-solid--a3" aria-hidden="true" />}
+      {variant === 'a4' && (
+        <>
+          <div className="bh-boot-solid bh-boot-solid--a4" aria-hidden="true" />
+          <div className="bh-boot-lb bh-boot-lb--top" aria-hidden="true" />
+          <div className="bh-boot-lb bh-boot-lb--bottom" aria-hidden="true" />
+        </>
+      )}
+
+      <canvas ref={canvasRef} className="bh-boot-canvas" aria-hidden="true" />
+
+      {variant === 'a1' && (
+        <div className="bh-boot-fg bh-boot-fg--a1" aria-hidden="true">
+          <div className="bh-boot-a1-left">
+            <span className="bh-boot-title">{renderMaskedWord('project aic', 60, 42)}</span>
+            <span className="bh-boot-character">{characterName.toUpperCase()} · BLUE HOUR</span>
+          </div>
+          <div className="bh-boot-a1-right">
+            <p className="bh-boot-kanji" aria-hidden="true">
+              {kanji}
+            </p>
+          </div>
+          <span className="bh-boot-corner bh-boot-corner--tl" />
+          <span className="bh-boot-corner bh-boot-corner--tr" />
+          <span className="bh-boot-corner bh-boot-corner--bl" />
+          <span className="bh-boot-corner bh-boot-corner--br" />
         </div>
-      </div>
+      )}
 
-      <div className="bh-boot-wing bh-boot-wing--right">
-        <p className="bh-boot-kanji" aria-hidden="true">
-          {kanji}
-        </p>
-      </div>
+      {variant === 'a2' && (
+        <div className="bh-boot-fg bh-boot-fg--a2" aria-hidden="true">
+          <div className="bh-boot-a2-bottom">
+            <span className="bh-boot-a2-name">{renderMaskedWord(characterName, 90, 40)}</span>
+            <p className="bh-boot-kanji bh-boot-kanji--a2" aria-hidden="true">
+              {kanji}
+            </p>
+          </div>
+        </div>
+      )}
 
-      <span className="bh-boot-seam" aria-hidden="true" />
-      <span className="bh-boot-corner bh-boot-corner--tl" aria-hidden="true" />
-      <span className="bh-boot-corner bh-boot-corner--tr" aria-hidden="true" />
-      <span className="bh-boot-corner bh-boot-corner--bl" aria-hidden="true" />
-      <span className="bh-boot-corner bh-boot-corner--br" aria-hidden="true" />
+      {variant === 'a3' && (
+        <div className="bh-boot-fg bh-boot-fg--a3" aria-hidden="true">
+          <div className="bh-boot-a3-top">
+            <span className="bh-boot-a3-kicker">VOICE-FIRST COMPANION · BLUE HOUR</span>
+            <span className="bh-boot-a3-word">{renderMaskedWord('project aic', 90, 42)}</span>
+            <p className="bh-boot-kanji bh-boot-kanji--sr" aria-hidden="true">
+              {kanji}
+            </p>
+          </div>
+          <span className="bh-boot-a3-hint">Di chuyển chuột để tương tác sóng lụa</span>
+        </div>
+      )}
+
+      {variant === 'a4' && (
+        <div className="bh-boot-fg bh-boot-fg--a4" aria-hidden="true">
+          <div className="bh-boot-a4-mid">
+            <span className="bh-boot-a4-jp">「今夜も、ゆっくり話そうね。」</span>
+            <span className="bh-boot-a4-word">project aic</span>
+            <p className="bh-boot-kanji bh-boot-kanji--sr" aria-hidden="true">
+              {kanji}
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="bh-boot-chrome">
         <div className="bh-boot-top">
@@ -124,29 +238,31 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
             <span className="bh-boot-status-text">{statusMessage}</span>
             {(hasError || timedOut) && phase === 'loading' && (
               <div className="bh-boot-actions">
-                <button
-                  type="button"
-                  className="bh-boot-retry-btn"
-                  onClick={onRetry}
-                >
+                <button type="button" className="bh-boot-retry-btn" onClick={onRetry}>
                   Thử kết nối lại
                 </button>
-                <button
-                  type="button"
-                  className="bh-boot-skip-btn"
-                  onClick={onSkip}
-                >
+                <button type="button" className="bh-boot-skip-btn" onClick={onSkip}>
                   Bỏ qua
                 </button>
               </div>
             )}
           </div>
-          <span className="bh-boot-counter">{stepLabel}</span>
+          <div className="bh-boot-hud-right">
+            <span className="bh-boot-counter">{stepLabel}</span>
+            <span className="bh-boot-variant-label">{BOOT_VARIANT_LABELS[variant]}</span>
+            <span ref={progressPctRef} className="bh-boot-pct">
+              {initialPct}
+            </span>
+          </div>
         </div>
       </div>
 
       <div className="bh-boot-progress-track" aria-hidden="true">
-        <span className="bh-boot-progress-fill" style={{ width: progressPct }} />
+        <span
+          ref={progressFillRef}
+          className="bh-boot-progress-fill"
+          style={{ width: initialPct }}
+        />
       </div>
     </div>
   );

@@ -49,6 +49,7 @@ interface CompanionStageProps {
   onToggleMusicPause?: () => void | Promise<void>;
   onStopMusic?: () => void;
   onNextMusic?: () => void | Promise<void>;
+  onPrevMusic?: () => void | Promise<void>;
   onSeekMusic?: (timeS: number) => void;
   onMusicVolumeChange?: (volume: number) => void;
 }
@@ -79,6 +80,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   onToggleMusicPause,
   onStopMusic,
   onNextMusic,
+  onPrevMusic,
   onSeekMusic,
   onMusicVolumeChange,
 }) => {
@@ -187,6 +189,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           onTogglePause={onToggleMusicPause}
           onStop={onStopMusic}
           onNext={onNextMusic}
+          onPrev={onPrevMusic}
           onSeek={onSeekMusic}
           onVolumeChange={onMusicVolumeChange}
         />
