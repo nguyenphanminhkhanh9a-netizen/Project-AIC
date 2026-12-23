@@ -18,6 +18,7 @@ export interface AvatarStageProps {
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onPreviousUrlReleased?: (url: string) => void;
   onIdleDecay?: () => void;
+  onVisualReady?: (key: string) => void;
 }
 
 /**
@@ -40,6 +41,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   loadVnAssetBlob,
   onPreviousUrlReleased,
   onIdleDecay,
+  onVisualReady,
 }) => {
   const [vnFailedKey, setVnFailedKey] = useState<string | null>(null);
   const vnStateKey = vnState
@@ -70,6 +72,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         draggable={draggable}
         onLoadError={() => setVnFailedKey(vnStateKey)}
         onIdleDecay={onIdleDecay}
+        onVisualReady={onVisualReady}
       />
     );
   }
@@ -83,6 +86,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         transitionMs={transitionMs}
         draggable={draggable}
         onPreviousUrlReleased={onPreviousUrlReleased}
+        onVisualReady={onVisualReady}
       />
     );
   }

@@ -175,7 +175,10 @@ describe('SongbookSection (Hộp Nhạc Đồng Hành)', () => {
 
     expect(screen.getByText('Hộp nhạc đồng hành')).toBeInTheDocument();
     expect(screen.getByText('DANH SÁCH PHÁT')).toBeInTheDocument();
+    expect(screen.getByText('Phát')).toBeInTheDocument();
     expect(screen.getByText('Tên bài hát')).toBeInTheDocument();
+    expect(screen.getByText('Tâm trạng')).toBeInTheDocument();
+    expect(screen.getByText('Xoá')).toBeInTheDocument();
     expect(screen.getByText(/MyMusic/)).toBeInTheDocument();
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
 
@@ -521,7 +524,7 @@ describe('Round 2 UI Regression Guards', () => {
     fireEvent.click(screen.getByText('Night Walk'));
     expect(onPlayMusicEntry).toHaveBeenCalledWith(quickSong);
 
-    // Active state collapse -> spinning badge -> expand back
+    // Active state (morph Hướng A keeps drawer open on track selection -> close to inspect mini strip)
     rerender(
       <MusicDiscWidget
         activeMusic={{
@@ -537,6 +540,11 @@ describe('Round 2 UI Regression Guards', () => {
         onStop={vi.fn()}
       />,
     );
+
+    expect(screen.getByTestId('music-quick-drawer')).toBeInTheDocument();
+    expect(screen.getByTestId('music-disc-widget')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Đóng danh sách nhạc'));
+    expect(screen.queryByTestId('music-quick-drawer')).toBeNull();
 
     fireEvent.click(screen.getByLabelText('Thu gọn trình phát nhạc'));
     expect(screen.getByTestId('music-disc-collapsed-badge')).toBeInTheDocument();
@@ -619,5 +627,110 @@ describe('Round 2 UI Regression Guards', () => {
     });
     await new Promise((r) => setTimeout(r, 60));
     expect(getCalls).toBe(1);
+  });
+
+  it('supports Hướng A morph-in-place, 2-song collapse/expand, >=6 quick search, seek & mute with zero emojis', async () => {
+    const eightSongs: SongEntry[] = Array.from({ length: 8 }, (_, idx) => ({
+      id: `song_${idx + 1}`,
+      title: idx === 5 ? 'Shibuya Twilight' : `Blue Track ${idx + 1}`,
+      artist: idx === 5 ? 'Miku Band' : 'Studio',
+      aliases: [],
+      mood: idx % 2 === 0 ? 'chill' : 'upbeat',
+      mood_source: 'auto',
+      duration_s: 180 + idx * 10,
+      source: 'local_dir',
+      file_name: `track_${idx + 1}.mp3`,
+    }));
+
+    globalThis.fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          character_id: 'miku_nakano',
+          songs: eightSongs,
+          mood_counts: { soothing: 0, melancholy: 0, chill: 4, upbeat: 4 },
+          settings: {
+            comfort_offer_enabled: true,
+            music_volume: 0.7,
+            has_local_music_dir: true,
+            local_music_folder_name: 'Music',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const onPlayMusicEntry = vi.fn();
+    const onSeek = vi.fn();
+    const onVolumeChange = vi.fn();
+    const onTogglePause = vi.fn();
+    const playback: MusicPlaybackState = {
+      isPlaying: true,
+      currentTimeS: 45,
+      durationS: 180,
+      volume: 0.7,
+      isDucked: false,
+    };
+
+    const { container } = render(
+      <MusicDiscWidget
+        activeMusic={{
+          songId: 'song_1',
+          title: 'Blue Track 1',
+          artist: 'Studio',
+          mood: 'chill',
+          durationS: 180,
+          trigger: 'manual',
+          audioUrl: '/audio',
+        }}
+        playbackState={playback}
+        connection={{ host: '127.0.0.1', port: 8000, sessionToken: 'tok' }}
+        onPlayMusicEntry={onPlayMusicEntry}
+        onTogglePause={onTogglePause}
+        onStop={vi.fn()}
+        onSeek={onSeek}
+        onVolumeChange={onVolumeChange}
+      />,
+    );
+
+    // Mini dock strip shown initially
+    expect(screen.getByTestId('music-disc-widget')).toHaveClass('bh-music-strip');
+    fireEvent.click(screen.getByTitle('Mở danh sách hộp nhạc'));
+
+    // Hướng A morph: mini dock strip disappears (only 1 pause button), drawer + player card appear
+    await waitFor(() => {
+      expect(screen.getByTestId('music-quick-drawer')).toBeInTheDocument();
+      expect(screen.getByText('Xem thêm 6 bài')).toBeInTheDocument();
+    });
+    expect(container.querySelector('.bh-music-strip')).toBeNull();
+    expect(screen.getAllByLabelText('Tạm dừng nhạc')).toHaveLength(1);
+    expect(container.querySelectorAll('.bh-music-drawer-li')).toHaveLength(2);
+    expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
+
+    // Expand to all 8 songs, then collapse back to 2
+    fireEvent.click(screen.getByRole('button', { name: /Xem thêm 6 bài/i }));
+    expect(container.querySelectorAll('.bh-music-drawer-li')).toHaveLength(8);
+    fireEvent.click(screen.getByRole('button', { name: /Thu gọn/i }));
+    expect(container.querySelectorAll('.bh-music-drawer-li')).toHaveLength(2);
+
+    // Quick search (>= 6 songs) auto-expands and filters by artist/title
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm nhanh bài hát' }));
+    const searchInput = screen.getByLabelText('Tìm nhanh bài hát theo tên hoặc nghệ sĩ');
+    fireEvent.change(searchInput, { target: { value: 'Miku Band' } });
+    expect(container.querySelectorAll('.bh-music-drawer-li')).toHaveLength(1);
+    expect(screen.getByText('Shibuya Twilight')).toBeInTheDocument();
+
+    // Seek & mute/unmute
+    fireEvent.change(screen.getByLabelText('Tua thời lượng bài nhạc'), { target: { value: '90' } });
+    expect(onSeek).toHaveBeenCalledWith(90);
+    fireEvent.click(screen.getByLabelText('Tắt tiếng nhạc nền'));
+    expect(onVolumeChange).toHaveBeenCalledWith(0);
+
+    // Closing & reopening resets expanded/search state back to 2 songs
+    fireEvent.click(screen.getByLabelText('Đóng danh sách nhạc'));
+    expect(screen.queryByTestId('music-quick-drawer')).toBeNull();
+    fireEvent.click(screen.getByTitle('Mở danh sách hộp nhạc'));
+    await waitFor(() => {
+      expect(container.querySelectorAll('.bh-music-drawer-li')).toHaveLength(2);
+    });
   });
 });

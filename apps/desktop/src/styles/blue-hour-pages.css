@@ -1614,15 +1614,19 @@
   grid-template-columns: 36px minmax(0, 1fr) 114px 40px;
   gap: 10px;
   align-items: center;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--bh-line-strong);
-  background: rgba(255, 255, 255, 0.02);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 400;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(236, 239, 244, 0.28);
+  background: rgba(255, 255, 255, 0.065);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: #d6dde8;
+}
+
+.bh-song-col-head-center {
+  text-align: center;
 }
 
 .bh-song-col-head-end {
@@ -1669,6 +1673,7 @@
 .bh-song-play-btn {
   appearance: none;
   -webkit-appearance: none;
+  justify-self: center;
   width: 30px;
   height: 30px;
   border-radius: 50%;
