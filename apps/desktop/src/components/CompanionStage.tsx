@@ -1,5 +1,11 @@
-import React from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { resolveCharacterFullKanji } from '../lib/characterDisplay';
+import {
+  analyzeImageElementLuminance,
+  computeAdaptiveLightingProfile,
+  DEFAULT_OUTFIT_METRICS,
+  type OutfitLuminanceMetrics,
+} from '../lib/sceneLighting';
 import type {
   ActiveMusicState,
   MouthLevel,
@@ -33,6 +39,8 @@ interface CompanionStageProps {
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onPreviousUrlReleased?: (url: string) => void;
   onVisualReady?: (key: string) => void;
+  adaptiveLightingEnabled?: boolean;
+  backdropLuminance?: number | null;
   activeMusic?: ActiveMusicState | null;
   musicPlaybackState?: MusicPlaybackState;
   connection?: SidecarConnectionInfo | null;
@@ -61,6 +69,8 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   loadVnAssetBlob,
   onPreviousUrlReleased,
   onVisualReady,
+  adaptiveLightingEnabled = true,
+  backdropLuminance = null,
   activeMusic = null,
   musicPlaybackState,
   connection = null,
@@ -73,6 +83,66 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   onMusicVolumeChange,
 }) => {
   const stageKanji = resolveCharacterFullKanji(characterName);
+  const rawId = useId();
+  const lightingFilterId = `bh-stage-lighting-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const [outfitMetrics, setOutfitMetrics] = useState<OutfitLuminanceMetrics | null>(null);
+  const lastLightingSourceRef = useRef<{ img: HTMLImageElement; cacheKey: string } | null>(null);
+
+  const updateMetricsIfChanged = useCallback((next: OutfitLuminanceMetrics) => {
+    setOutfitMetrics((prev) => {
+      if (
+        prev &&
+        prev.isMeasured === next.isMeasured &&
+        Math.abs(prev.highlightShare - next.highlightShare) < 0.001 &&
+        Math.abs(prev.darkShare - next.darkShare) < 0.001 &&
+        Math.abs(prev.p85Luminance - next.p85Luminance) < 0.001
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleLightingSourceReady = useCallback(
+    (img: HTMLImageElement, cacheKey: string) => {
+      lastLightingSourceRef.current = { img, cacheKey };
+      if (!adaptiveLightingEnabled) {
+        return;
+      }
+      const next = analyzeImageElementLuminance(img, cacheKey);
+      updateMetricsIfChanged(next);
+    },
+    [adaptiveLightingEnabled, updateMetricsIfChanged],
+  );
+
+  useEffect(() => {
+    if (!adaptiveLightingEnabled) {
+      return;
+    }
+    const last = lastLightingSourceRef.current;
+    if (last && last.img.isConnected && last.img.complete && last.img.naturalWidth > 0) {
+      const next = analyzeImageElementLuminance(last.img, last.cacheKey);
+      updateMetricsIfChanged(next);
+    }
+  }, [adaptiveLightingEnabled, updateMetricsIfChanged]);
+
+  useEffect(() => {
+    if (!vnState && !spriteUrl) {
+      lastLightingSourceRef.current = null;
+      setOutfitMetrics(null);
+    }
+  }, [vnState, spriteUrl]);
+
+  const lightingProfile = useMemo(
+    () =>
+      computeAdaptiveLightingProfile(scene, outfitMetrics ?? DEFAULT_OUTFIT_METRICS, {
+        backdropLuminance,
+      }),
+    [scene, outfitMetrics, backdropLuminance],
+  );
+
+  const isLightingActive =
+    adaptiveLightingEnabled && !subpageActive && lightingProfile.strength > 0.001;
 
   return (
     <div
@@ -122,7 +192,71 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
         />
       )}
 
-      <div className="character-stage-slot">
+      {isLightingActive && (
+        <svg className="bh-lighting-svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+          <defs>
+            <filter
+              id={lightingFilterId}
+              x="-12%"
+              y="-12%"
+              width="124%"
+              height="124%"
+              colorInterpolationFilters="sRGB"
+            >
+              <feComponentTransfer in="SourceGraphic" result="graded">
+                <feFuncR type="table" tableValues={lightingProfile.tableR} />
+                <feFuncG type="table" tableValues={lightingProfile.tableG} />
+                <feFuncB type="table" tableValues={lightingProfile.tableB} />
+                <feFuncA type="identity" />
+              </feComponentTransfer>
+              <feOffset
+                in="SourceAlpha"
+                dx={lightingProfile.rimDx}
+                dy={lightingProfile.rimDy}
+                result="shiftedAlpha"
+              />
+              <feComposite in="SourceAlpha" in2="shiftedAlpha" operator="out" result="rimEdge" />
+              <feGaussianBlur in="rimEdge" stdDeviation={lightingProfile.rimBlur} result="rimSoft" />
+              <feFlood
+                floodColor={lightingProfile.rimColor}
+                floodOpacity={lightingProfile.rimOpacity}
+                result="rimTint"
+              />
+              <feComposite in="rimTint" in2="rimSoft" operator="in" result="coloredRim" />
+              <feBlend in="graded" in2="coloredRim" mode="screen" result="withRim" />
+              <feDropShadow
+                in="withRim"
+                dx="0"
+                dy="6"
+                stdDeviation="8"
+                floodColor={lightingProfile.dropShadowColor}
+                floodOpacity={lightingProfile.dropShadowOpacity}
+              />
+            </filter>
+          </defs>
+        </svg>
+      )}
+
+      <div
+        className={`character-stage-slot${isLightingActive ? ' has-adaptive-lighting' : ''}`}
+        data-adaptive-lighting={isLightingActive ? 'auto' : 'off'}
+        data-lighting-direction={lightingProfile.lightDirection}
+        data-lighting-strength={isLightingActive ? lightingProfile.strength.toFixed(2) : '0.00'}
+        data-outfit-tone={lightingProfile.outfitTone}
+        style={
+          isLightingActive
+            ? ({ '--bh-stage-lighting-filter': `url(#${lightingFilterId})` } as React.CSSProperties)
+            : undefined
+        }
+      >
+        <div
+          className={`bh-stage-character-halo ${isLightingActive ? 'is-active' : ''}`}
+          aria-hidden="true"
+          style={{
+            background: lightingProfile.haloBackground,
+            opacity: isLightingActive ? lightingProfile.haloOpacity : 0,
+          }}
+        />
         <AvatarStage
           characterId={characterId}
           characterName={characterName}
@@ -136,6 +270,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={onPreviousUrlReleased}
           onVisualReady={onVisualReady}
+          onLightingSourceReady={handleLightingSourceReady}
           fallbackNode={
             <div className="character-fallback-card">
               <p className="character-fallback-kanji">{stageKanji}</p>

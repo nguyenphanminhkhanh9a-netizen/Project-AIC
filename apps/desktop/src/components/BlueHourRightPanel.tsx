@@ -14,6 +14,8 @@ export interface BlueHourRightPanelProps {
   triggerRef?: React.RefObject<HTMLButtonElement>;
   onSelectScene: (scene: ScenePresetId) => void;
   onChangeScrimOpacity: (opacity: number) => void;
+  adaptiveLightingEnabled?: boolean;
+  onToggleAdaptiveLighting?: (enabled: boolean) => void;
   onOpenMemories: () => void;
 }
 
@@ -35,6 +37,8 @@ export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
   triggerRef,
   onSelectScene,
   onChangeScrimOpacity,
+  adaptiveLightingEnabled = true,
+  onToggleAdaptiveLighting,
   onOpenMemories,
 }) => {
   const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
@@ -159,6 +163,39 @@ export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
             onChange={(e) => onChangeScrimOpacity(Number(e.target.value) / 100)}
           />
         </label>
+
+        <div className="bh-lighting-control">
+          <div className="bh-lighting-head">
+            <span>Hoà ánh sáng nhân vật</span>
+          </div>
+          <div className="bh-lighting-seg" role="group" aria-label="Chế độ hoà ánh sáng nhân vật">
+            <button
+              type="button"
+              className={`bh-lighting-seg-btn${adaptiveLightingEnabled ? ' is-active' : ''}`}
+              aria-pressed={adaptiveLightingEnabled}
+              onClick={() => onToggleAdaptiveLighting?.(true)}
+            >
+              Tự động
+            </button>
+            <button
+              type="button"
+              className={`bh-lighting-seg-btn${!adaptiveLightingEnabled ? ' is-active' : ''}`}
+              aria-pressed={!adaptiveLightingEnabled}
+              onClick={() => onToggleAdaptiveLighting?.(false)}
+            >
+              Tắt
+            </button>
+          </div>
+          <span className="bh-lighting-meta">
+            {!adaptiveLightingEnabled
+              ? 'màu trang phục gốc'
+              : activeScene === 'cozy_study'
+                ? 'tản sương · tự động'
+                : activeScene === 'sunset_warm'
+                  ? 'chiều tà · tự động'
+                  : 'ánh trăng · tự động'}
+          </span>
+        </div>
       </div>
 
       <div className="bh-right-sec">

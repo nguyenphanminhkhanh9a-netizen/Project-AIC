@@ -1086,3 +1086,138 @@
     transition: none;
   }
 }
+
+/* ── 8. Adaptive Scene Lighting & Right Panel Control (PR #84) ─── */
+
+.bh-lighting-svg-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.bh-stage-character-halo {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  transform: translate(-50%, -50%);
+  width: min(520px, 58%);
+  height: min(620px, 76%);
+  border-radius: 50%;
+  z-index: 0;
+  pointer-events: none;
+  box-shadow: none;
+  opacity: 0;
+  transition: opacity 360ms ease, background 360ms ease;
+}
+
+.stage-backdrop--subpage .bh-stage-character-halo {
+  opacity: 0 !important;
+}
+
+.character-stage-slot > .vn-layered-stage,
+.character-stage-slot > .sprite-crossfade-shell {
+  position: relative;
+  z-index: 1;
+}
+
+.character-stage-slot.has-adaptive-lighting > .vn-layered-stage,
+.character-stage-slot.has-adaptive-lighting > .sprite-crossfade-shell {
+  filter: var(--bh-stage-lighting-filter, none);
+}
+
+.character-stage-slot.has-adaptive-lighting .character-sprite-img {
+  filter: none;
+}
+
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot[data-adaptive-lighting='off']
+  .character-sprite-img {
+  filter: drop-shadow(0 12px 32px rgba(4, 8, 16, 0.44));
+}
+
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot[data-adaptive-lighting='off']
+  > .vn-layered-stage {
+  filter: drop-shadow(0 10px 26px rgba(4, 8, 16, 0.36));
+}
+
+.bh-lighting-control {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--bh-line);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bh-lighting-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.bh-lighting-seg {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.02);
+  box-shadow: none;
+}
+
+.bh-right-panel .bh-lighting-seg-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: calc(var(--radius-sm) - 1px);
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.bh-right-panel .bh-lighting-seg-btn:hover {
+  color: var(--text-primary);
+  background: var(--bh-hover-bg);
+}
+
+.bh-right-panel .bh-lighting-seg-btn.is-active {
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  font-weight: 500;
+}
+
+.bh-right-panel .bh-lighting-seg-btn:focus-visible {
+  outline: 1px solid var(--bh-line-bright);
+  outline-offset: 1px;
+}
+
+.bh-lighting-meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bh-stage-character-halo,
+  .bh-right-panel .bh-lighting-seg-btn {
+    transition: none;
+  }
+}

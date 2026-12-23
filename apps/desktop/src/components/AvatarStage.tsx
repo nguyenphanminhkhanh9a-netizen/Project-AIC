@@ -19,6 +19,7 @@ export interface AvatarStageProps {
   onPreviousUrlReleased?: (url: string) => void;
   onIdleDecay?: () => void;
   onVisualReady?: (key: string) => void;
+  onLightingSourceReady?: (img: HTMLImageElement, cacheKey: string) => void;
 }
 
 /**
@@ -42,6 +43,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   onPreviousUrlReleased,
   onIdleDecay,
   onVisualReady,
+  onLightingSourceReady,
 }) => {
   const [vnFailedKey, setVnFailedKey] = useState<string | null>(null);
   const vnStateKey = vnState
@@ -73,6 +75,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         onLoadError={() => setVnFailedKey(vnStateKey)}
         onIdleDecay={onIdleDecay}
         onVisualReady={onVisualReady}
+        onLightingSourceReady={onLightingSourceReady}
       />
     );
   }
@@ -87,6 +90,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         draggable={draggable}
         onPreviousUrlReleased={onPreviousUrlReleased}
         onVisualReady={onVisualReady}
+        onLightingSourceReady={onLightingSourceReady}
       />
     );
   }

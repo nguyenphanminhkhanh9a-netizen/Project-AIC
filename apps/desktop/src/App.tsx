@@ -83,6 +83,26 @@ export function App() {
       // ignore storage write errors
     }
   }, []);
+  const [adaptiveLightingEnabled, setAdaptiveLightingEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage?.getItem('aic_adaptive_lighting');
+      if (saved === 'false' || saved === '0') {
+        return false;
+      }
+    } catch {
+      // ignore storage read errors in restricted environments
+    }
+    return true;
+  });
+
+  const handleAdaptiveLightingChange = useCallback((enabled: boolean) => {
+    setAdaptiveLightingEnabled(enabled);
+    try {
+      window.localStorage?.setItem('aic_adaptive_lighting', enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage write errors
+    }
+  }, []);
   const [overlayState, setOverlayState] = useState<OverlayState>({
     visible: false,
     alwaysOnTop: true,
@@ -679,6 +699,7 @@ export function App() {
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={releaseSpriteUrl}
           onVisualReady={handleStageVisualReady}
+          adaptiveLightingEnabled={adaptiveLightingEnabled}
           activeMusic={activeTab === 'stage' ? activeMusic : null}
           musicPlaybackState={musicPlaybackState}
           connection={connection}
@@ -937,6 +958,8 @@ export function App() {
             triggerRef={sceneButtonRef}
             onSelectScene={selectScene}
             onChangeScrimOpacity={handleBackdropScrimChange}
+            adaptiveLightingEnabled={adaptiveLightingEnabled}
+            onToggleAdaptiveLighting={handleAdaptiveLightingChange}
             onOpenMemories={() => handleSelectTab('memory')}
           />
         ) : (

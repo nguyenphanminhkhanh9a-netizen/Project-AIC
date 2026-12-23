@@ -8,6 +8,7 @@ export interface AnimatedCharacterSpriteProps {
   draggable?: boolean;
   onPreviousUrlReleased?: (url: string) => void;
   onVisualReady?: (url: string) => void;
+  onLightingSourceReady?: (img: HTMLImageElement, cacheKey: string) => void;
 }
 
 export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = ({
@@ -18,6 +19,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   draggable = false,
   onPreviousUrlReleased,
   onVisualReady,
+  onLightingSourceReady,
 }) => {
   const [currentUrl, setCurrentUrl] = useState<string | null>(spriteUrl);
   const [previousUrl, setPreviousUrl] = useState<string | null>(null);
@@ -29,8 +31,11 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   releaseCallbackRef.current = onPreviousUrlReleased;
   const visualReadyCbRef = useRef(onVisualReady);
   visualReadyCbRef.current = onVisualReady;
+  const lightingSourceReadyCbRef = useRef(onLightingSourceReady);
+  lightingSourceReadyCbRef.current = onLightingSourceReady;
   const incomingImgRef = useRef<HTMLImageElement | null>(null);
   const lastReportedUrlRef = useRef<string | null>(null);
+  const lastReportedLightingUrlRef = useRef<string | null>(null);
 
   const timerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -114,6 +119,10 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
     const imgEl = incomingImgRef.current;
     if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
       reportReady();
+      if (lastReportedLightingUrlRef.current !== currentUrl) {
+        lastReportedLightingUrlRef.current = currentUrl;
+        lightingSourceReadyCbRef.current?.(imgEl, currentUrl);
+      }
       return;
     }
     const fallbackTimer = window.setTimeout(reportReady, 300);
@@ -151,10 +160,19 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
           alt={alt}
           draggable={draggable}
           style={durationStyle}
-          onLoad={() => {
+          onLoad={(e) => {
             if (lastReportedUrlRef.current !== currentUrl) {
               lastReportedUrlRef.current = currentUrl;
               visualReadyCbRef.current?.(currentUrl);
+            }
+            const img = e.currentTarget;
+            if (
+              img.complete &&
+              img.naturalWidth > 0 &&
+              lastReportedLightingUrlRef.current !== currentUrl
+            ) {
+              lastReportedLightingUrlRef.current = currentUrl;
+              lightingSourceReadyCbRef.current?.(img, currentUrl);
             }
           }}
           onError={() => {
