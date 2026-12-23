@@ -1204,21 +1204,33 @@ body {
 .stage-stop-pill {
   appearance: none;
   -webkit-appearance: none;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--bh-line-strong);
-  background: rgba(7, 11, 18, 0.42);
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 300;
-  letter-spacing: 0.12em;
+  height: 34px;
+  padding: 0 13px 0 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(236, 239, 244, 0.26);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
   white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
   box-shadow: none;
+  transform: none;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
 .stage-stop-pill:hover {
-  border-color: var(--status-error);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(236, 239, 244, 0.44);
   color: var(--text-primary);
+  transform: none;
+  box-shadow: none;
 }
 
 .bh-film-send-btn {
@@ -1700,12 +1712,76 @@ body {
   cursor: default;
 }
 
+@keyframes bhStopOrbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.bh-stop-circle-btn,
 .messenger-stop-circle-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border-radius: 50%;
-  background: rgba(214, 147, 141, 0.14);
-  border: 1px solid rgba(214, 147, 141, 0.45);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  overflow: visible;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(236, 239, 244, 0.24);
   color: var(--text-primary);
+  cursor: pointer;
   box-shadow: none;
+  transform: none;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.bh-stop-circle-btn:hover,
+.messenger-stop-circle-btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(236, 239, 244, 0.44);
+  transform: none;
+  box-shadow: none;
+}
+
+.bh-stop-circle-btn:focus-visible,
+.messenger-stop-circle-btn:focus-visible {
+  outline: 1px solid var(--bh-line-bright);
+  outline-offset: 2px;
+}
+
+.bh-stop-orbit {
+  position: absolute;
+  inset: -3px;
+  width: 38px;
+  height: 38px;
+  pointer-events: none;
+  animation: bhStopOrbit 1.8s linear infinite;
+}
+
+.bh-stop-square {
+  width: 10px;
+  height: 10px;
+  border-radius: 2.5px;
+  background: var(--status-error);
+  display: block;
+  flex-shrink: 0;
+}
+
+.bh-stop-square--sm {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bh-stop-orbit {
+    animation: none;
+  }
 }
 
 .messenger-session-card {
@@ -1722,7 +1798,6 @@ body {
   background: rgba(255, 255, 255, 0.03);
 }
 
-.messenger-session-badge,
 .messenger-session-cta {
   color: var(--bh-accent-coral);
   background: transparent;

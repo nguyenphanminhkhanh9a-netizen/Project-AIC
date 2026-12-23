@@ -33,10 +33,10 @@ const DEFAULT_SETTINGS: SongbookSettings = {
 };
 
 const MOOD_LABELS_VI: Record<MusicMood, string> = {
-  soothing: 'êm dịu',
-  melancholy: 'trầm lắng',
-  chill: 'thư giãn',
-  upbeat: 'sôi động',
+  soothing: 'Êm dịu',
+  melancholy: 'Trầm lắng',
+  chill: 'Thư giãn',
+  upbeat: 'Sôi động',
 };
 
 const MOOD_OPTIONS: MusicMood[] = ['soothing', 'melancholy', 'chill', 'upbeat'];
@@ -316,7 +316,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
         </div>
       </div>
 
-      <div className="bh-hairline-row">
+      <div className="bh-hairline-row bh-hairline-row--last">
         <div className="bh-hairline-copy">
           <span className="bh-hairline-title">Thư mục nhạc</span>
           <span className="bh-hairline-sub">{folderDisplay}</span>
@@ -362,95 +362,143 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
               disabled={savingSettings || !api}
               onClick={() => void handleSaveSettings({ local_music_dir: '' })}
             >
-              gỡ
+              Gỡ
             </button>
           )}
         </div>
       )}
 
-      {loading ? (
-        <p className="bh-song-empty">Đang tải danh sách nhạc…</p>
-      ) : songs.length === 0 ? (
-        <p className="bh-song-empty">
-          Chưa có bài nhạc nào. Hãy thêm tệp âm thanh hoặc trỏ thư mục nhạc ở trên.
-        </p>
-      ) : (
-        <ul className="bh-song-list" aria-label="Danh sách bài nhạc trong hộp nhạc">
-          {songs.map((song) => {
-            const isPlayingThis = activeMusic?.songId === song.id;
-            const isReadOnly = song.source === 'builtin' || song.source === 'vn_pack';
-            const subParts: string[] = [];
-            if (song.artist) {
-              subParts.push(song.artist);
-            } else if (isReadOnly) {
-              subParts.push('mặc định');
-            }
-            subParts.push(MOOD_LABELS_VI[song.mood]);
-            if (song.mood_source === 'auto') {
-              subParts.push('tự phân loại');
-            }
+      <div className="bh-song-list-head">
+        <span className="bh-song-list-kicker">
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 18V5l12-2v13" />
+            <circle cx="6" cy="18" r="3" />
+            <circle cx="18" cy="16" r="3" />
+          </svg>
+          <span>DANH SÁCH PHÁT</span>
+        </span>
+        <span className="bh-song-list-hint">{songs.length} bài</span>
+      </div>
 
-            return (
-              <li key={song.id} className="bh-song-row">
-                <div className="bh-song-info">
-                  <span className="bh-song-title">{song.title}</span>
-                  <span className="bh-song-sub">{subParts.join(' · ')}</span>
-                </div>
-                <div className="bh-song-actions">
-                  <select
-                    className="bh-song-mood-select"
-                    aria-label={`Đổi tâm trạng cho ${song.title}`}
-                    value={song.mood}
-                    disabled={!api || isReadOnly}
-                    title={isReadOnly ? 'Bài nhạc tích hợp sẵn chỉ đọc' : undefined}
-                    onChange={(e) => void handleChangeMood(song, e.target.value as MusicMood)}
+      <div className="bh-song-tray">
+        {loading ? (
+          <p className="bh-song-empty">Đang tải danh sách nhạc…</p>
+        ) : songs.length === 0 ? (
+          <p className="bh-song-empty">
+            Chưa có bài nhạc nào. Hãy thêm tệp âm thanh hoặc trỏ thư mục nhạc ở trên.
+          </p>
+        ) : (
+          <>
+            <div className="bh-song-col-head" aria-hidden="true">
+              <span>#</span>
+              <span>Tên bài hát</span>
+              <span>Tâm trạng</span>
+              <span className="bh-song-col-head-end">Xoá</span>
+            </div>
+            <ul className="bh-song-list" aria-label="Danh sách bài nhạc trong hộp nhạc">
+              {songs.map((song, index) => {
+                const isPlayingThis = activeMusic?.songId === song.id;
+                const isReadOnly = song.source === 'builtin' || song.source === 'vn_pack';
+                const subParts: string[] = [];
+                if (song.artist) {
+                  subParts.push(song.artist);
+                } else if (isReadOnly) {
+                  subParts.push('Mặc định');
+                }
+                subParts.push(MOOD_LABELS_VI[song.mood]);
+                if (song.mood_source === 'auto') {
+                  subParts.push('Tự phân loại');
+                }
+
+                return (
+                  <li
+                    key={song.id}
+                    className={isPlayingThis ? 'bh-song-row is-playing' : 'bh-song-row'}
                   >
-                    {MOOD_OPTIONS.map((m) => (
-                      <option key={m} value={m}>
-                        {MOOD_LABELS_VI[m]}
-                      </option>
-                    ))}
-                  </select>
+                    <button
+                      type="button"
+                      className={isPlayingThis ? 'bh-song-play-btn is-playing' : 'bh-song-play-btn'}
+                      aria-label={isPlayingThis ? 'Dừng' : 'Phát'}
+                      title={isPlayingThis ? `Dừng ${song.title}` : `Phát ${song.title}`}
+                      disabled={!isPlayingThis && !onPlayMusicEntry}
+                      onClick={() =>
+                        isPlayingThis ? onStopMusic?.() : void onPlayMusicEntry?.(song)
+                      }
+                    >
+                      {isPlayingThis ? (
+                        <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+                          <rect x="2.2" y="1.8" width="2.2" height="8.4" rx="0.6" fill="currentColor" />
+                          <rect x="7.6" y="1.8" width="2.2" height="8.4" rx="0.6" fill="currentColor" />
+                        </svg>
+                      ) : (
+                        <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+                          <path d="M3 1.8l7.2 4.2L3 10.2z" fill="currentColor" />
+                        </svg>
+                      )}
+                    </button>
 
-                  {isPlayingThis ? (
-                    <button
-                      type="button"
-                      className="bh-text-action bh-text-action--bright"
-                      onClick={() => onStopMusic?.()}
-                    >
-                      Dừng
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="bh-text-action"
-                      disabled={!onPlayMusicEntry}
-                      onClick={() => void onPlayMusicEntry?.(song)}
-                    >
-                      Phát
-                    </button>
-                  )}
+                    <div className="bh-song-info">
+                      <span className="bh-song-title">{song.title}</span>
+                      <span className={isPlayingThis ? 'bh-song-sub is-playing' : 'bh-song-sub'}>
+                        {isPlayingThis ? (
+                          <>
+                            <span className="bh-song-playing-dot" aria-hidden="true" />
+                            <span>{`Đang phát · ${subParts.join(' · ')}`}</span>
+                          </>
+                        ) : (
+                          <span>{`${String(index + 1).padStart(2, '0')} · ${subParts.join(' · ')}`}</span>
+                        )}
+                      </span>
+                    </div>
 
-                  {song.source === 'uploaded' && (
-                    <button
-                      type="button"
-                      className="bh-text-action bh-text-action--danger"
-                      onClick={() => void handleDelete(song)}
+                    <select
+                      className="bh-song-mood-select"
+                      aria-label={`Đổi tâm trạng cho ${song.title}`}
+                      value={song.mood}
+                      disabled={!api || isReadOnly}
+                      title={isReadOnly ? 'Bài nhạc tích hợp sẵn chỉ đọc' : undefined}
+                      onChange={(e) => void handleChangeMood(song, e.target.value as MusicMood)}
                     >
-                      Xoá
-                    </button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                      {MOOD_OPTIONS.map((m) => (
+                        <option key={m} value={m}>
+                          {MOOD_LABELS_VI[m]}
+                        </option>
+                      ))}
+                    </select>
+
+                    {song.source === 'uploaded' ? (
+                      <button
+                        type="button"
+                        className="bh-text-action bh-text-action--danger bh-song-delete-btn"
+                        onClick={() => void handleDelete(song)}
+                      >
+                        Xoá
+                      </button>
+                    ) : (
+                      <span aria-hidden="true" />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </div>
 
       <div className="bh-song-footer">
         <button
           type="button"
-          className="bh-pill-outline"
+          className="bh-pill-outline bh-song-add-btn"
           aria-expanded={uploadOpen}
           onClick={() => setUploadOpen((prev) => !prev)}
         >
@@ -509,7 +557,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                 className="bh-pill-primary"
                 disabled={!api || !selectedFile || uploading}
               >
-                {uploading ? 'đang tải…' : 'lưu bài'}
+                {uploading ? 'Đang tải…' : 'Lưu bài'}
               </button>
             </div>
           </form>

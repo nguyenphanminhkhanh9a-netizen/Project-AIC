@@ -275,7 +275,8 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
       />,
     );
     expect(screen.getByLabelText('Nhắn nhanh với Miku')).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Gửi tin nhắn nhanh' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Gửi tin nhắn nhanh' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Dừng trả lời' })).toHaveClass('bh-stop-circle-btn');
 
     // Pressing Escape collapses back to Voice-First mode
     fireEvent.keyDown(window, { key: 'Escape' });

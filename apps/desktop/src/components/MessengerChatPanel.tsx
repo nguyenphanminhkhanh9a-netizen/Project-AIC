@@ -16,7 +16,7 @@ import type {
   VoicePipelineState,
 } from '../lib/types';
 import { ChatBubble } from './ChatBubble';
-import { IconVolume } from './Icons';
+import { IconVolume, IconX } from './Icons';
 
 export interface MessengerChatPanelProps {
   characterId?: string;
@@ -330,14 +330,44 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
             >
               ← Quay lại chat
             </button>
-            <input
-              type="search"
-              className="messenger-inchat-search"
-              aria-label="Tìm kiếm phiên trò chuyện"
-              placeholder="Tìm tiếng Việt / Nhật…"
-              value={historyQuery}
-              onChange={(e) => setHistoryQuery(e.target.value)}
-            />
+            <div className="messenger-inchat-search-wrap">
+              <svg
+                className="messenger-inchat-search-icon"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+              <input
+                type="search"
+                className="messenger-inchat-search"
+                aria-label="Tìm kiếm phiên trò chuyện"
+                placeholder="Tìm cuộc trò chuyện…"
+                value={historyQuery}
+                onChange={(e) => setHistoryQuery(e.target.value)}
+              />
+              {historyQuery.length > 0 ? (
+                <button
+                  type="button"
+                  className="messenger-inchat-search-clear"
+                  aria-label="Xoá từ khoá tìm kiếm"
+                  onClick={() => setHistoryQuery('')}
+                >
+                  <IconX size={12} />
+                </button>
+              ) : (
+                <span className="messenger-inchat-search-hint" aria-hidden="true">
+                  VI / JP
+                </span>
+              )}
+            </div>
           </div>
 
           <div ref={threadRef} className="messenger-thread" role="region" aria-label="Danh sách phiên trò chuyện theo ngày">
@@ -350,10 +380,17 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
                 </p>
               </div>
             ) : (
-              sessionDayGroups.map((group) => (
+              sessionDayGroups.map((group) => {
+                const [primaryDayLabel, secondaryDayDate] = group.label.split(' · ');
+                return (
                 <div key={group.dateKey} className="messenger-history-day-group">
                   <div className="messenger-history-day-header">
-                    <span className="messenger-history-day-label">{group.label}</span>
+                    <span className="bh-history-day-bar" aria-hidden="true" />
+                    <span className="messenger-history-day-label">{primaryDayLabel}</span>
+                    {secondaryDayDate && (
+                      <span className="bh-history-day-date">{secondaryDayDate}</span>
+                    )}
+                    <span className="bh-history-day-line" aria-hidden="true" />
                     <span className="messenger-history-day-count">
                       {group.sessions.length} phiên
                     </span>
@@ -382,7 +419,10 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
                               <div className="messenger-session-card-top">
                                 <span className="messenger-session-title">{session.title}</span>
                                 {session.isCurrent ? (
-                                  <span className="messenger-session-badge">Đang mở</span>
+                                  <span className="messenger-session-badge">
+                                    <span className="bh-session-active-dot" aria-hidden="true" />
+                                    <span>Đang mở</span>
+                                  </span>
                                 ) : (
                                   <span className="messenger-session-cta">Chat tiếp →</span>
                                 )}
@@ -452,7 +492,8 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
                     })}
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -568,14 +609,24 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
               onClick={() => onCancelTurn?.()}
             >
               <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="currentColor"
+                className="bh-stop-orbit"
+                width="38"
+                height="38"
+                viewBox="0 0 40 40"
                 aria-hidden="true"
               >
-                <rect x="5" y="5" width="14" height="14" rx="2.5" />
+                <circle
+                  cx="20"
+                  cy="20"
+                  r="18"
+                  fill="none"
+                  stroke="rgba(236, 239, 244, 0.45)"
+                  strokeWidth="1.3"
+                  strokeDasharray="30 84"
+                  strokeLinecap="round"
+                />
               </svg>
+              <span className="bh-stop-square" aria-hidden="true" />
             </button>
           ) : (
             <button
