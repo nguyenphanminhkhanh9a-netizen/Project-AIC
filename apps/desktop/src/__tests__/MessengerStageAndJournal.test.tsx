@@ -234,11 +234,19 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     expect(dayLabels.some((label) => /Hôm qua/.test(label))).toBe(true);
     expect(within(historyView).getAllByText('1 phiên')).toHaveLength(2);
     expect(within(historyView).getByText('Đang mở')).toBeInTheDocument();
+    expect(historyView.querySelector('.bh-history-day-bar')).toBeInTheDocument();
+    expect(historyView.querySelector('.bh-history-day-line')).toBeInTheDocument();
+    expect(historyView.querySelector('.bh-session-active-dot')).toBeInTheDocument();
+    expect(within(historyView).getByText('VI / JP')).toBeInTheDocument();
 
     const search = within(historyView).getByLabelText('Tìm kiếm phiên trò chuyện');
     fireEvent.change(search, { target: { value: 'ôn bài' } });
     expect(within(historyView).getByText('Ôn thi lịch sử Nhật Bản')).toBeInTheDocument();
     expect(within(historyView).queryByText('Còn bánh ngọt thì sao?')).not.toBeInTheDocument();
+    const clearSearchBtn = within(historyView).getByRole('button', { name: 'Xoá từ khoá tìm kiếm' });
+    fireEvent.click(clearSearchBtn);
+    expect((search as HTMLInputElement).value).toBe('');
+    expect(within(historyView).getByText('Còn bánh ngọt thì sao?')).toBeInTheDocument();
 
     await user.click(within(historyView).getByRole('button', { name: /Ôn thi lịch sử Nhật Bản/i }));
     expect(onSelectConversation).toHaveBeenCalledWith('conv-old');
@@ -970,12 +978,36 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
       </>,
     );
 
-    // 1. Both StageSubtitleStrip and MessengerChatPanel show Stop button while thinking
+    // 1. Both StageSubtitleStrip and MessengerChatPanel show S1 Stop button while thinking
     const stopButtons = screen.getAllByRole('button', { name: 'Dừng trả lời' });
     expect(stopButtons).toHaveLength(2);
+    expect(stopButtons[1].querySelector('.bh-stop-orbit')).toBeInTheDocument();
+    expect(stopButtons[1].querySelector('.bh-stop-square')).toBeInTheDocument();
     fireEvent.click(stopButtons[0]);
     fireEvent.click(stopButtons[1]);
     expect(onCancelTurn).toHaveBeenCalledTimes(2);
+
+    // 1b. When StageSubtitleStrip is in collapsed Voice-First mode and Quick Input is expanded while thinking,
+    // S1 circle stop replaces the Send button
+    rerender(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        dialogueVi="Chào cậu!"
+        chatCollapsed={true}
+        isThinking={true}
+        isSpeakingAudio={false}
+        handsFreeEnabled={true}
+        voiceState="listening"
+        onCancelTurn={onCancelTurn}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Nhắn chữ/i }));
+    expect(screen.queryByRole('button', { name: 'Gửi tin nhắn nhanh' })).toBeNull();
+    const quickStopBtn = document.querySelector('.bh-stop-circle-btn');
+    expect(quickStopBtn).toBeInTheDocument();
+    expect(quickStopBtn?.querySelector('.bh-stop-orbit')).toBeInTheDocument();
+    expect(quickStopBtn?.querySelector('.bh-stop-square')).toBeInTheDocument();
 
     // 2. When idle (not thinking & not speaking), MessengerChatPanel returns to Gửi and StageSubtitleStrip hides Stop
     rerender(

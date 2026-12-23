@@ -174,6 +174,8 @@ describe('SongbookSection (Hộp Nhạc Đồng Hành)', () => {
     });
 
     expect(screen.getByText('Hộp nhạc đồng hành')).toBeInTheDocument();
+    expect(screen.getByText('DANH SÁCH PHÁT')).toBeInTheDocument();
+    expect(screen.getByText('Tên bài hát')).toBeInTheDocument();
     expect(screen.getByText(/MyMusic/)).toBeInTheDocument();
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
 
@@ -191,6 +193,75 @@ describe('SongbookSection (Hộp Nhạc Đồng Hành)', () => {
     // Play button triggers callback
     fireEvent.click(screen.getByRole('button', { name: /^phát$/i }));
     expect(onPlayMusicEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders monochrome playing state and circular Dừng button when activeMusic matches songId', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/songs')) {
+        return new Response(
+          JSON.stringify({
+            character_id: 'miku_nakano',
+            songs: [
+              {
+                id: 'local_playing_1',
+                title: 'Under your spell',
+                artist: 'Snow Strippers',
+                mood: 'upbeat',
+                mood_source: 'auto',
+                source: 'uploaded',
+                aliases: [],
+                duration_s: 190,
+                audio_url: '/api/v1/characters/miku_nakano/songs/local_playing_1/audio',
+              },
+            ],
+            settings: {
+              comfort_offer_enabled: true,
+              music_volume: 0.75,
+              has_local_music_dir: false,
+              local_music_folder_name: null,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const onStopMusic = vi.fn();
+
+    const { container } = render(
+      <SongbookSection
+        characterId="miku_nakano"
+        connection={{ host: '127.0.0.1', port: 8000, sessionToken: 'tok' }}
+        activeMusic={{
+          songId: 'local_playing_1',
+          title: 'Under your spell',
+          artist: 'Snow Strippers',
+          mood: 'upbeat',
+          trigger: 'manual',
+          isPlaying: true,
+          isPaused: false,
+          isDucked: false,
+          currentTimeS: 12,
+          durationS: 190,
+          volume: 0.75,
+          loop: false,
+        }}
+        onStopMusic={onStopMusic}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Đang phát · Snow Strippers · Sôi động · Tự phân loại/)).toBeInTheDocument();
+    });
+    expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
+
+    const stopBtn = screen.getByRole('button', { name: /^dừng$/i });
+    expect(stopBtn).toHaveClass('bh-song-play-btn', 'is-playing');
+    fireEvent.click(stopBtn);
+    expect(onStopMusic).toHaveBeenCalledTimes(1);
   });
 });
 

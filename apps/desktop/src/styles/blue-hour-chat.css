@@ -310,27 +310,100 @@
   align-self: flex-start;
 }
 
-.messenger-inchat-search {
-  width: 100%;
+.messenger-inchat-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--bh-line-strong);
+  color: var(--text-secondary);
+  box-shadow: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.messenger-inchat-search-wrap:focus-within {
+  border-color: var(--bh-line-bright);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.messenger-inchat-search-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.messenger-inchat-search-wrap .messenger-inchat-search {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: 100%;
   border: 0;
-  border-bottom: 1px solid var(--bh-line-strong);
+  border-bottom: 0;
   border-radius: 0;
+  padding: 0;
   background: transparent;
-  padding: 7px 2px;
+  color: var(--text-primary);
   font-size: 12.5px;
   font-weight: 300;
-  color: var(--text-primary);
   box-shadow: none;
   outline: none;
-  transition: border-color 160ms ease;
+}
+
+.messenger-inchat-search-wrap .messenger-inchat-search:focus {
+  border: 0;
+  border-bottom: 0;
+}
+
+.messenger-inchat-search::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .messenger-inchat-search::placeholder {
   color: var(--text-muted);
 }
 
-.messenger-inchat-search:focus {
-  border-bottom-color: var(--text-primary);
+.messenger-inchat-search-hint {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--bh-line);
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.messenger-inchat-search-clear {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.messenger-inchat-search-clear:hover {
+  background: var(--bh-hover-bg);
+  color: var(--text-primary);
+}
+
+.messenger-history-count,
+.chat-date-divider,
+.chat-date-divider span {
+  font-weight: 400;
 }
 
 .messenger-history-day-group {
@@ -338,23 +411,61 @@
 }
 
 .messenger-history-day-header {
-  padding: 10px 0 6px;
-  border-bottom: 1px solid var(--bh-line);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 14px 0 8px;
+  border-bottom: 0;
+}
+
+.bh-history-day-bar {
+  width: 3px;
+  height: 15px;
+  border-radius: 2px;
+  background: var(--bh-invert-bg);
+  flex-shrink: 0;
 }
 
 .messenger-history-day-label {
-  font-size: 10px;
-  font-weight: 400;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--text-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bh-history-day-date {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 300;
   color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bh-history-day-line {
+  flex: 1;
+  min-width: 18px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    rgba(236, 239, 244, 0.72) 0%,
+    rgba(236, 239, 244, 0.34) 55%,
+    rgba(236, 239, 244, 0.08) 100%
+  );
 }
 
 .messenger-history-day-count {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 400;
-  color: var(--text-faint);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .messenger-history-sessions {
@@ -367,7 +478,7 @@
   border-bottom: 1px solid var(--bh-line);
   background: transparent;
   box-shadow: none;
-  padding: 12px 0;
+  padding: 12px 10px;
   transform: none;
 }
 
@@ -378,9 +489,11 @@
 }
 
 .messenger-session-card--active {
-  background: transparent;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 6px;
   border-color: var(--bh-line);
   box-shadow: none;
+  padding: 12px 10px;
 }
 
 .messenger-session-title {
@@ -390,13 +503,25 @@
 }
 
 .messenger-session-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 0;
   border-radius: 0;
+  border: 0;
   background: transparent;
   color: var(--text-primary);
   font-size: 11px;
   font-weight: 400;
   letter-spacing: 0.02em;
+}
+
+.bh-session-active-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--status-online);
+  flex-shrink: 0;
 }
 
 .messenger-session-cta {

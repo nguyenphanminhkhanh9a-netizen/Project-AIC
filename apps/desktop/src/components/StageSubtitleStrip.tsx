@@ -339,7 +339,8 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
                     title="Dừng Miku đang suy nghĩ hoặc đang nói"
                     onClick={() => onCancelTurn?.()}
                   >
-                    dừng
+                    <span className="bh-stop-square bh-stop-square--sm" aria-hidden="true" />
+                    <span>Dừng</span>
                   </button>
                 )}
               </>
@@ -359,38 +360,57 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
                   value={filmDraft}
                   onChange={(e) => setFilmDraft(e.target.value)}
                 />
-                {(isThinking || isSpeakingAudio) && (
+                {isThinking || isSpeakingAudio ? (
                   <button
                     type="button"
-                    className="stage-stop-pill"
+                    className="bh-stop-circle-btn"
                     aria-label="Dừng trả lời"
                     title="Dừng Miku đang suy nghĩ hoặc đang nói"
                     onClick={() => onCancelTurn?.()}
                   >
-                    dừng
+                    <svg
+                      className="bh-stop-orbit"
+                      width="38"
+                      height="38"
+                      viewBox="0 0 40 40"
+                      aria-hidden="true"
+                    >
+                      <circle
+                        cx="20"
+                        cy="20"
+                        r="18"
+                        fill="none"
+                        stroke="rgba(236, 239, 244, 0.45)"
+                        strokeWidth="1.3"
+                        strokeDasharray="30 84"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    <span className="bh-stop-square" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="bh-film-send-btn"
+                    aria-label="Gửi tin nhắn nhanh"
+                    disabled={!filmDraft.trim()}
+                    title="Gửi tin nhắn"
+                  >
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M8 12.5V3.5M4 7.5L8 3.5l4 4" />
+                    </svg>
                   </button>
                 )}
-                <button
-                  type="submit"
-                  className="bh-film-send-btn"
-                  aria-label="Gửi tin nhắn nhanh"
-                  disabled={isThinking || !filmDraft.trim()}
-                  title="Gửi tin nhắn"
-                >
-                  <svg
-                    width="15"
-                    height="15"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M8 12.5V3.5M4 7.5L8 3.5l4 4" />
-                  </svg>
-                </button>
                 <span className="bh-vf-send-sep" aria-hidden="true" />
                 <button
                   type="button"
@@ -448,7 +468,8 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
               title="Dừng Miku đang suy nghĩ hoặc đang nói"
               onClick={() => onCancelTurn?.()}
             >
-              dừng
+              <span className="bh-stop-square bh-stop-square--sm" aria-hidden="true" />
+              <span>Dừng</span>
             </button>
           )}
         </div>
