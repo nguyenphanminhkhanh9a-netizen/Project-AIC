@@ -1683,7 +1683,7 @@
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
-.bh-song-play-btn:hover:not(:disabled) {
+.bh-song-play-btn:not(.is-playing):hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.1);
   border-color: var(--bh-line-bright);
 }
@@ -1692,6 +1692,13 @@
   background: var(--bh-invert-bg);
   border-color: var(--bh-invert-bg);
   color: var(--bh-invert-ink);
+}
+
+.bh-song-play-btn.is-playing:hover:not(:disabled) {
+  background: var(--bh-invert-bg);
+  border-color: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  opacity: 0.88;
 }
 
 .bh-song-play-btn:disabled {
