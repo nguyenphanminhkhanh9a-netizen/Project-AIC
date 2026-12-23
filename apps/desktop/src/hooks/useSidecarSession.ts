@@ -1874,7 +1874,7 @@ export function useSidecarSession(
       });
       notifyPlaceholder('Đã khởi động lại kết nối ứng dụng.');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Khởi động lại sidecar thất bại.';
+      const msg = err instanceof Error ? err.message : 'Không thể khởi động lại kết nối ứng dụng.';
       setSidecarStatus((prev) => ({
         ...prev,
         state: 'crashed',
@@ -2568,7 +2568,7 @@ export function useSidecarSession(
     async (path: string | null): Promise<CharacterSummary> => {
       const api = apiRef.current;
       if (!api || typeof api.setCharacterVnPackPath !== 'function') {
-        throw new Error('Sidecar chưa sẵn sàng để cấu hình gói Visual Novel.');
+        throw new Error('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
       }
       const targetCharId = characterRef.current?.character_id ?? activeCharacterIdRef.current;
       const updated = await api.setCharacterVnPackPath(targetCharId, path);
@@ -2614,7 +2614,7 @@ export function useSidecarSession(
     async (file: File): Promise<CharacterSummary> => {
       const api = apiRef.current;
       if (!api || typeof api.importCharacterVnPackArchive !== 'function') {
-        throw new Error('Sidecar chưa sẵn sàng để nhập gói .aicpack.');
+        throw new Error('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
       }
       const targetCharId = characterRef.current?.character_id ?? activeCharacterIdRef.current;
       const updated = await api.importCharacterVnPackArchive(targetCharId, file);
@@ -2656,7 +2656,7 @@ export function useSidecarSession(
     async (outfitId: string | null, scheduleEnabled?: boolean): Promise<CharacterSummary> => {
       const api = apiRef.current;
       if (!api || typeof api.setCharacterVnOutfit !== 'function') {
-        throw new Error('Sidecar chưa sẵn sàng để đổi trang phục Visual Novel.');
+        throw new Error('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
       }
       const targetCharId = characterRef.current?.character_id ?? activeCharacterIdRef.current;
       const updated = await api.setCharacterVnOutfit(targetCharId, {

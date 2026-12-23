@@ -284,8 +284,8 @@
 
 .messenger-send-circle-btn,
 .messenger-stop-circle-btn {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--radius-pill);
   flex-shrink: 0;
 }

@@ -788,7 +788,7 @@
 .dock-panel-overlay.memory-panel,
 .dock-panel-overlay.characters-panel,
 .dock-panel-overlay.settings-byok-panel {
-  padding: 78px 56px 52px 72px;
+  padding: 104px 56px 52px 72px;
 }
 
 .app-shell[data-menu-pinned='true'] .top-header {
@@ -798,7 +798,7 @@
 .app-shell[data-menu-pinned='true'] .dock-panel-overlay.memory-panel,
 .app-shell[data-menu-pinned='true'] .dock-panel-overlay.characters-panel,
 .app-shell[data-menu-pinned='true'] .dock-panel-overlay.settings-byok-panel {
-  padding-left: 324px;
+  padding: 78px 56px 52px 324px;
 }
 
 .proactive-notice-banner {

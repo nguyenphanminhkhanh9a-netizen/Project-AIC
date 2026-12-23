@@ -87,6 +87,7 @@ export function useMemories(
       setErrorMessage(null);
       setLastErrorCode(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
     }
   }, [characterId]);
 
@@ -99,6 +100,7 @@ export function useMemories(
     setErrorMessage(null);
     setLastErrorCode(null);
     setFeedbackMessage(null);
+    setFeedbackSubtitle(null);
   }, []);
 
   const refresh = useCallback(
@@ -192,6 +194,7 @@ export function useMemories(
       setErrorMessage(null);
       setLastErrorCode(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
       try {
         await client.createMemory({
           character_id: characterId,
@@ -232,6 +235,7 @@ export function useMemories(
       setErrorMessage(null);
       setLastErrorCode(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
       try {
         await client.updateMemory(memoryId, {
           ...input,
@@ -300,6 +304,7 @@ export function useMemories(
       setIsSaving(true);
       setErrorMessage(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
       try {
         await client.undoMemoryChange(logId, reason);
         if (!isMountedRef.current) {
@@ -331,6 +336,7 @@ export function useMemories(
       setIsSaving(true);
       setErrorMessage(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
       try {
         const updatedProfile = await client.updateMemorySettings(characterId, enabled);
         if (!isMountedRef.current) {
@@ -364,6 +370,7 @@ export function useMemories(
     setIsSaving(true);
     setErrorMessage(null);
     setFeedbackMessage(null);
+    setFeedbackSubtitle(null);
     let blobUrl: string | null = null;
     try {
       const payload = await client.exportMemories(characterId);

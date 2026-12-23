@@ -2215,6 +2215,8 @@ select.settings-input option {
   top: auto;
   bottom: 86px;
   right: 24px;
+  width: min(372px, calc(100vw - 36px));
+  align-items: flex-end;
   z-index: 65;
 }
 

@@ -696,7 +696,17 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
       expect(
         screen.getByText(/Đã xoá một ký ức\./),
       ).toBeInTheDocument();
+      expect(screen.getByText('Có thể hoàn tác trong Lịch sử')).toBeInTheDocument();
     });
+
+    // 5. Performing another memory action must clear the stale undo subtitle
+    await user.click(
+      within(panel).getByRole('switch', { name: 'Bật/Tắt ghi nhớ tự động' }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText('Đã tạm tắt ghi nhớ tự động.')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Có thể hoàn tác trong Lịch sử')).not.toBeInTheDocument();
   });
 
   it('handles 400 sensitive_content_blocked with Vietnamese safety alert and zero-echo guarantee', async () => {

@@ -289,7 +289,7 @@ export function App() {
         );
       })
       .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : 'Không thể chuyển trạng thái Overlay.';
+        const msg = err instanceof Error ? err.message : 'Không thể chuyển trạng thái Sticker.';
         notifyPlaceholder(msg);
       });
   };
@@ -324,7 +324,7 @@ export function App() {
         );
       })
       .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : 'Không thể cập nhật xuyên chuột.';
+        const msg = err instanceof Error ? err.message : 'Không thể cập nhật khoá chạm Sticker.';
         notifyPlaceholder(msg);
       });
   };

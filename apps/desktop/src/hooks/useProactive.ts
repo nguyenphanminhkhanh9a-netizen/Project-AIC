@@ -140,7 +140,7 @@ export function useProactive(
   const saveSettings = useCallback(
     async (patch: UpdateProactiveSettingsRequest): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để lưu cài đặt chủ động.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       setIsSaving(true);
@@ -177,7 +177,7 @@ export function useProactive(
   const createReminder = useCallback(
     async (input: CreateReminderInput): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để tạo lời nhắc.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       const trimmedTitle = input.title.trim();
@@ -225,7 +225,7 @@ export function useProactive(
   const updateReminder = useCallback(
     async (reminderId: string, patch: UpdateReminderRequest): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để cập nhật lời nhắc.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       setIsSaving(true);
@@ -256,7 +256,7 @@ export function useProactive(
   const deleteReminder = useCallback(
     async (reminderId: string): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để xóa lời nhắc.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       setIsSaving(true);
@@ -287,7 +287,7 @@ export function useProactive(
   const completeReminder = useCallback(
     async (reminderId: string): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để hoàn tất lời nhắc.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       setIsSaving(true);
@@ -318,7 +318,7 @@ export function useProactive(
   const snoozeReminder = useCallback(
     async (reminderId: string, minutes = 15): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để hoãn lời nhắc.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       setIsSaving(true);
@@ -348,7 +348,7 @@ export function useProactive(
 
   const evaluateTriggers = useCallback(async (): Promise<ProactiveEvaluateResponse | null> => {
     if (!client) {
-      setErrorMessage('Sidecar chưa sẵn sàng để kiểm tra kích hoạt.');
+      setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
       return null;
     }
     setIsSaving(true);
