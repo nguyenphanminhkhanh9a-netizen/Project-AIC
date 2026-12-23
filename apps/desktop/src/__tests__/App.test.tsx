@@ -270,11 +270,13 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
     });
 
     expect(screen.queryByRole('button', { name: /Luôn nổi/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Khóa chạm/i })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Mở Sticker/i }));
+    expect(screen.queryByRole('button', { name: /Khoá chạm/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Hiện Sticker/i }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Ẩn Sticker/i })).toBeInTheDocument();
     });
+    expect(screen.queryByRole('button', { name: /Luôn nổi/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Mở tùy chọn Sticker' }));
 
     const pinBtn = screen.getByRole('button', { name: /Luôn nổi/i });
     expect(pinBtn).toHaveAttribute('aria-pressed', 'true');
@@ -286,17 +288,17 @@ describe('App (Velvet Sakura Dark Main Window)', () => {
       );
     });
 
-    const lockBtn = screen.getByRole('button', { name: /Khóa chạm/i });
+    const lockBtn = screen.getByRole('button', { name: /Khoá chạm/i });
     expect(lockBtn).toHaveAttribute('aria-pressed', 'false');
     await user.click(lockBtn);
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Khóa chạm/i })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: /Khoá chạm/i })).toHaveAttribute(
         'aria-pressed',
         'true',
       );
     });
 
-    await user.click(screen.getByRole('button', { name: /Quay lại Sân khấu/i }));
+    await user.click(screen.getByRole('button', { name: /Về Trang chủ/i }));
     expect(screen.getByLabelText('Phụ đề sân khấu')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Mở khung chat' }));
     expect(screen.getByLabelText('Khung nhắn tin với Nakano Miku')).toBeInTheDocument();

@@ -222,7 +222,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
       setSongs((prev) => prev.map((item) => (item.id === song.id ? updated : item)));
       onNotifyRef.current?.({
         variant: 'info',
-        title: `Đã đổi tâm trạng "${updated.title}" -> ${MOOD_LABELS_VI[updated.mood]}`,
+        title: `Đã đổi tâm trạng "${updated.title}" sang ${MOOD_LABELS_VI[updated.mood]}.`,
       });
     } catch (err: unknown) {
       onNotifyRef.current?.({

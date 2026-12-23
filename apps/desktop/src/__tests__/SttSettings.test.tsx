@@ -86,7 +86,7 @@ describe('STT Settings Section (M2 Task 2.3)', () => {
     expect(langSelect.value).toBe('vi');
 
     // Open Advanced STT drawer to pick Gemini Audio & save
-    fireEvent.click(screen.getByText(/nâng cao › mô hình nhận diện/i));
+    fireEvent.click(screen.getByText(/Mô hình nhận diện & phần cứng/i));
     fireEvent.change(screen.getByLabelText('Dịch vụ nhận diện qua mạng'), {
       target: { value: 'gemini' },
     });

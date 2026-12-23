@@ -450,14 +450,14 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
     );
 
     expect(screen.getByText('Xem trước trực tiếp')).toBeInTheDocument();
-    expect(screen.getByText('Đồng bộ Sân khấu')).toBeInTheDocument();
+    expect(screen.getByText('Đồng bộ Trang chủ')).toBeInTheDocument();
     expect(screen.getByText('Đồng phục · Bình tĩnh')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Chọn trang phục' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Mở bảng tuỳ chỉnh xem trước' }));
     const cycleBtn = screen.getByRole('button', { name: 'Đổi dáng / ánh mắt' });
     const lipSyncBtn = screen.getByRole('button', { name: 'Thử nhép môi' });
-    const stageBtn = screen.getByRole('button', { name: /Mở Sân khấu/i });
+    const stageBtn = screen.getByRole('button', { name: /Mở Trang chủ/i });
 
     expect(cycleBtn).toBeInTheDocument();
     expect(lipSyncBtn).toHaveAttribute('aria-pressed', 'false');
@@ -500,7 +500,7 @@ describe('VnModPackManagerUi (PR #2 / ADR-016)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mở bảng tuỳ chỉnh xem trước' }));
     expect(screen.queryByRole('button', { name: 'Đổi dáng / ánh mắt' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Thử nhép môi' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Mở Sân khấu/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Mở Trang chủ/i })).toBeInTheDocument();
   });
 
   it('toggles schedule switch ON/OFF with dynamic subtitle and clears schedule when selecting outfit', async () => {

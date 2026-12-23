@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { IconAlert, IconCheck, IconUndo, IconX } from './Icons';
+import { IconUndo, IconX } from './Icons';
 
 export type FloatingToastVariant = 'success' | 'error' | 'info';
 
@@ -141,9 +141,10 @@ const FloatingToastCard: React.FC<FloatingToastCardProps> = ({
       onMouseLeave={() => setPaused(false)}
     >
       <div className="floating-toast-body">
-        <span className={`floating-toast-icon floating-toast-icon--${variant}`}>
-          {isError ? <IconAlert size={13} /> : <IconCheck size={13} />}
-        </span>
+        <span
+          className={`floating-toast-ring-dot floating-toast-ring-dot--${variant}`}
+          aria-hidden="true"
+        />
 
         <div className="floating-toast-copy">
           <div className="floating-toast-title">{title}</div>
@@ -175,17 +176,6 @@ const FloatingToastCard: React.FC<FloatingToastCardProps> = ({
           </button>
         </div>
       </div>
-
-      {durationMs > 0 ? (
-        <div className="floating-toast-progress" aria-hidden="true">
-          <div
-            className={`floating-toast-progress-bar floating-toast-progress-bar--${variant} ${
-              paused ? 'is-paused' : ''
-            }`}
-            style={{ animationDuration: `${durationMs}ms` }}
-          />
-        </div>
-      ) : null}
     </div>
   );
 };

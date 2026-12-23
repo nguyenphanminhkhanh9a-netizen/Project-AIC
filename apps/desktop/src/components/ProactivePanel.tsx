@@ -537,8 +537,23 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
 
       <details className="bh-advanced-details" aria-label="Nhật ký hỏi thăm và nâng cao">
         <summary className="bh-advanced-summary">
-          <span>Nhật ký hỏi thăm &amp; nâng cao ({events.length})</span>
-          <IconChevronRight size={14} />
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M2.5 4.5h11M2.5 11.5h11" />
+            <circle cx="5.5" cy="4.5" r="1.5" fill="var(--bg-canvas, #080c14)" />
+            <circle cx="10.5" cy="11.5" r="1.5" fill="var(--bg-canvas, #080c14)" />
+          </svg>
+          <span className="bh-adv-pill-title">Nhật ký hỏi thăm &amp; nâng cao</span>
+          <span className="bh-adv-pill-sub">· {events.length} sự kiện</span>
+          <IconChevronRight size={14} className="bh-adv-chevron" />
         </summary>
 
         <div className="settings-advanced-body">
@@ -596,7 +611,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
             <div className="bh-setting-row-control">
               <button
                 type="button"
-                className="overlay-btn-secondary"
+                className="bh-btn-secondary-crisp"
                 disabled={isSaving || isLoading}
                 onClick={() => {
                   void onEvaluateTriggers();
@@ -616,23 +631,32 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                   label: ev.decision,
                   tone: 'proactive-decision--dropped',
                 };
+                const statusClass =
+                  ev.decision === 'delivered'
+                    ? 'is-ready'
+                    : ev.decision === 'deferred'
+                      ? 'is-warn'
+                      : 'is-muted';
+                const triggerLabel = TRIGGER_TYPE_LABELS[ev.trigger_type] ?? ev.trigger_type;
                 return (
-                  <div key={ev.id} className="proactive-event-row">
-                    <div className="proactive-event-head">
-                      <div className="memory-badges">
-                        <span className={`proactive-decision-pill ${decisionInfo.tone}`}>
-                          {decisionInfo.label}
+                  <div key={ev.id} className="bh-event-log-row">
+                    <div className="bh-event-log-left">
+                      <span
+                        className={`bh-row-status ${statusClass}`}
+                        aria-hidden="true"
+                      >
+                        <span className="bh-ring-dot" />
+                      </span>
+                      <div className="bh-event-log-copy">
+                        <span className="bh-event-log-line">
+                          {decisionInfo.label} · {triggerLabel} · {translateProactiveReason(ev.reason_code)}
                         </span>
-                        <span className="capability-tag">
-                          {TRIGGER_TYPE_LABELS[ev.trigger_type] ?? ev.trigger_type}
-                        </span>
-                        <span className="proactive-reason-pill">
-                          {translateProactiveReason(ev.reason_code)}
-                        </span>
+                        {ev.subtitle_vi && (
+                          <p className="proactive-event-subtitle">{ev.subtitle_vi}</p>
+                        )}
                       </div>
-                      <span className="memory-card-meta">{formatDateTimeVi(ev.created_at)}</span>
                     </div>
-                    {ev.subtitle_vi && <p className="proactive-event-subtitle">{ev.subtitle_vi}</p>}
+                    <span className="bh-event-log-time">{formatDateTimeVi(ev.created_at)}</span>
                   </div>
                 );
               })}

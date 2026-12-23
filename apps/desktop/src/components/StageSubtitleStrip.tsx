@@ -353,7 +353,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
                   placeholder={
                     isThinking
                       ? `${shortName} đang suy nghĩ…`
-                      : `nói gì đó với ${shortName.toLowerCase()}…`
+                      : `Nói gì đó với ${shortName}…`
                   }
                   disabled={isThinking}
                   value={filmDraft}
@@ -377,8 +377,21 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
                   disabled={isThinking || !filmDraft.trim()}
                   title="Gửi tin nhắn"
                 >
-                  ↑
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M8 12.5V3.5M4 7.5L8 3.5l4 4" />
+                  </svg>
                 </button>
+                <span className="bh-vf-send-sep" aria-hidden="true" />
                 <button
                   type="button"
                   className="bh-vf-text-close"

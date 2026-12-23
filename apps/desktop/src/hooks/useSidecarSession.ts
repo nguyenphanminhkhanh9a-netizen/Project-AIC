@@ -501,6 +501,14 @@ export interface UseSidecarSessionOptions {
   enableAudioPlayback?: boolean;
 }
 
+export interface ToastNoticePayload {
+  title: string;
+  subtitle?: string;
+  variant?: 'info' | 'success' | 'error';
+}
+
+export type ToastNoticeInput = string | ToastNoticePayload;
+
 export interface UseSidecarSessionResult {
   connection: SidecarConnectionInfo | null;
   conversationId: string;
@@ -534,6 +542,7 @@ export interface UseSidecarSessionResult {
   activeMusic: ActiveMusicState | null;
   musicPlaybackState: MusicPlaybackState;
   toastMessage: string | null;
+  toastNotice: ToastNoticePayload | null;
   soulEngineDegradedReason: string | null;
   isLoading: boolean;
   dismissProactiveNotice: () => void;
@@ -571,7 +580,7 @@ export interface UseSidecarSessionResult {
   seekMusic: (timeS: number) => void;
   playNextMusic: () => Promise<void>;
   clearMissingKeyError: () => void;
-  notifyPlaceholder: (message: string) => void;
+  notifyPlaceholder: (message: ToastNoticeInput) => void;
   clearToastMessage: () => void;
   clearSoulEngineDegraded: () => void;
   retryConnect: () => Promise<void>;
@@ -628,7 +637,8 @@ export function useSidecarSession(
     volume: 0.75,
     isDucked: false,
   });
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastNotice, setToastNotice] = useState<ToastNoticePayload | null>(null);
+  const toastMessage = toastNotice?.title ?? null;
   const [soulEngineDegradedReason, setSoulEngineDegradedReason] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [history, setHistory] = useState<DialogueHistoryEntry[]>([
@@ -1156,13 +1166,17 @@ export function useSidecarSession(
     [ensureAudioQueue],
   );
 
-  const notifyPlaceholder = useCallback((message: string) => {
-    setToastMessage(message);
+  const notifyPlaceholder = useCallback((message: ToastNoticeInput) => {
+    const payload: ToastNoticePayload =
+      typeof message === 'string'
+        ? { title: message, variant: 'info' }
+        : { variant: 'info', ...message };
+    setToastNotice(payload);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage(null);
+      setToastNotice(null);
     }, 3800);
   }, []);
 
@@ -1171,7 +1185,7 @@ export function useSidecarSession(
       window.clearTimeout(toastTimerRef.current);
       toastTimerRef.current = null;
     }
-    setToastMessage(null);
+    setToastNotice(null);
   }, []);
 
   const clearSoulEngineDegraded = useCallback(() => {
@@ -1571,7 +1585,7 @@ export function useSidecarSession(
         },
         onErrorEvent: (code, message, nonFatal) => {
           if (nonFatal || code === 'tts_unavailable') {
-            notifyPlaceholder(`TTS: ${message}`);
+            notifyPlaceholder(`Giọng nói: ${message}`);
             return;
           }
           setIsThinking(false);
@@ -1583,7 +1597,7 @@ export function useSidecarSession(
           ) {
             setMissingKeyError(message);
           } else {
-            notifyPlaceholder(`WebSocket: ${message}`);
+            notifyPlaceholder(`Kết nối trực tiếp: ${message}`);
           }
         },
       });
@@ -1858,7 +1872,7 @@ export function useSidecarSession(
       await hydrateFromConnection(conn, conversationIdRef.current, {
         preserveConversation: true,
       });
-      notifyPlaceholder('Đã khởi động lại Python sidecar thành công.');
+      notifyPlaceholder('Đã khởi động lại kết nối ứng dụng.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Khởi động lại sidecar thất bại.';
       setSidecarStatus((prev) => ({
@@ -2149,7 +2163,7 @@ export function useSidecarSession(
       setActiveScene(scene);
       const sent = wsRef.current?.sendVisualState(payload) ?? false;
       if (!sent) {
-        notifyPlaceholder('Đã đổi cảnh nền Sân khấu cục bộ.');
+        notifyPlaceholder('Đã đổi khung cảnh.');
       }
     },
     [activeAssetId, activeEffects, activeEmotion, character, notifyPlaceholder],
@@ -2195,7 +2209,7 @@ export function useSidecarSession(
         setDialogueJa(preset.dialogueJa);
         setDialogueVi(preset.dialogueVi);
         setSubtitleRevision((r) => r + 1);
-        notifyPlaceholder('Chưa kết nối SessionHub WebSocket — đang hiển thị trạng thái cục bộ.');
+        notifyPlaceholder('Đang hiển thị xem trước cục bộ (chưa đồng bộ trực tiếp).');
       }
     },
     [activeScene, character, notifyPlaceholder],
@@ -2228,7 +2242,7 @@ export function useSidecarSession(
         setDialogueJa(preset.dialogueJa);
         setDialogueVi(preset.dialogueVi);
         setSubtitleRevision((r) => r + 1);
-        notifyPlaceholder('Chưa kết nối SessionHub WebSocket — đang xem trước cục bộ.');
+        notifyPlaceholder('Đang hiển thị xem trước cục bộ (chưa đồng bộ trực tiếp).');
       }
     },
     [activeScene, character, notifyPlaceholder],
@@ -2305,7 +2319,7 @@ export function useSidecarSession(
               setIsThinking(false);
             });
         } else {
-          notifyPlaceholder('Sidecar chưa sẵn sàng để gửi tin nhắn.');
+          notifyPlaceholder('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         }
       }
     },
@@ -2324,7 +2338,7 @@ export function useSidecarSession(
   const submitVoiceTurn = useCallback(
     async (audioBlob: Blob, durationMs: number) => {
       if (!apiRef.current) {
-        notifyPlaceholder('Sidecar chưa sẵn sàng để nhận diện giọng nói.');
+        notifyPlaceholder('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return;
       }
       setMissingKeyError(null);
@@ -2928,6 +2942,7 @@ export function useSidecarSession(
     activeMusic,
     musicPlaybackState,
     toastMessage,
+    toastNotice,
     soulEngineDegradedReason,
     isLoading,
     dismissProactiveNotice,

@@ -112,7 +112,7 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
         <div className={`bh-preview-viewport stage-scene--${activeScene}`}>
           <span className="bh-preview-sync-pill">
             <span className="bh-preview-sync-dot" aria-hidden="true" />
-            <span>Đồng bộ Sân khấu</span>
+            <span>Đồng bộ Trang chủ</span>
           </span>
 
           <div className={`bh-preview-sprite-box ${isCloseUp ? 'is-closeup' : ''}`}>
@@ -232,7 +232,7 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
             </div>
 
             <button type="button" className="bh-preview-stage-link" onClick={onBackToStage}>
-              <span>Mở Sân khấu</span>
+              <span>Mở Trang chủ</span>
               <span aria-hidden="true">›</span>
             </button>
           </div>

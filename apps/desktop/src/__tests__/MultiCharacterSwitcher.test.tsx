@@ -693,7 +693,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
 
     // Stage Messenger header & subtitle strip reflect Sora Kurosaki
     const dock = screen.getByLabelText('Menu điều hướng');
-    await user.click(within(dock).getByRole('button', { name: 'Sân khấu' }));
+    await user.click(within(dock).getByRole('button', { name: 'Trang chủ' }));
     await user.click(screen.getByRole('button', { name: 'Mở khung chat' }));
     expect(screen.getByLabelText('Khung nhắn tin với Sora Kurosaki')).toBeInTheDocument();
   });
@@ -792,7 +792,7 @@ describe('M6 Task 6.1: Multi-Character Switcher & Per-Character Overlay Theme', 
     });
 
     const dock = screen.getByLabelText('Menu điều hướng');
-    await user.click(within(dock).getByRole('button', { name: 'Sân khấu' }));
+    await user.click(within(dock).getByRole('button', { name: 'Trang chủ' }));
     expect(
       screen.getAllByText('“…Ừm, mình sẵn sàng rồi. Hôm nay mình cứ làm từ từ nhé.”').length,
     ).toBeGreaterThanOrEqual(1);

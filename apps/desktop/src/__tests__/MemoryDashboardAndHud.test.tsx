@@ -694,7 +694,7 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     });
     await waitFor(() => {
       expect(
-        screen.getByText(/Đã chuyển ký ức sang trạng thái đã xóa/),
+        screen.getByText(/Đã xoá một ký ức\./),
       ).toBeInTheDocument();
     });
   });

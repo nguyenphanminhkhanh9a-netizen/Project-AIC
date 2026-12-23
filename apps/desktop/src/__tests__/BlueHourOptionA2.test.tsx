@@ -35,7 +35,7 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     const drawer = screen.getByRole('dialog', { name: 'Menu điều hướng' });
     expect(drawer).toHaveClass('bh-dashboard-drawer');
     const nav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
-    expect(within(nav).getByRole('button', { name: 'Sân khấu' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('button', { name: 'Trang chủ' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('button', { name: 'Ký ức' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Nhân vật' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Cài đặt' })).toBeInTheDocument();
@@ -46,7 +46,7 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
     expect(onSelectTab).toHaveBeenCalledWith('memory');
     expect(onClose).not.toHaveBeenCalled();
 
-    await user.click(within(nav).getByRole('button', { name: 'Sân khấu' }));
+    await user.click(within(nav).getByRole('button', { name: 'Trang chủ' }));
     expect(onSelectTab).toHaveBeenCalledWith('stage');
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -439,20 +439,25 @@ describe('Blue Hour v2 + Option A2 Redesign', () => {
       />,
     );
 
+    // Popover stays closed by default even when Sticker is visible; clicking main button toggles without opening popover
+    expect(screen.queryByRole('region', { name: 'Tùy chọn Sticker trên màn hình' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ẩn Sticker' }));
+    expect(onToggleOverlay).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('region', { name: 'Tùy chọn Sticker trên màn hình' })).not.toBeInTheDocument();
+
+    // Separate caret button opens popover without toggling overlay
+    await user.click(screen.getByRole('button', { name: 'Mở tùy chọn Sticker' }));
     expect(screen.getByRole('region', { name: 'Tùy chọn Sticker trên màn hình' })).toBeInTheDocument();
+    expect(onToggleOverlay).toHaveBeenCalledTimes(1);
 
     // Outside mousedown dismisses popover
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole('region', { name: 'Tùy chọn Sticker trên màn hình' })).not.toBeInTheDocument();
 
-    // Separate caret button reopens popover without toggling overlay
+    // Caret reopens popover and clicking "Hiện Sticker" row inside popover triggers onToggleOverlay
     await user.click(screen.getByRole('button', { name: 'Mở tùy chọn Sticker' }));
-    expect(screen.getByRole('region', { name: 'Tùy chọn Sticker trên màn hình' })).toBeInTheDocument();
-    expect(onToggleOverlay).not.toHaveBeenCalled();
-
-    // Clicking "Hiện Sticker" row inside popover triggers onToggleOverlay
     await user.click(screen.getByRole('button', { name: 'Hiện Sticker' }));
-    expect(onToggleOverlay).toHaveBeenCalledTimes(1);
+    expect(onToggleOverlay).toHaveBeenCalledTimes(2);
   });
 
   it('renders FloatingLeftDock in pinnedMode without scrim, aria-modal, or Escape-to-close', async () => {

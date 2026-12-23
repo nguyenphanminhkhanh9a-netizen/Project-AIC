@@ -31,7 +31,11 @@
 }
 
 .bh-menu-trigger {
-  height: 38px;
+  position: fixed;
+  top: 54px;
+  left: 28px;
+  z-index: 41;
+  height: 36px;
   border: 1px solid var(--bh-line-strong);
 }
 
@@ -221,6 +225,7 @@
   background: var(--bh-active-bg);
   border-color: var(--bh-line);
   color: var(--text-primary);
+  font-weight: 400;
 }
 
 .left-dock.bh-dashboard-drawer .bh-drawer-item.dock-item--active::before {
@@ -489,6 +494,7 @@
   backdrop-filter: var(--blur-glass);
   -webkit-backdrop-filter: var(--blur-glass);
   color: var(--text-primary);
+  font-weight: 400;
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
@@ -809,7 +815,7 @@
   .app-shell[data-menu-pinned='true'] .dock-panel-overlay.memory-panel,
   .app-shell[data-menu-pinned='true'] .dock-panel-overlay.characters-panel,
   .app-shell[data-menu-pinned='true'] .dock-panel-overlay.settings-byok-panel {
-    padding: 74px 28px 40px 28px;
+    padding: 104px 28px 40px 28px;
   }
   .stage-subtitle-strip.bh-film-stage--chat-open,
   .stage-workspace--messenger .character-stage-slot,

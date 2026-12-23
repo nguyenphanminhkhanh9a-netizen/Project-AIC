@@ -290,7 +290,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       extraConfig,
     }: SaveAndTestParams): Promise<boolean> => {
       if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return false;
       }
 
@@ -298,7 +298,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       if (accessMode === 'byok_direct' && trimmedKey.length > 0 && !disclosureAccepted) {
         setFeedback({
           kind: 'error',
-          message: 'Vui lòng tick xác nhận khung minh bạch dữ liệu & chi phí trước khi lưu API key.',
+          message: 'Vui lòng bật mục cho phép gửi nội dung trò chuyện trước khi lưu khoá.',
         });
         return false;
       }
@@ -360,7 +360,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       disclosureAccepted: boolean;
     }): Promise<boolean> => {
       if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return false;
       }
       const cleanModel = modelId.trim();
@@ -386,8 +386,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
           kind: 'success',
           message:
             accessMode === 'local'
-              ? `Đã kích hoạt Local Ollama model '${saved.model_id}'.`
-              : `Đã lưu & kích hoạt model '${saved.model_id}' (giữ nguyên API key trong Windows Vault).`,
+              ? `Đã chuyển sang mô hình cục bộ '${saved.model_id}'.`
+              : `Đã chuyển sang mô hình '${saved.model_id}'.`,
         });
         return true;
       } catch (err) {
@@ -450,7 +450,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         upsertLocalProfile(updated);
         setFeedback({
           kind: 'info',
-          message: 'Đã xóa API Key khỏi Windows Credential Vault. Trạng thái trở về Chưa cấu hình.',
+          message: 'Đã xoá khoá kết nối khỏi máy.',
         });
         return true;
       } catch (err) {
@@ -512,7 +512,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       noiseScaleW,
     }: SaveTtsOnnxParams): Promise<boolean> => {
       if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return false;
       }
       setIsSubmitting(true);
@@ -572,7 +572,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         if (!ttsEnabled) {
           setFeedback({
             kind: 'info',
-            message: 'Đã lưu cấu hình Character Pack ONNX (đang tắt phát giọng nói).',
+            message: 'Đã lưu cài đặt giọng (đang tắt nói thành tiếng).',
           });
           return true;
         }
@@ -605,7 +605,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const saveSttByok = useCallback(
     async (sttLanguage: SttLanguageOption = 'vi'): Promise<boolean> => {
       if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return false;
       }
       setIsSubmitting(true);
@@ -628,7 +628,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         upsertLocalProfile(saved);
         setFeedback({
           kind: 'success',
-          message: 'Đã chuyển STT sang Google Gemini Audio STT (BYOK).',
+          message: 'Đã lưu cài đặt micro (Nhận diện qua Gemini).',
         });
         return true;
       } catch (err) {
@@ -645,7 +645,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const saveSttGroq = useCallback(
     async (sttLanguage: SttLanguageOption = 'vi'): Promise<boolean> => {
       if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return false;
       }
       setIsSubmitting(true);
@@ -668,7 +668,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         upsertLocalProfile(saved);
         setFeedback({
           kind: 'success',
-          message: 'Đã chuyển STT sang Groq Whisper (whisper-large-v3-turbo · Siêu nhanh).',
+          message: 'Đã lưu cài đặt micro (Nhận diện qua Groq).',
         });
         return true;
       } catch (err) {
@@ -685,7 +685,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const saveAndTestSttLocal = useCallback(
     async ({ modelSize, device, sttLanguage = 'vi' }: SaveSttLocalParams): Promise<boolean> => {
       if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return false;
       }
       setIsSubmitting(true);
@@ -723,7 +723,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const importOnnxVoicePack = useCallback(
     async (characterId: string, file: File): Promise<OnnxVoicePackInspection | null> => {
       if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return null;
       }
       setIsOnnxBusy(true);
@@ -751,7 +751,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const previewOnnxVoice = useCallback(
     async (payload: PreviewOnnxVoiceRequest): Promise<Blob | null> => {
       if (!client) {
-        setFeedback({ kind: 'error', message: 'Sidecar chưa sẵn sàng.' });
+        setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return null;
       }
       setIsOnnxBusy(true);

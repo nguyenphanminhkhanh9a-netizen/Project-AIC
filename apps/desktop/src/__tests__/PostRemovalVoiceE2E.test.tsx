@@ -469,7 +469,7 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
     });
 
     // Main surface MUST be clean of legacy/technical details while Advanced drawer is closed
-    const advancedSummary = screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i);
+    const advancedSummary = screen.getByText(/Gói giọng, thư mục & tốc độ đọc/i);
     const advancedDetails = advancedSummary.closest('details') as HTMLDetailsElement;
     expect(advancedDetails.open).toBe(false);
     expect(screen.queryByText(/GPT-SoVITS/i)).toBeNull();
@@ -496,13 +496,14 @@ describe('PR #71 Post-Removal E2E: Streamlined ONNX Voice Settings & Dual-Window
     await user.click(advancedSummary);
     expect(advancedDetails.open).toBe(true);
     expect(screen.getByText(/characters\/miku_nakano\/voice\/voice\.onnx/)).toBeInTheDocument();
-    expect(screen.getByText(/Runtime: DmlExecutionProvider \/ CPUExecutionProvider/i)).toBeInTheDocument();
-    expect(screen.getByText(/G2P: Sẵn sàng/i)).toBeInTheDocument();
-    expect(screen.getByText(/SHA-256: Đã xác minh/i)).toBeInTheDocument();
+    expect(screen.getByText(/DmlExecutionProvider \/ CPUExecutionProvider/i)).toBeInTheDocument();
+    expect(screen.getByText('Bộ phát âm (G2P)')).toBeInTheDocument();
+    expect(screen.getByText('Toàn vẹn SHA-256')).toBeInTheDocument();
+    expect(screen.getByText('Đã xác minh')).toBeInTheDocument();
 
     await user.click(advancedSummary);
     expect(advancedDetails.open).toBe(false);
-    await user.click(screen.getByRole('button', { name: /Quay lại Sân khấu/i }));
+    await user.click(screen.getByRole('button', { name: /Về Trang chủ/i }));
 
     await waitFor(() => {
       expect(screen.getByTestId('speaking-waveform')).toBeInTheDocument();

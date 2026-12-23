@@ -105,7 +105,7 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
   }> = [
     {
       id: 'stage',
-      label: 'Sân khấu',
+      label: 'Trang chủ',
       subtitle: `Không gian cùng ${shortName}`,
       index: '01',
       Icon: IconStage,

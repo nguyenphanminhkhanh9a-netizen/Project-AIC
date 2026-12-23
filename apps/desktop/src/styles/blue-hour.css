@@ -377,7 +377,7 @@ body {
   left: 0;
   right: 0;
   z-index: 40;
-  height: 56px;
+  height: 52px;
   padding: 0 28px;
   background: linear-gradient(180deg, rgba(6, 10, 18, 0.48) 0%, transparent 100%);
   backdrop-filter: none;
@@ -440,7 +440,7 @@ body {
   width: 6px;
   height: 6px;
   background: var(--status-online);
-  box-shadow: 0 0 8px rgba(143, 179, 160, 0.72);
+  box-shadow: none;
 }
 
 .status-pill--warn .status-dot {
@@ -462,9 +462,93 @@ body {
 }
 
 .overlay-controls-group {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
+}
+
+/* Split Sticker Button (36px height, 8px radius, matching [ Khung cảnh ]) */
+.bh-sticker-split {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--bh-line-strong);
+  background: var(--bh-panel-bg);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  overflow: hidden;
+  box-shadow: none;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.bh-sticker-split.is-active {
+  border-color: rgba(236, 239, 244, 0.34);
+}
+
+.bh-sticker-main-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 13px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background 150ms ease;
+}
+
+.bh-sticker-main-btn:hover {
+  background: var(--bh-hover-bg);
+}
+
+.bh-sticker-active-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-online);
+  flex-shrink: 0;
+}
+
+.bh-sticker-caret-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-secondary);
+  cursor: pointer;
+  box-shadow: none;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.bh-sticker-caret-btn:hover {
+  background: var(--bh-active-bg);
+  color: var(--text-primary);
+}
+
+.bh-sticker-caret-btn svg {
+  transition: transform 160ms ease;
+}
+
+.bh-sticker-caret-btn svg.is-open {
+  transform: rotate(180deg);
 }
 
 .bh-header-text-btn,
@@ -1140,29 +1224,37 @@ body {
 .bh-film-send-btn {
   appearance: none;
   -webkit-appearance: none;
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  border: 1px solid var(--bh-line-strong);
-  background: transparent;
-  color: var(--text-secondary);
+  border: 1px solid var(--bh-invert-bg);
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
   display: grid;
   place-items: center;
-  font-size: 13px;
   flex-shrink: 0;
+  cursor: pointer;
   box-shadow: none;
-  transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+  transition: opacity 150ms ease, border-color 150ms ease, color 150ms ease, background 150ms ease;
 }
 
 .bh-film-send-btn:hover:not(:disabled) {
-  border-color: var(--text-primary);
-  background: var(--bh-invert-bg);
-  color: var(--bh-invert-ink);
+  opacity: 0.9;
 }
 
 .bh-film-send-btn:disabled {
-  opacity: 0.35;
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(236, 239, 244, 0.26);
+  color: var(--text-primary);
   cursor: default;
+}
+
+.bh-vf-send-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--bh-line);
+  flex-shrink: 0;
 }
 
 /* ---------- 6. Bottom-Left Quiet Music Strip (Fixed Bottom-Left in Both Film & Chat Modes) ---------- */
@@ -1584,25 +1676,28 @@ body {
 }
 
 .messenger-send-circle-btn {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  background: transparent;
-  color: var(--text-secondary);
-  border: 1px solid var(--bh-line-strong);
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  border: 1px solid var(--bh-invert-bg);
   box-shadow: none;
 }
 
 .messenger-send-circle-btn:hover:not(:disabled) {
+  opacity: 0.9;
   background: var(--bh-invert-bg);
   color: var(--bh-invert-ink);
   border-color: var(--bh-invert-bg);
 }
 
 .messenger-send-circle-btn:disabled {
-  background: transparent;
-  border-color: var(--bh-line);
-  color: var(--text-faint);
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(236, 239, 244, 0.26);
+  color: var(--text-primary);
+  cursor: default;
 }
 
 .messenger-stop-circle-btn {
@@ -2144,40 +2239,94 @@ select.settings-input option {
 }
 
 .floating-toast {
-  border-radius: 8px;
+  width: min(372px, calc(100vw - 36px));
+  border-radius: var(--radius-md);
+  padding: 10px 13px;
+  background: var(--bh-surface-strong);
+  border: 1px solid var(--bh-line-strong);
+  box-shadow: none;
 }
 
 .floating-toast--success,
-.floating-toast--error,
 .floating-toast--info {
   border-color: var(--bh-line-strong);
 }
 
-.floating-toast-icon--success {
-  background: var(--status-online-soft);
-  color: var(--status-online);
+.floating-toast--error {
+  border-color: rgba(214, 147, 141, 0.36);
 }
 
-.floating-toast-icon--error {
-  background: var(--status-error-soft);
-  color: var(--status-error);
+.floating-toast-body {
+  padding: 0;
+  gap: 10px;
 }
 
-.floating-toast-icon--info {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-secondary);
+.floating-toast-ring-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-top: 2px;
+  background: rgba(236, 239, 244, 0.14);
 }
 
-.floating-toast-progress-bar--success {
+.floating-toast-ring-dot::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-primary);
+}
+
+.floating-toast-ring-dot--success {
+  background: rgba(143, 179, 160, 0.22);
+}
+
+.floating-toast-ring-dot--success::after {
   background: var(--status-online);
 }
 
-.floating-toast-progress-bar--error {
+.floating-toast-ring-dot--error {
+  background: rgba(214, 147, 141, 0.22);
+}
+
+.floating-toast-ring-dot--error::after {
   background: var(--status-error);
 }
 
-.floating-toast-progress-bar--info {
-  background: var(--text-secondary);
+.floating-toast-title {
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.floating-toast-subtitle {
+  font-size: 11.5px;
+  font-weight: 300;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.floating-toast-action-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line-strong);
+  background: var(--bh-hover-bg);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 400;
+  box-shadow: none;
+}
+
+.floating-toast-action-btn:hover:not(:disabled) {
+  background: var(--bh-active-bg);
+  border-color: var(--bh-line-bright);
 }
 
 .soul-setup-floating-card {

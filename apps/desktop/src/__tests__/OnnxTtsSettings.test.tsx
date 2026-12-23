@@ -121,7 +121,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     expect(screen.getByRole('button', { name: /nghe/i })).toBeInTheDocument();
 
     // Advanced drawer is collapsed by default
-    const advancedSummary = screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i);
+    const advancedSummary = screen.getByText(/Gói giọng, thư mục & tốc độ đọc/i);
     const advancedDetails = advancedSummary.closest('details') as HTMLDetailsElement;
     expect(advancedDetails.open).toBe(false);
 
@@ -260,13 +260,14 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     expect(onInspectOnnxVoicePack).not.toHaveBeenCalled();
 
     // Open Advanced drawer -> technical details appear
-    const advancedSummary = screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i);
+    const advancedSummary = screen.getByText(/Gói giọng, thư mục & tốc độ đọc/i);
     const advancedDetails = advancedSummary.closest('details') as HTMLDetailsElement;
     expect(advancedDetails.open).toBe(false);
     fireEvent.click(advancedSummary);
     expect(advancedDetails.open).toBe(true);
     expect(screen.getByText(/characters\/miku_nakano\/voice\/voice\.onnx/)).toBeInTheDocument();
-    expect(screen.getByText(/Sắc thái: Neutral, Happy, Shy/i)).toBeInTheDocument();
+    expect(screen.getByText('Sắc thái hỗ trợ')).toBeInTheDocument();
+    expect(screen.getByText(/Neutral · Happy · Shy/i)).toBeInTheDocument();
 
     // 1. Scan external directory (manual call without silent flag)
     const dirInput = screen.getByLabelText(/Thư mục gói giọng ngoài ổ đĩa/i);
@@ -379,7 +380,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
     // Keep Advanced drawer CLOSED -> badge indicates custom settings are active
-    const advancedSummary = screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i);
+    const advancedSummary = screen.getByText(/Gói giọng, thư mục & tốc độ đọc/i);
     const advancedDetails = advancedSummary.closest('details') as HTMLDetailsElement;
     expect(advancedDetails.open).toBe(false);
     expect(screen.getByText(/đang tuỳ chỉnh/i)).toBeInTheDocument();
@@ -637,7 +638,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     expect(screen.getByText('Giọng có hồn')).toBeInTheDocument();
 
     // Open Advanced drawer to access custom DeBERTa folder & scan button
-    fireEvent.click(screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i));
+    fireEvent.click(screen.getByText(/Gói giọng, thư mục & tốc độ đọc/i));
 
     const bertInput = screen.getByLabelText(/Thư mục bộ cảm xúc DeBERTa/i);
     fireEvent.change(bertInput, { target: { value: 'D:\\Voices\\sbv2-tools\\deberta-jp-onnx' } });
@@ -1237,10 +1238,10 @@ describe('useProviderSettings ONNX catalog & install status polling', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
     // Open Advanced drawer to inspect 2-mode prosody controls
-    fireEvent.click(screen.getByText(/nâng cao › gói giọng, thư mục & tốc độ đọc/i));
+    fireEvent.click(screen.getByText(/Gói giọng, thư mục & tốc độ đọc/i));
 
     // Auto mode hides sliders and shows pack_manifest badge
-    expect(screen.getByText('Chuẩn từ gói mod')).toBeInTheDocument();
+    expect(screen.getByText(/Chuẩn từ gói mod/i)).toBeInTheDocument();
     expect(screen.queryByText(/Tốc độ nói \(/i)).toBeNull();
 
     // Preview in auto mode sends prosody_mode: 'auto' without numeric overrides
