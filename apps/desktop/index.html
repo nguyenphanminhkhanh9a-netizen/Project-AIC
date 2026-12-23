@@ -4,6 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Project AIC — Nakano Miku</title>
+    <script>
+      (function () {
+        var w = new URLSearchParams(window.location.search).get('window');
+        if (w === 'overlay' || w === 'overlay-dismiss') {
+          document.documentElement.classList.add('overlay-mode');
+        } else {
+          document.documentElement.style.backgroundColor = '#070c16';
+        }
+      })();
+    </script>
+    <style>
+      html:not(.overlay-mode),
+      html:not(.overlay-mode) body {
+        background-color: #070c16;
+        color: #eceff4;
+      }
+    </style>
     <link
       rel="icon"
       type="image/svg+xml"

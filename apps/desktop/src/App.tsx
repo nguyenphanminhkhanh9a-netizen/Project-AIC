@@ -15,6 +15,7 @@ import { ProviderSettingsPanel, type SettingsSubTabId } from './components/Provi
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
 import { SoulEngineSetupModal } from './components/SoulEngineSetupModal';
 import { StageSubtitleStrip } from './components/StageSubtitleStrip';
+import { StartupBootCurtain } from './components/StartupBootCurtain';
 import { TopGlassHeader } from './components/TopGlassHeader';
 import { useAppUpdater } from './hooks/useAppUpdater';
 import { useAudioOutputRoute } from './hooks/useAudioOutputRoute';
@@ -51,6 +52,13 @@ export function App() {
   const [isResizingChat, setIsResizingChat] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const sceneButtonRef = useRef<HTMLButtonElement>(null);
+  const [bootDismissed, setBootDismissed] = useState(false);
+  const [bootSkipped, setBootSkipped] = useState(false);
+  const [bootTimedOut, setBootTimedOut] = useState(false);
+  const [bootRetryNonce, setBootRetryNonce] = useState(0);
+  const [readyVisualKey, setReadyVisualKey] = useState<string | null>(null);
+  const [vnFallbackReady, setVnFallbackReady] = useState(false);
+  const [nullSpriteReady, setNullSpriteReady] = useState(false);
   const [backdropScrim, setBackdropScrim] = useState<number>(() => {
     try {
       const saved = window.localStorage?.getItem('aic_backdrop_scrim');
@@ -203,6 +211,76 @@ export function App() {
   const { refresh: refreshMemories } = memoryState;
   const proactiveState = useProactive(connection, currentCharacterId);
   const { refresh: refreshProactive } = proactiveState;
+
+  const handleStageVisualReady = useCallback((key: string) => {
+    setReadyVisualKey(key);
+  }, []);
+
+  const sidecarReady = sidecarStatus.state === 'ready' && health !== null;
+  const dataHydrated =
+    sidecarReady &&
+    !isLoading &&
+    (character !== null || characters.length > 0) &&
+    !memoryState.isLoading;
+
+  useEffect(() => {
+    if (bootDismissed || !dataHydrated || character?.render_mode !== 'vn_layered' || activeVnState !== null) {
+      setVnFallbackReady(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setVnFallbackReady(true);
+    }, 3000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [activeVnState, bootDismissed, character?.render_mode, dataHydrated]);
+
+  useEffect(() => {
+    if (bootDismissed || !dataHydrated || character?.render_mode === 'vn_layered' || spriteUrl !== null) {
+      setNullSpriteReady(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setNullSpriteReady(true);
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [bootDismissed, character?.render_mode, dataHydrated, spriteUrl]);
+
+  const expectedVnKey =
+    character?.render_mode === 'vn_layered' && activeVnState
+      ? `${currentCharacterId}:${activeVnState.outfit_id}:${activeVnState.pose_id}:${activeVnState.body_path}`
+      : null;
+
+  const visualReady = dataHydrated
+    ? character?.render_mode === 'vn_layered'
+      ? expectedVnKey
+        ? readyVisualKey === expectedVnKey || (spriteUrl !== null && readyVisualKey === spriteUrl)
+        : vnFallbackReady
+      : spriteUrl
+        ? readyVisualKey === spriteUrl
+        : nullSpriteReady
+    : false;
+
+  const bootReady = bootSkipped || (sidecarReady && dataHydrated && visualReady);
+  const bootStep: 1 | 2 | 3 = !sidecarReady ? 1 : !dataHydrated ? 2 : 3;
+  const bootHasError =
+    !isLoading && (sidecarStatus.state === 'crashed' || sidecarStatus.state === 'stopped');
+
+  useEffect(() => {
+    if (bootDismissed || bootReady) {
+      setBootTimedOut(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setBootTimedOut(true);
+    }, 15_000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [bootDismissed, bootReady, bootRetryNonce]);
 
   useEffect(() => {
     if (turnCompletedCount > 0) {
@@ -600,6 +678,7 @@ export function App() {
           transitionMs={transitionMs}
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={releaseSpriteUrl}
+          onVisualReady={handleStageVisualReady}
           activeMusic={activeTab === 'stage' ? activeMusic : null}
           musicPlaybackState={musicPlaybackState}
           connection={connection}
@@ -898,6 +977,27 @@ export function App() {
           />
         )}
       </main>
+      {!bootDismissed && (
+        <StartupBootCurtain
+          ready={bootReady}
+          step={bootStep}
+          hasError={bootHasError}
+          timedOut={bootTimedOut}
+          characterName={characterName}
+          version={health?.version ?? sidecarStatus.version ?? '0.5.0'}
+          onRetry={() => {
+            setBootTimedOut(false);
+            setBootRetryNonce((n) => n + 1);
+            void retryConnect();
+          }}
+          onSkip={() => {
+            setBootSkipped(true);
+          }}
+          onRevealed={() => {
+            setBootDismissed(true);
+          }}
+        />
+      )}
       </div>
     </ToastProvider>
   );

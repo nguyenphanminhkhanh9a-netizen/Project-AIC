@@ -7,6 +7,7 @@ export interface AnimatedCharacterSpriteProps {
   transitionMs?: number;
   draggable?: boolean;
   onPreviousUrlReleased?: (url: string) => void;
+  onVisualReady?: (url: string) => void;
 }
 
 export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = ({
@@ -16,6 +17,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   transitionMs = 260,
   draggable = false,
   onPreviousUrlReleased,
+  onVisualReady,
 }) => {
   const [currentUrl, setCurrentUrl] = useState<string | null>(spriteUrl);
   const [previousUrl, setPreviousUrl] = useState<string | null>(null);
@@ -25,6 +27,10 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   const previousUrlRef = useRef<string | null>(null);
   const releaseCallbackRef = useRef(onPreviousUrlReleased);
   releaseCallbackRef.current = onPreviousUrlReleased;
+  const visualReadyCbRef = useRef(onVisualReady);
+  visualReadyCbRef.current = onVisualReady;
+  const incomingImgRef = useRef<HTMLImageElement | null>(null);
+  const lastReportedUrlRef = useRef<string | null>(null);
 
   const timerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -94,6 +100,28 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
     };
   }, []);
 
+  useEffect(() => {
+    if (!currentUrl) {
+      return;
+    }
+    const reportReady = () => {
+      if (lastReportedUrlRef.current === currentUrl) {
+        return;
+      }
+      lastReportedUrlRef.current = currentUrl;
+      visualReadyCbRef.current?.(currentUrl);
+    };
+    const imgEl = incomingImgRef.current;
+    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+      reportReady();
+      return;
+    }
+    const fallbackTimer = window.setTimeout(reportReady, 300);
+    return () => {
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [currentUrl]);
+
   if (!currentUrl && !previousUrl) {
     return null;
   }
@@ -118,10 +146,23 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
       )}
       {currentUrl && (
         <img
+          ref={incomingImgRef}
           src={currentUrl}
           alt={alt}
           draggable={draggable}
           style={durationStyle}
+          onLoad={() => {
+            if (lastReportedUrlRef.current !== currentUrl) {
+              lastReportedUrlRef.current = currentUrl;
+              visualReadyCbRef.current?.(currentUrl);
+            }
+          }}
+          onError={() => {
+            if (lastReportedUrlRef.current !== currentUrl) {
+              lastReportedUrlRef.current = currentUrl;
+              visualReadyCbRef.current?.(currentUrl);
+            }
+          }}
           className={`${className} sprite-layer sprite-layer-incoming ${
             previousUrl && !fadingIn ? 'is-entering' : 'is-visible'
           }`}

@@ -400,7 +400,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
         ) : (
           <>
             <div className="bh-song-col-head" aria-hidden="true">
-              <span>#</span>
+              <span className="bh-song-col-head-center">Phát</span>
               <span>Tên bài hát</span>
               <span>Tâm trạng</span>
               <span className="bh-song-col-head-end">Xoá</span>

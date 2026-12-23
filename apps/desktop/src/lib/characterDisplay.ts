@@ -8,6 +8,16 @@ export function resolveCharacterShortName(displayName: string): string {
   return firstToken || displayName;
 }
 
+export function resolveCharacterFullKanji(displayName: string): string {
+  if (displayName === 'Nakano Miku') {
+    return '中野 三玖';
+  }
+  if (displayName.includes('Sora Kurosaki')) {
+    return '黒崎 蒼';
+  }
+  return displayName;
+}
+
 export function resolveCharacterShortKanji(
   characterId?: string,
   displayName?: string,

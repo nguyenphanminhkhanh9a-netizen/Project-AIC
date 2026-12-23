@@ -13,6 +13,7 @@ export interface VnLayeredSpriteProps {
   draggable?: boolean;
   onLoadError?: () => void;
   onIdleDecay?: () => void;
+  onVisualReady?: (key: string) => void;
 }
 
 interface ShellSnapshot {
@@ -55,6 +56,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   draggable = false,
   onLoadError,
   onIdleDecay,
+  onVisualReady,
 }) => {
   const poseKey = `${characterId}:${vnState.outfit_id}:${vnState.pose_id}`;
   const vnIdentityKey = `${poseKey}|${vnState.variant_id}|${vnState.emotion}|${vnState.intensity}|${vnState.body_path}`;
@@ -85,6 +87,10 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   loadErrorCbRef.current = onLoadError;
   const idleDecayCbRef = useRef(onIdleDecay);
   idleDecayCbRef.current = onIdleDecay;
+  const visualReadyCbRef = useRef(onVisualReady);
+  visualReadyCbRef.current = onVisualReady;
+  const lastReportedReadyKeyRef = useRef<string | null>(null);
+  const currentBodyImgRef = useRef<HTMLImageElement | null>(null);
   const mountedRef = useRef(true);
 
   const safeRevokeUrl = useCallback((url: string) => {
@@ -479,6 +485,38 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     return poseCacheRef.current.get(targetPoseKey)?.get(relPath);
   };
 
+  const currentReadyKey = `${characterId}:${currentShell.vnState.outfit_id}:${currentShell.vnState.pose_id}:${currentShell.vnState.body_path}`;
+  const currentBodySrc = resolveUrl(currentShell.poseKey, currentShell.vnState.body_path);
+  const currentPoseBlobsReady = isPoseReady(currentShell.poseKey, currentShell.vnState);
+
+  const reportCurrentVisualReady = useCallback(() => {
+    if (!currentPoseBlobsReady) {
+      return;
+    }
+    if (lastReportedReadyKeyRef.current === currentReadyKey) {
+      return;
+    }
+    lastReportedReadyKeyRef.current = currentReadyKey;
+    visualReadyCbRef.current?.(currentReadyKey);
+  }, [currentPoseBlobsReady, currentReadyKey]);
+
+  useEffect(() => {
+    if (!currentPoseBlobsReady || !currentBodySrc) {
+      return;
+    }
+    const imgEl = currentBodyImgRef.current;
+    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+      reportCurrentVisualReady();
+      return;
+    }
+    const fallbackTimer = window.setTimeout(() => {
+      reportCurrentVisualReady();
+    }, 300);
+    return () => {
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [currentBodySrc, currentPoseBlobsReady, reportCurrentVisualReady]);
+
   const renderShell = (shell: ShellSnapshot, shellRole: 'current' | 'outgoing') => {
     const state = shell.vnState;
     const isCurrent = shellRole === 'current';
@@ -526,11 +564,14 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       >
         {bodySrc && (
           <img
+            ref={isCurrent ? currentBodyImgRef : undefined}
             src={bodySrc}
             alt={isCurrent ? `${characterName} (${emotionLabel})` : ''}
             draggable={draggable}
             className="vn-layered-layer vn-layered-layer--body"
             data-vn-layer="body"
+            onLoad={isCurrent ? reportCurrentVisualReady : undefined}
+            onError={isCurrent ? reportCurrentVisualReady : undefined}
             style={{ zIndex: 1 }}
           />
         )}

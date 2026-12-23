@@ -1,4 +1,5 @@
 import React from 'react';
+import { resolveCharacterFullKanji } from '../lib/characterDisplay';
 import type {
   ActiveMusicState,
   MouthLevel,
@@ -31,6 +32,7 @@ interface CompanionStageProps {
   transitionMs?: number;
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onPreviousUrlReleased?: (url: string) => void;
+  onVisualReady?: (key: string) => void;
   activeMusic?: ActiveMusicState | null;
   musicPlaybackState?: MusicPlaybackState;
   connection?: SidecarConnectionInfo | null;
@@ -41,16 +43,6 @@ interface CompanionStageProps {
   onNextMusic?: () => void | Promise<void>;
   onSeekMusic?: (timeS: number) => void;
   onMusicVolumeChange?: (volume: number) => void;
-}
-
-function resolveStageKanji(characterName: string): string {
-  if (characterName === 'Nakano Miku') {
-    return '中野 三玖';
-  }
-  if (characterName.includes('Sora Kurosaki')) {
-    return '黒崎 蒼';
-  }
-  return characterName;
 }
 
 export const CompanionStage: React.FC<CompanionStageProps> = ({
@@ -68,6 +60,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   transitionMs = 260,
   loadVnAssetBlob,
   onPreviousUrlReleased,
+  onVisualReady,
   activeMusic = null,
   musicPlaybackState,
   connection = null,
@@ -79,7 +72,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   onSeekMusic,
   onMusicVolumeChange,
 }) => {
-  const stageKanji = resolveStageKanji(characterName);
+  const stageKanji = resolveCharacterFullKanji(characterName);
 
   return (
     <div
@@ -142,6 +135,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           transitionMs={transitionMs}
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={onPreviousUrlReleased}
+          onVisualReady={onVisualReady}
           fallbackNode={
             <div className="character-fallback-card">
               <p className="character-fallback-kanji">{stageKanji}</p>
