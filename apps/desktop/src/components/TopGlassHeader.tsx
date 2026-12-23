@@ -56,12 +56,6 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   gemini: 'Gemini',
 };
 
-const SCENE_MOOD_TEXT: Record<ScenePresetId, string> = {
-  default: 'tuyết rơi nhẹ',
-  cozy_study: 'sương mù',
-  sunset_warm: 'hoàng hôn',
-};
-
 function formatClockHHMM(date: Date): string {
   const hh = String(date.getHours()).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
@@ -70,7 +64,6 @@ function formatClockHHMM(date: Date): string {
 
 export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   characterName,
-  activeScene = 'default',
   sidecarState,
   host,
   port,
@@ -96,7 +89,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   onToggleClickThrough,
 }) => {
   const [clockText, setClockText] = useState(() => formatClockHHMM(new Date()));
-  const [popoverDismissed, setPopoverDismissed] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
   const overlayGroupRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -106,19 +99,13 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  const showContextualStickerControls = overlayState.visible || overlayState.clickThrough;
-
   useEffect(() => {
-    setPopoverDismissed(false);
-  }, [overlayState.visible, overlayState.clickThrough]);
-
-  useEffect(() => {
-    if (!showContextualStickerControls || popoverDismissed) {
+    if (!popoverOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setPopoverDismissed(true);
+        setPopoverOpen(false);
       }
     };
     const handleMouseDown = (event: MouseEvent) => {
@@ -127,7 +114,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
         event.target instanceof Node &&
         !overlayGroupRef.current.contains(event.target)
       ) {
-        setPopoverDismissed(true);
+        setPopoverOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -136,7 +123,7 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handleMouseDown);
     };
-  }, [showContextualStickerControls, popoverDismissed]);
+  }, [popoverOpen]);
 
   const isOnline = sidecarState === 'ready' && health?.status === 'healthy';
   const pillClass = isOnline
@@ -168,33 +155,18 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
   } · ${langParts.join('/')} · ${effectiveMode}`;
 
   return (
-    <header className="top-header">
-      <div className="brand-group">
-        {onToggleMenu && !hideMenuButton && (
-          <button
-            ref={menuButtonRef}
-            type="button"
-            className="bh-menu-trigger"
-            aria-expanded={menuOpen}
-            aria-controls="bh-dashboard-drawer"
-            title="Mở menu điều hướng (Ctrl+B)"
-            onClick={onToggleMenu}
-          >
-            <IconMenu size={16} />
-            <span>Menu</span>
-          </button>
-        )}
-        <div className={pillClass} role="status" aria-live="polite" title={technicalTooltip}>
-          <span className="status-dot" aria-hidden="true" />
-          <span className="bh-status-text">{statusText}</span>
+    <>
+      <header className="top-header">
+        <div className="brand-group">
+          <div className={pillClass} role="status" aria-live="polite" title={technicalTooltip}>
+            <span className="status-dot" aria-hidden="true" />
+            <span className="bh-status-text">{statusText}</span>
+          </div>
+          <span className="bh-header-sep" aria-hidden="true">·</span>
+          <h1 className="brand-title brand-subtitle">{characterName}</h1>
+          <span className="bh-header-sep" aria-hidden="true">·</span>
+          <span className="bh-header-meta">{clockText}</span>
         </div>
-        <span className="bh-header-sep" aria-hidden="true">·</span>
-        <h1 className="brand-title brand-subtitle">{characterName}</h1>
-        <span className="bh-header-sep" aria-hidden="true">·</span>
-        <span className="bh-header-meta">{clockText}</span>
-        <span className="bh-header-sep" aria-hidden="true">·</span>
-        <span className="bh-header-meta">{SCENE_MOOD_TEXT[activeScene] ?? SCENE_MOOD_TEXT.default}</span>
-      </div>
 
       <div className="header-pills">
         {appUpdateStatus?.state === 'ready_to_restart' && (
@@ -253,34 +225,45 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
           className="overlay-controls-group"
           aria-label="Điều khiển Sticker Overlay"
         >
-          <button
-            type="button"
-            className="overlay-btn bh-header-text-btn"
-            aria-pressed={overlayState.visible}
-            aria-expanded={showContextualStickerControls && !popoverDismissed}
-            onClick={() => {
-              setPopoverDismissed(false);
-              onToggleOverlay();
-            }}
-          >
-            <span>{overlayState.visible ? 'Ẩn Sticker' : 'Mở Sticker'}</span>
-            {!showContextualStickerControls && (
-              <span className="bh-header-caret" aria-hidden="true">▾</span>
-            )}
-          </button>
-          {showContextualStickerControls && (
+          <div className={`bh-sticker-split ${overlayState.visible ? 'is-active' : ''}`}>
             <button
               type="button"
-              className="bh-header-text-btn bh-sticker-caret-btn"
-              aria-label="Mở tùy chọn Sticker"
-              aria-expanded={!popoverDismissed}
-              onClick={() => setPopoverDismissed((prev) => !prev)}
+              className="bh-sticker-main-btn"
+              aria-pressed={overlayState.visible}
+              onClick={onToggleOverlay}
             >
-              <span className="bh-header-caret" aria-hidden="true">▾</span>
+              {overlayState.visible && (
+                <span className="bh-sticker-active-dot" aria-hidden="true" />
+              )}
+              <span>{overlayState.visible ? 'Ẩn Sticker' : 'Hiện Sticker'}</span>
             </button>
-          )}
+            <button
+              type="button"
+              className="bh-sticker-caret-btn"
+              aria-label="Mở tùy chọn Sticker"
+              aria-expanded={popoverOpen}
+              onClick={() => setPopoverOpen((prev) => !prev)}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+                className={popoverOpen ? 'is-open' : ''}
+              >
+                <path
+                  d="M4 6l4 4 4-4"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          </div>
 
-          {showContextualStickerControls && !popoverDismissed && (
+          {popoverOpen && (
             <div
               className="bh-sticker-popover"
               role="region"
@@ -336,10 +319,10 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
                 <span className="bh-sticker-popover-row-main">
                   <span className="bh-sticker-popover-row-text">
                     <IconMouseLock size={12} />
-                    <span>Khóa chạm</span>
+                    <span>Khoá chạm</span>
                   </span>
                   <span className="bh-sticker-popover-sub">
-                    bật thì không kéo Sticker được
+                    Bật để không vô tình kéo trúng
                   </span>
                 </span>
                 <span
@@ -354,5 +337,21 @@ export const TopGlassHeader: React.FC<TopGlassHeaderProps> = ({
         </div>
       </div>
     </header>
+
+    {onToggleMenu && !hideMenuButton && (
+      <button
+        ref={menuButtonRef}
+        type="button"
+        className="bh-menu-trigger"
+        aria-expanded={menuOpen}
+        aria-controls="bh-dashboard-drawer"
+        title="Mở menu điều hướng (Ctrl+B)"
+        onClick={onToggleMenu}
+      >
+        <IconMenu size={16} />
+        <span>Menu</span>
+      </button>
+    )}
+    </>
   );
 };

@@ -208,7 +208,8 @@ describe('Multi-Provider Fast Brain Settings & Header Indicator', () => {
       <TopGlassHeader {...baseProps} activeLlmProvider="groq" activeLlmAccessMode="byok_direct" />,
     );
     expect(screen.getByText('Đã kết nối · Groq')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Mở Sticker/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Hiện Sticker/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mở tùy chọn Sticker' })).toBeInTheDocument();
     expect(screen.queryByText(/BYOK Direct/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/127\.0\.0\.1:/)).not.toBeInTheDocument();
 

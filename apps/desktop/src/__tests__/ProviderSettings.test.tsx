@@ -223,7 +223,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     await user.click(saveBtn);
 
     await waitFor(() => {
-      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('Gemini');
+      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent(/đã kết nối/i);
     });
 
     // API key input must be cleared immediately from React state
@@ -239,7 +239,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     await user.click(deleteBtn);
 
     await waitFor(() => {
-      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent('chưa lưu');
+      expect(screen.getByTestId('provider-status-badge')).toHaveTextContent(/chưa lưu/i);
     });
   });
 

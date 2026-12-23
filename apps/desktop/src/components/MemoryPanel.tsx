@@ -24,6 +24,7 @@ interface MemoryPanelProps {
   errorMessage: string | null;
   lastErrorCode?: string | null;
   feedbackMessage: string | null;
+  feedbackSubtitle?: string | null;
   onStatusFilterChange: (status: M4MemoryStatus | 'all') => void;
   onTypeFilterChange: (type: M4MemoryType | 'all') => void;
   onCreateMemory: (input: CreateMemoryInput) => Promise<boolean>;
@@ -210,6 +211,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
   errorMessage,
   lastErrorCode = null,
   feedbackMessage,
+  feedbackSubtitle = null,
   onStatusFilterChange,
   onTypeFilterChange,
   onCreateMemory,
@@ -409,7 +411,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
 
           <button type="button" className="bh-ghost-pill" onClick={onBackToStage}>
             <IconArrowLeft size={13} />
-            <span>Quay lại Sân khấu</span>
+            <span>Về Trang chủ</span>
           </button>
         </div>
       </header>
@@ -428,6 +430,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
           toastId="memory-feedback-toast"
           variant="success"
           title={feedbackMessage}
+          subtitle={feedbackSubtitle ?? undefined}
           onDismiss={() => setDismissedFeedback(feedbackMessage)}
         />
       )}

@@ -695,11 +695,11 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
 
     // Verify events list with Vietnamese policy reasons
     const eventsList = within(section).getByLabelText('Lịch sử sự kiện chủ động');
-    expect(within(eventsList).getByText('Đã gửi')).toBeInTheDocument();
-    expect(within(eventsList).getByText('Đang trong giờ yên tĩnh')).toBeInTheDocument();
-    expect(within(eventsList).getByText('Đạt giới hạn ngày')).toBeInTheDocument();
-    expect(within(eventsList).getByText('Đang hoãn')).toBeInTheDocument();
-    expect(within(eventsList).getByText('Chưa bật đồng hành chủ động')).toBeInTheDocument();
+    expect(within(eventsList).getByText(/Đã gửi/)).toBeInTheDocument();
+    expect(within(eventsList).getByText(/Đang trong giờ yên tĩnh/)).toBeInTheDocument();
+    expect(within(eventsList).getByText(/Đạt giới hạn ngày/)).toBeInTheDocument();
+    expect(within(eventsList).getByText(/Đang hoãn/)).toBeInTheDocument();
+    expect(within(eventsList).getByText(/Chưa bật đồng hành chủ động/)).toBeInTheDocument();
 
     // 1. Create a new reminder
     await user.type(within(section).getByLabelText('Tiêu đề lời nhắc'), 'Tập giãn cơ buổi tối');

@@ -695,7 +695,7 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     const dock = screen.getByLabelText('Điều hướng chính');
     const dockButtons = within(dock).getAllByRole('button');
     expect(dockButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
-      'Sân khấu',
+      'Trang chủ',
       'Ký ức',
       'Nhân vật',
       'Cài đặt',

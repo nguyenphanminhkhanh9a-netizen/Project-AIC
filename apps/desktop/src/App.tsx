@@ -118,7 +118,7 @@ export function App() {
     activeProactiveNotice,
     activeMusic,
     musicPlaybackState,
-    toastMessage,
+    toastNotice,
     soulEngineDegradedReason,
     isLoading,
     dismissProactiveNotice,
@@ -284,12 +284,12 @@ export function App() {
         setOverlayState(nextState);
         notifyPlaceholder(
           nextState.visible
-            ? 'Đã mở Character Overlay (cùng chung 1 Python sidecar & SessionHub).'
-            : 'Đã ẩn Character Overlay (backend vẫn giữ nguyên).',
+            ? { title: 'Đã hiện Sticker trên màn hình.', variant: 'success' }
+            : { title: 'Đã ẩn Sticker.', variant: 'info' },
         );
       })
       .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : 'Không thể chuyển trạng thái Overlay.';
+        const msg = err instanceof Error ? err.message : 'Không thể chuyển trạng thái Sticker.';
         notifyPlaceholder(msg);
       });
   };
@@ -311,12 +311,20 @@ export function App() {
         setOverlayState(nextState);
         notifyPlaceholder(
           nextState.clickThrough
-            ? 'Đã BẬT xuyên chuột Overlay. Có thể tắt lại bất cứ lúc nào từ Cửa sổ Chính.'
-            : 'Đã TẮT xuyên chuột Overlay — có thể kéo thả & chuột phải vào nhân vật.',
+            ? {
+                title: 'Đã khoá chạm Sticker.',
+                subtitle: 'Có thể mở lại tại menu Sticker hoặc Cài đặt',
+                variant: 'info',
+              }
+            : {
+                title: 'Đã mở khoá chạm Sticker.',
+                subtitle: 'Bạn có thể kéo thả hoặc chuột phải vào nhân vật',
+                variant: 'info',
+              },
         );
       })
       .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : 'Không thể cập nhật xuyên chuột.';
+        const msg = err instanceof Error ? err.message : 'Không thể cập nhật khoá chạm Sticker.';
         notifyPlaceholder(msg);
       });
   };
@@ -388,7 +396,10 @@ export function App() {
     }
     const currentReady = providerSettings.onnxBertStatus.ready;
     if (prevBertReadyRef.current === false && currentReady) {
-      notifyPlaceholder('Đã kích hoạt Bộ não Ngữ điệu DeBERTa — giọng nói sẵn sàng!');
+      notifyPlaceholder({
+        title: 'Đã bật Giọng có hồn — sẵn sàng trò chuyện.',
+        variant: 'success',
+      });
       clearSoulEngineDegraded();
     }
     prevBertReadyRef.current = currentReady;
@@ -502,11 +513,12 @@ export function App() {
         }}
       />
 
-      {toastMessage && (
+      {toastNotice && (
         <FloatingToastBanner
           toastId="stage-placeholder-toast"
-          variant="info"
-          title={toastMessage}
+          variant={toastNotice.variant ?? 'info'}
+          title={toastNotice.title}
+          subtitle={toastNotice.subtitle}
           durationMs={4000}
           onDismiss={clearToastMessage}
         />
@@ -822,6 +834,7 @@ export function App() {
             errorMessage={memoryState.errorMessage}
             lastErrorCode={memoryState.lastErrorCode}
             feedbackMessage={memoryState.feedbackMessage}
+            feedbackSubtitle={memoryState.feedbackSubtitle}
             onStatusFilterChange={memoryState.setStatusFilter}
             onTypeFilterChange={memoryState.setTypeFilter}
             onCreateMemory={memoryState.createMemory}

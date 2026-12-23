@@ -37,7 +37,8 @@ describe('PR #44: Unified FloatingToast & Zero-Emoji Guard', () => {
     expect(viewport).toBeTruthy();
     const statusEl = screen.getByRole('status');
     expect(statusEl).toHaveTextContent('Đã cập nhật ảnh Mặc định cho biểu cảm Vui vẻ');
-    expect(container.querySelector('.floating-toast-progress-bar--success')).toBeTruthy();
+    expect(container.querySelector('.floating-toast-ring-dot--success')).toBeTruthy();
+    expect(container.querySelector('.floating-toast-progress')).toBeNull();
 
     // Hovering pauses auto-dismiss timer
     fireEvent.mouseEnter(statusEl);

@@ -61,7 +61,7 @@ export const DockPlaceholderPanel: React.FC<DockPlaceholderPanelProps> = ({
 
       <div>
         <button type="button" className="overlay-btn" onClick={onBackToStage}>
-          Quay lại Sân khấu
+          Về Trang chủ
         </button>
       </div>
     </section>

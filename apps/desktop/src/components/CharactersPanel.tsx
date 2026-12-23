@@ -287,7 +287,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
         <div className="bh-page-head-actions">
           <button type="button" className="bh-ghost-pill" onClick={onBackToStage}>
             <IconArrowLeft size={13} />
-            <span>Quay lại Sân khấu</span>
+            <span>Về Trang chủ</span>
           </button>
         </div>
       </header>
@@ -421,9 +421,9 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           )}
 
           {character && onSelectScene && (
-            <section className="bh-char-section" aria-label="Khung cảnh sân khấu">
+            <section className="bh-char-section" aria-label="Khung cảnh nền">
               <h3 className="bh-section-heading">
-                <span className="bh-section-heading-text">Khung cảnh sân khấu</span>
+                <span className="bh-section-heading-text">Khung cảnh nền</span>
                 <span className="bh-section-heading-line" aria-hidden="true" />
               </h3>
 

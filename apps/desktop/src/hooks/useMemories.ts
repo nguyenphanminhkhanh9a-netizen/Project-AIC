@@ -63,6 +63,7 @@ export function useMemories(
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastErrorCode, setLastErrorCode] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [feedbackSubtitle, setFeedbackSubtitle] = useState<string | null>(null);
 
   const requestSeqRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -86,6 +87,7 @@ export function useMemories(
       setErrorMessage(null);
       setLastErrorCode(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
     }
   }, [characterId]);
 
@@ -98,6 +100,7 @@ export function useMemories(
     setErrorMessage(null);
     setLastErrorCode(null);
     setFeedbackMessage(null);
+    setFeedbackSubtitle(null);
   }, []);
 
   const refresh = useCallback(
@@ -179,7 +182,7 @@ export function useMemories(
   const createMemory = useCallback(
     async (input: CreateMemoryInput): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để lưu ký ức.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       const trimmedContent = input.content.trim();
@@ -191,6 +194,7 @@ export function useMemories(
       setErrorMessage(null);
       setLastErrorCode(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
       try {
         await client.createMemory({
           character_id: characterId,
@@ -224,13 +228,14 @@ export function useMemories(
   const updateMemory = useCallback(
     async (memoryId: string, input: UpdateMemoryRequest): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để cập nhật ký ức.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       setIsSaving(true);
       setErrorMessage(null);
       setLastErrorCode(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
       try {
         await client.updateMemory(memoryId, {
           ...input,
@@ -260,18 +265,20 @@ export function useMemories(
   const deleteMemory = useCallback(
     async (memoryId: string): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để xóa ký ức.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       setIsSaving(true);
       setErrorMessage(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
       try {
         await client.deleteMemory(memoryId);
         if (!isMountedRef.current) {
           return true;
         }
-        setFeedbackMessage('Đã chuyển ký ức sang trạng thái đã xóa (có thể hoàn tác).');
+        setFeedbackMessage('Đã xoá một ký ức.');
+        setFeedbackSubtitle('Có thể hoàn tác trong Lịch sử');
         await refresh();
         return true;
       } catch (err) {
@@ -291,12 +298,13 @@ export function useMemories(
   const undoChange = useCallback(
     async (logId: string, reason = 'user_undo'): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để hoàn tác.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       setIsSaving(true);
       setErrorMessage(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
       try {
         await client.undoMemoryChange(logId, reason);
         if (!isMountedRef.current) {
@@ -322,12 +330,13 @@ export function useMemories(
   const toggleMemoryEnabled = useCallback(
     async (enabled: boolean): Promise<boolean> => {
       if (!client) {
-        setErrorMessage('Sidecar chưa sẵn sàng để cập nhật cài đặt ghi nhớ.');
+        setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return false;
       }
       setIsSaving(true);
       setErrorMessage(null);
       setFeedbackMessage(null);
+      setFeedbackSubtitle(null);
       try {
         const updatedProfile = await client.updateMemorySettings(characterId, enabled);
         if (!isMountedRef.current) {
@@ -355,12 +364,13 @@ export function useMemories(
 
   const exportJson = useCallback(async (): Promise<boolean> => {
     if (!client) {
-      setErrorMessage('Sidecar chưa sẵn sàng để xuất dữ liệu.');
+      setErrorMessage('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
       return false;
     }
     setIsSaving(true);
     setErrorMessage(null);
     setFeedbackMessage(null);
+    setFeedbackSubtitle(null);
     let blobUrl: string | null = null;
     try {
       const payload = await client.exportMemories(characterId);
@@ -410,6 +420,7 @@ export function useMemories(
     errorMessage,
     lastErrorCode,
     feedbackMessage,
+    feedbackSubtitle,
     refresh,
     setStatusFilter,
     setTypeFilter,
