@@ -14,6 +14,7 @@ export interface VnLayeredSpriteProps {
   onLoadError?: () => void;
   onIdleDecay?: () => void;
   onVisualReady?: (key: string) => void;
+  onLightingSourceReady?: (img: HTMLImageElement, cacheKey: string) => void;
 }
 
 interface ShellSnapshot {
@@ -57,6 +58,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   onLoadError,
   onIdleDecay,
   onVisualReady,
+  onLightingSourceReady,
 }) => {
   const poseKey = `${characterId}:${vnState.outfit_id}:${vnState.pose_id}`;
   const vnIdentityKey = `${poseKey}|${vnState.variant_id}|${vnState.emotion}|${vnState.intensity}|${vnState.body_path}`;
@@ -89,6 +91,9 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   idleDecayCbRef.current = onIdleDecay;
   const visualReadyCbRef = useRef(onVisualReady);
   visualReadyCbRef.current = onVisualReady;
+  const lightingSourceReadyCbRef = useRef(onLightingSourceReady);
+  lightingSourceReadyCbRef.current = onLightingSourceReady;
+  const lastReportedLightingKeyRef = useRef<string | null>(null);
   const lastReportedReadyKeyRef = useRef<string | null>(null);
   const currentBodyImgRef = useRef<HTMLImageElement | null>(null);
   const mountedRef = useRef(true);
@@ -500,6 +505,30 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     visualReadyCbRef.current?.(currentReadyKey);
   }, [currentPoseBlobsReady, currentReadyKey]);
 
+  const reportLightingSource = useCallback(
+    (imgEl: HTMLImageElement | null) => {
+      if (!imgEl || !imgEl.complete || imgEl.naturalWidth <= 0) {
+        return;
+      }
+      if (lastReportedLightingKeyRef.current === currentReadyKey) {
+        return;
+      }
+      lastReportedLightingKeyRef.current = currentReadyKey;
+      lightingSourceReadyCbRef.current?.(imgEl, currentReadyKey);
+    },
+    [currentReadyKey],
+  );
+
+  useEffect(() => {
+    if (!currentBodySrc) {
+      return;
+    }
+    const imgEl = currentBodyImgRef.current;
+    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+      reportLightingSource(imgEl);
+    }
+  }, [currentBodySrc, currentReadyKey, reportLightingSource]);
+
   useEffect(() => {
     if (!currentPoseBlobsReady || !currentBodySrc) {
       return;
@@ -570,7 +599,14 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
             draggable={draggable}
             className="vn-layered-layer vn-layered-layer--body"
             data-vn-layer="body"
-            onLoad={isCurrent ? reportCurrentVisualReady : undefined}
+            onLoad={
+              isCurrent
+                ? (e) => {
+                    reportCurrentVisualReady();
+                    reportLightingSource(e.currentTarget);
+                  }
+                : undefined
+            }
             onError={isCurrent ? reportCurrentVisualReady : undefined}
             style={{ zIndex: 1 }}
           />
