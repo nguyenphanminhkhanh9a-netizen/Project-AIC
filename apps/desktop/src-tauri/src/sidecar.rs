@@ -110,7 +110,9 @@ impl SidecarManager {
         }
         let manager_clone = Arc::clone(self);
         thread::spawn(move || {
-            let _ = manager_clone.start();
+            if let Ok(_lifecycle) = manager_clone.lifecycle_lock.lock() {
+                let _ = manager_clone.start_locked(false);
+            }
         });
     }
 
@@ -154,11 +156,16 @@ impl SidecarManager {
             .lifecycle_lock
             .lock()
             .map_err(|_| "Sidecar lifecycle lock poisoned".to_string())?;
-        self.start_locked()
+        self.start_locked(true)
     }
 
-    fn start_locked(&self) -> Result<SidecarConnectionInfo, String> {
-        self.shutdown_requested.store(false, Ordering::SeqCst);
+    fn start_locked(&self, reset_shutdown: bool) -> Result<SidecarConnectionInfo, String> {
+        if reset_shutdown {
+            self.shutdown_requested.store(false, Ordering::SeqCst);
+        } else if self.shutdown_requested.load(Ordering::SeqCst) {
+            self.shutdown_locked_with_state(SidecarLifecycleState::Stopped);
+            return Err("Sidecar đã nhận lệnh dừng trước khi khởi chạy.".to_string());
+        }
         self.shutdown_locked_with_state(SidecarLifecycleState::Starting);
 
         let backend_dir = resolve_backend_dir().map_err(|err| {
@@ -406,7 +413,7 @@ impl SidecarManager {
             .lock()
             .map_err(|_| "Sidecar lifecycle lock poisoned".to_string())?;
         self.shutdown_locked();
-        self.start_locked()
+        self.start_locked(true)
     }
 
     pub fn shutdown(&self) {

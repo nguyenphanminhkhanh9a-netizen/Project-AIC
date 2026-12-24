@@ -589,6 +589,7 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
     let prevFill = Number.parseFloat(fillEl.style.width || '0');
 
     // Simulate 10 seconds in Step 1 (200 frames * 50ms)
+    let pctAt5s = 0;
     for (let i = 0; i < 200; i += 1) {
       act(() => {
         stepFrame(50);
@@ -597,9 +598,14 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
       const curFill = Number.parseFloat(fillEl.style.width || '0');
       expect(curPct).toBeGreaterThanOrEqual(prevPct);
       expect(curFill).toBeGreaterThanOrEqual(prevFill);
+      if (i === 99) {
+        pctAt5s = curPct;
+      }
       prevPct = curPct;
       prevFill = curFill;
     }
+    expect(pctAt5s).toBeGreaterThanOrEqual(38);
+    expect(pctAt5s).toBeLessThanOrEqual(44);
 
     for (const next of [
       { step: 2 as const, ready: false },

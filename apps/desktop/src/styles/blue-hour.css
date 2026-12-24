@@ -1272,13 +1272,10 @@ body {
 /* ---------- 6. Bottom-Left Quiet Music Strip (Fixed Bottom-Left in Both Film & Chat Modes) ---------- */
 .stage-workspace .music-disc-idle-anchor,
 .stage-workspace .music-disc-widget,
-.stage-workspace .music-disc-collapsed-badge,
 .stage-workspace--centered .music-disc-idle-anchor,
 .stage-workspace--centered .music-disc-widget,
-.stage-workspace--centered .music-disc-collapsed-badge,
 .stage-workspace--messenger .music-disc-idle-anchor,
-.stage-workspace--messenger .music-disc-widget,
-.stage-workspace--messenger .music-disc-collapsed-badge {
+.stage-workspace--messenger .music-disc-widget {
   position: fixed;
   left: 24px;
   right: auto;
@@ -1419,6 +1416,10 @@ body {
 .music-disc-mini-trigger,
 .music-disc-collapsed-badge {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   width: 48px;
   height: 48px;
   border-radius: 50%;

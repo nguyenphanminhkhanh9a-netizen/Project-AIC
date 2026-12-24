@@ -217,7 +217,7 @@ export function startBootCanvasEngine(
             ? 0.78
             : 0.44;
     let nextProgress = displayProgress;
-    if (displayProgress < targetProgress) {
+    if (displayProgress < targetProgress - 0.005) {
       const damp = 1 - Math.exp(-dt * 3.4);
       nextProgress = displayProgress + (targetProgress - displayProgress) * damp;
     } else if (displayProgress < ceiling) {
