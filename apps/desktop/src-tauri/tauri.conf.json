@@ -20,7 +20,7 @@
         "minHeight": 680,
         "center": true,
         "resizable": true,
-        "backgroundColor": "#110D16"
+        "backgroundColor": "#050912"
       },
       {
         "label": "overlay",

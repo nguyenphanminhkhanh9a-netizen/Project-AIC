@@ -5321,6 +5321,11 @@ body.overlay-mode #root {
   opacity: 0;
 }
 
+.vn-layered-shell--loading {
+  opacity: 0;
+  transition: none;
+}
+
 .vn-layered-shell--fading-out {
   opacity: 0;
 }

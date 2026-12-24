@@ -126,6 +126,54 @@ describe('MusicDiscWidget', () => {
     fireEvent.click(coralStopBtn);
     expect(onStop).toHaveBeenCalledTimes(1);
   });
+
+  it('renders V4 two-layer vinyl with tonearm and clean Đang phát / Tạm dừng subtitle (no Tự giảm khi)', async () => {
+    const { container, rerender } = render(
+      <MusicDiscWidget
+        activeMusic={baseTrack}
+        playbackState={{ ...basePlayback, isDucked: false, isPlaying: true }}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+        onNext={vi.fn()}
+        onPrev={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTitle('Mở danh sách hộp nhạc'));
+    await waitFor(() => {
+      expect(screen.getByTestId('music-quick-drawer')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText(/Tự giảm khi/i)).toBeNull();
+    expect(screen.getByText(/Êm dịu · Đang phát/)).toBeInTheDocument();
+    expect(container.querySelector('.bh-music-vinyl-v4.is-playing')).not.toBeNull();
+    expect(container.querySelector('.bh-music-tonearm')).not.toBeNull();
+
+    rerender(
+      <MusicDiscWidget
+        activeMusic={baseTrack}
+        playbackState={{ ...basePlayback, isDucked: false, isPlaying: false }}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+        onNext={vi.fn()}
+        onPrev={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Êm dịu · Tạm dừng/)).toBeInTheDocument();
+    expect(container.querySelector('.bh-music-vinyl-v4.is-paused')).not.toBeNull();
+
+    rerender(
+      <MusicDiscWidget
+        activeMusic={baseTrack}
+        playbackState={{ ...basePlayback, isDucked: true, isPlaying: true }}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+        onNext={vi.fn()}
+        onPrev={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/Êm dịu · Giảm nhẹ khi nói/)).toBeInTheDocument();
+  });
 });
 
 describe('SongbookSection (Hộp Nhạc Đồng Hành)', () => {

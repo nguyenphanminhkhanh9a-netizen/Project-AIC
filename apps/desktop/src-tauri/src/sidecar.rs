@@ -5,7 +5,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -74,6 +75,8 @@ struct SidecarInner {
 pub struct SidecarManager {
     lifecycle_lock: Mutex<()>,
     inner: Mutex<SidecarInner>,
+    ready_condvar: Condvar,
+    shutdown_requested: AtomicBool,
 }
 
 impl Default for SidecarManager {
@@ -93,7 +96,57 @@ impl SidecarManager {
                 error_message: None,
                 recent_stderr: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_STDERR_LINES))),
             }),
+            ready_condvar: Condvar::new(),
+            shutdown_requested: AtomicBool::new(false),
         }
+    }
+
+    pub fn start_in_background(self: &Arc<Self>) {
+        self.shutdown_requested.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.state = SidecarLifecycleState::Starting;
+            guard.connection = None;
+            guard.error_message = None;
+        }
+        let manager_clone = Arc::clone(self);
+        thread::spawn(move || {
+            let _ = manager_clone.start();
+        });
+    }
+
+    pub fn wait_for_connection(&self, max_wait: Duration) -> Result<SidecarConnectionInfo, String> {
+        let mut guard = self.inner.lock().map_err(|_| "Sidecar lock poisoned".to_string())?;
+        let deadline = Instant::now() + max_wait;
+
+        while guard.state == SidecarLifecycleState::Starting {
+            if self.shutdown_requested.load(Ordering::SeqCst) {
+                return Err("Sidecar đã nhận lệnh dừng.".to_string());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err("Quá thời gian chờ Python sidecar sẵn sàng.".to_string());
+            }
+            let remaining = deadline.saturating_duration_since(now);
+            let (next_guard, wait_res) = self
+                .ready_condvar
+                .wait_timeout(guard, remaining)
+                .map_err(|_| "Sidecar lock poisoned".to_string())?;
+            guard = next_guard;
+            if wait_res.timed_out() && guard.state == SidecarLifecycleState::Starting {
+                return Err("Quá thời gian chờ Python sidecar sẵn sàng.".to_string());
+            }
+        }
+
+        refresh_child_liveness(&mut guard);
+        if guard.state == SidecarLifecycleState::Ready {
+            if let Some(conn) = &guard.connection {
+                return Ok(conn.clone());
+            }
+        }
+        Err(guard
+            .error_message
+            .clone()
+            .unwrap_or_else(|| "Sidecar chưa sẵn sàng.".to_string()))
     }
 
     pub fn start(&self) -> Result<SidecarConnectionInfo, String> {
@@ -105,7 +158,8 @@ impl SidecarManager {
     }
 
     fn start_locked(&self) -> Result<SidecarConnectionInfo, String> {
-        self.shutdown_locked();
+        self.shutdown_requested.store(false, Ordering::SeqCst);
+        self.shutdown_locked_with_state(SidecarLifecycleState::Starting);
 
         let backend_dir = resolve_backend_dir().map_err(|err| {
             self.record_failure(err.clone());
@@ -218,15 +272,15 @@ impl SidecarManager {
             }
         });
 
-        let ready_line = match rx.recv_timeout(READY_HANDSHAKE_TIMEOUT) {
-            Ok(Ok(line)) => line,
-            Ok(Err(err)) => {
+        let handshake_deadline = Instant::now() + READY_HANDSHAKE_TIMEOUT;
+        let ready_line = loop {
+            if self.shutdown_requested.load(Ordering::SeqCst) {
                 let _ = terminate_child_process(&mut child);
-                let msg = self.format_startup_error(&err, &stderr_buf);
-                self.record_failure(msg.clone());
-                return Err(msg);
+                self.shutdown_locked_with_state(SidecarLifecycleState::Stopped);
+                return Err("Sidecar đã nhận lệnh dừng.".to_string());
             }
-            Err(_) => {
+            let now = Instant::now();
+            if now >= handshake_deadline {
                 let _ = terminate_child_process(&mut child);
                 let msg = self.format_startup_error(
                     "Quá thời gian chờ tín hiệu ready (15s) từ Python sidecar.",
@@ -234,6 +288,26 @@ impl SidecarManager {
                 );
                 self.record_failure(msg.clone());
                 return Err(msg);
+            }
+            let step = Duration::from_millis(250).min(handshake_deadline.saturating_duration_since(now));
+            match rx.recv_timeout(step) {
+                Ok(Ok(line)) => break line,
+                Ok(Err(err)) => {
+                    let _ = terminate_child_process(&mut child);
+                    let msg = self.format_startup_error(&err, &stderr_buf);
+                    self.record_failure(msg.clone());
+                    return Err(msg);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let _ = terminate_child_process(&mut child);
+                    let msg = self.format_startup_error(
+                        "Kênh stdout của Python sidecar đã đóng trước khi sẵn sàng.",
+                        &stderr_buf,
+                    );
+                    self.record_failure(msg.clone());
+                    return Err(msg);
+                }
             }
         };
 
@@ -247,8 +321,17 @@ impl SidecarManager {
             }
         };
 
-        if let Err(err) = probe_health_with_retry(&handshake.host, handshake.port, HEALTH_HANDSHAKE_TIMEOUT) {
+        if let Err(err) = probe_health_with_retry_cancelable(
+            &handshake.host,
+            handshake.port,
+            HEALTH_HANDSHAKE_TIMEOUT,
+            &self.shutdown_requested,
+        ) {
             let _ = terminate_child_process(&mut child);
+            if self.shutdown_requested.load(Ordering::SeqCst) {
+                self.shutdown_locked_with_state(SidecarLifecycleState::Stopped);
+                return Err("Sidecar đã nhận lệnh dừng.".to_string());
+            }
             let msg = self.format_startup_error(&err, &stderr_buf);
             self.record_failure(msg.clone());
             return Err(msg);
@@ -261,11 +344,14 @@ impl SidecarManager {
             version: handshake.version,
         };
 
-        let mut guard = self.inner.lock().map_err(|_| "Sidecar lock poisoned".to_string())?;
-        guard.state = SidecarLifecycleState::Ready;
-        guard.child = Some(child);
-        guard.connection = Some(info.clone());
-        guard.error_message = None;
+        {
+            let mut guard = self.inner.lock().map_err(|_| "Sidecar lock poisoned".to_string())?;
+            guard.state = SidecarLifecycleState::Ready;
+            guard.child = Some(child);
+            guard.connection = Some(info.clone());
+            guard.error_message = None;
+        }
+        self.ready_condvar.notify_all();
 
         Ok(info)
     }
@@ -324,6 +410,8 @@ impl SidecarManager {
     }
 
     pub fn shutdown(&self) {
+        self.shutdown_requested.store(true, Ordering::SeqCst);
+        self.ready_condvar.notify_all();
         let Ok(_lifecycle) = self.lifecycle_lock.lock() else {
             return;
         };
@@ -331,24 +419,38 @@ impl SidecarManager {
     }
 
     fn shutdown_locked(&self) {
-        let Ok(mut guard) = self.inner.lock() else {
-            return;
-        };
-        if let Some(mut child) = guard.child.take() {
-            let _ = terminate_child_process(&mut child);
+        self.shutdown_locked_with_state(SidecarLifecycleState::Stopped);
+    }
+
+    fn shutdown_locked_with_state(&self, next_state: SidecarLifecycleState) {
+        {
+            let Ok(mut guard) = self.inner.lock() else {
+                return;
+            };
+            if let Some(mut child) = guard.child.take() {
+                let _ = terminate_child_process(&mut child);
+            }
+            guard.connection = None;
+            if next_state == SidecarLifecycleState::Starting {
+                guard.state = SidecarLifecycleState::Starting;
+                guard.error_message = None;
+            } else if guard.state != SidecarLifecycleState::Crashed {
+                guard.state = next_state;
+            }
         }
-        guard.connection = None;
-        if guard.state != SidecarLifecycleState::Crashed {
-            guard.state = SidecarLifecycleState::Stopped;
-        }
+        self.ready_condvar.notify_all();
     }
 
     fn record_failure(&self, message: String) {
-        if let Ok(mut guard) = self.inner.lock() {
+        {
+            let Ok(mut guard) = self.inner.lock() else {
+                return;
+            };
             guard.state = SidecarLifecycleState::Crashed;
             guard.connection = None;
             guard.error_message = Some(message);
         }
+        self.ready_condvar.notify_all();
     }
 
     fn format_startup_error(&self, reason: &str, stderr_buf: &Arc<Mutex<VecDeque<String>>>) -> String {
@@ -517,14 +619,30 @@ pub fn resolve_python_executable(backend_dir: &Path) -> PathBuf {
 }
 
 pub fn probe_health_with_retry(host: &str, port: u16, timeout: Duration) -> Result<(), String> {
+    let never_cancel = AtomicBool::new(false);
+    probe_health_with_retry_cancelable(host, port, timeout, &never_cancel)
+}
+
+fn probe_health_with_retry_cancelable(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
     let mut last_err = String::new();
 
     while Instant::now() < deadline {
-        match probe_health_loopback(host, port, Duration::from_millis(800)) {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("Đã hủy health handshake do sidecar đang dừng.".to_string());
+        }
+        match probe_health_loopback(host, port, Duration::from_millis(250)) {
             Ok(()) => return Ok(()),
             Err(err) => {
                 last_err = err;
+                if cancel.load(Ordering::SeqCst) {
+                    return Err("Đã hủy health handshake do sidecar đang dừng.".to_string());
+                }
                 thread::sleep(Duration::from_millis(120));
             }
         }
@@ -677,5 +795,74 @@ mod tests {
 
         // Serialized idempotent shutdown must not deadlock or panic.
         manager.shutdown();
+    }
+
+    #[test]
+    fn wait_for_connection_wakes_on_ready() {
+        let manager = Arc::new(SidecarManager::new());
+        {
+            let mut guard = manager.inner.lock().expect("lock inner");
+            guard.state = SidecarLifecycleState::Starting;
+        }
+
+        let bg = Arc::clone(&manager);
+        let handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(40));
+            {
+                let mut guard = bg.inner.lock().expect("lock inner");
+                guard.state = SidecarLifecycleState::Ready;
+                guard.connection = Some(SidecarConnectionInfo {
+                    host: "127.0.0.1".to_string(),
+                    port: 54321,
+                    session_token: "tok".to_string(),
+                    version: "0.5.0".to_string(),
+                });
+            }
+            bg.ready_condvar.notify_all();
+        });
+
+        let conn = manager
+            .wait_for_connection(Duration::from_secs(2))
+            .expect("wait_for_connection should wake and return Ready connection");
+        assert_eq!(conn.port, 54321);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn wait_for_connection_wakes_on_crash_and_shutdown() {
+        let manager = Arc::new(SidecarManager::new());
+        {
+            let mut guard = manager.inner.lock().expect("lock inner");
+            guard.state = SidecarLifecycleState::Starting;
+        }
+
+        let bg_crash = Arc::clone(&manager);
+        let crash_handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            bg_crash.record_failure("boom".to_string());
+        });
+
+        let err = manager
+            .wait_for_connection(Duration::from_secs(2))
+            .expect_err("wait_for_connection should return error on crash");
+        assert!(err.contains("boom"));
+        let _ = crash_handle.join();
+
+        let manager_shutdown = Arc::new(SidecarManager::new());
+        {
+            let mut guard = manager_shutdown.inner.lock().expect("lock inner");
+            guard.state = SidecarLifecycleState::Starting;
+        }
+        let bg_shutdown = Arc::clone(&manager_shutdown);
+        let shutdown_handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            bg_shutdown.shutdown();
+        });
+
+        let shutdown_err = manager_shutdown
+            .wait_for_connection(Duration::from_secs(2))
+            .expect_err("wait_for_connection should wake immediately on shutdown");
+        assert!(!shutdown_err.is_empty());
+        let _ = shutdown_handle.join();
     }
 }

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidecarApiClient } from '../lib/apiClient';
-import { resolveCharacterShortName } from '../lib/characterDisplay';
 import type {
   ActiveMusicState,
   MusicMood,
@@ -60,7 +59,6 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
   activeMusic,
   playbackState,
   characterId = 'miku_nakano',
-  characterName = 'Nakano Miku',
   connection = null,
   showIdleTrigger = true,
   onPlayMusicEntry,
@@ -71,7 +69,6 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
   onSeek,
   onVolumeChange,
 }) => {
-  const shortName = resolveCharacterShortName(characterName);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerSongs, setDrawerSongs] = useState<SongEntry[]>([]);
@@ -437,7 +434,7 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
     const moodPreview = MOOD_LABELS_PREVIEW[activeMusic.mood] ?? 'Thư giãn';
     const playerSub = playbackState.isDucked
       ? `${moodPreview} · Giảm nhẹ khi nói`
-      : `${moodPreview} · Tự giảm khi ${shortName} nói`;
+      : `${moodPreview} · ${playbackState.isPlaying ? 'Đang phát' : 'Tạm dừng'}`;
     const fullTitle = activeMusic.artist
       ? `${activeMusic.title} — ${activeMusic.artist}`
       : activeMusic.title;
@@ -450,12 +447,52 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
       >
         <div className="bh-music-player-head">
           <span
-            className={`bh-music-vinyl-lg ${playbackState.isPlaying ? 'is-spinning' : ''}`}
+            className={`bh-music-vinyl-v4 ${playbackState.isPlaying ? 'is-playing' : 'is-paused'}`}
             aria-hidden="true"
           >
-            <span className="bh-music-vinyl-core">
-              <IconMusicNote size={18} />
+            <span className="bh-music-vinyl-shell bh-music-vinyl-shell--lg">
+              <span className="bh-music-vinyl-rotor">
+                <span className="bh-music-vinyl-label">
+                  <span className="bh-music-vinyl-spindle" />
+                </span>
+              </span>
+              <span className="bh-music-vinyl-sheen" />
             </span>
+            <svg
+              className="bh-music-tonearm"
+              width="52"
+              height="52"
+              viewBox="0 0 52 52"
+              aria-hidden="true"
+            >
+              <g className="bh-music-tonearm-pivot">
+                <circle
+                  cx="46"
+                  cy="7.5"
+                  r="3"
+                  fill="#18253a"
+                  stroke="rgba(236, 239, 244, 0.72)"
+                  strokeWidth="1"
+                />
+                <path
+                  d="M46 10.5 L43 27.5 L37.5 34.5"
+                  fill="none"
+                  stroke="rgba(236, 239, 244, 0.88)"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <rect
+                  x="35"
+                  y="33.3"
+                  width="4.2"
+                  height="2.4"
+                  rx="0.8"
+                  transform="rotate(-48 37 34.5)"
+                  fill="#f4f7fc"
+                />
+              </g>
+            </svg>
           </span>
 
           <div className="bh-music-player-meta">
@@ -625,14 +662,17 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
           onClick={() => setIsCollapsed(false)}
         >
           <span
-            className={`music-disc-vinyl music-disc-vinyl--mini ${
-              playbackState.isPlaying ? 'is-spinning' : ''
+            className={`bh-music-vinyl-shell bh-music-vinyl-shell--badge ${
+              playbackState.isPlaying ? 'is-playing' : 'is-paused'
             }`}
             aria-hidden="true"
           >
-            <span className="music-disc-core">
-              <IconMusicNote size={12} />
+            <span className="bh-music-vinyl-rotor">
+              <span className="bh-music-vinyl-label">
+                <span className="bh-music-vinyl-spindle" />
+              </span>
             </span>
+            <span className="bh-music-vinyl-sheen" />
           </span>
         </button>
       </div>
@@ -669,14 +709,17 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
           onClick={() => setDrawerOpen(true)}
         >
           <span
-            className={`music-disc-vinyl bh-music-vinyl-sm ${
-              playbackState.isPlaying ? 'is-spinning' : ''
+            className={`bh-music-vinyl-shell bh-music-vinyl-shell--sm ${
+              playbackState.isPlaying ? 'is-playing' : 'is-paused'
             }`}
             aria-hidden="true"
           >
-            <span className="music-disc-core">
-              <IconMusicNote size={12} />
+            <span className="bh-music-vinyl-rotor">
+              <span className="bh-music-vinyl-label">
+                <span className="bh-music-vinyl-spindle" />
+              </span>
             </span>
+            <span className="bh-music-vinyl-sheen" />
           </span>
 
           <span className="bh-music-strip-meta">

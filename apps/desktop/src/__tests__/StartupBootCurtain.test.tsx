@@ -516,4 +516,217 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
     expect(pctReveal).toBeGreaterThanOrEqual(pctStep2);
     expect(Number.parseFloat(fillEl.style.width || '0')).toBeGreaterThanOrEqual(pctStep2);
   });
+
+  it('guarantees strictly monotonic progress (0 regressions) from 0s -> 10s in Step 1 through Step 2, 3, and ready=true', () => {
+    vi.useFakeTimers();
+    const gradientStub = { addColorStop: vi.fn() };
+    const ctxStub = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      scale: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arc: vi.fn(),
+      rect: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      fillRect: vi.fn(),
+      fillText: vi.fn(),
+      setLineDash: vi.fn(),
+      createRadialGradient: vi.fn(() => gradientStub),
+      createLinearGradient: vi.fn(() => gradientStub),
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      filter: 'none',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctxStub);
+
+    let rafTs = 0;
+    let pendingRaf: FrameRequestCallback | null = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      pendingRaf = cb;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      pendingRaf = null;
+    });
+    const stepFrame = (ms: number) => {
+      rafTs += ms;
+      const cb = pendingRaf;
+      pendingRaf = null;
+      cb?.(rafTs);
+    };
+
+    const { container, rerender } = render(
+      <StartupBootCurtain
+        ready={false}
+        step={1}
+        hasError={false}
+        timedOut={false}
+        characterName="Nakano Miku"
+        variant="a1"
+        onRetry={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    );
+
+    const pctEl = container.querySelector('.bh-boot-pct') as HTMLElement;
+    const fillEl = container.querySelector('.bh-boot-progress-fill') as HTMLElement;
+
+    let prevPct = Number.parseInt(pctEl.textContent || '0', 10);
+    let prevFill = Number.parseFloat(fillEl.style.width || '0');
+
+    // Simulate 10 seconds in Step 1 (200 frames * 50ms)
+    for (let i = 0; i < 200; i += 1) {
+      act(() => {
+        stepFrame(50);
+      });
+      const curPct = Number.parseInt(pctEl.textContent || '0', 10);
+      const curFill = Number.parseFloat(fillEl.style.width || '0');
+      expect(curPct).toBeGreaterThanOrEqual(prevPct);
+      expect(curFill).toBeGreaterThanOrEqual(prevFill);
+      prevPct = curPct;
+      prevFill = curFill;
+    }
+
+    for (const next of [
+      { step: 2 as const, ready: false },
+      { step: 3 as const, ready: false },
+      { step: 3 as const, ready: true },
+    ]) {
+      rerender(
+        <StartupBootCurtain
+          ready={next.ready}
+          step={next.step}
+          hasError={false}
+          timedOut={false}
+          characterName="Nakano Miku"
+          variant="a1"
+          onRetry={vi.fn()}
+          onSkip={vi.fn()}
+        />,
+      );
+      for (let i = 0; i < 15; i += 1) {
+        act(() => {
+          stepFrame(50);
+        });
+        const curPct = Number.parseInt(pctEl.textContent || '0', 10);
+        const curFill = Number.parseFloat(fillEl.style.width || '0');
+        expect(curPct).toBeGreaterThanOrEqual(prevPct);
+        expect(curFill).toBeGreaterThanOrEqual(prevFill);
+        prevPct = curPct;
+        prevFill = curFill;
+      }
+    }
+    expect(prevPct).toBeGreaterThanOrEqual(95);
+  });
+
+  it('AvatarStage with preferVnLayered=true and vnState=null stays empty and never fires fallback onVisualReady', () => {
+    vi.useRealTimers();
+    const onVisualReady = vi.fn();
+    const { container } = render(
+      <AvatarStage
+        characterId="miku_nakano"
+        characterName="Nakano Miku"
+        emotionLabel="Bình tĩnh"
+        spriteUrl="blob:fallback-sprite"
+        vnState={null}
+        preferVnLayered={true}
+        onVisualReady={onVisualReady}
+      />,
+    );
+
+    expect(container.firstChild).toBeNull();
+    expect(onVisualReady).not.toHaveBeenCalled();
+  });
+
+  it('VnLayeredSprite loads Critical-3 before secondary pose_preload_paths and hides behind .vn-layered-shell--loading until decoded', async () => {
+    vi.useRealTimers();
+    const requestedOrder: string[] = [];
+    const resolvers = new Map<string, (b: Blob) => void>();
+
+    const loadVnAssetBlob = vi.fn(
+      (_charId: string, relPath: string) =>
+        new Promise<Blob>((resolve) => {
+          requestedOrder.push(relPath);
+          resolvers.set(relPath, resolve);
+        }),
+    );
+    URL.createObjectURL = vi.fn(() => `blob:mock-${Math.random()}`);
+    URL.revokeObjectURL = vi.fn();
+
+    const decodeMock = vi.fn(async () => {});
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+      configurable: true,
+      value: decodeMock,
+    });
+
+    try {
+      const vnState: VnRenderState = {
+        render_mode: 'vn_layered',
+        outfit_id: 'uniform',
+        pose_id: 'stand',
+        variant_id: 'v0',
+        emotion: 'neutral',
+        intensity: 0.5,
+        body_path: 'body.png',
+        eye_paths: ['eye_open.png', 'eye_half.png'],
+        mouth_paths: ['mouth_closed.png', 'mouth_open.png'],
+        pose_preload_paths: ['preload_extra.png'],
+        eye_rect: { x: 10, y: 10, w: 20, h: 10 },
+        mouth_rect: { x: 12, y: 24, w: 16, h: 8 },
+        canvas: { width: 100, height: 200 },
+        blink: false,
+        idle_decay_seconds: 25,
+      };
+
+      const { container } = render(
+        <VnLayeredSprite
+          vnState={vnState}
+          characterId="miku_nakano"
+          characterName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          isSpeaking={false}
+          mouthLevel={0}
+          loadVnAssetBlob={loadVnAssetBlob}
+        />,
+      );
+
+      // Stage 1: ONLY Critical-3 requested first!
+      expect(requestedOrder).toEqual(['body.png', 'eye_open.png', 'mouth_closed.png']);
+      expect(container.querySelector('.vn-layered-shell--loading')).not.toBeNull();
+
+      await act(async () => {
+        resolvers.get('body.png')?.(new Blob(['b'], { type: 'image/png' }));
+        resolvers.get('eye_open.png')?.(new Blob(['e'], { type: 'image/png' }));
+      });
+      // Still missing mouth_closed.png -> remains --loading!
+      expect(container.querySelector('.vn-layered-shell--loading')).not.toBeNull();
+
+      await act(async () => {
+        resolvers.get('mouth_closed.png')?.(new Blob(['m'], { type: 'image/png' }));
+      });
+
+      await waitFor(() => {
+        expect(container.querySelector('.vn-layered-shell--loading')).toBeNull();
+        expect(container.querySelector('.vn-layered-shell--visible')).not.toBeNull();
+        expect(requestedOrder).toContain('preload_extra.png');
+      });
+      expect(decodeMock).toHaveBeenCalled();
+    } finally {
+      delete (HTMLImageElement.prototype as unknown as { decode?: unknown }).decode;
+    }
+  });
 });
