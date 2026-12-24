@@ -15,6 +15,7 @@ import {
   IconPause,
   IconPlay,
   IconSearch,
+  IconSkipBack,
   IconSkipForward,
   IconStop,
   IconVolume,
@@ -33,6 +34,7 @@ export interface MusicDiscWidgetProps {
   onTogglePause: () => void | Promise<void>;
   onStop: () => void;
   onNext?: () => void | Promise<void>;
+  onPrev?: () => void | Promise<void>;
   onSeek?: (timeS: number) => void;
   onVolumeChange?: (volume: number) => void;
 }
@@ -65,6 +67,7 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
   onTogglePause,
   onStop,
   onNext,
+  onPrev,
   onSeek,
   onVolumeChange,
 }) => {
@@ -451,7 +454,7 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
             aria-hidden="true"
           >
             <span className="bh-music-vinyl-core">
-              <IconMusicNote size={14} />
+              <IconMusicNote size={18} />
             </span>
           </span>
 
@@ -462,15 +465,26 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
             <span className="bh-music-player-sub">{playerSub}</span>
           </div>
 
-          <button
-            type="button"
-            className="bh-music-icon-bare"
-            aria-label="Đóng danh sách nhạc"
-            title="Thu gọn về thanh phát nhỏ"
-            onClick={() => setDrawerOpen(false)}
-          >
-            <IconChevronDown size={15} />
-          </button>
+          <div className="bh-music-player-head-btns">
+            <button
+              type="button"
+              className="bh-music-stop-coral"
+              aria-label="Tắt nhạc"
+              title="Dừng hẳn nhạc & đóng máy phát"
+              onClick={onStop}
+            >
+              <IconStop size={11} />
+            </button>
+            <button
+              type="button"
+              className="bh-music-collapse-box"
+              aria-label="Đóng danh sách nhạc"
+              title="Thu gọn về thanh phát nhỏ"
+              onClick={() => setDrawerOpen(false)}
+            >
+              <IconChevronDown size={15} />
+            </button>
+          </div>
         </div>
 
         <div className="bh-music-seek-block">
@@ -520,11 +534,13 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
           <div className="bh-music-transport">
             <button
               type="button"
-              className="bh-music-icon-bare"
-              aria-label="Tắt nhạc"
-              onClick={onStop}
+              className="bh-music-skip-btn"
+              aria-label="Bài trước"
+              title="Bài trước"
+              disabled={!onPrev}
+              onClick={() => void onPrev?.()}
             >
-              <IconStop size={12} />
+              <IconSkipBack size={15} />
             </button>
 
             <button
@@ -533,17 +549,18 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
               aria-label={playbackState.isPlaying ? 'Tạm dừng nhạc' : 'Tiếp tục phát nhạc'}
               onClick={() => void onTogglePause()}
             >
-              {playbackState.isPlaying ? <IconPause size={15} /> : <IconPlay size={15} />}
+              {playbackState.isPlaying ? <IconPause size={18} /> : <IconPlay size={18} />}
             </button>
 
             <button
               type="button"
-              className="bh-music-icon-bare"
+              className="bh-music-skip-btn"
               aria-label="Bài tiếp theo"
+              title="Bài tiếp theo"
               disabled={!onNext}
               onClick={() => void onNext?.()}
             >
-              <IconSkipForward size={14} />
+              <IconSkipForward size={15} />
             </button>
           </div>
 
@@ -589,7 +606,7 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
           data-testid="music-disc-mini-trigger"
           onClick={() => setDrawerOpen((prev) => !prev)}
         >
-          <IconMusicNote size={16} />
+          <IconMusicNote size={19} />
         </button>
       </div>
     );
@@ -674,6 +691,17 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
         <span className="bh-music-strip-sep" aria-hidden="true" />
 
         <div className="bh-music-strip-controls">
+          {onPrev && (
+            <button
+              type="button"
+              className="music-disc-btn"
+              aria-label="Bài trước"
+              onClick={() => void onPrev()}
+            >
+              <IconSkipBack size={13} />
+            </button>
+          )}
+
           <button
             type="button"
             className="music-disc-btn"

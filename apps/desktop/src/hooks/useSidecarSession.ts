@@ -579,6 +579,7 @@ export interface UseSidecarSessionResult {
   setMusicMicDucked: (ducked: boolean) => void;
   seekMusic: (timeS: number) => void;
   playNextMusic: () => Promise<void>;
+  playPrevMusic: () => Promise<void>;
   clearMissingKeyError: () => void;
   notifyPlaceholder: (message: ToastNoticeInput) => void;
   clearToastMessage: () => void;
@@ -1135,6 +1136,23 @@ export function useSidecarSession(
       const nextSong = res.songs[(idx + 1) % res.songs.length];
       if (nextSong) {
         await playMusicEntry(nextSong, 'manual');
+      }
+    } catch {
+      // Ignore transient list errors
+    }
+  }, [playMusicEntry]);
+
+  const playPrevMusic = useCallback(async () => {
+    if (!apiRef.current) return;
+    try {
+      const res = await apiRef.current.getCharacterSongs(activeCharacterIdRef.current);
+      if (res.songs.length === 0) return;
+      const currentId = activeMusicRef.current?.songId;
+      const idx = currentId ? res.songs.findIndex((s) => s.id === currentId) : -1;
+      const prevIdx = idx <= 0 ? res.songs.length - 1 : idx - 1;
+      const prevSong = res.songs[prevIdx];
+      if (prevSong) {
+        await playMusicEntry(prevSong, 'manual');
       }
     } catch {
       // Ignore transient list errors
@@ -2976,6 +2994,7 @@ export function useSidecarSession(
     setMusicMicDucked,
     seekMusic,
     playNextMusic,
+    playPrevMusic,
     clearMissingKeyError,
     notifyPlaceholder,
     clearToastMessage,
