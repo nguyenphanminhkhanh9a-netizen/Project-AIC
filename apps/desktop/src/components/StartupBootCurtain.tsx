@@ -68,10 +68,20 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
 
   const kanji = resolveCharacterFullKanji(characterName);
   const coreLabel = kanji.replace(/\s+/g, '').slice(-2) || characterName.slice(0, 2);
+  const isDone = phase === 'done';
+  const targetProgress = ready ? 1.0 : step === 1 ? 0.34 : step === 2 ? 0.7 : 0.94;
+  const targetProgressRef = useRef(targetProgress);
+  targetProgressRef.current = targetProgress;
 
   useEffect(() => {
-    if (phase === 'done' || !canvasRef.current) {
+    if (isDone || !canvasRef.current) {
       return;
+    }
+    if (progressFillRef.current && !progressFillRef.current.style.width) {
+      progressFillRef.current.style.width = '4%';
+    }
+    if (progressPctRef.current && !progressPctRef.current.textContent) {
+      progressPctRef.current.textContent = '04%';
     }
     const controller = startBootCanvasEngine(canvasRef.current, variant, {
       coreLabel,
@@ -85,18 +95,18 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
       },
     });
     engineRef.current = controller;
+    controller.setTargetProgress(targetProgressRef.current);
     return () => {
       controller.destroy();
       if (engineRef.current === controller) {
         engineRef.current = null;
       }
     };
-  }, [coreLabel, phase, variant]);
+  }, [coreLabel, isDone, variant]);
 
   useEffect(() => {
-    const target = ready ? 1.0 : step === 1 ? 0.34 : step === 2 ? 0.7 : 0.94;
-    engineRef.current?.setTargetProgress(target);
-  }, [ready, step]);
+    engineRef.current?.setTargetProgress(targetProgress);
+  }, [targetProgress]);
 
   useEffect(() => {
     if (!ready || phase !== 'loading') {
@@ -133,7 +143,6 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
 
   const shortVersion = formatShortVersion(version);
   const stepLabel = `0${step} / 03`;
-  const initialPct = step === 1 ? '34%' : step === 2 ? '70%' : ready ? '100%' : '94%';
 
   let statusMessage = 'Đang đánh thức hệ thống…';
   if (hasError) {
@@ -250,19 +259,13 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
           <div className="bh-boot-hud-right">
             <span className="bh-boot-counter">{stepLabel}</span>
             <span className="bh-boot-variant-label">{BOOT_VARIANT_LABELS[variant]}</span>
-            <span ref={progressPctRef} className="bh-boot-pct">
-              {initialPct}
-            </span>
+            <span ref={progressPctRef} className="bh-boot-pct" />
           </div>
         </div>
       </div>
 
       <div className="bh-boot-progress-track" aria-hidden="true">
-        <span
-          ref={progressFillRef}
-          className="bh-boot-progress-fill"
-          style={{ width: initialPct }}
-        />
+        <span ref={progressFillRef} className="bh-boot-progress-fill" />
       </div>
     </div>
   );

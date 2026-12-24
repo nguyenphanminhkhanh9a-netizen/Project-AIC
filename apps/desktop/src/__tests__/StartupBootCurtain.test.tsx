@@ -396,4 +396,124 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
       }
     }
   });
+
+  it('M-1: keeps single canvas engine instance across step 1 -> 2 -> 3 -> revealing without progress regression', () => {
+    vi.useFakeTimers();
+    const gradientStub = { addColorStop: vi.fn() };
+    const ctxStub = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      scale: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arc: vi.fn(),
+      rect: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      fillRect: vi.fn(),
+      fillText: vi.fn(),
+      setLineDash: vi.fn(),
+      createRadialGradient: vi.fn(() => gradientStub),
+      createLinearGradient: vi.fn(() => gradientStub),
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      filter: 'none',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+    } as unknown as CanvasRenderingContext2D;
+
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(ctxStub);
+    let rafTs = 0;
+    let pendingRaf: FrameRequestCallback | null = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      pendingRaf = cb;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      pendingRaf = null;
+    });
+
+    const stepFrame = (ms: number) => {
+      rafTs += ms;
+      const cb = pendingRaf;
+      pendingRaf = null;
+      cb?.(rafTs);
+    };
+
+    const { container, rerender } = render(
+      <StartupBootCurtain
+        ready={false}
+        step={1}
+        hasError={false}
+        timedOut={false}
+        characterName="Nakano Miku"
+        variant="a1"
+        onRetry={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    );
+
+    expect(getContextSpy).toHaveBeenCalledTimes(1);
+    const pctEl = container.querySelector('.bh-boot-pct') as HTMLElement;
+    const fillEl = container.querySelector('.bh-boot-progress-fill') as HTMLElement;
+
+    act(() => {
+      stepFrame(16);
+      stepFrame(50);
+    });
+    const pctStep1 = Number.parseInt(pctEl.textContent || '0', 10);
+    expect(pctStep1).toBeGreaterThanOrEqual(4);
+
+    rerender(
+      <StartupBootCurtain
+        ready={false}
+        step={2}
+        hasError={false}
+        timedOut={false}
+        characterName="Nakano Miku"
+        variant="a1"
+        onRetry={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    );
+    act(() => {
+      stepFrame(50);
+    });
+    const pctStep2 = Number.parseInt(pctEl.textContent || '0', 10);
+    expect(pctStep2).toBeGreaterThanOrEqual(pctStep1);
+
+    rerender(
+      <StartupBootCurtain
+        ready={true}
+        step={3}
+        hasError={false}
+        timedOut={false}
+        characterName="Nakano Miku"
+        variant="a1"
+        onRetry={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('startup-boot-curtain')).toHaveClass('is-revealing');
+    expect(getContextSpy).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      stepFrame(50);
+    });
+    const pctReveal = Number.parseInt(pctEl.textContent || '0', 10);
+    expect(pctReveal).toBeGreaterThanOrEqual(pctStep2);
+    expect(Number.parseFloat(fillEl.style.width || '0')).toBeGreaterThanOrEqual(pctStep2);
+  });
 });
