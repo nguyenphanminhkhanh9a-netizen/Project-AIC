@@ -2423,6 +2423,7 @@ export function useSidecarSession(
     audioQueueRef.current?.cancelTurn(turnToCancel);
     setIsSpeakingAudio(false);
     setIsThinking(false);
+    setThinkingLane(null);
     wsRef.current?.sendUserTurnCancel(turnToCancel);
   }, [stopMuteTextLipSync]);
 
@@ -2526,6 +2527,7 @@ export function useSidecarSession(
     setDialogueJa(MOOD_PRESETS.shy.dialogueJa);
     setDialogueVi(MOOD_PRESETS.shy.dialogueVi);
     setIsThinking(false);
+    setThinkingLane(null);
     setMissingKeyError(null);
     setActiveProactiveNotice(null);
     setHistory([]);
@@ -2560,6 +2562,7 @@ export function useSidecarSession(
       activeTurnIdRef.current = null;
       setLastTurnLatency(null);
       setIsThinking(false);
+      setThinkingLane(null);
       setMissingKeyError(null);
       setActiveProactiveNotice(null);
 

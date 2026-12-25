@@ -658,173 +658,172 @@ class ConversationOrchestrator:
             )
             raise OrchestratorTurnError("invalid_model_output", err_message)
 
-        raw_llm_lane = exec_result.data.get("llm_lane")
-        final_lane: LlmLane = (
-            raw_llm_lane if raw_llm_lane in ("fast", "deep") else preview_lane
-        )  # type: ignore[assignment]
-        raw_model_id = exec_result.data.get("model_id")
-        final_model_id = (
-            str(raw_model_id)
-            if isinstance(raw_model_id, str) and raw_model_id.strip()
-            else (active_llm_profile.model_id if active_llm_profile is not None else "")
-        )
-
-        turn = AssistantTurn.model_validate(raw_turn)
-        turn.turn_id = resolved_turn_id
-        tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
-
-        turn_plan = SongbookTurnPlan(volume=songbook_settings.music_volume, emotion=turn.emotion.label)
-        try:
-            turn_plan = self._songbook_director.resolve_post_llm_action(
-                conversation_id=conversation_id,
-                character_id=character_id,
-                user_text=clean_text,
-                turn=turn,
-                songs=songs,
-                settings=songbook_settings,
-                pre_context=pre_music_ctx,
-            )
-        except Exception as exc:  # noqa: BLE001 - post-LLM songbook guard must never block chat
-            logger.warning(
-                "Non-fatal songbook post-LLM resolution failure for character=%s (%s)",
-                character_id,
-                type(exc).__name__,
-            )
-
-        if turn_plan.stop_music and not pre_music_ctx.fast_stop_music:
-            await self._session_hub.broadcast(
-                conversation_id,
-                EventEnvelope.create(
-                    event_type=EventType.MUSIC_STOP,
-                    conversation_id=conversation_id,
-                    turn_id=resolved_turn_id,
-                    payload={"character_id": character_id, "reason": "user_request"},
-                ),
-            )
-
-        visual_engine = EmotionVisualEngine(CharacterAssetResolver(manifest))
-        normalized_emotion = (turn.emotion.label or "neutral").strip().lower()
-        rotation_key = (character_id, normalized_emotion)
-        vn_session_state = self._vn_visual_state.setdefault(character_id, {})
-        force_pose_change = detect_explicit_pose_change_request(clean_text)
-        visual_state = visual_engine.resolve_visual_state(
-            character_id=character_id,
-            emotion=turn.emotion.label,
-            intensity=turn.emotion.intensity,
-            scene=turn.scene,
-            outfit=selected_vn_outfit,
-            animation=turn.animation or "speaking",
-            requested_effects=turn.effects,
-            previous_asset_id=self._visual_rotation_state.get(rotation_key),
-            vn_rig=vn_rig,
-            vn_session_state=vn_session_state,
-            force_pose_change=force_pose_change,
-        )
-        self._visual_rotation_state[rotation_key] = visual_state.asset_id
-
-        subtitle_vi = turn.subtitle_translations.get("vi-VN", turn.text)
-        assistant_message_id = str(uuid4())
-
-        async with self._db_manager.get_connection() as conn:
-            msg_repo = MessageRepository(conn)
-            conv_repo = ConversationRepository(conn)
-            await msg_repo.create(
-                MessageRecord(
-                    id=assistant_message_id,
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    text=turn.text,
-                    locale=turn.output_language,
-                    metadata_json={
-                        "turn_id": resolved_turn_id,
-                        "subtitle_vi": subtitle_vi,
-                        "emotion": turn.emotion.label,
-                        "intensity": turn.emotion.intensity,
-                        "asset_id": visual_state.asset_id,
-                    },
-                )
-            )
-            await conv_repo.update_status(conversation_id, "active")
-
         remaining_start_index = 0
         first_chunk_outcome: tuple[str, str, int, bool | None, str | None] | None = None
         first_chunk_error: str | None = None
         first_task: asyncio.Task[tuple[str | None, str, str | None, bool | None, str | None]] | None = None
 
-        if active_tts_profile is not None and self._audio_store is not None:
-            # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
-            if active_tts_profile.provider == "onnx_sbv2" and sync_first:
-                sentences = split_japanese_sentences(turn.text, first_clause_max_chars=42)
-            else:
-                sentences = split_japanese_sentences(turn.text)
-            total_chunks = len(sentences)
+        try:
+            raw_llm_lane = exec_result.data.get("llm_lane")
+            final_lane: LlmLane = (
+                raw_llm_lane if raw_llm_lane in ("fast", "deep") else preview_lane
+            )  # type: ignore[assignment]
+            raw_model_id = exec_result.data.get("model_id")
+            final_model_id = (
+                str(raw_model_id)
+                if isinstance(raw_model_id, str) and raw_model_id.strip()
+                else (active_llm_profile.model_id if active_llm_profile is not None else "")
+            )
 
-            if sync_first and sentences:
-                default_sync_timeout = 1.2
-                raw_sync_timeout = extra_tts.get("first_chunk_sync_timeout_s", default_sync_timeout)
-                sync_timeout_s = (
-                    float(raw_sync_timeout)
-                    if isinstance(raw_sync_timeout, (int, float))
-                    and not isinstance(raw_sync_timeout, bool)
-                    and 0.1 <= float(raw_sync_timeout) <= 15.0
-                    else default_sync_timeout
-                )
-                remaining_start_index = 1
+            turn = AssistantTurn.model_validate(raw_turn)
+            turn.turn_id = resolved_turn_id
+            tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
 
-                # Strictly validate speculative early Chunk 0 before reusing
-                early_matches = (
-                    early_first_task is not None
-                    and early_clause_ja == sentences[0]
-                    and early_emotion == turn.emotion.label
-                    and early_intensity is not None
-                    and abs(early_intensity - turn.emotion.intensity) <= 0.01
+            turn_plan = SongbookTurnPlan(volume=songbook_settings.music_volume, emotion=turn.emotion.label)
+            try:
+                turn_plan = self._songbook_director.resolve_post_llm_action(
+                    conversation_id=conversation_id,
+                    character_id=character_id,
+                    user_text=clean_text,
+                    turn=turn,
+                    songs=songs,
+                    settings=songbook_settings,
+                    pre_context=pre_music_ctx,
                 )
-                if early_matches and early_first_task is not None:
-                    pending_first = early_first_task
-                    early_first_task = None
-                else:
-                    if early_first_task is not None:
-                        await _discard_task(early_first_task)
-                        early_first_task = None
-                    tts_start = time.monotonic()
-                    pending_first = asyncio.create_task(
-                        _synthesize_sentence(
-                            sentences[0],
-                            emotion_override=turn.emotion.label,
-                            intensity_override=turn.emotion.intensity,
-                            output_language_override=turn.output_language,
-                        )
+            except Exception as exc:  # noqa: BLE001 - post-LLM songbook guard must never block chat
+                logger.warning(
+                    "Non-fatal songbook post-LLM resolution failure for character=%s (%s)",
+                    character_id,
+                    type(exc).__name__,
+                )
+
+            if turn_plan.stop_music and not pre_music_ctx.fast_stop_music:
+                await self._session_hub.broadcast(
+                    conversation_id,
+                    EventEnvelope.create(
+                        event_type=EventType.MUSIC_STOP,
+                        conversation_id=conversation_id,
+                        turn_id=resolved_turn_id,
+                        payload={"character_id": character_id, "reason": "user_request"},
+                    ),
+                )
+
+            visual_engine = EmotionVisualEngine(CharacterAssetResolver(manifest))
+            normalized_emotion = (turn.emotion.label or "neutral").strip().lower()
+            rotation_key = (character_id, normalized_emotion)
+            vn_session_state = self._vn_visual_state.setdefault(character_id, {})
+            force_pose_change = detect_explicit_pose_change_request(clean_text)
+            visual_state = visual_engine.resolve_visual_state(
+                character_id=character_id,
+                emotion=turn.emotion.label,
+                intensity=turn.emotion.intensity,
+                scene=turn.scene,
+                outfit=selected_vn_outfit,
+                animation=turn.animation or "speaking",
+                requested_effects=turn.effects,
+                previous_asset_id=self._visual_rotation_state.get(rotation_key),
+                vn_rig=vn_rig,
+                vn_session_state=vn_session_state,
+                force_pose_change=force_pose_change,
+            )
+            self._visual_rotation_state[rotation_key] = visual_state.asset_id
+
+            subtitle_vi = turn.subtitle_translations.get("vi-VN", turn.text)
+            assistant_message_id = str(uuid4())
+
+            async with self._db_manager.get_connection() as conn:
+                msg_repo = MessageRepository(conn)
+                conv_repo = ConversationRepository(conn)
+                await msg_repo.create(
+                    MessageRecord(
+                        id=assistant_message_id,
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        text=turn.text,
+                        locale=turn.output_language,
+                        metadata_json={
+                            "turn_id": resolved_turn_id,
+                            "subtitle_vi": subtitle_vi,
+                            "emotion": turn.emotion.label,
+                            "intensity": turn.emotion.intensity,
+                            "asset_id": visual_state.asset_id,
+                        },
                     )
-                if tts_start is None:
-                    tts_start = time.monotonic()
-                try:
-                    done, _ = await asyncio.wait({pending_first}, timeout=sync_timeout_s)
-                    if pending_first in done:
-                        c_audio_id, c_mime, c_err, c_degraded, c_degraded_reason = await pending_first
-                        chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
-                        if c_audio_id is not None:
-                            first_chunk_outcome = (
-                                c_audio_id,
-                                c_mime,
-                                chunk_elapsed_ms,
-                                c_degraded,
-                                c_degraded_reason,
-                            )
-                        else:
-                            first_chunk_error = c_err or "Không thể tạo giọng nói TTS ở lượt này."
+                )
+                await conv_repo.update_status(conversation_id, "active")
+
+            if active_tts_profile is not None and self._audio_store is not None:
+                # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
+                if active_tts_profile.provider == "onnx_sbv2" and sync_first:
+                    sentences = split_japanese_sentences(turn.text, first_clause_max_chars=42)
+                else:
+                    sentences = split_japanese_sentences(turn.text)
+                total_chunks = len(sentences)
+
+                if sync_first and sentences:
+                    default_sync_timeout = 1.2
+                    raw_sync_timeout = extra_tts.get("first_chunk_sync_timeout_s", default_sync_timeout)
+                    sync_timeout_s = (
+                        float(raw_sync_timeout)
+                        if isinstance(raw_sync_timeout, (int, float))
+                        and not isinstance(raw_sync_timeout, bool)
+                        and 0.1 <= float(raw_sync_timeout) <= 15.0
+                        else default_sync_timeout
+                    )
+                    remaining_start_index = 1
+
+                    # Strictly validate speculative early Chunk 0 before reusing
+                    early_matches = (
+                        early_first_task is not None
+                        and early_clause_ja == sentences[0]
+                        and early_emotion == turn.emotion.label
+                        and early_intensity is not None
+                        and abs(early_intensity - turn.emotion.intensity) <= 0.01
+                    )
+                    if early_matches and early_first_task is not None:
+                        pending_first = early_first_task
+                        early_first_task = None
                     else:
-                        first_task = pending_first
-                except asyncio.CancelledError:
-                    await _discard_task(pending_first)
-                    raise
-                except (RuntimeError, ValueError, OSError) as exc:
-                    first_chunk_error = str(exc) or "TTS gặp sự cố tạm thời."
-            elif early_first_task is not None:
+                        if early_first_task is not None:
+                            await _discard_task(early_first_task)
+                            early_first_task = None
+                        tts_start = time.monotonic()
+                        pending_first = asyncio.create_task(
+                            _synthesize_sentence(
+                                sentences[0],
+                                emotion_override=turn.emotion.label,
+                                intensity_override=turn.emotion.intensity,
+                                output_language_override=turn.output_language,
+                            )
+                        )
+                    if tts_start is None:
+                        tts_start = time.monotonic()
+                    try:
+                        done, _ = await asyncio.wait({pending_first}, timeout=sync_timeout_s)
+                        if pending_first in done:
+                            c_audio_id, c_mime, c_err, c_degraded, c_degraded_reason = await pending_first
+                            chunk_elapsed_ms = max(0, int((time.monotonic() - tts_start) * 1000))
+                            if c_audio_id is not None:
+                                first_chunk_outcome = (
+                                    c_audio_id,
+                                    c_mime,
+                                    chunk_elapsed_ms,
+                                    c_degraded,
+                                    c_degraded_reason,
+                                )
+                            else:
+                                first_chunk_error = c_err or "Không thể tạo giọng nói TTS ở lượt này."
+                        else:
+                            first_task = pending_first
+                    except asyncio.CancelledError:
+                        await _discard_task(pending_first)
+                        raise
+                    except (RuntimeError, ValueError, OSError) as exc:
+                        first_chunk_error = str(exc) or "TTS gặp sự cố tạm thời."
+        finally:
+            if early_first_task is not None:
                 await _discard_task(early_first_task)
                 early_first_task = None
-        elif early_first_task is not None:
-            await _discard_task(early_first_task)
-            early_first_task = None
 
         try:
             await self._session_hub.broadcast(
