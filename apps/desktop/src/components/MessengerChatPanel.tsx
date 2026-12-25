@@ -12,6 +12,7 @@ import {
 import type {
   ConversationSummary,
   DialogueHistoryEntry,
+  LlmLane,
   TurnLatencyMetrics,
   VoicePipelineState,
 } from '../lib/types';
@@ -24,6 +25,7 @@ export interface MessengerChatPanelProps {
   spriteUrl?: string | null;
   dialogueVi: string;
   isThinking: boolean;
+  thinkingLane?: LlmLane | null;
   isSpeakingAudio?: boolean;
   isMuted?: boolean;
   voiceState?: VoicePipelineState;
@@ -51,6 +53,7 @@ function resolveMessengerStatus(
   voiceState: VoicePipelineState,
   isThinking: boolean,
   isSpeakingAudio: boolean,
+  thinkingLane: LlmLane | null,
 ): string {
   if (voiceState === 'hearing_speech') {
     return 'Đang nghe bạn nói…';
@@ -59,7 +62,7 @@ function resolveMessengerStatus(
     return 'Đang nhận diện giọng nói…';
   }
   if (isThinking) {
-    return 'Đang suy nghĩ…';
+    return thinkingLane === 'deep' ? 'Đang suy nghĩ kỹ hơn…' : 'Đang suy nghĩ…';
   }
   if (isSpeakingAudio) {
     return 'Đang nói…';
@@ -76,6 +79,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   spriteUrl = null,
   dialogueVi,
   isThinking,
+  thinkingLane = null,
   isSpeakingAudio = false,
   isMuted = false,
   voiceState = 'off',
@@ -111,7 +115,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   const statusLabel =
     viewMode === 'history'
       ? 'Chọn phiên để mở & chat tiếp'
-      : resolveMessengerStatus(voiceState, isThinking, isSpeakingAudio);
+      : resolveMessengerStatus(voiceState, isThinking, isSpeakingAudio, thinkingLane);
   const latencyLabel = formatLatencyBadge(lastTurnLatency);
 
   // Reset to chat view when switching characters

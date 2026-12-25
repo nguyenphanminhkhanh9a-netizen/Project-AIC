@@ -364,9 +364,13 @@ export interface CharacterJournalResponse {
   conversation_count: number;
 }
 
+export type LlmResponseMode = 'auto' | 'fast' | 'deep';
+export type LlmLane = 'fast' | 'deep';
+
 export interface AssistantThinkingPayload {
   character_id: string;
   status: string;
+  lane?: LlmLane;
 }
 
 export interface AssistantResponsePayload {
@@ -399,6 +403,8 @@ export interface TurnCompletedPayload {
   tts_latency_ms?: number | null;
   end_to_end_ms?: number;
   audio_id?: string | null;
+  llm_lane?: LlmLane;
+  llm_model_id?: string;
 }
 
 export interface TurnLatencyMetrics {

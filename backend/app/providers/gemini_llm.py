@@ -211,9 +211,14 @@ class GeminiLLMProvider:
 
         for attempt in range(self._max_retries + 1):
             payload = request_body
-            if not allow_thinking and "thinkingConfig" in request_body.get("generationConfig", {}):
-                gen_cfg = dict(request_body["generationConfig"])
+            if not allow_thinking:
+                gen_cfg = dict(request_body.get("generationConfig", {}))
                 gen_cfg.pop("thinkingConfig", None)
+                schema = gen_cfg.get("responseSchema")
+                if isinstance(schema, dict) and "propertyOrdering" in schema:
+                    schema_copy = dict(schema)
+                    schema_copy.pop("propertyOrdering", None)
+                    gen_cfg["responseSchema"] = schema_copy
                 payload = {**request_body, "generationConfig": gen_cfg}
             try:
                 response = await client.post(
@@ -257,17 +262,140 @@ class GeminiLLMProvider:
             )
         return response
 
+    async def _send_stream_with_client(
+        self,
+        client: httpx.AsyncClient,
+        stream_url: str,
+        request_body: dict[str, Any],
+        on_first_clause: Any,
+    ) -> dict[str, Any] | None:
+        from app.providers.streaming_turn_parser import IncrementalTurnClauseExtractor
+
+        extractor = IncrementalTurnClauseExtractor(on_first_clause)
+        text_parts: list[str] = []
+
+        try:
+            async with client.stream(
+                "POST",
+                stream_url,
+                headers={
+                    "x-goog-api-key": self._api_key,
+                    "Content-Type": "application/json",
+                    "Accept": "text/event-stream",
+                },
+                json=request_body,
+                timeout=httpx.Timeout(self._timeout_seconds),
+            ) as response:
+                if response.status_code == 400:
+                    return None
+                if response.status_code in (401, 403):
+                    raise LLMProviderError(
+                        "invalid_api_key",
+                        "Google Gemini API key không hợp lệ hoặc bị từ chối quyền truy cập.",
+                    )
+                if response.status_code == 404:
+                    raise LLMProviderError(
+                        "model_not_found",
+                        f"Model '{self._model_id}' không tồn tại hoặc không hỗ trợ streamGenerateContent trên Google Gemini API (HTTP 404).",
+                    )
+                if response.status_code == 429:
+                    raise LLMProviderError(
+                        "quota_exceeded",
+                        "Google Gemini API key đã vượt hạn mức (quota/rate limit).",
+                    )
+                if response.status_code != 200:
+                    raise LLMProviderError(
+                        "network_error",
+                        f"Google Gemini API trả về mã lỗi HTTP {response.status_code}.",
+                    )
+
+                content_type = (response.headers.get("content-type") or "").lower()
+                if "application/json" in content_type:
+                    raw_bytes = await response.aread()
+                    try:
+                        parsed = json.loads(raw_bytes.decode("utf-8"))
+                    except ValueError as exc:
+                        raise LLMProviderError(
+                            "invalid_model_output",
+                            "Phản hồi HTTP từ Google Gemini không phải JSON hợp lệ.",
+                        ) from exc
+                    if isinstance(parsed, dict):
+                        return parsed
+                    raise LLMProviderError(
+                        "invalid_model_output",
+                        "Phản hồi HTTP từ Google Gemini không phải JSON hợp lệ.",
+                    )
+
+                async for line in response.aiter_lines():
+                    stripped = line.strip()
+                    if not stripped or not stripped.startswith("data:"):
+                        continue
+                    data_str = stripped[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(chunk, dict):
+                        continue
+                    candidates = chunk.get("candidates")
+                    if not isinstance(candidates, list) or not candidates:
+                        continue
+                    first = candidates[0]
+                    if not isinstance(first, dict):
+                        continue
+                    content = first.get("content")
+                    parts = content.get("parts") if isinstance(content, dict) else None
+                    if not isinstance(parts, list):
+                        continue
+                    for part in parts:
+                        if not isinstance(part, dict):
+                            continue
+                        if part.get("thought") is True:
+                            continue
+                        piece = part.get("text")
+                        if isinstance(piece, str) and piece:
+                            text_parts.append(piece)
+                            extractor.feed(piece)
+        except httpx.TimeoutException as exc:
+            raise LLMProviderError(
+                "network_error",
+                "Kết nối tới Google Gemini API bị quá thời gian chờ (timeout).",
+            ) from exc
+        except httpx.RequestError as exc:
+            raise LLMProviderError(
+                "network_error",
+                "Không thể kết nối mạng tới Google Gemini API.",
+            ) from exc
+
+        return {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [{"text": "".join(text_parts)}],
+                    }
+                }
+            ]
+        }
+
     async def generate_turn(
         self,
         prompt: str,
         context: list[dict[str, Any]] | None = None,
         system_instruction: str | None = None,
+        *,
+        on_first_clause: Any = None,
+        thinking_budget: int | None = None,
     ) -> AssistantTurn:
-        """Call Gemini `:generateContent` and return a normalized `AssistantTurn`."""
+        """Call Gemini `:generateContent` / `:streamGenerateContent` and return `AssistantTurn`."""
+        from app.providers.streaming_turn_parser import active_first_clause_callback
+
         if not prompt or not prompt.strip():
             raise ValueError("Prompt must not be empty.")
 
         target_url = f"{self._base_url}/v1beta/models/{self._model_id}:generateContent"
+        stream_url = f"{self._base_url}/v1beta/models/{self._model_id}:streamGenerateContent?alt=sse"
         generation_config: dict[str, Any] = {
             "responseMimeType": "application/json",
             "responseSchema": {
@@ -295,14 +423,27 @@ class GeminiLLMProvider:
                         "required": ["type"],
                     },
                 },
+                "propertyOrdering": [
+                    "emotion",
+                    "intensity",
+                    "reply_ja",
+                    "subtitle_vi",
+                    "music_action",
+                ],
                 "required": ["reply_ja", "subtitle_vi", "emotion", "intensity"],
             },
             "temperature": 0.7,
             "maxOutputTokens": self._max_output_tokens,
         }
-        has_thinking_config = self._model_id.strip().lower().startswith("gemini-2.5-flash")
-        if has_thinking_config:
+        model_lower = self._model_id.strip().lower()
+        is_gemini_25 = model_lower.startswith("gemini-2.5")
+        has_thinking_config = False
+        if thinking_budget is not None and is_gemini_25:
+            generation_config["thinkingConfig"] = {"thinkingBudget": int(thinking_budget)}
+            has_thinking_config = True
+        elif model_lower.startswith("gemini-2.5-flash"):
             generation_config["thinkingConfig"] = {"thinkingBudget": 0}
+            has_thinking_config = True
 
         request_body: dict[str, Any] = {
             "contents": _build_gemini_contents(prompt.strip(), context),
@@ -312,6 +453,36 @@ class GeminiLLMProvider:
             request_body["systemInstruction"] = {
                 "parts": [{"text": system_instruction.strip()}],
             }
+
+        effective_cb = (
+            on_first_clause
+            if on_first_clause is not None
+            else active_first_clause_callback.get()
+        )
+        streamed_json: dict[str, Any] | None = None
+        if effective_cb is not None:
+            if self._client is not None:
+                streamed_json = await self._send_stream_with_client(
+                    self._client,
+                    stream_url,
+                    request_body,
+                    effective_cb,
+                )
+            else:
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                    follow_redirects=False,
+                    transport=self._transport,
+                ) as client:
+                    streamed_json = await self._send_stream_with_client(
+                        client,
+                        stream_url,
+                        request_body,
+                        effective_cb,
+                    )
+
+        if streamed_json is not None:
+            return _parse_gemini_response_json(streamed_json)
 
         if self._client is not None:
             response = await self._send_with_client(

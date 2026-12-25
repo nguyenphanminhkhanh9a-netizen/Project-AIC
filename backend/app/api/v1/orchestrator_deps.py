@@ -17,17 +17,17 @@ from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
 from app.orchestrator.songbook_director import SongbookDirector
 from app.proactive.service import ProactiveService
 from app.providers.byok_strategy import ByokDirectStrategy
+from app.providers.llm_routing import resolve_llm_execution_plan
 from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.silero_vad import SileroVadSpeechGate, get_default_silero_speech_gate
-from app.storage.database import DatabaseManager, db_manager
-from app.storage.migrations import run_migrations
+from app.storage.database import DatabaseManager, db_manager, ensure_db_migrated
 from app.storage.repositories import ProviderProfileRepository
 from app.storage.songbook_store import SongbookStore
 
 
 async def _resolve_llm_route(db: DatabaseManager) -> AIAccessMode | None:
     async with db.get_connection() as conn:
-        await run_migrations(conn)
+        await ensure_db_migrated(db, conn)
         repo = ProviderProfileRepository(conn)
         profiles = await repo.list_by_capability(AICapability.LLM.value)
         for profile in profiles:
@@ -39,7 +39,7 @@ async def _resolve_llm_route(db: DatabaseManager) -> AIAccessMode | None:
 
 async def _resolve_tts_route(db: DatabaseManager) -> AIAccessMode | None:
     async with db.get_connection() as conn:
-        await run_migrations(conn)
+        await ensure_db_migrated(db, conn)
         repo = ProviderProfileRepository(conn)
         profiles = await repo.list_by_capability(AICapability.TTS.value)
         for profile in profiles:
@@ -51,7 +51,7 @@ async def _resolve_tts_route(db: DatabaseManager) -> AIAccessMode | None:
 
 async def _resolve_stt_route(db: DatabaseManager) -> AIAccessMode | None:
     async with db.get_connection() as conn:
-        await run_migrations(conn)
+        await ensure_db_migrated(db, conn)
         repo = ProviderProfileRepository(conn)
         profiles = await repo.list_by_capability(AICapability.STT.value)
         for profile in profiles:
@@ -251,4 +251,11 @@ async def build_orchestrator_from_state(
         songbook_director=songbook_director,
         songbook_store=songbook_store,
         speech_gate=speech_gate,
+        lane_resolver=lambda prov, mid, extra, p_text, ctx: resolve_llm_execution_plan(
+            provider=prov,
+            model_id=mid,
+            extra_config=extra,
+            prompt=p_text,
+            context=ctx,
+        ).lane,
     )

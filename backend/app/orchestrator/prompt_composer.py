@@ -7,6 +7,8 @@ instead of hardcoding character traits inside the orchestrator.
 from __future__ import annotations
 
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +21,9 @@ from app.storage.repositories import MemoryRecord, MessageRecord
 
 _MAX_TTS_PRONUNCIATION_ENTRIES = 256
 _MAX_TTS_PRONUNCIATION_TERM_LEN = 64
+_PERSONA_CACHE_MAX = 16
+_PERSONA_CACHE_LOCK = threading.Lock()
+_PERSONA_CACHE: OrderedDict[str, tuple[int, int, CharacterPersona]] = OrderedDict()
 
 
 def _normalize_pronunciation_map(
@@ -93,12 +98,27 @@ class PromptComposer:
 
     @staticmethod
     def load_persona(pack_dir: Path) -> CharacterPersona:
-        """Load and validate `config/persona.yaml` safely within `pack_dir`."""
+        """Load and validate `config/persona.yaml` safely within `pack_dir` (mtime-cached)."""
         persona_path = CharacterPackLoader.safe_resolve_path(pack_dir, "config/persona.yaml")
         if not persona_path.is_file():
             raise FileNotFoundError(
                 f"Persona configuration not found at '{persona_path}'."
             )
+        resolved_key = str(persona_path.resolve())
+        stat_sig: tuple[int, int] | None = None
+        try:
+            st = persona_path.stat()
+            stat_sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stat_sig = None
+
+        if stat_sig is not None:
+            with _PERSONA_CACHE_LOCK:
+                cached = _PERSONA_CACHE.get(resolved_key)
+                if cached is not None and (cached[0], cached[1]) == stat_sig:
+                    _PERSONA_CACHE.move_to_end(resolved_key)
+                    return cached[2]
+
         raw = yaml.safe_load(persona_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise TypeError("persona.yaml must parse to a YAML mapping.")
@@ -123,7 +143,7 @@ class PromptComposer:
             else ()
         )
 
-        return CharacterPersona(
+        persona = CharacterPersona(
             character_id=str(raw.get("character_id", "")).strip() or pack_dir.name,
             display_name=str(raw.get("display_name", "")).strip() or pack_dir.name,
             locale=str(raw.get("locale", "ja-JP")).strip() or "ja-JP",
@@ -132,6 +152,13 @@ class PromptComposer:
             favorite_topics=topics,
             tts_pronunciation_map=pronunciation_map,
         )
+        if stat_sig is not None:
+            with _PERSONA_CACHE_LOCK:
+                _PERSONA_CACHE[resolved_key] = (stat_sig[0], stat_sig[1], persona)
+                _PERSONA_CACHE.move_to_end(resolved_key)
+                while len(_PERSONA_CACHE) > _PERSONA_CACHE_MAX:
+                    _PERSONA_CACHE.popitem(last=False)
+        return persona
 
     @staticmethod
     def build_system_instruction(
@@ -149,6 +176,7 @@ class PromptComposer:
             f"{persona.system_prompt_intro}\n"
             f"Default tone: {persona.default_tone}. {topics_line}\n\n"
             "Response Output Contract (STRICT JSON ONLY):\n"
+            '- Output JSON keys strictly in this order: "emotion", "intensity", "reply_ja", "subtitle_vi" (and optional "music_action") so voice synthesis can begin immediately.\n'
             "- Always reply in character as Japanese-first (`ja-JP`) in `reply_ja`.\n"
             "- Strict content parity: `reply_ja` and `subtitle_vi` MUST express the SAME complete answer and details — NEVER put the real answer only in `subtitle_vi` while writing a short evasive or filler `reply_ja` (such as 「えっと…ちょっと考えてみますね。」).\n"
             "- Write `reply_ja` strictly in natural Japanese (Hiragana/Katakana/Kanji) — NEVER leave raw English Latin letters or unaccented Vietnamese in `reply_ja`. When the user asks you to speak English words or sentences, or when mentioning English song titles/artists, speak the ENTIRE English part in `reply_ja` using natural Japanese Katakana pronunciation separated by spaces (e.g. 'Under your spell' -> 「アンダー ユア スペル」; NO middle dots `・`, NO raw Latin letters) and omit technical suffixes like '(slowed + reverb)', '[Official MV]', '(Lyrics)' when speaking aloud.\n"

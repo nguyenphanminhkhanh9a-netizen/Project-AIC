@@ -25,6 +25,11 @@ from uuid import uuid4
 
 from app.core.audio_store import EphemeralAudioStore
 from app.core.session_hub import SessionHub
+from app.core.streaming_context import (
+    LlmLane,
+    LlmLaneResolver,
+    active_first_clause_callback,
+)
 from app.domain.asset_resolver import CharacterAssetResolver
 from app.domain.contracts import (
     MAX_STT_AUDIO_BYTES,
@@ -52,8 +57,7 @@ from app.orchestrator.visual_engine import (
 )
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import CustomAssetStore
-from app.storage.database import DatabaseManager
-from app.storage.migrations import run_migrations
+from app.storage.database import DatabaseManager, ensure_db_migrated
 from app.storage.repositories import (
     CharacterRecord,
     CharacterRepository,
@@ -167,6 +171,7 @@ class ConversationOrchestrator:
         songbook_director: SongbookDirector | None = None,
         songbook_store: SongbookStore | None = None,
         speech_gate: SpeechGate | None = None,
+        lane_resolver: LlmLaneResolver | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -194,6 +199,7 @@ class ConversationOrchestrator:
             songbook_store if songbook_store is not None else SongbookStore()
         )
         self._speech_gate = speech_gate
+        self._lane_resolver = lane_resolver
 
     async def _process_turn_memory_nonfatal(
         self,
@@ -254,30 +260,22 @@ class ConversationOrchestrator:
         resolved_turn_id = turn_id or str(uuid4())
         pack_dir = self._resolve_pack_dir(character_id)
         manifest = CustomAssetStore().overlay_manifest(
-            CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+            CharacterPackLoader.load_manifest_cached(pack_dir, verify_files=True)
         )
         persona = self._prompt_composer.load_persona(pack_dir)
-        active_memories: list[MemoryRecord] = []
-        try:
-            active_memories = await self._memory_service.retrieve_active_memories(
-                character_id,
-                top_k=6,
-            )
-        except Exception as exc:  # noqa: BLE001 - memory retrieval failure must not block turn
-            logger.warning(
-                "Non-fatal memory retrieval failure for character=%s (%s)",
-                character_id,
-                type(exc).__name__,
-            )
-            active_memories = []
 
         user_message_id = str(uuid4())
         mismatch_character_id: str | None = None
+        context_window: list[dict[str, Any]] = []
+        tts_profiles: list[ProviderProfileRecord] = []
+        llm_profiles: list[ProviderProfileRecord] = []
+
         async with self._db_manager.get_connection() as conn:
-            await run_migrations(conn)
+            await ensure_db_migrated(self._db_manager, conn)
             char_repo = CharacterRepository(conn)
             conv_repo = ConversationRepository(conn)
             msg_repo = MessageRepository(conn)
+            profile_repo = ProviderProfileRepository(conn)
 
             existing_conv = await conv_repo.get(conversation_id)
             if existing_conv is not None and existing_conv.character_id != character_id:
@@ -324,6 +322,8 @@ class ConversationOrchestrator:
                         metadata_json={"turn_id": resolved_turn_id},
                     )
                 )
+                tts_profiles = await profile_repo.list_by_capability(AICapability.TTS.value)
+                llm_profiles = await profile_repo.list_by_capability(AICapability.LLM.value)
 
         if mismatch_character_id is not None:
             mismatch_msg = (
@@ -346,30 +346,100 @@ class ConversationOrchestrator:
             )
             raise OrchestratorTurnError("character_conversation_mismatch", mismatch_msg)
 
-        songs: list[SongEntry] = []
-        songbook_settings = SongbookSettings()
-        pre_music_ctx = SongbookPreTurnContext()
-        try:
-            async with self._db_manager.get_connection() as sb_conn:
-                await run_migrations(sb_conn)
-                songs = await self._songbook_store.list_songs(
-                    sb_conn,
+        async def _load_memories_safe() -> list[MemoryRecord]:
+            try:
+                return await self._memory_service.retrieve_active_memories(
                     character_id,
-                    characters_dir=self._characters_dir,
+                    top_k=6,
                 )
-                songbook_settings = await self._songbook_store.get_settings(sb_conn, character_id)
-            pre_music_ctx = self._songbook_director.build_turn_context(
-                conversation_id=conversation_id,
-                character_id=character_id,
-                user_text=clean_text,
-                songs=songs,
-                settings=songbook_settings,
-            )
-        except Exception as exc:  # noqa: BLE001 - songbook failure must never block chat
-            logger.warning(
-                "Non-fatal songbook preparation failure for character=%s (%s)",
+            except Exception as exc:  # noqa: BLE001 - memory retrieval failure must not block turn
+                logger.warning(
+                    "Non-fatal memory retrieval failure for character=%s (%s)",
+                    character_id,
+                    type(exc).__name__,
+                )
+                return []
+
+        async def _load_songbook_safe() -> tuple[list[SongEntry], SongbookSettings, SongbookPreTurnContext]:
+            try:
+                async with self._db_manager.get_connection() as sb_conn:
+                    s_list = await self._songbook_store.list_songs(
+                        sb_conn,
+                        character_id,
+                        characters_dir=self._characters_dir,
+                    )
+                    s_cfg = await self._songbook_store.get_settings(sb_conn, character_id)
+                pre_ctx = self._songbook_director.build_turn_context(
+                    conversation_id=conversation_id,
+                    character_id=character_id,
+                    user_text=clean_text,
+                    songs=s_list,
+                    settings=s_cfg,
+                )
+                return s_list, s_cfg, pre_ctx
+            except Exception as exc:  # noqa: BLE001 - songbook failure must never block chat
+                logger.warning(
+                    "Non-fatal songbook preparation failure for character=%s (%s)",
+                    character_id,
+                    type(exc).__name__,
+                )
+                return [], SongbookSettings(), SongbookPreTurnContext()
+
+        async def _preload_vn_rig_safe() -> tuple[Any | None, str | None]:
+            loaded_rig = await try_load_character_vn_rig(
+                self._db_manager,
                 character_id,
-                type(exc).__name__,
+                verify_files=True,
+                builtin_pack_dir=self._characters_dir / character_id,
+            )
+            rig = loaded_rig[1] if loaded_rig is not None else None
+            pref_outfit: str | None = None
+            if rig is not None:
+                async with self._db_manager.get_connection() as vn_conn:
+                    preferred_outfit, pref_schedule = await get_vn_outfit_pref(vn_conn, character_id)
+                effective_schedule = (
+                    pref_schedule if pref_schedule is not None else rig.outfit_schedule.enabled
+                )
+                if effective_schedule != rig.outfit_schedule.enabled:
+                    rig = rig.model_copy(
+                        update={
+                            "outfit_schedule": rig.outfit_schedule.model_copy(
+                                update={"enabled": effective_schedule}
+                            )
+                        }
+                    )
+                if not effective_schedule and preferred_outfit and preferred_outfit in rig.outfits:
+                    pref_outfit = preferred_outfit
+            return rig, pref_outfit
+
+        active_memories, (songs, songbook_settings, pre_music_ctx), (vn_rig, selected_vn_outfit) = (
+            await asyncio.gather(
+                _load_memories_safe(),
+                _load_songbook_safe(),
+                _preload_vn_rig_safe(),
+            )
+        )
+
+        active_tts_profile: ProviderProfileRecord | None = next(
+            (
+                p
+                for p in tts_profiles
+                if p.provider == "onnx_sbv2" and (p.extra_config_json or {}).get("tts_enabled", True)
+            ),
+            None,
+        )
+        active_llm_profile: ProviderProfileRecord | None = next(
+            (p for p in llm_profiles if (p.extra_config_json or {}).get("llm_active") is True),
+            llm_profiles[0] if llm_profiles else None,
+        )
+        preview_lane: LlmLane = "fast"
+        if active_llm_profile is not None and self._lane_resolver is not None:
+            preview_lane = self._lane_resolver(
+                active_llm_profile.provider,
+                active_llm_profile.model_id,
+                dict(active_llm_profile.extra_config_json or {}),
+                clean_text,
+                context_window,
             )
 
         if pre_music_ctx.fast_stop_music:
@@ -398,6 +468,7 @@ class ConversationOrchestrator:
                 payload={
                     "character_id": character_id,
                     "status": "thinking",
+                    "lane": preview_lane,
                 },
             ),
         )
@@ -413,12 +484,131 @@ class ConversationOrchestrator:
             },
         )
 
+        audio_id: str | None = None
+        tts_latency_ms: int | None = None
+        tts_first_audio_ms: int | None = None
+        tts_start: float | None = None
+        sentences: list[str] = []
+        total_chunks = 0
+        emitted_chunks = 0
+        tts_voice = "default_ja_voice"
+        extra_tts: dict[str, Any] = (
+            dict(active_tts_profile.extra_config_json or {}) if active_tts_profile is not None else {}
+        )
+        default_sync = active_tts_profile is not None and active_tts_profile.provider == "onnx_sbv2"
+        sync_first = (
+            bool(extra_tts.get("sync_first_audio_with_text", default_sync))
+            if active_tts_profile is not None
+            else False
+        )
+        early_first_task: asyncio.Task[tuple[str | None, str, str | None, bool | None, str | None]] | None = None
+        early_clause_ja: str | None = None
+        early_emotion: str | None = None
+        early_intensity: float | None = None
+
+        async def _synthesize_sentence(
+            sentence_ja: str,
+            *,
+            emotion_override: str | None = None,
+            intensity_override: float | None = None,
+            output_language_override: str | None = None,
+        ) -> tuple[str | None, str, str | None, bool | None, str | None]:
+            if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
+                raise asyncio.CancelledError
+            spoken_ja = apply_tts_pronunciation_map(sentence_ja, persona.tts_pronunciation_map)
+            tts_request = AIExecutionRequest(
+                capability=AICapability.TTS,
+                action="synthesize",
+                locale=output_language_override or manifest.default_locale,
+                payload={
+                    "text": spoken_ja,
+                    "voice_profile_id": tts_voice,
+                    "emotion": emotion_override if emotion_override is not None else "neutral",
+                    "intensity": intensity_override if intensity_override is not None else 0.5,
+                    "character_id": character_id,
+                },
+            )
+            tts_result = await self._ai_router.execute(tts_request)
+            if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
+                raise asyncio.CancelledError
+            if tts_result.success:
+                raw_b64 = tts_result.data.get("audio_bytes_b64")
+                mime_type = str(tts_result.data.get("mime_type", "audio/wav"))
+                raw_degraded = tts_result.data.get("soul_engine_degraded")
+                degraded_flag = bool(raw_degraded) if isinstance(raw_degraded, bool) else None
+                raw_reason = tts_result.data.get("soul_engine_degraded_reason")
+                degraded_reason = str(raw_reason) if isinstance(raw_reason, str) else None
+                if isinstance(raw_b64, str) and raw_b64:
+                    audio_bytes = base64.b64decode(raw_b64)
+                    assert self._audio_store is not None
+                    return (
+                        self._audio_store.put(audio_bytes, mime_type=mime_type),
+                        mime_type,
+                        None,
+                        degraded_flag,
+                        degraded_reason,
+                    )
+                return None, mime_type, "Dữ liệu âm thanh TTS trống.", degraded_flag, degraded_reason
+            return (
+                None,
+                "audio/wav",
+                tts_result.error_message or "Không thể tạo giọng nói TTS ở lượt này.",
+                None,
+                None,
+            )
+
+        async def _discard_task(
+            task: asyncio.Task[tuple[str | None, str, str | None, bool | None, str | None]] | None,
+        ) -> None:
+            if task is None:
+                return
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+                return
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                done_audio_id, _, _, _, _ = task.result()
+                if done_audio_id is not None and self._audio_store is not None:
+                    self._audio_store.delete(done_audio_id)
+
+        def _on_first_clause(clause_ja: str, emotion_hint: str, intensity_hint: float) -> None:
+            nonlocal early_first_task, early_clause_ja, early_emotion, early_intensity, tts_start, tts_voice
+            if early_first_task is not None:
+                return
+            if active_tts_profile is None or self._audio_store is None or not sync_first:
+                return
+            if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
+                return
+            tts_voice = str(extra_tts.get("voice_profile_id", tts_voice))
+            early_clause_ja = clause_ja
+            early_emotion = emotion_hint
+            early_intensity = intensity_hint
+            tts_start = time.monotonic()
+            early_first_task = asyncio.create_task(
+                _synthesize_sentence(
+                    clause_ja,
+                    emotion_override=emotion_hint,
+                    intensity_override=intensity_hint,
+                    output_language_override=manifest.default_locale,
+                )
+            )
+
         llm_start = time.monotonic()
+        cb_token = (
+            active_first_clause_callback.set(_on_first_clause)
+            if active_tts_profile is not None and self._audio_store is not None and sync_first
+            else None
+        )
         try:
             exec_result = await self._ai_router.execute(exec_request)
         except asyncio.CancelledError:
+            await _discard_task(early_first_task)
+            early_first_task = None
             raise
         except Exception as exc:
+            await _discard_task(early_first_task)
+            early_first_task = None
             error_msg = str(exc) or "Không thể thực thi yêu cầu AI."
             await self._session_hub.broadcast(
                 conversation_id,
@@ -430,10 +620,15 @@ class ConversationOrchestrator:
                 ),
             )
             raise OrchestratorTurnError("ai_router_error", error_msg) from exc
+        finally:
+            if cb_token is not None:
+                active_first_clause_callback.reset(cb_token)
 
         llm_latency_ms = max(0, int((time.monotonic() - llm_start) * 1000))
 
         if not exec_result.success:
+            await _discard_task(early_first_task)
+            early_first_task = None
             err_code = str(exec_result.data.get("error_code", "llm_execution_failed"))
             err_message = exec_result.error_message or "Không thể tạo phản hồi từ AI."
             await self._session_hub.broadcast(
@@ -449,6 +644,8 @@ class ConversationOrchestrator:
 
         raw_turn = exec_result.data.get("assistant_turn")
         if not isinstance(raw_turn, dict):
+            await _discard_task(early_first_task)
+            early_first_task = None
             err_message = "Dữ liệu phản hồi từ AI strategy không hợp lệ."
             await self._session_hub.broadcast(
                 conversation_id,
@@ -461,8 +658,20 @@ class ConversationOrchestrator:
             )
             raise OrchestratorTurnError("invalid_model_output", err_message)
 
+        raw_llm_lane = exec_result.data.get("llm_lane")
+        final_lane: LlmLane = (
+            raw_llm_lane if raw_llm_lane in ("fast", "deep") else preview_lane
+        )  # type: ignore[assignment]
+        raw_model_id = exec_result.data.get("model_id")
+        final_model_id = (
+            str(raw_model_id)
+            if isinstance(raw_model_id, str) and raw_model_id.strip()
+            else (active_llm_profile.model_id if active_llm_profile is not None else "")
+        )
+
         turn = AssistantTurn.model_validate(raw_turn)
         turn.turn_id = resolved_turn_id
+        tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
 
         turn_plan = SongbookTurnPlan(volume=songbook_settings.music_volume, emotion=turn.emotion.label)
         try:
@@ -496,31 +705,6 @@ class ConversationOrchestrator:
         visual_engine = EmotionVisualEngine(CharacterAssetResolver(manifest))
         normalized_emotion = (turn.emotion.label or "neutral").strip().lower()
         rotation_key = (character_id, normalized_emotion)
-        loaded_vn_rig = await try_load_character_vn_rig(
-            self._db_manager,
-            character_id,
-            verify_files=True,
-            builtin_pack_dir=self._characters_dir / character_id,
-        )
-        vn_rig = loaded_vn_rig[1] if loaded_vn_rig is not None else None
-        selected_vn_outfit: str | None = None
-        if vn_rig is not None:
-            async with self._db_manager.get_connection() as conn:
-                await run_migrations(conn)
-                preferred_outfit, pref_schedule = await get_vn_outfit_pref(conn, character_id)
-            effective_schedule = (
-                pref_schedule if pref_schedule is not None else vn_rig.outfit_schedule.enabled
-            )
-            if effective_schedule != vn_rig.outfit_schedule.enabled:
-                vn_rig = vn_rig.model_copy(
-                    update={
-                        "outfit_schedule": vn_rig.outfit_schedule.model_copy(
-                            update={"enabled": effective_schedule}
-                        )
-                    }
-                )
-            if not effective_schedule and preferred_outfit and preferred_outfit in vn_rig.outfits:
-                selected_vn_outfit = preferred_outfit
         vn_session_state = self._vn_visual_state.setdefault(character_id, {})
         force_pose_change = detect_explicit_pose_change_request(clean_text)
         visual_state = visual_engine.resolve_visual_state(
@@ -544,7 +728,6 @@ class ConversationOrchestrator:
         async with self._db_manager.get_connection() as conn:
             msg_repo = MessageRepository(conn)
             conv_repo = ConversationRepository(conn)
-            profile_repo = ProviderProfileRepository(conn)
             await msg_repo.create(
                 MessageRecord(
                     id=assistant_message_id,
@@ -562,82 +745,13 @@ class ConversationOrchestrator:
                 )
             )
             await conv_repo.update_status(conversation_id, "active")
-            tts_profiles = await profile_repo.list_by_capability(AICapability.TTS.value)
 
-        active_tts_profile: ProviderProfileRecord | None = next(
-            (
-                p
-                for p in tts_profiles
-                if p.provider == "onnx_sbv2" and (p.extra_config_json or {}).get("tts_enabled", True)
-            ),
-            None,
-        )
-
-        audio_id: str | None = None
-        tts_latency_ms: int | None = None
-        tts_first_audio_ms: int | None = None
-        tts_start: float | None = None
-        sentences: list[str] = []
-        total_chunks = 0
-        emitted_chunks = 0
-        tts_voice = turn.tts.voice_profile_id
         remaining_start_index = 0
         first_chunk_outcome: tuple[str, str, int, bool | None, str | None] | None = None
         first_chunk_error: str | None = None
         first_task: asyncio.Task[tuple[str | None, str, str | None, bool | None, str | None]] | None = None
 
-        async def _synthesize_sentence(
-            sentence_ja: str,
-        ) -> tuple[str | None, str, str | None, bool | None, str | None]:
-            if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
-                raise asyncio.CancelledError
-            spoken_ja = apply_tts_pronunciation_map(sentence_ja, persona.tts_pronunciation_map)
-            tts_request = AIExecutionRequest(
-                capability=AICapability.TTS,
-                action="synthesize",
-                locale=turn.output_language,
-                payload={
-                    "text": spoken_ja,
-                    "voice_profile_id": tts_voice,
-                    "emotion": turn.emotion.label,
-                    "intensity": turn.emotion.intensity,
-                    "character_id": character_id,
-                },
-            )
-            tts_result = await self._ai_router.execute(tts_request)
-            if self._session_hub.is_turn_cancelled(conversation_id, resolved_turn_id):
-                raise asyncio.CancelledError
-            if tts_result.success:
-                raw_b64 = tts_result.data.get("audio_bytes_b64")
-                mime_type = str(tts_result.data.get("mime_type", "audio/wav"))
-                raw_degraded = tts_result.data.get("soul_engine_degraded")
-                degraded_flag = bool(raw_degraded) if isinstance(raw_degraded, bool) else None
-                raw_reason = tts_result.data.get("soul_engine_degraded_reason")
-                degraded_reason = str(raw_reason) if isinstance(raw_reason, str) else None
-                if isinstance(raw_b64, str) and raw_b64:
-                    audio_bytes = base64.b64decode(raw_b64)
-                    assert self._audio_store is not None
-                    return (
-                        self._audio_store.put(audio_bytes, mime_type=mime_type),
-                        mime_type,
-                        None,
-                        degraded_flag,
-                        degraded_reason,
-                    )
-                return None, mime_type, "Dữ liệu âm thanh TTS trống.", degraded_flag, degraded_reason
-            return (
-                None,
-                "audio/wav",
-                tts_result.error_message or "Không thể tạo giọng nói TTS ở lượt này.",
-                None,
-                None,
-            )
-
         if active_tts_profile is not None and self._audio_store is not None:
-            extra_tts = active_tts_profile.extra_config_json or {}
-            tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
-            default_sync = active_tts_profile.provider == "onnx_sbv2"
-            sync_first = bool(extra_tts.get("sync_first_audio_with_text", default_sync))
             # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
             if active_tts_profile.provider == "onnx_sbv2" and sync_first:
                 sentences = split_japanese_sentences(turn.text, first_clause_max_chars=42)
@@ -646,7 +760,7 @@ class ConversationOrchestrator:
             total_chunks = len(sentences)
 
             if sync_first and sentences:
-                default_sync_timeout = 3.5
+                default_sync_timeout = 1.2
                 raw_sync_timeout = extra_tts.get("first_chunk_sync_timeout_s", default_sync_timeout)
                 sync_timeout_s = (
                     float(raw_sync_timeout)
@@ -655,9 +769,34 @@ class ConversationOrchestrator:
                     and 0.1 <= float(raw_sync_timeout) <= 15.0
                     else default_sync_timeout
                 )
-                tts_start = time.monotonic()
                 remaining_start_index = 1
-                pending_first = asyncio.create_task(_synthesize_sentence(sentences[0]))
+
+                # Strictly validate speculative early Chunk 0 before reusing
+                early_matches = (
+                    early_first_task is not None
+                    and early_clause_ja == sentences[0]
+                    and early_emotion == turn.emotion.label
+                    and early_intensity is not None
+                    and abs(early_intensity - turn.emotion.intensity) <= 0.01
+                )
+                if early_matches and early_first_task is not None:
+                    pending_first = early_first_task
+                    early_first_task = None
+                else:
+                    if early_first_task is not None:
+                        await _discard_task(early_first_task)
+                        early_first_task = None
+                    tts_start = time.monotonic()
+                    pending_first = asyncio.create_task(
+                        _synthesize_sentence(
+                            sentences[0],
+                            emotion_override=turn.emotion.label,
+                            intensity_override=turn.emotion.intensity,
+                            output_language_override=turn.output_language,
+                        )
+                    )
+                if tts_start is None:
+                    tts_start = time.monotonic()
                 try:
                     done, _ = await asyncio.wait({pending_first}, timeout=sync_timeout_s)
                     if pending_first in done:
@@ -676,13 +815,16 @@ class ConversationOrchestrator:
                     else:
                         first_task = pending_first
                 except asyncio.CancelledError:
-                    if not pending_first.done():
-                        pending_first.cancel()
-                        with contextlib.suppress(asyncio.CancelledError, Exception):
-                            await pending_first
+                    await _discard_task(pending_first)
                     raise
                 except (RuntimeError, ValueError, OSError) as exc:
                     first_chunk_error = str(exc) or "TTS gặp sự cố tạm thời."
+            elif early_first_task is not None:
+                await _discard_task(early_first_task)
+                early_first_task = None
+        elif early_first_task is not None:
+            await _discard_task(early_first_task)
+            early_first_task = None
 
         try:
             await self._session_hub.broadcast(
@@ -820,7 +962,12 @@ class ConversationOrchestrator:
                 sentence_ja = sentences[chunk_index]
                 try:
                     c_audio_id, c_mime, c_err, c_degraded, c_degraded_reason = (
-                        await _synthesize_sentence(sentence_ja)
+                        await _synthesize_sentence(
+                            sentence_ja,
+                            emotion_override=turn.emotion.label,
+                            intensity_override=turn.emotion.intensity,
+                            output_language_override=turn.output_language,
+                        )
                     )
                 except asyncio.CancelledError:
                     raise
@@ -958,6 +1105,8 @@ class ConversationOrchestrator:
                     "tts_latency_ms": tts_latency_ms,
                     "end_to_end_ms": end_to_end_ms,
                     "audio_id": audio_id,
+                    "llm_lane": final_lane,
+                    "llm_model_id": final_model_id,
                 },
             ),
         )
@@ -994,7 +1143,7 @@ class ConversationOrchestrator:
         resolved_turn_id = turn_id or str(uuid4())
         mismatch_character_id: str | None = None
         async with self._db_manager.get_connection() as conn:
-            await run_migrations(conn)
+            await ensure_db_migrated(self._db_manager, conn)
             existing_conv = await ConversationRepository(conn).get(conversation_id)
             if existing_conv is not None and existing_conv.character_id != character_id:
                 mismatch_character_id = existing_conv.character_id

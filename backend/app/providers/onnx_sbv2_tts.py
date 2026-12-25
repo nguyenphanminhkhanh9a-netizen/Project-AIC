@@ -1147,12 +1147,18 @@ class OnnxStyleBertVits2TTSProvider:
         noise_scale: float | None = None,
         noise_scale_w: float | None = None,
         emotion_prosody_enabled: bool = True,
+        soul_engine_enabled: bool | None = None,
     ) -> bytes:
         _, eff_assist_w = resolve_onnx_acting_weights(
             emotion, intensity, enabled=emotion_prosody_enabled
         )
         with self._lock:
             self._ensure_loaded_locked()
+            effective_soul = (
+                self._soul_engine_enabled
+                if soul_engine_enabled is None
+                else bool(soul_engine_enabled)
+            )
             effective_mode: Literal["auto", "custom"] = (
                 prosody_mode
                 if prosody_mode in ("auto", "custom")
@@ -1203,7 +1209,7 @@ class OnnxStyleBertVits2TTSProvider:
             ja_bert: np.ndarray | None = None
             if (
                 expects_ja_bert
-                and self._soul_engine_enabled
+                and effective_soul
                 and self._bert_engine is not None
                 and features.clean_text
                 and features.char_word2ph
@@ -1217,7 +1223,7 @@ class OnnxStyleBertVits2TTSProvider:
                 )
                 if candidate_bert is not None and candidate_bert.shape == (1, 1024, t_ph):
                     ja_bert = candidate_bert
-            if expects_ja_bert and self._soul_engine_enabled:
+            if expects_ja_bert and effective_soul:
                 if ja_bert is None:
                     self._last_soul_engine_degraded = True
                     self._last_soul_engine_degraded_reason = (
@@ -1280,6 +1286,7 @@ class OnnxStyleBertVits2TTSProvider:
         noise_scale: float | None = None,
         noise_scale_w: float | None = None,
         emotion_prosody_enabled: bool | None = None,
+        soul_engine_enabled: bool | None = None,
     ) -> bytes:
         """Synthesize Japanese (`ja-JP`) text into 16-bit PCM WAV bytes off-loop."""
         clean_text = text.strip() if isinstance(text, str) else ""
@@ -1298,4 +1305,5 @@ class OnnxStyleBertVits2TTSProvider:
             emotion_prosody_enabled=(
                 True if emotion_prosody_enabled is None else bool(emotion_prosody_enabled)
             ),
+            soul_engine_enabled=soul_engine_enabled,
         )

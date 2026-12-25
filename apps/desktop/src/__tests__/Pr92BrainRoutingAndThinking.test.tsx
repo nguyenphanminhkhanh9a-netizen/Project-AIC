@@ -1,0 +1,148 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { MessengerChatPanel } from '../components/MessengerChatPanel';
+import { ProviderSettingsPanel } from '../components/ProviderSettingsPanel';
+import { StageSubtitleStrip } from '../components/StageSubtitleStrip';
+import { VisualNovelDialogueBox } from '../components/VisualNovelDialogueBox';
+import type { ProviderProfilePublic } from '../lib/types';
+
+const GROQ_PROFILE: ProviderProfilePublic = {
+  profile_id: 'llm_groq_default',
+  capability: 'llm',
+  provider: 'groq',
+  model_id: 'llama-3.3-70b-versatile',
+  access_mode: 'byok_direct',
+  credential_ref: 'byok:groq:llm_groq_default',
+  base_url: 'https://api.groq.com/openai/v1',
+  status: 'configured',
+  has_credential: true,
+  disclosure_accepted: true,
+  extra_config: {
+    llm_active: true,
+    stt_shared_with_groq: true,
+    response_mode: 'auto',
+    fast_model_id: 'llama-3.3-70b-versatile',
+    deep_model_id: 'openai/gpt-oss-120b',
+  },
+  created_at: '2026-12-25T00:00:00Z',
+  updated_at: '2026-12-25T00:00:00Z',
+};
+
+describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
+  it('switches Tự động / Luôn nhanh / Luôn sâu, hides deep selector when not auto, and saves extraConfig', async () => {
+    const user = userEvent.setup();
+    const onSaveModelOnly = vi.fn(async () => true);
+
+    render(
+      <ProviderSettingsPanel
+        profiles={[GROQ_PROFILE]}
+        accessModes={[]}
+        supportedModels={{
+          groq: [
+            'llama-3.3-70b-versatile',
+            'openai/gpt-oss-120b',
+            'llama-3.1-8b-instant',
+          ],
+          gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+        }}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        onSaveAndTest={vi.fn(async () => true)}
+        onSaveModelOnly={onSaveModelOnly}
+        onDeleteCredential={vi.fn(async () => true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    // Default auto mode shows both selectors with exact primary aria-label="Mô hình"
+    expect(screen.getByLabelText('Mô hình')).toBeInTheDocument();
+    expect(screen.getByLabelText('Mô hình suy nghĩ sâu')).toBeInTheDocument();
+
+    // Switch to Luôn nhanh -> hides deep model selector
+    await user.click(screen.getByRole('radio', { name: 'Luôn nhanh' }));
+    expect(screen.queryByLabelText('Mô hình suy nghĩ sâu')).toBeNull();
+
+    // Switch back to Tự động and click Lưu mô hình
+    await user.click(screen.getByRole('radio', { name: 'Tự động' }));
+    expect(screen.getByLabelText('Mô hình suy nghĩ sâu')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Lưu mô hình' }));
+    expect(onSaveModelOnly).toHaveBeenCalledTimes(1);
+    expect(onSaveModelOnly).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: 'llm_groq_default',
+        provider: 'groq',
+        modelId: 'llama-3.3-70b-versatile',
+        extraConfig: {
+          response_mode: 'auto',
+          fast_model_id: 'llama-3.3-70b-versatile',
+          deep_model_id: 'openai/gpt-oss-120b',
+        },
+      }),
+    );
+
+    // Switching provider to Gemini resets deep model cleanly (no Groq leak)
+    await user.selectOptions(screen.getByLabelText('Dịch vụ'), 'gemini');
+    expect(
+      (screen.getByLabelText('Mô hình suy nghĩ sâu') as HTMLSelectElement).value,
+    ).toBe('gemini-2.5-flash');
+  });
+
+  it('shows "Đang suy nghĩ kỹ hơn…" when thinkingLane === "deep"', () => {
+    const { rerender } = render(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="Bình tĩnh"
+        dialogueVi="Xin chào"
+        isThinking={true}
+        thinkingLane="deep"
+      />,
+    );
+    expect(screen.getByText('Đang suy nghĩ kỹ hơn…')).toBeInTheDocument();
+
+    rerender(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="Bình tĩnh"
+        dialogueVi="Xin chào"
+        isThinking={true}
+        thinkingLane="fast"
+      />,
+    );
+    expect(screen.getByText('Đang suy nghĩ…')).toBeInTheDocument();
+
+    render(
+      <MessengerChatPanel
+        characterDisplayName="Nakano Miku"
+        dialogueVi="Xin chào"
+        isThinking={true}
+        thinkingLane="deep"
+        missingKeyError={null}
+        history={[]}
+        onSendMessage={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onPlaceholderAction={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByText('Đang suy nghĩ kỹ hơn…').length).toBeGreaterThanOrEqual(1);
+
+    render(
+      <VisualNovelDialogueBox
+        characterDisplayName="Nakano Miku"
+        dialogueJa="こんにちは"
+        dialogueVi="Xin chào"
+        isThinking={true}
+        thinkingLane="deep"
+        missingKeyError={null}
+        history={[]}
+        onSendMessage={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Miku đang suy nghĩ kỹ hơn…')).toBeInTheDocument();
+  });
+});

@@ -16,8 +16,7 @@ from pydantic import ValidationError
 
 from app.domain.vn_rig import VnOutfitConfig, VnPoseConfig, VnRigManifest
 from app.storage.character_pack import CharacterPackLoader
-from app.storage.database import DatabaseManager
-from app.storage.migrations import run_migrations
+from app.storage.database import DatabaseManager, ensure_db_migrated
 from app.storage.repositories import AppSettingRepository
 
 logger = logging.getLogger(__name__)
@@ -388,7 +387,7 @@ async def try_load_character_vn_rig(
     """Load and validate configured (or built-in) VN rig for `character_id`, failing safe to `None`."""
     try:
         async with db_manager.get_connection() as conn:
-            await run_migrations(conn)
+            await ensure_db_migrated(db_manager, conn)
             pack_root = await get_configured_vn_pack_path(conn, character_id)
     except Exception as exc:  # noqa: BLE001 - startup/chat must never crash on VN config lookup
         logger.warning(

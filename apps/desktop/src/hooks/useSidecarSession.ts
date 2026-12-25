@@ -529,6 +529,7 @@ export interface UseSidecarSessionResult {
   dialogueVi: string;
   subtitleRevision: number;
   isThinking: boolean;
+  thinkingLane: 'fast' | 'deep' | null;
   isSpeakingAudio: boolean;
   isMuted: boolean;
   lastTurnLatency: TurnLatencyMetrics | null;
@@ -622,6 +623,7 @@ export function useSidecarSession(
   const [dialogueVi, setDialogueVi] = useState<string>(MOOD_PRESETS.shy.dialogueVi);
   const [subtitleRevision, setSubtitleRevision] = useState<number>(0);
   const [isThinking, setIsThinking] = useState(false);
+  const [thinkingLane, setThinkingLane] = useState<'fast' | 'deep' | null>(null);
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
   const [mouthLevel, setMouthLevel] = useState<MouthLevel>(0);
   const [activeVnState, setActiveVnState] = useState<VnRenderState | null>(null);
@@ -1282,13 +1284,15 @@ export function useSidecarSession(
             emotionLabel: 'Giọng nói',
           });
         },
-        onAssistantThinking: (_payload, envelope) => {
+        onAssistantThinking: (payload, envelope) => {
           activeTurnIdRef.current = envelope.turn_id ?? null;
           setIsThinking(true);
+          setThinkingLane(payload.lane === 'deep' ? 'deep' : 'fast');
           setMissingKeyError(null);
         },
         onAssistantResponse: (payload, envelope) => {
           setIsThinking(false);
+          setThinkingLane(null);
           const nextEmotion = normalizeEmotionKey(payload.emotion?.label);
           const subVi = payload.subtitle_translations?.['vi-VN'] ?? payload.text;
           const activeSpeaker = characterRef.current?.display_name ?? characterDisplayName;
@@ -1511,6 +1515,7 @@ export function useSidecarSession(
           const prevTurnId = activeTurnIdRef.current;
           activeTurnIdRef.current = null;
           setIsThinking(false);
+          setThinkingLane(null);
           if (payload.status === 'cancelled') {
             audioQueueRef.current?.cancelTurn(payload.turn_id ?? prevTurnId);
             if (payload.turn_id) {
@@ -1612,6 +1617,7 @@ export function useSidecarSession(
             return;
           }
           setIsThinking(false);
+          setThinkingLane(null);
           activeTurnIdRef.current = null;
           if (
             code === 'missing_credential' ||
@@ -2053,6 +2059,7 @@ export function useSidecarSession(
       stopMusic(260);
       activeTurnIdRef.current = null;
       setIsThinking(false);
+      setThinkingLane(null);
       setMissingKeyError(null);
       setActiveProactiveNotice(null);
       setLastTurnLatency(null);
@@ -2400,6 +2407,7 @@ export function useSidecarSession(
             })
             .finally(() => {
               setIsThinking(false);
+              setThinkingLane(null);
             });
         } else {
           notifyPlaceholder('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
@@ -2623,6 +2631,7 @@ export function useSidecarSession(
         stopAudio();
         activeTurnIdRef.current = null;
         setIsThinking(false);
+        setThinkingLane(null);
         setMissingKeyError(null);
         setActiveProactiveNotice(null);
         setLastTurnLatency(null);
@@ -3074,6 +3083,7 @@ export function useSidecarSession(
     dialogueVi,
     subtitleRevision,
     isThinking,
+    thinkingLane,
     isSpeakingAudio,
     isMuted,
     lastTurnLatency,

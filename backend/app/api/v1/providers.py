@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import re
 import tempfile
+from collections import OrderedDict
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -51,6 +52,7 @@ from app.providers.gemini import (
     validate_provider_base_url,
 )
 from app.providers.groq_stt import SUPPORTED_GROQ_STT_MODELS
+from app.providers.llm_routing import VALID_RESPONSE_MODES
 from app.providers.local_whisper_stt import (
     ALLOWED_WHISPER_MODELS,
     probe_local_whisper_readiness,
@@ -607,6 +609,41 @@ async def upsert_provider_profile(
         await run_migrations(conn)
         repo = ProviderProfileRepository(conn)
         existing = await repo.get(payload.profile_id)
+        existing_extra: dict[str, Any] = (
+            dict(existing.extra_config_json or {}) if existing is not None else {}
+        )
+        if payload.capability == AICapability.LLM:
+            merged_extra = {**existing_extra, **sanitized_extra}
+            if "response_mode" in merged_extra and merged_extra["response_mode"] is not None:
+                raw_rm = merged_extra["response_mode"]
+                if not isinstance(raw_rm, str) or raw_rm not in VALID_RESPONSE_MODES:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail={
+                            "error": "invalid_response_mode",
+                            "message": "Chế độ nhịp phản hồi phải là 'auto', 'fast', hoặc 'deep'.",
+                        },
+                    )
+            for mkey in ("fast_model_id", "deep_model_id"):
+                raw_mid = merged_extra.get(mkey)
+                if raw_mid is None or raw_mid == "":
+                    merged_extra.pop(mkey, None)
+                    continue
+                if (
+                    not isinstance(raw_mid, str)
+                    or not _SAFE_MODEL_ID_RE.match(raw_mid.strip())
+                    or ".." in raw_mid
+                    or "//" in raw_mid
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail={
+                            "error": "invalid_model_id",
+                            "message": f"Model '{raw_mid}' trong '{mkey}' chứa ký tự không hợp lệ.",
+                        },
+                    )
+                merged_extra[mkey] = raw_mid.strip()
+            sanitized_extra = merged_extra
         shared_stt_configured = False
         if (
             payload.capability == AICapability.STT
@@ -721,12 +758,19 @@ async def upsert_provider_profile(
                     await repo.upsert(sibling)
 
     if payload.capability == AICapability.TTS and payload.provider == "onnx_sbv2":
-        onnx_cache = getattr(request.app.state, "onnx_tts_cache", None)
-        if isinstance(onnx_cache, dict):
-            char_id = str(sanitized_extra.get("character_id", "miku_nakano"))
-            cached = onnx_cache.pop(char_id, None)
-            if cached is not None and hasattr(cached, "unload"):
-                cached.unload()
+        char_id = str(sanitized_extra.get("character_id", "miku_nakano"))
+        old_vpd = str(existing_extra.get("voice_pack_dir") or "").strip()
+        new_vpd = str(sanitized_extra.get("voice_pack_dir") or "").strip()
+        old_enabled = bool(existing_extra.get("tts_enabled", True)) if existing is not None else False
+        new_enabled = bool(sanitized_extra.get("tts_enabled", True))
+        should_unload_session = (old_vpd != new_vpd) or (old_enabled and not new_enabled)
+        if should_unload_session:
+            _invalidate_onnx_caches(request.app.state, char_id)
+        else:
+            # Keep warm ONNX session resident when only sliders/prosody/soul toggle changed
+            wav_cache = getattr(request.app.state, "onnx_preview_wav_cache", None)
+            if isinstance(wav_cache, OrderedDict):
+                wav_cache.clear()
 
     ai_router = getattr(request.app.state, "ai_router", None)
     if ai_router is not None and hasattr(ai_router, "set_route"):
@@ -1005,12 +1049,45 @@ def _validate_onnx_character_id(character_id: str) -> str:
     return clean_id
 
 
+_PREVIEW_WAV_CACHE_MAX = 16
+
+
+def _invalidate_onnx_caches(app_state: Any, character_id: str | None = None) -> None:
+    """Unload warm ONNX TTS/preview sessions and clear LRU preview WAV cache."""
+    for attr in ("onnx_tts_cache", "onnx_preview_provider_cache"):
+        cache = getattr(app_state, attr, None)
+        if not isinstance(cache, dict):
+            continue
+        if character_id is None:
+            for cached in list(cache.values()):
+                if cached is not None and hasattr(cached, "unload"):
+                    with contextlib.suppress(Exception):
+                        cached.unload()
+            cache.clear()
+        else:
+            cached = cache.pop(character_id, None)
+            if cached is not None and hasattr(cached, "unload"):
+                with contextlib.suppress(Exception):
+                    cached.unload()
+    wav_cache = getattr(app_state, "onnx_preview_wav_cache", None)
+    if isinstance(wav_cache, OrderedDict):
+        wav_cache.clear()
+
+
 def _invalidate_onnx_tts_cache(app_state: Any, character_id: str) -> None:
-    onnx_cache = getattr(app_state, "onnx_tts_cache", None)
-    if isinstance(onnx_cache, dict):
-        cached = onnx_cache.pop(character_id, None)
-        if cached is not None and hasattr(cached, "unload"):
-            cached.unload()
+    _invalidate_onnx_caches(app_state, character_id)
+
+
+def _stat_onnx_pack_signature(pack_dir: Path) -> tuple[int, ...]:
+    sig: list[int] = []
+    for name in ("voice.onnx", "style_vectors.npy", "voice_manifest.json"):
+        target = pack_dir / name
+        try:
+            st = target.stat()
+            sig.append(st.st_mtime_ns)
+        except OSError:
+            sig.append(0)
+    return tuple(sig)
 
 
 def _get_onnx_downloader(request: Request) -> OnnxVoiceCatalogDownloader:
@@ -1239,16 +1316,19 @@ async def import_onnx_voice_pack_endpoint(
 
 @router.post(
     "/tts/onnx/preview",
-    summary="Synthesize a quick WAV preview using ONNX Style-Bert-VITS2 and emotion prosody",
+    summary="Synthesize a quick WAV preview using warm ONNX Style-Bert-VITS2 session & LRU cache",
 )
 async def preview_onnx_voice_endpoint(
     payload: PreviewOnnxVoiceRequest,
     request: Request,
     _token: str = Depends(verify_session_token),
 ) -> Response:
+    from app.providers.onnx_sbv2_tts import resolve_effective_voice_pack_dir
+
     clean_id = _validate_onnx_character_id(payload.character_id)
     chars_dir = _resolve_onnx_chars_dir(request)
     imported_dir = CustomAssetStore().root_dir / clean_id / "onnx_voice"
+    effective_ext_dir = (payload.voice_pack_dir or "").strip() or None
     session_factory = getattr(request.app.state, "onnx_session_factory", None)
     phonemizer = getattr(request.app.state, "onnx_phonemizer", None)
     bert_engine = _get_onnx_bert_engine(request)
@@ -1257,17 +1337,6 @@ async def preview_onnx_voice_endpoint(
         managed_dir=default_managed_deberta_dir(),
     )
 
-    provider = OnnxStyleBertVits2TTSProvider(
-        characters_dir=chars_dir,
-        character_id=clean_id,
-        voice_pack_dir=payload.voice_pack_dir,
-        imported_voice_dir=imported_dir,
-        session_factory=session_factory,
-        phonemizer=phonemizer,
-        bert_engine=bert_engine,
-        soul_engine_enabled=payload.soul_engine_enabled,
-        owns_bert_engine=False,
-    )
     pronunciation_map: tuple[tuple[str, str], ...] = ()
     try:
         persona = PromptComposer.load_persona(chars_dir / clean_id)
@@ -1275,6 +1344,123 @@ async def preview_onnx_voice_endpoint(
     except (FileNotFoundError, ValueError, TypeError, OSError):
         pronunciation_map = ()
     spoken_text = apply_tts_pronunciation_map(payload.text, pronunciation_map)
+
+    tts_cache = getattr(request.app.state, "onnx_tts_cache", None)
+    if not isinstance(tts_cache, dict):
+        tts_cache = {}
+        request.app.state.onnx_tts_cache = tts_cache
+
+    preview_provider_cache = getattr(request.app.state, "onnx_preview_provider_cache", None)
+    if not isinstance(preview_provider_cache, dict):
+        preview_provider_cache = {}
+        request.app.state.onnx_preview_provider_cache = preview_provider_cache
+
+    preview_wav_cache = getattr(request.app.state, "onnx_preview_wav_cache", None)
+    if not isinstance(preview_wav_cache, OrderedDict):
+        preview_wav_cache = OrderedDict()
+        request.app.state.onnx_preview_wav_cache = preview_wav_cache
+
+    # Compute lightweight LRU key
+    resolved_pack_dir_str = ""
+    pack_mtime_sig: tuple[int, ...] = (0, 0, 0)
+    try:
+        resolved_pack_dir = resolve_effective_voice_pack_dir(
+            chars_dir,
+            clean_id,
+            effective_ext_dir,
+            imported_voice_dir=imported_dir,
+        )
+        resolved_pack_dir_str = str(resolved_pack_dir)
+        pack_mtime_sig = _stat_onnx_pack_signature(resolved_pack_dir)
+    except TTSProviderError:
+        pass
+
+    resolved_bert_dir_str = ""
+    if payload.soul_engine_enabled:
+        raw_bert_ext = (payload.bert_model_dir or "").strip()
+        resolved_bert_dir_str = raw_bert_ext or str(default_managed_deberta_dir())
+
+    wav_cache_key: tuple[Any, ...] = (
+        clean_id,
+        resolved_pack_dir_str,
+        pack_mtime_sig,
+        resolved_bert_dir_str,
+        bool(payload.soul_engine_enabled),
+        spoken_text,
+        payload.emotion,
+        round(float(payload.intensity), 3),
+        payload.prosody_mode,
+        payload.length_scale,
+        payload.sdp_ratio,
+        payload.noise_scale,
+        payload.noise_scale_w,
+        bool(payload.emotion_prosody_enabled),
+        id(session_factory) if session_factory is not None else 0,
+        id(phonemizer) if phonemizer is not None else 0,
+        id(bert_engine) if payload.soul_engine_enabled else 0,
+    )
+
+    cached_wav = preview_wav_cache.get(wav_cache_key)
+    if cached_wav is not None:
+        preview_wav_cache.move_to_end(wav_cache_key)
+        return Response(
+            content=cached_wav,
+            media_type="audio/wav",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def _matches_provider(candidate: Any) -> bool:
+        return (
+            isinstance(candidate, OnnxStyleBertVits2TTSProvider)
+            and candidate.voice_pack_dir == effective_ext_dir
+            and candidate._characters_dir == chars_dir
+            and candidate._imported_voice_dir == imported_dir
+            and candidate._session_factory is session_factory
+            and candidate._phonemizer is phonemizer
+        )
+
+    existing_live = tts_cache.get(clean_id)
+    provider: OnnxStyleBertVits2TTSProvider
+    if isinstance(existing_live, OnnxStyleBertVits2TTSProvider) and _matches_provider(existing_live):
+        provider = existing_live
+        # Do NOT mutate _soul_engine_enabled on the live chat session
+        provider.configure_soul_engine(bert_engine=bert_engine)
+    elif existing_live is None:
+        provider = OnnxStyleBertVits2TTSProvider(
+            characters_dir=chars_dir,
+            character_id=clean_id,
+            voice_pack_dir=effective_ext_dir,
+            imported_voice_dir=imported_dir,
+            session_factory=session_factory,
+            phonemizer=phonemizer,
+            bert_engine=bert_engine,
+            soul_engine_enabled=payload.soul_engine_enabled,
+            owns_bert_engine=False,
+        )
+        tts_cache[clean_id] = provider
+    else:
+        existing_preview = preview_provider_cache.get(clean_id)
+        if isinstance(existing_preview, OnnxStyleBertVits2TTSProvider) and _matches_provider(existing_preview):
+            provider = existing_preview
+            provider.configure_soul_engine(bert_engine=bert_engine)
+        else:
+            for old_key in list(preview_provider_cache.keys()):
+                old_prov = preview_provider_cache.pop(old_key, None)
+                if old_prov is not None and hasattr(old_prov, "unload"):
+                    with contextlib.suppress(Exception):
+                        old_prov.unload()
+            provider = OnnxStyleBertVits2TTSProvider(
+                characters_dir=chars_dir,
+                character_id=clean_id,
+                voice_pack_dir=effective_ext_dir,
+                imported_voice_dir=imported_dir,
+                session_factory=session_factory,
+                phonemizer=phonemizer,
+                bert_engine=bert_engine,
+                soul_engine_enabled=payload.soul_engine_enabled,
+                owns_bert_engine=False,
+            )
+            preview_provider_cache[clean_id] = provider
 
     try:
         audio_bytes = await provider.synthesize(
@@ -1288,6 +1474,7 @@ async def preview_onnx_voice_endpoint(
             noise_scale=payload.noise_scale,
             noise_scale_w=payload.noise_scale_w,
             emotion_prosody_enabled=payload.emotion_prosody_enabled,
+            soul_engine_enabled=payload.soul_engine_enabled,
         )
     except TTSProviderError as exc:
         safe_msg = sanitize_installer_error(exc.message, chars_dir, imported_dir)
@@ -1300,8 +1487,11 @@ async def preview_onnx_voice_endpoint(
             status_code=status_code,
             detail={"error": exc.error_code, "message": safe_msg},
         ) from exc
-    finally:
-        provider.unload()
+
+    preview_wav_cache[wav_cache_key] = audio_bytes
+    preview_wav_cache.move_to_end(wav_cache_key)
+    while len(preview_wav_cache) > _PREVIEW_WAV_CACHE_MAX:
+        preview_wav_cache.popitem(last=False)
 
     return Response(
         content=audio_bytes,

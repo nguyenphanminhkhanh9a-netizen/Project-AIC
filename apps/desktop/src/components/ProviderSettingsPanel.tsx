@@ -15,6 +15,7 @@ import type {
   AIAccessMode,
   AudioOutputModePref,
   EmotionKey,
+  LlmResponseMode,
   MusicMicDuckModePref,
   OnnxBertStatus,
   OnnxCatalogEntryPublic,
@@ -91,6 +92,7 @@ interface ProviderSettingsPanelProps {
     baseUrl?: string;
     modelId: string;
     disclosureAccepted: boolean;
+    extraConfig?: Record<string, unknown>;
   }) => Promise<boolean>;
   onRefreshModels?: (profileId: string, provider?: LlmBrainProvider) => Promise<boolean>;
   onDeleteCredential: (profileId: string) => Promise<boolean>;
@@ -118,11 +120,49 @@ interface BrainPreset {
   label: string;
   shortName: string;
   defaultModel: string;
+  defaultDeepModel: string;
   defaultBaseUrl: string;
   keyUrl: string | null;
   keyLinkText: string | null;
   keyPlaceholder: string;
 }
+
+const MODEL_SPEED_LABELS: Record<string, string> = {
+  'llama-3.3-70b-versatile': 'llama-3.3-70b-versatile · Nhanh',
+  'llama-3.1-8b-instant': 'llama-3.1-8b-instant · Siêu nhanh',
+  'openai/gpt-oss-120b': 'openai/gpt-oss-120b · Suy luận sâu',
+  'qwen/qwen3-32b': 'qwen/qwen3-32b · Suy luận',
+  'gemini-2.5-flash': 'gemini-2.5-flash · Nhanh',
+  'gemini-2.5-pro': 'gemini-2.5-pro · Suy luận sâu',
+  'meta-llama/llama-3.3-70b-instruct:free': 'meta-llama/llama-3.3-70b-instruct:free · Nhanh',
+  'qwen/qwen3-32b:free': 'qwen/qwen3-32b:free · Suy luận',
+};
+
+function formatModelOptionLabel(modelId: string): string {
+  return MODEL_SPEED_LABELS[modelId] ?? modelId;
+}
+
+const RESPONSE_MODE_OPTIONS: ReadonlyArray<{
+  mode: LlmResponseMode;
+  label: string;
+  hint: string;
+}> = [
+  {
+    mode: 'auto',
+    label: 'Tự động',
+    hint: 'Trò chuyện thường phản hồi nhanh; gặp câu khó hoặc tâm sự sâu sẽ tự chuyển sang mô hình suy nghĩ kỹ.',
+  },
+  {
+    mode: 'fast',
+    label: 'Luôn nhanh',
+    hint: 'Ưu tiên tốc độ tối đa cho mọi câu trò chuyện.',
+  },
+  {
+    mode: 'deep',
+    label: 'Luôn sâu',
+    hint: 'Luôn dùng mô hình suy luận sâu cho mọi câu trả lời.',
+  },
+];
 
 const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
   groq: {
@@ -132,6 +172,7 @@ const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
     label: 'Groq — Miễn phí & Siêu nhanh',
     shortName: 'Groq',
     defaultModel: 'llama-3.3-70b-versatile',
+    defaultDeepModel: 'openai/gpt-oss-120b',
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
     keyUrl: 'https://console.groq.com/keys',
     keyLinkText: 'Lấy khoá Groq miễn phí',
@@ -144,6 +185,7 @@ const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
     label: 'Google Gemini',
     shortName: 'Gemini',
     defaultModel: 'gemini-2.5-flash',
+    defaultDeepModel: 'gemini-2.5-flash',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com',
     keyUrl: 'https://aistudio.google.com/apikey',
     keyLinkText: 'Lấy khoá Gemini miễn phí',
@@ -156,6 +198,7 @@ const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
     label: 'OpenRouter (Free Tier)',
     shortName: 'OpenRouter',
     defaultModel: 'meta-llama/llama-3.3-70b-instruct:free',
+    defaultDeepModel: 'qwen/qwen3-32b:free',
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     keyUrl: 'https://openrouter.ai/keys',
     keyLinkText: 'Lấy khoá OpenRouter',
@@ -168,6 +211,7 @@ const BRAIN_PRESETS: Record<LlmBrainProvider, BrainPreset> = {
     label: 'Ollama (Chạy trên máy)',
     shortName: 'Ollama',
     defaultModel: 'qwen2.5:7b',
+    defaultDeepModel: 'qwen2.5:7b',
     defaultBaseUrl: 'http://127.0.0.1:11434/v1',
     keyUrl: null,
     keyLinkText: null,
@@ -415,8 +459,19 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     null;
 
   const [selectedMode, setSelectedMode] = useState<AIAccessMode>(currentPreset.accessMode);
+  const selectedBrainExtra = (selectedBrainProfile?.extra_config ?? {}) as Record<string, unknown>;
+  const parseResponseMode = (raw: unknown): LlmResponseMode =>
+    raw === 'fast' || raw === 'deep' || raw === 'auto' ? raw : 'auto';
+  const [responseMode, setResponseMode] = useState<LlmResponseMode>(
+    parseResponseMode(selectedBrainExtra.response_mode),
+  );
   const [selectedModel, setSelectedModel] = useState<string>(
     selectedBrainProfile?.model_id ?? currentPreset.defaultModel,
+  );
+  const [selectedDeepModel, setSelectedDeepModel] = useState<string>(
+    typeof selectedBrainExtra.deep_model_id === 'string' && selectedBrainExtra.deep_model_id.trim()
+      ? selectedBrainExtra.deep_model_id.trim()
+      : currentPreset.defaultDeepModel,
   );
   const [selectedBaseUrl, setSelectedBaseUrl] = useState<string>(
     selectedBrainProfile?.base_url ?? currentPreset.defaultBaseUrl,
@@ -431,6 +486,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const modelOptions = availableBrainModels.includes(selectedModel)
     ? availableBrainModels
     : [selectedModel, ...availableBrainModels].filter((m) => m.trim().length > 0);
+  const deepModelOptions = Array.from(
+    new Set([selectedDeepModel, currentPreset.defaultDeepModel, ...availableBrainModels]),
+  ).filter((m) => m.trim().length > 0);
 
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(
     Boolean((ttsOnnxProfile?.extra_config as { tts_enabled?: boolean } | undefined)?.tts_enabled),
@@ -595,16 +653,25 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
   useEffect(() => {
     const preset = BRAIN_PRESETS[selectedProvider];
+    const nextExtra = (selectedBrainProfile?.extra_config ?? {}) as Record<string, unknown>;
     setSelectedMode(preset.accessMode);
     setSelectedModel(selectedBrainProfile?.model_id ?? preset.defaultModel);
     setSelectedBaseUrl(selectedBrainProfile?.base_url ?? preset.defaultBaseUrl);
     setDisclosureAccepted(selectedBrainProfile?.disclosure_accepted ?? false);
+    const nextRm = nextExtra.response_mode;
+    setResponseMode(nextRm === 'fast' || nextRm === 'deep' || nextRm === 'auto' ? nextRm : 'auto');
+    const nextDeep =
+      typeof nextExtra.deep_model_id === 'string' && nextExtra.deep_model_id.trim()
+        ? nextExtra.deep_model_id.trim()
+        : preset.defaultDeepModel;
+    setSelectedDeepModel(nextDeep);
   }, [
     selectedProvider,
     selectedBrainProfile?.profile_id,
     selectedBrainProfile?.model_id,
     selectedBrainProfile?.base_url,
     selectedBrainProfile?.disclosure_accepted,
+    selectedBrainProfile?.extra_config,
   ]);
 
   useEffect(() => {
@@ -737,6 +804,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       modelId: selectedModel,
       apiKey: isLocalOllama ? '' : apiKeyInput,
       disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
+      extraConfig: {
+        response_mode: responseMode,
+        fast_model_id: selectedModel,
+        deep_model_id: isLocalOllama ? selectedModel : selectedDeepModel,
+      },
     }).then((ok) => {
       if (ok) {
         setApiKeyInput('');
@@ -898,9 +970,43 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
                 <div className="bh-setting-row">
                   <div className="bh-setting-row-copy">
+                    <span className="bh-setting-row-title">Nhịp phản hồi</span>
+                    <span className="bh-setting-row-sub">
+                      {RESPONSE_MODE_OPTIONS.find((opt) => opt.mode === responseMode)?.hint}
+                    </span>
+                  </div>
+                  <div className="bh-setting-row-control">
+                    <div
+                      className="bh-segmented-group"
+                      role="radiogroup"
+                      aria-label="Nhịp phản hồi"
+                    >
+                      {RESPONSE_MODE_OPTIONS.map((opt) => {
+                        const isActive = responseMode === opt.mode;
+                        return (
+                          <button
+                            key={opt.mode}
+                            type="button"
+                            role="radio"
+                            aria-checked={isActive}
+                            className={`bh-segmented-btn ${isActive ? 'active' : ''}`}
+                            onClick={() => setResponseMode(opt.mode)}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bh-setting-row">
+                  <div className="bh-setting-row-copy">
                     <span className="bh-setting-row-title">Mô hình</span>
                     <span className="bh-setting-row-sub">
-                      Chọn mô hình phù hợp với tốc độ phản hồi bạn muốn
+                      {responseMode === 'auto' && !isLocalOllama
+                        ? 'Mô hình nhanh dùng cho trò chuyện thường'
+                        : 'Chọn mô hình phù hợp với tốc độ phản hồi bạn muốn'}
                     </span>
                   </div>
                   <div className="bh-setting-row-control">
@@ -912,7 +1018,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     >
                       {modelOptions.map((model) => (
                         <option key={model} value={model}>
-                          {model}
+                          {formatModelOptionLabel(model)}
                         </option>
                       ))}
                     </select>
@@ -947,6 +1053,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                             baseUrl: selectedBaseUrl,
                             modelId: selectedModel,
                             disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
+                            extraConfig: {
+                              response_mode: responseMode,
+                              fast_model_id: selectedModel,
+                              deep_model_id: isLocalOllama ? selectedModel : selectedDeepModel,
+                            },
                           });
                         }}
                       >
@@ -956,6 +1067,31 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     )}
                   </div>
                 </div>
+
+                {responseMode === 'auto' && !isLocalOllama && (
+                  <div className="bh-setting-row">
+                    <div className="bh-setting-row-copy">
+                      <span className="bh-setting-row-title">Mô hình suy nghĩ sâu</span>
+                      <span className="bh-setting-row-sub">
+                        Tự kích hoạt cho câu khó, code/toán hoặc tâm sự cần an ủi kỹ
+                      </span>
+                    </div>
+                    <div className="bh-setting-row-control">
+                      <select
+                        className="bh-inline-select"
+                        aria-label="Mô hình suy nghĩ sâu"
+                        value={selectedDeepModel}
+                        onChange={(e) => setSelectedDeepModel(e.target.value)}
+                      >
+                        {deepModelOptions.map((model) => (
+                          <option key={model} value={model}>
+                            {formatModelOptionLabel(model)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
 
                 {isLocalOllama ? (
                   <div className="bh-setting-row">
