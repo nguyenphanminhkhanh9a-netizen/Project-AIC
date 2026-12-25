@@ -259,7 +259,7 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
           <div className="bh-boot-hud-right">
             <span className="bh-boot-counter">{stepLabel}</span>
             <span className="bh-boot-variant-label">{BOOT_VARIANT_LABELS[variant]}</span>
-            <span ref={progressPctRef} className="bh-boot-pct" />
+            <span ref={progressPctRef} className="bh-boot-pct">04%</span>
           </div>
         </div>
       </div>

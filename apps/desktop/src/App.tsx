@@ -64,6 +64,7 @@ export function App() {
   const [bootRetryNonce, setBootRetryNonce] = useState(0);
   const [readyVisualKey, setReadyVisualKey] = useState<string | null>(null);
   const [vnFallbackReady, setVnFallbackReady] = useState(false);
+  const [vnSpriteFailed, setVnSpriteFailed] = useState(false);
   const [nullSpriteReady, setNullSpriteReady] = useState(false);
   const [bootVariantIdx] = useState<number>(() => {
     try {
@@ -200,6 +201,7 @@ export function App() {
     selectVnOutfit,
     cycleVnVariant,
     activeVnState,
+    vnRigFailed,
     mouthLevel,
     releaseSpriteUrl,
     sendMessage,
@@ -296,8 +298,24 @@ export function App() {
     };
   }, [activeVnState, bootDismissed, character?.render_mode, dataHydrated]);
 
+  const expectedVnKey =
+    character?.render_mode === 'vn_layered' && activeVnState
+      ? `${currentCharacterId}:${activeVnState.outfit_id}:${activeVnState.pose_id}:${activeVnState.body_path}`
+      : null;
+
   useEffect(() => {
-    if (bootDismissed || !dataHydrated || character?.render_mode === 'vn_layered' || spriteUrl !== null) {
+    setVnSpriteFailed(false);
+  }, [currentCharacterId, expectedVnKey]);
+
+  const vnFallbackAllowed = vnRigFailed || vnSpriteFailed || vnFallbackReady;
+
+  useEffect(() => {
+    if (
+      bootDismissed ||
+      !dataHydrated ||
+      (character?.render_mode === 'vn_layered' && !vnFallbackAllowed) ||
+      spriteUrl !== null
+    ) {
       setNullSpriteReady(false);
       return;
     }
@@ -307,18 +325,13 @@ export function App() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [bootDismissed, character?.render_mode, dataHydrated, spriteUrl]);
-
-  const expectedVnKey =
-    character?.render_mode === 'vn_layered' && activeVnState
-      ? `${currentCharacterId}:${activeVnState.outfit_id}:${activeVnState.pose_id}:${activeVnState.body_path}`
-      : null;
+  }, [bootDismissed, character?.render_mode, dataHydrated, spriteUrl, vnFallbackAllowed]);
 
   const visualReady = dataHydrated
     ? character?.render_mode === 'vn_layered'
-      ? expectedVnKey
-        ? readyVisualKey === expectedVnKey || (spriteUrl !== null && readyVisualKey === spriteUrl)
-        : vnFallbackReady
+      ? expectedVnKey && !vnSpriteFailed
+        ? readyVisualKey === expectedVnKey
+        : vnFallbackAllowed && (spriteUrl ? readyVisualKey === spriteUrl : nullSpriteReady)
       : spriteUrl
         ? readyVisualKey === spriteUrl
         : nullSpriteReady
@@ -728,6 +741,7 @@ export function App() {
           characterName={characterName}
           spriteUrl={spriteUrl}
           vnState={activeVnState}
+          preferVnLayered={character?.render_mode === 'vn_layered' && !vnRigFailed}
           isSpeaking={isSpeakingAudio}
           mouthLevel={mouthLevel}
           emotionLabel={activePreset.labelVi}
@@ -739,6 +753,7 @@ export function App() {
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={releaseSpriteUrl}
           onVisualReady={handleStageVisualReady}
+          onVnLoadError={() => setVnSpriteFailed(true)}
           adaptiveLightingEnabled={adaptiveLightingEnabled}
           activeMusic={activeTab === 'stage' ? activeMusic : null}
           musicPlaybackState={musicPlaybackState}

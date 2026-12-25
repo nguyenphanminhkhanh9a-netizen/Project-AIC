@@ -310,10 +310,15 @@ fn apply_overlay_flags(overlay: &WebviewWindow, state: &OverlayState) -> Result<
 }
 
 #[tauri::command]
-fn get_sidecar_connection(
+async fn get_sidecar_connection(
     manager: tauri::State<'_, Arc<SidecarManager>>,
 ) -> Result<SidecarConnectionInfo, String> {
-    manager.get_connection()
+    let manager_arc = Arc::clone(manager.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        manager_arc.wait_for_connection(std::time::Duration::from_secs(25))
+    })
+    .await
+    .map_err(|err| format!("Lỗi luồng chờ sidecar: {}", err))?
 }
 
 #[tauri::command]
@@ -322,10 +327,13 @@ fn get_sidecar_status(manager: tauri::State<'_, Arc<SidecarManager>>) -> Sidecar
 }
 
 #[tauri::command]
-fn restart_sidecar(
+async fn restart_sidecar(
     manager: tauri::State<'_, Arc<SidecarManager>>,
 ) -> Result<SidecarConnectionInfo, String> {
-    manager.restart()
+    let manager_arc = Arc::clone(manager.inner());
+    tauri::async_runtime::spawn_blocking(move || manager_arc.restart())
+        .await
+        .map_err(|err| format!("Lỗi luồng khởi động lại sidecar: {}", err))?
 }
 
 #[tauri::command]
@@ -815,8 +823,8 @@ pub fn run() {
         .manage(overlay_drag_ctx)
         .setup(move |app| {
             // Single shared Python sidecar for both Main Window and Character Overlay.
-            // Non-fatal on startup error so Main Window opens with a diagnostic banner.
-            let _ = setup_manager.start();
+            // Starts asynchronously in background so Win32 message loop never freezes.
+            setup_manager.start_in_background();
             setup_updater.init_from_app(app.handle());
 
             let loaded_audio_prefs = load_audio_prefs(app.handle());

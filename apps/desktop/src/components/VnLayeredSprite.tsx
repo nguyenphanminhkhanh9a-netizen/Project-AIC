@@ -45,6 +45,26 @@ function shouldIdleDecay(vnState: VnRenderState): boolean {
   return vnState.emotion === 'happy' && vnState.intensity >= 0.7;
 }
 
+function supportsImageDecode(): boolean {
+  return (
+    typeof HTMLImageElement !== 'undefined' &&
+    typeof HTMLImageElement.prototype.decode === 'function'
+  );
+}
+
+async function predecodeBlobUrl(url: string): Promise<void> {
+  if (typeof Image === 'undefined') {
+    return;
+  }
+  const img = new Image();
+  img.src = url;
+  try {
+    await img.decode();
+  } catch {
+    // Fallback to browser <img> decode on render if synthetic blob decode fails
+  }
+}
+
 export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   vnState,
   characterId,
@@ -96,6 +116,9 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   const lastReportedLightingKeyRef = useRef<string | null>(null);
   const lastReportedReadyKeyRef = useRef<string | null>(null);
   const currentBodyImgRef = useRef<HTMLImageElement | null>(null);
+  const hasRevealedInitialRef = useRef(false);
+  const readyRaf1Ref = useRef<number | null>(null);
+  const readyRaf2Ref = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
   const safeRevokeUrl = useCallback((url: string) => {
@@ -215,18 +238,33 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   const commitPoseSwapRef = useRef(commitPoseSwap);
   commitPoseSwapRef.current = commitPoseSwap;
 
-  // Preload all pose assets for zero-flicker eye/mouth switching (keyed on stable primitive preloadKey)
+  // Preload all pose assets in 2 stages: Critical-3 first, then secondary frames in background
   useEffect(() => {
     let cancelled = false;
     const activeState = vnStateRef.current;
-    const paths = new Set<string>([
-      activeState.body_path,
-      ...activeState.eye_paths,
-      ...activeState.mouth_paths,
+
+    const criticalPaths: string[] = [];
+    const pushUnique = (list: string[], rel: string | undefined) => {
+      if (rel && !list.includes(rel)) {
+        list.push(rel);
+      }
+    };
+    pushUnique(criticalPaths, activeState.body_path);
+    pushUnique(criticalPaths, activeState.eye_paths[0]);
+    pushUnique(criticalPaths, activeState.mouth_paths[0]);
+
+    const secondaryPaths: string[] = [];
+    for (const rel of [
+      ...activeState.eye_paths.slice(1),
+      ...activeState.mouth_paths.slice(1),
       ...(activeState.neutral_eye_paths ?? []),
       ...(activeState.neutral_mouth_paths ?? []),
       ...(activeState.pose_preload_paths ?? []),
-    ]);
+    ]) {
+      if (rel && !criticalPaths.includes(rel)) {
+        pushUnique(secondaryPaths, rel);
+      }
+    }
 
     let poseMap = poseCacheRef.current.get(poseKey);
     if (!poseMap) {
@@ -236,52 +274,71 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       touchPoseLru(poseKey);
     }
 
-    const missing = Array.from(paths).filter((rel) => rel && !poseMap?.has(rel));
-    if (missing.length === 0) {
+    const fetchAndStore = async (relPath: string, isCritical: boolean) => {
+      try {
+        const blob = await loadVnAssetBlob(characterId, relPath);
+        const url = URL.createObjectURL(blob);
+        if (supportsImageDecode()) {
+          await predecodeBlobUrl(url);
+        }
+        if (cancelled || !mountedRef.current) {
+          safeRevokeUrl(url);
+          return;
+        }
+        const activeMap = poseCacheRef.current.get(poseKey);
+        if (!activeMap) {
+          safeRevokeUrl(url);
+          return;
+        }
+        const prevUrl = activeMap.get(relPath);
+        if (prevUrl) {
+          safeRevokeUrl(prevUrl);
+        }
+        activeMap.set(relPath, url);
+        setAssetVersion((v) => v + 1);
+
+        const pending = pendingNextShellRef.current;
+        if (pending && pending.poseKey === poseKey && isPoseReady(poseKey, pending.vnState)) {
+          pendingNextShellRef.current = null;
+          commitPoseSwapRef.current(pending);
+        }
+      } catch {
+        if (isCritical && !cancelled && relPath === activeState.body_path) {
+          if (pendingNextShellRef.current?.poseKey === poseKey) {
+            pendingNextShellRef.current = null;
+          }
+          loadErrorCbRef.current?.();
+        }
+      }
+    };
+
+    const criticalMissing = criticalPaths.filter((rel) => !poseMap?.has(rel));
+    const secondaryMissing = secondaryPaths.filter((rel) => !poseMap?.has(rel));
+
+    if (criticalMissing.length === 0) {
       const pending = pendingNextShellRef.current;
       if (pending && pending.poseKey === poseKey && isPoseReady(poseKey, pending.vnState)) {
         pendingNextShellRef.current = null;
         commitPoseSwapRef.current(pending);
       }
-      return;
+      if (secondaryMissing.length > 0) {
+        void Promise.all(secondaryMissing.map((relPath) => fetchAndStore(relPath, false)));
+      }
+      return () => {
+        cancelled = true;
+      };
     }
 
-    void Promise.all(
-      missing.map(async (relPath) => {
-        try {
-          const blob = await loadVnAssetBlob(characterId, relPath);
-          const url = URL.createObjectURL(blob);
-          if (cancelled || !mountedRef.current) {
-            safeRevokeUrl(url);
-            return;
-          }
-          const activeMap = poseCacheRef.current.get(poseKey);
-          if (!activeMap) {
-            safeRevokeUrl(url);
-            return;
-          }
-          const prevUrl = activeMap.get(relPath);
-          if (prevUrl) {
-            safeRevokeUrl(prevUrl);
-          }
-          activeMap.set(relPath, url);
-          setAssetVersion((v) => v + 1);
-
-          const pending = pendingNextShellRef.current;
-          if (pending && pending.poseKey === poseKey && isPoseReady(poseKey, pending.vnState)) {
-            pendingNextShellRef.current = null;
-            commitPoseSwapRef.current(pending);
-          }
-        } catch {
-          if (!cancelled && relPath === activeState.body_path) {
-            if (pendingNextShellRef.current?.poseKey === poseKey) {
-              pendingNextShellRef.current = null;
-            }
-            loadErrorCbRef.current?.();
-          }
-        }
-      }),
-    );
+    void Promise.all(criticalMissing.map((relPath) => fetchAndStore(relPath, true))).then(() => {
+      if (cancelled || !mountedRef.current || secondaryMissing.length === 0) {
+        return;
+      }
+      const activeMap = poseCacheRef.current.get(poseKey);
+      const remainingSecondary = secondaryMissing.filter((rel) => !activeMap?.has(rel));
+      if (remainingSecondary.length > 0) {
+        void Promise.all(remainingSecondary.map((relPath) => fetchAndStore(relPath, false)));
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -494,6 +551,27 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   const currentBodySrc = resolveUrl(currentShell.poseKey, currentShell.vnState.body_path);
   const currentPoseBlobsReady = isPoseReady(currentShell.poseKey, currentShell.vnState);
 
+  if (currentPoseBlobsReady) {
+    hasRevealedInitialRef.current = true;
+  }
+
+  useEffect(() => {
+    hasRevealedInitialRef.current = false;
+  }, [characterId]);
+
+  const cancelReadyRafs = useCallback(() => {
+    if (readyRaf1Ref.current !== null) {
+      window.cancelAnimationFrame(readyRaf1Ref.current);
+      readyRaf1Ref.current = null;
+    }
+    if (readyRaf2Ref.current !== null) {
+      window.cancelAnimationFrame(readyRaf2Ref.current);
+      readyRaf2Ref.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => cancelReadyRafs(), [cancelReadyRafs]);
+
   const reportCurrentVisualReady = useCallback(() => {
     if (!currentPoseBlobsReady) {
       return;
@@ -519,6 +597,28 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     [currentReadyKey],
   );
 
+  const scheduleAtomicVisualReady = useCallback(
+    (imgEl: HTMLImageElement | null) => {
+      if (!currentPoseBlobsReady) {
+        return;
+      }
+      reportLightingSource(imgEl);
+      if (!supportsImageDecode()) {
+        reportCurrentVisualReady();
+        return;
+      }
+      cancelReadyRafs();
+      readyRaf1Ref.current = window.requestAnimationFrame(() => {
+        readyRaf1Ref.current = null;
+        readyRaf2Ref.current = window.requestAnimationFrame(() => {
+          readyRaf2Ref.current = null;
+          reportCurrentVisualReady();
+        });
+      });
+    },
+    [cancelReadyRafs, currentPoseBlobsReady, reportCurrentVisualReady, reportLightingSource],
+  );
+
   useEffect(() => {
     if (!currentBodySrc) {
       return;
@@ -534,17 +634,20 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       return;
     }
     const imgEl = currentBodyImgRef.current;
-    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
-      reportCurrentVisualReady();
-      return;
+    if ((imgEl && imgEl.complete && imgEl.naturalWidth > 0) || !supportsImageDecode()) {
+      scheduleAtomicVisualReady(imgEl);
+      return () => {
+        cancelReadyRafs();
+      };
     }
     const fallbackTimer = window.setTimeout(() => {
-      reportCurrentVisualReady();
-    }, 300);
+      scheduleAtomicVisualReady(currentBodyImgRef.current);
+    }, 1200);
     return () => {
       window.clearTimeout(fallbackTimer);
+      cancelReadyRafs();
     };
-  }, [currentBodySrc, currentPoseBlobsReady, reportCurrentVisualReady]);
+  }, [cancelReadyRafs, currentBodySrc, currentPoseBlobsReady, scheduleAtomicVisualReady]);
 
   const renderShell = (shell: ShellSnapshot, shellRole: 'current' | 'outgoing') => {
     const state = shell.vnState;
@@ -568,10 +671,18 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     const shellAnimationClasses = isCurrent
       ? `vn-breathe ${motionClass}`.trim()
       : '';
+    const isInitialHidden =
+      isCurrent &&
+      !outgoingShell &&
+      !hasRevealedInitialRef.current &&
+      !isPoseReady(shell.poseKey, shell.vnState);
+
     const shellStateClass = isCurrent
-      ? outgoingShell && !fadingIn
-        ? 'vn-layered-shell--entering'
-        : 'vn-layered-shell--visible'
+      ? isInitialHidden
+        ? 'vn-layered-shell--loading'
+        : outgoingShell && !fadingIn
+          ? 'vn-layered-shell--entering'
+          : 'vn-layered-shell--visible'
       : fadingIn
         ? 'vn-layered-shell--fading-out'
         : 'vn-layered-shell--visible';
@@ -602,8 +713,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
             onLoad={
               isCurrent
                 ? (e) => {
-                    reportCurrentVisualReady();
-                    reportLightingSource(e.currentTarget);
+                    scheduleAtomicVisualReady(e.currentTarget);
                   }
                 : undefined
             }

@@ -143,6 +143,7 @@ export function startBootCanvasEngine(
   let height = window.innerHeight || 720;
   let targetProgress = 0.34;
   let displayProgress = 0.04;
+  let lastReportedPct = 4;
   let rafId = 0;
   let destroyed = false;
   let lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -207,14 +208,27 @@ export function startBootCanvasEngine(
     lastTs = now;
     t += dt;
 
-    const driftTarget =
-      targetProgress < 0.96
-        ? Math.min(0.95, targetProgress + Math.sin(t * 0.9) * 0.015 + 0.04)
-        : targetProgress;
-    const damp = 1 - Math.exp(-dt * 3.4);
-    displayProgress += (driftTarget - displayProgress) * damp;
+    const ceiling =
+      targetProgress >= 0.96
+        ? 1.0
+        : targetProgress >= 0.9
+          ? 0.95
+          : targetProgress >= 0.65
+            ? 0.78
+            : 0.44;
+    let nextProgress = displayProgress;
+    if (displayProgress < targetProgress - 0.005) {
+      const damp = 1 - Math.exp(-dt * 3.4);
+      nextProgress = displayProgress + (targetProgress - displayProgress) * damp;
+    } else if (displayProgress < ceiling) {
+      const creep = 1 - Math.exp(-dt * 0.28);
+      nextProgress = displayProgress + (ceiling - displayProgress) * creep;
+    }
+    displayProgress = Math.max(displayProgress, Math.min(ceiling, nextProgress));
     const p = Math.max(0, Math.min(1, displayProgress));
-    options.onProgressPercent?.(Math.round(p * 100));
+    const pct = Math.max(lastReportedPct, Math.round(p * 100));
+    lastReportedPct = pct;
+    options.onProgressPercent?.(pct);
 
     const mouseDamp = 1 - Math.exp(-dt * 5.0);
     mouse.x += (mouse.tx - mouse.x) * mouseDamp;

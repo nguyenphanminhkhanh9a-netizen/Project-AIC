@@ -561,6 +561,7 @@ export interface UseSidecarSessionResult {
   ) => Promise<CharacterSummary>;
   cycleVnVariant: () => void;
   activeVnState: VnRenderState | null;
+  vnRigFailed: boolean;
   mouthLevel: MouthLevel;
   releaseSpriteUrl: (url: string) => void;
   sendMessage: (text: string) => void;
@@ -623,6 +624,7 @@ export function useSidecarSession(
   const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
   const [mouthLevel, setMouthLevel] = useState<MouthLevel>(0);
   const [activeVnState, setActiveVnState] = useState<VnRenderState | null>(null);
+  const [vnRigFailed, setVnRigFailed] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [lastTurnLatency, setLastTurnLatency] = useState<TurnLatencyMetrics | null>(null);
   const [turnCompletedCount, setTurnCompletedCount] = useState<number>(0);
@@ -1674,6 +1676,18 @@ export function useSidecarSession(
       setActiveCharacterId(resolvedCharId);
       characterRef.current = primaryCharacter;
       const charDisplayName = primaryCharacter?.display_name ?? 'Nakano Miku';
+      setVnRigFailed(false);
+
+      const songsPromise =
+        api && typeof api.getCharacterSongs === 'function'
+          ? api.getCharacterSongs(resolvedCharId).catch(() => null)
+          : Promise.resolve(null);
+      const vnRigPromise =
+        api &&
+        primaryCharacter?.render_mode === 'vn_layered' &&
+        typeof api.getCharacterVnRig === 'function'
+          ? api.getCharacterVnRig(resolvedCharId).catch(() => null)
+          : Promise.resolve(null);
 
       const preserveConversation = options?.preserveConversation ?? false;
       const startFreshSession = enableAudioPlaybackRef.current && !preserveConversation;
@@ -1703,10 +1717,14 @@ export function useSidecarSession(
         setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
         setSubtitleRevision((r) => r + 1);
 
-        const journalRes =
+        const [journalRes, songRes, rig] = await Promise.all([
           typeof api.getCharacterJournal === 'function'
-            ? await api.getCharacterJournal(resolvedCharId, 300).catch(() => null)
-            : null;
+            ? api.getCharacterJournal(resolvedCharId, 300).catch(() => null)
+            : Promise.resolve(null),
+          songsPromise,
+          vnRigPromise,
+        ]);
+
         if (
           journalRes &&
           Array.isArray(journalRes.messages) &&
@@ -1717,6 +1735,50 @@ export function useSidecarSession(
               .map((m) => mapStoredMessageToHistoryEntry(m, charDisplayName))
               .reverse(),
           );
+        }
+
+        if (songRes && isMountedRef.current && activeCharacterIdRef.current === resolvedCharId) {
+          const vol = songRes?.settings?.music_volume;
+          if (typeof vol === 'number' && Number.isFinite(vol)) {
+            const clamped = Math.max(0, Math.min(1, vol));
+            musicVolumeRef.current = clamped;
+            musicPlayerRef.current?.setVolume(clamped);
+            setMusicPlaybackState((prev) =>
+              Math.abs(prev.volume - clamped) < 1e-6 ? prev : { ...prev, volume: clamped },
+            );
+          }
+        }
+
+        if (
+          primaryCharacter?.render_mode === 'vn_layered' &&
+          typeof api.getCharacterVnRig === 'function'
+        ) {
+          if (rig && isMountedRef.current && activeCharacterIdRef.current === resolvedCharId) {
+            activeVnRigRef.current = rig;
+            const initialVn = buildInitialVnStateFromRig(
+              rig,
+              activeEmotionRef.current,
+              MOOD_PRESETS[activeEmotionRef.current].intensity,
+              primaryCharacter.active_vn_outfit,
+              primaryCharacter.vn_schedule_enabled,
+            );
+            if (initialVn) {
+              setActiveVnState(initialVn);
+              setVnRigFailed(false);
+            } else {
+              activeVnRigRef.current = null;
+              setActiveVnState(null);
+              setVnRigFailed(true);
+            }
+          } else if (isMountedRef.current && activeCharacterIdRef.current === resolvedCharId) {
+            activeVnRigRef.current = null;
+            setActiveVnState(null);
+            setVnRigFailed(true);
+          }
+        } else {
+          activeVnRigRef.current = null;
+          setActiveVnState(null);
+          setVnRigFailed(false);
         }
 
         connectSessionWs(conn, effectiveConversationId, charDisplayName);
@@ -1731,11 +1793,13 @@ export function useSidecarSession(
           updatedAt: Date.now(),
         });
       } else {
-        const [messagesRes, journalRes] = await Promise.all([
+        const [messagesRes, journalRes, songRes, rig] = await Promise.all([
           api.getConversationMessages(effectiveConversationId).catch(() => null),
           typeof api.getCharacterJournal === 'function'
             ? api.getCharacterJournal(resolvedCharId, 300).catch(() => null)
             : Promise.resolve(null),
+          songsPromise,
+          vnRigPromise,
         ]);
 
         if (
@@ -1775,40 +1839,23 @@ export function useSidecarSession(
           setHistory([]);
         }
 
-        connectSessionWs(conn, effectiveConversationId, charDisplayName);
-      }
+        if (songRes && isMountedRef.current && activeCharacterIdRef.current === resolvedCharId) {
+          const vol = songRes?.settings?.music_volume;
+          if (typeof vol === 'number' && Number.isFinite(vol)) {
+            const clamped = Math.max(0, Math.min(1, vol));
+            musicVolumeRef.current = clamped;
+            musicPlayerRef.current?.setVolume(clamped);
+            setMusicPlaybackState((prev) =>
+              Math.abs(prev.volume - clamped) < 1e-6 ? prev : { ...prev, volume: clamped },
+            );
+          }
+        }
 
-      if (api && typeof api.getCharacterSongs === 'function') {
-        void api
-          .getCharacterSongs(resolvedCharId)
-          .then((songRes) => {
-            if (!isMountedRef.current || activeCharacterIdRef.current !== resolvedCharId) {
-              return;
-            }
-            const vol = songRes?.settings?.music_volume;
-            if (typeof vol === 'number' && Number.isFinite(vol)) {
-              const clamped = Math.max(0, Math.min(1, vol));
-              musicVolumeRef.current = clamped;
-              musicPlayerRef.current?.setVolume(clamped);
-              setMusicPlaybackState((prev) =>
-                Math.abs(prev.volume - clamped) < 1e-6 ? prev : { ...prev, volume: clamped },
-              );
-            }
-          })
-          .catch(() => {});
-      }
-
-      if (
-        api &&
-        primaryCharacter?.render_mode === 'vn_layered' &&
-        typeof api.getCharacterVnRig === 'function'
-      ) {
-        void api
-          .getCharacterVnRig(resolvedCharId)
-          .then((rig) => {
-            if (!isMountedRef.current || activeCharacterIdRef.current !== resolvedCharId) {
-              return;
-            }
+        if (
+          primaryCharacter?.render_mode === 'vn_layered' &&
+          typeof api.getCharacterVnRig === 'function'
+        ) {
+          if (rig && isMountedRef.current && activeCharacterIdRef.current === resolvedCharId) {
             activeVnRigRef.current = rig;
             const initialVn = buildInitialVnStateFromRig(
               rig,
@@ -1819,17 +1866,24 @@ export function useSidecarSession(
             );
             if (initialVn) {
               setActiveVnState(initialVn);
-            }
-          })
-          .catch(() => {
-            if (isMountedRef.current && activeCharacterIdRef.current === resolvedCharId) {
+              setVnRigFailed(false);
+            } else {
               activeVnRigRef.current = null;
               setActiveVnState(null);
+              setVnRigFailed(true);
             }
-          });
-      } else {
-        activeVnRigRef.current = null;
-        setActiveVnState(null);
+          } else if (isMountedRef.current && activeCharacterIdRef.current === resolvedCharId) {
+            activeVnRigRef.current = null;
+            setActiveVnState(null);
+            setVnRigFailed(true);
+          }
+        } else {
+          activeVnRigRef.current = null;
+          setActiveVnState(null);
+          setVnRigFailed(false);
+        }
+
+        connectSessionWs(conn, effectiveConversationId, charDisplayName);
       }
     },
     [cleanupAndRefreshConversations, connectSessionWs, restoreVisualFromMessages],
@@ -2107,6 +2161,7 @@ export function useSidecarSession(
         targetPack?.render_mode === 'vn_layered' &&
         typeof api.getCharacterVnRig === 'function'
       ) {
+        setVnRigFailed(false);
         void api
           .getCharacterVnRig(characterId)
           .then((rig) => {
@@ -2123,17 +2178,24 @@ export function useSidecarSession(
             );
             if (initialVn) {
               setActiveVnState(initialVn);
+              setVnRigFailed(false);
+            } else {
+              activeVnRigRef.current = null;
+              setActiveVnState(null);
+              setVnRigFailed(true);
             }
           })
           .catch(() => {
             if (isMountedRef.current && activeCharacterIdRef.current === characterId) {
               activeVnRigRef.current = null;
               setActiveVnState(null);
+              setVnRigFailed(true);
             }
           });
       } else {
         activeVnRigRef.current = null;
         setActiveVnState(null);
+        setVnRigFailed(false);
       }
     },
     [cleanupAndRefreshConversations, connectSessionWs, notifyPlaceholder, stopAudio, stopMusic],
@@ -2592,6 +2654,7 @@ export function useSidecarSession(
       const updated = await api.setCharacterVnPackPath(targetCharId, path);
       applyUpdatedCharacterSummary(updated);
 
+      setVnRigFailed(false);
       if (updated.render_mode === 'vn_layered' && typeof api.getCharacterVnRig === 'function') {
         const rig = await api.getCharacterVnRig(targetCharId);
         activeVnRigRef.current = rig;
@@ -2605,6 +2668,7 @@ export function useSidecarSession(
           updated.vn_schedule_enabled,
         );
         setActiveVnState(nextVn);
+        setVnRigFailed(!nextVn);
         if (nextVn) {
           wsRef.current?.sendVisualState({
             character_id: targetCharId,
@@ -2638,6 +2702,7 @@ export function useSidecarSession(
       const updated = await api.importCharacterVnPackArchive(targetCharId, file);
       applyUpdatedCharacterSummary(updated);
 
+      setVnRigFailed(false);
       if (updated.render_mode === 'vn_layered' && typeof api.getCharacterVnRig === 'function') {
         const rig = await api.getCharacterVnRig(targetCharId);
         activeVnRigRef.current = rig;
@@ -2651,6 +2716,7 @@ export function useSidecarSession(
           updated.vn_schedule_enabled,
         );
         setActiveVnState(nextVn);
+        setVnRigFailed(!nextVn);
         if (nextVn) {
           wsRef.current?.sendVisualState({
             character_id: targetCharId,
@@ -2976,6 +3042,7 @@ export function useSidecarSession(
     selectVnOutfit,
     cycleVnVariant,
     activeVnState,
+    vnRigFailed,
     mouthLevel,
     releaseSpriteUrl,
     sendMessage,

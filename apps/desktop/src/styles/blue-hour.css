@@ -1272,13 +1272,10 @@ body {
 /* ---------- 6. Bottom-Left Quiet Music Strip (Fixed Bottom-Left in Both Film & Chat Modes) ---------- */
 .stage-workspace .music-disc-idle-anchor,
 .stage-workspace .music-disc-widget,
-.stage-workspace .music-disc-collapsed-badge,
 .stage-workspace--centered .music-disc-idle-anchor,
 .stage-workspace--centered .music-disc-widget,
-.stage-workspace--centered .music-disc-collapsed-badge,
 .stage-workspace--messenger .music-disc-idle-anchor,
-.stage-workspace--messenger .music-disc-widget,
-.stage-workspace--messenger .music-disc-collapsed-badge {
+.stage-workspace--messenger .music-disc-widget {
   position: fixed;
   left: 24px;
   right: auto;
@@ -1419,6 +1416,10 @@ body {
 .music-disc-mini-trigger,
 .music-disc-collapsed-badge {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   width: 48px;
   height: 48px;
   border-radius: 50%;
@@ -1434,6 +1435,20 @@ body {
   color: #f6f8fc;
   box-shadow: none;
   transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+}
+
+.stage-workspace .music-disc-collapsed-badge,
+.stage-workspace--centered .music-disc-collapsed-badge,
+.stage-workspace--messenger .music-disc-collapsed-badge {
+  position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
 }
 
 .music-disc-mini-trigger::before {
@@ -1505,6 +1520,155 @@ body {
   justify-content: center;
   background: rgba(236, 239, 244, 0.16);
   color: var(--text-primary);
+}
+
+/* ── V4 Two-Layer Vinyl Disc + Tonearm (PR #86) ── */
+.bh-music-vinyl-v4 {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.bh-music-vinyl-shell {
+  position: relative;
+  display: block;
+  border-radius: 50%;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid rgba(236, 239, 244, 0.3);
+  background: #060b14;
+  box-shadow: none;
+}
+
+.bh-music-vinyl-shell--lg {
+  width: 50px;
+  height: 50px;
+}
+
+.bh-music-vinyl-shell--sm {
+  width: 28px;
+  height: 28px;
+}
+
+.bh-music-vinyl-shell--badge {
+  width: 32px;
+  height: 32px;
+}
+
+.bh-music-vinyl-rotor {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  will-change: transform;
+  background:
+    repeating-radial-gradient(
+      circle at center,
+      rgba(236, 239, 244, 0) 0 1.9px,
+      rgba(236, 239, 244, 0.068) 2.1px 2.6px
+    ),
+    radial-gradient(circle at center, #0f182a 0%, #070c16 68%, #050912 100%);
+  animation: music-disc-spin 10s linear infinite;
+  animation-play-state: running;
+}
+
+.bh-music-vinyl-rotor::before {
+  content: '';
+  position: absolute;
+  inset: 14%;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  border-top-color: rgba(236, 242, 252, 0.32);
+  border-right-color: rgba(236, 242, 252, 0.08);
+  pointer-events: none;
+}
+
+.bh-music-vinyl-v4.is-paused .bh-music-vinyl-rotor,
+.bh-music-vinyl-shell.is-paused .bh-music-vinyl-rotor {
+  animation-play-state: paused;
+}
+
+.bh-music-vinyl-label {
+  position: relative;
+  z-index: 2;
+  width: 34%;
+  height: 34%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #1d2b44, #0d1526 80%);
+  border: 1px solid rgba(236, 239, 244, 0.3);
+  display: grid;
+  place-items: center;
+}
+
+.bh-music-vinyl-label::after {
+  content: '';
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: rgba(236, 242, 252, 0.72);
+  transform: translateX(-50%);
+}
+
+.bh-music-vinyl-spindle {
+  display: block;
+  width: 36%;
+  height: 36%;
+  border-radius: 50%;
+  background: #f4f7fc;
+}
+
+.bh-music-vinyl-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(
+    from 30deg,
+    rgba(224, 238, 255, 0.25) 0deg,
+    rgba(12, 19, 34, 0.04) 40deg,
+    rgba(8, 13, 24, 0) 136deg,
+    rgba(212, 230, 254, 0.19) 182deg,
+    rgba(12, 19, 34, 0.04) 226deg,
+    rgba(8, 13, 24, 0) 320deg,
+    rgba(224, 238, 255, 0.25) 360deg
+  );
+}
+
+.bh-music-tonearm {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 4;
+}
+
+.bh-music-tonearm-pivot {
+  transform-box: view-box;
+  transform-origin: 46px 7.5px;
+  transform: rotate(0deg);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bh-music-vinyl-v4.is-paused .bh-music-tonearm-pivot {
+  transform: rotate(-23deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bh-music-vinyl-rotor {
+    animation: none;
+  }
+
+  .bh-music-tonearm-pivot {
+    transition: none;
+  }
 }
 
 @keyframes bhMusicMorphIn {

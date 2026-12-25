@@ -233,9 +233,9 @@ describe('Single-Owner Audio Playback & TTS Settings (M1 Task 1.3)', () => {
     await waitFor(() => {
       expect(audioFetchCalls).toHaveLength(1);
       expect(MockAudioElement.instances).toHaveLength(1);
+      expect(MockAudioElement.instances[0].play).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('speaking-waveform').className).toContain('waveform--speaking');
     });
-    expect(MockAudioElement.instances[0].play).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('speaking-waveform').className).toContain('waveform--speaking');
 
     // Simulate audio playback end -> stops waveform & revokes object URL
     MockAudioElement.instances[0].onended?.();

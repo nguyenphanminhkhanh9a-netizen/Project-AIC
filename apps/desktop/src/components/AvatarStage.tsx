@@ -9,6 +9,7 @@ export interface AvatarStageProps {
   emotionLabel: string;
   spriteUrl: string | null;
   vnState?: VnRenderState | null;
+  preferVnLayered?: boolean;
   isSpeaking?: boolean;
   mouthLevel?: MouthLevel;
   transitionMs?: number;
@@ -19,6 +20,7 @@ export interface AvatarStageProps {
   onPreviousUrlReleased?: (url: string) => void;
   onIdleDecay?: () => void;
   onVisualReady?: (key: string) => void;
+  onVnLoadError?: () => void;
   onLightingSourceReady?: (img: HTMLImageElement, cacheKey: string) => void;
 }
 
@@ -33,6 +35,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   emotionLabel,
   spriteUrl,
   vnState = null,
+  preferVnLayered = false,
   isSpeaking = false,
   mouthLevel = 0,
   transitionMs = 260,
@@ -43,6 +46,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   onPreviousUrlReleased,
   onIdleDecay,
   onVisualReady,
+  onVnLoadError,
   onLightingSourceReady,
 }) => {
   const [vnFailedKey, setVnFailedKey] = useState<string | null>(null);
@@ -72,12 +76,19 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         mouthLevel={mouthLevel}
         loadVnAssetBlob={loadVnAssetBlob}
         draggable={draggable}
-        onLoadError={() => setVnFailedKey(vnStateKey)}
+        onLoadError={() => {
+          setVnFailedKey(vnStateKey);
+          onVnLoadError?.();
+        }}
         onIdleDecay={onIdleDecay}
         onVisualReady={onVisualReady}
         onLightingSourceReady={onLightingSourceReady}
       />
     );
+  }
+
+  if (preferVnLayered && !vnState && vnFailedKey === null) {
+    return null;
   }
 
   if (spriteUrl) {

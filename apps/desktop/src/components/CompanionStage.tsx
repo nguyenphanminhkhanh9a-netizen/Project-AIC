@@ -28,6 +28,7 @@ interface CompanionStageProps {
   characterName: string;
   spriteUrl: string | null;
   vnState?: VnRenderState | null;
+  preferVnLayered?: boolean;
   isSpeaking?: boolean;
   mouthLevel?: MouthLevel;
   emotionLabel: string;
@@ -39,6 +40,7 @@ interface CompanionStageProps {
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onPreviousUrlReleased?: (url: string) => void;
   onVisualReady?: (key: string) => void;
+  onVnLoadError?: () => void;
   adaptiveLightingEnabled?: boolean;
   backdropLuminance?: number | null;
   activeMusic?: ActiveMusicState | null;
@@ -59,6 +61,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   characterName,
   spriteUrl,
   vnState = null,
+  preferVnLayered = false,
   isSpeaking = false,
   mouthLevel = 0,
   emotionLabel,
@@ -70,6 +73,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   loadVnAssetBlob,
   onPreviousUrlReleased,
   onVisualReady,
+  onVnLoadError,
   adaptiveLightingEnabled = true,
   backdropLuminance = null,
   activeMusic = null,
@@ -266,6 +270,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           emotionLabel={emotionLabel}
           spriteUrl={spriteUrl}
           vnState={vnState}
+          preferVnLayered={preferVnLayered}
           isSpeaking={isSpeaking}
           mouthLevel={mouthLevel}
           className="character-sprite-img"
@@ -273,6 +278,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={onPreviousUrlReleased}
           onVisualReady={onVisualReady}
+          onVnLoadError={onVnLoadError}
           onLightingSourceReady={handleLightingSourceReady}
           fallbackNode={
             <div className="character-fallback-card">

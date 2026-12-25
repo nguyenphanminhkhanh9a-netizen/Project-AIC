@@ -1310,6 +1310,7 @@
 
 .bh-boot-progress-fill {
   display: block;
+  width: 4%;
   height: 100%;
   background: linear-gradient(90deg, rgba(164, 194, 238, 0.45), #f6f9ff);
 }
