@@ -79,6 +79,10 @@ class Settings(BaseSettings):
         default=None,
         description="Optional override path for runtime custom character assets",
     )
+    custom_scenes_dir: str | None = Field(
+        default=None,
+        description="Optional override path for runtime custom scene backgrounds",
+    )
 
     # Database Storage: Local SQLite database file (Section 3.5 / Architecture Section 9)
     database_path: str = Field(

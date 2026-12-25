@@ -38,6 +38,7 @@ from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import db_manager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import ProviderProfileRepository
+from app.storage.scene_store import SceneStore
 
 logger = logging.getLogger("project_aic.backend")
 
@@ -207,6 +208,7 @@ def create_app() -> FastAPI:
     application.state.gemini_probe_transport = None
     application.state.gemini_llm_transport = None
     application.state.audio_store = EphemeralAudioStore()
+    application.state.scene_store = SceneStore()
     application.state.auto_warmup_onnx_on_boot = True
     application.state.onnx_warmup_task = None
     application.state.onnx_tts_cache = {}

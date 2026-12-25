@@ -19,6 +19,7 @@ import { StartupBootCurtain } from './components/StartupBootCurtain';
 import { TopGlassHeader } from './components/TopGlassHeader';
 import { useAppUpdater } from './hooks/useAppUpdater';
 import { useAudioOutputRoute } from './hooks/useAudioOutputRoute';
+import { useCustomScenes } from './hooks/useCustomScenes';
 import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
 import { useMemories } from './hooks/useMemories';
 import { useProactive } from './hooks/useProactive';
@@ -230,6 +231,24 @@ export function App() {
 
   const appUpdater = useAppUpdater();
   const audioOutput = useAudioOutputRoute();
+  const customSceneState = useCustomScenes(connection);
+  const { selectCustomScene } = customSceneState;
+  const [scrollToScenesNonce, setScrollToScenesNonce] = useState(0);
+
+  const handleSelectPresetScene = useCallback(
+    (preset: ScenePresetId) => {
+      selectCustomScene(null);
+      selectScene(preset);
+    },
+    [selectCustomScene, selectScene],
+  );
+
+  const handleSelectCustomScene = useCallback(
+    (sceneId: string) => {
+      selectCustomScene(sceneId);
+    },
+    [selectCustomScene],
+  );
   const shouldDuckMusicOnMicRef = useRef(audioOutput.shouldDuckMusicOnMic);
   const userSpeechActiveRef = useRef(false);
   shouldDuckMusicOnMicRef.current = audioOutput.shouldDuckMusicOnMic;
@@ -519,6 +538,12 @@ export function App() {
     [isCompactViewport],
   );
 
+  const handleOpenSceneManager = useCallback(() => {
+    setRightPanelCollapsed(true);
+    handleSelectTab('character');
+    setScrollToScenesNonce((n) => n + 1);
+  }, [handleSelectTab]);
+
   useEffect(() => {
     if (activeTab !== 'stage' || !chatCollapsed) {
       setRightPanelCollapsed(true);
@@ -755,6 +780,10 @@ export function App() {
           onVisualReady={handleStageVisualReady}
           onVnLoadError={() => setVnSpriteFailed(true)}
           adaptiveLightingEnabled={adaptiveLightingEnabled}
+          activeCustomScene={customSceneState.activeCustomScene}
+          customSceneMediaUrl={customSceneState.activeMediaUrl}
+          customSceneThumbUrl={customSceneState.activeThumbUrl}
+          liveSceneMotionEnabled={customSceneState.liveSceneMotionEnabled}
           activeMusic={activeTab === 'stage' ? activeMusic : null}
           musicPlaybackState={musicPlaybackState}
           connection={connection}
@@ -872,6 +901,8 @@ export function App() {
           isOnline={isSidecarOnline}
           activeMemoryCount={activeMemoryCount}
           activeScene={activeScene}
+          activeCustomSceneTitle={customSceneState.activeCustomScene?.title ?? null}
+          activeCustomSceneKind={customSceneState.activeCustomScene?.kind ?? null}
         />
 
         {activeTab === 'stage' && chatCollapsed && (
@@ -953,12 +984,22 @@ export function App() {
             activePreset={activePreset}
             activeAssetId={activeAssetId}
             activeScene={activeScene}
+            customScenes={customSceneState.customScenes}
+            activeCustomSceneId={customSceneState.activeCustomSceneId}
+            customSceneThumbUrls={customSceneState.thumbUrls}
+            liveSceneMotionEnabled={customSceneState.liveSceneMotionEnabled}
+            isUploadingScene={customSceneState.isUploading}
+            scrollToScenesNonce={scrollToScenesNonce}
             relationshipProfile={memoryState.relationshipProfile}
             onnxVoicePackStatus={onnxVoicePackStatus}
             onPreviewAsset={previewAsset}
             onSelectEmotion={selectEmotion}
             onSwitchCharacter={switchCharacter}
-            onSelectScene={selectScene}
+            onSelectScene={handleSelectPresetScene}
+            onSelectCustomScene={handleSelectCustomScene}
+            onUploadCustomScene={customSceneState.uploadScene}
+            onDeleteCustomScene={customSceneState.deleteScene}
+            onToggleLiveSceneMotion={customSceneState.setLiveSceneMotionEnabled}
             onLoadThumbnail={loadAssetThumbnail}
             onConfigureVnPackPath={configureVnPackPath}
             onImportVnPackArchive={importVnPackArchive}
@@ -1004,6 +1045,9 @@ export function App() {
         ) : chatCollapsed ? (
           <BlueHourRightPanel
             activeScene={activeScene}
+            customScenes={customSceneState.customScenes}
+            activeCustomSceneId={customSceneState.activeCustomSceneId}
+            thumbUrls={customSceneState.thumbUrls}
             scrimOpacity={backdropScrim}
             activeMemoryCount={activeMemoryCount}
             characterShortName={characterName === 'Nakano Miku' ? 'Miku' : characterName.split(' ')[0] || characterName}
@@ -1012,7 +1056,9 @@ export function App() {
             onCollapsedChange={setRightPanelCollapsed}
             hideTrigger={true}
             triggerRef={sceneButtonRef}
-            onSelectScene={selectScene}
+            onSelectScene={handleSelectPresetScene}
+            onSelectCustomScene={handleSelectCustomScene}
+            onOpenSceneManager={handleOpenSceneManager}
             onChangeScrimOpacity={handleBackdropScrimChange}
             adaptiveLightingEnabled={adaptiveLightingEnabled}
             onToggleAdaptiveLighting={handleAdaptiveLightingChange}

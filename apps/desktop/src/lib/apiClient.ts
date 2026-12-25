@@ -8,6 +8,8 @@ import type {
   ConversationSummary,
   CreateMemoryRequest,
   CreateReminderRequest,
+  CustomSceneEntry,
+  CustomSceneListResponse,
   DeleteMemoryResponse,
   DeleteReminderResponse,
   HealthResponse,
@@ -1207,5 +1209,90 @@ export class SidecarApiClient {
       throw await this.buildApiError(res, 'Không thể tải âm thanh bài hát');
     }
     return res.blob();
+  }
+
+  async listCustomScenes(): Promise<CustomSceneEntry[]> {
+    const res = await fetch(`${this.baseUrl}/api/v1/scenes`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải danh sách hình nền tuỳ chỉnh');
+    }
+    const data = (await res.json()) as CustomSceneListResponse;
+    return Array.isArray(data.scenes) ? data.scenes : [];
+  }
+
+  async uploadCustomScene(
+    file: File,
+    options?: {
+      title?: string;
+      thumbnail?: Blob | null;
+      width?: number | null;
+      height?: number | null;
+      durationS?: number | null;
+    },
+  ): Promise<CustomSceneEntry> {
+    const form = new FormData();
+    form.append('file', file);
+    if (options?.title?.trim()) {
+      form.append('title', options.title.trim());
+    }
+    if (options?.thumbnail) {
+      form.append('thumbnail', options.thumbnail, 'poster.jpg');
+    }
+    if (options?.width != null && Number.isFinite(options.width)) {
+      form.append('width', String(Math.round(options.width)));
+    }
+    if (options?.height != null && Number.isFinite(options.height)) {
+      form.append('height', String(Math.round(options.height)));
+    }
+    if (options?.durationS != null && Number.isFinite(options.durationS)) {
+      form.append('duration_s', String(options.durationS));
+    }
+    const res = await fetch(`${this.baseUrl}/api/v1/scenes/upload`, {
+      method: 'POST',
+      headers: this.authHeaders(),
+      body: form,
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể thêm hình nền mới');
+    }
+    return (await res.json()) as CustomSceneEntry;
+  }
+
+  async fetchCustomSceneMediaBlob(sceneId: string): Promise<Blob> {
+    const encodedId = encodeURIComponent(sceneId);
+    const res = await fetch(`${this.baseUrl}/api/v1/scenes/${encodedId}/media`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải tệp hình nền');
+    }
+    return res.blob();
+  }
+
+  async fetchCustomSceneThumbBlob(sceneId: string): Promise<Blob> {
+    const encodedId = encodeURIComponent(sceneId);
+    const res = await fetch(`${this.baseUrl}/api/v1/scenes/${encodedId}/thumb`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải ảnh xem trước hình nền');
+    }
+    return res.blob();
+  }
+
+  async deleteCustomScene(sceneId: string): Promise<void> {
+    const encodedId = encodeURIComponent(sceneId);
+    const res = await fetch(`${this.baseUrl}/api/v1/scenes/${encodedId}`, {
+      method: 'DELETE',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể xoá hình nền tuỳ chỉnh');
+    }
   }
 }

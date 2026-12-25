@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { resolveCharacterShortName } from '../lib/characterDisplay';
-import type { DockTabId, ScenePresetId } from '../lib/types';
+import type { CustomSceneKind, DockTabId, ScenePresetId } from '../lib/types';
 import { IconMemory, IconSettings, IconStage, IconUser } from './Icons';
 
 export interface FloatingLeftDockProps {
@@ -16,6 +16,8 @@ export interface FloatingLeftDockProps {
   isOnline?: boolean;
   activeMemoryCount?: number;
   activeScene?: ScenePresetId;
+  activeCustomSceneTitle?: string | null;
+  activeCustomSceneKind?: CustomSceneKind | null;
 }
 
 const SCENE_LABELS: Record<ScenePresetId, string> = {
@@ -37,6 +39,8 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
   isOnline = true,
   activeMemoryCount = 0,
   activeScene = 'default',
+  activeCustomSceneTitle = null,
+  activeCustomSceneKind = null,
 }) => {
   const drawerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(isOpen);
@@ -228,7 +232,11 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
 
             <div className="bh-drawer-companion-stats">
               <span><strong>{activeMemoryCount}</strong> ký ức</span>
-              <span>{SCENE_LABELS[activeScene] ?? SCENE_LABELS.default}</span>
+              <span>
+                {activeCustomSceneTitle
+                  ? `${activeCustomSceneTitle.toLowerCase()} · ${activeCustomSceneKind === 'video' ? 'nền động' : 'nền ảnh'}`
+                  : (SCENE_LABELS[activeScene] ?? SCENE_LABELS.default)}
+              </span>
             </div>
           </div>
 
