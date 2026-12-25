@@ -178,11 +178,11 @@ function makeDopplerArcGradient(
   rightDeep = 0.24,
 ): CanvasGradient {
   const g = ctx.createLinearGradient(-radius, 0, radius, 0);
-  g.addColorStop(0, `rgba(244, 250, 255, ${Math.min(1, brightLeft * alphaScale)})`);
-  g.addColorStop(0.28, `rgba(202, 228, 255, ${Math.min(1, midBlue * 1.15 * alphaScale)})`);
-  g.addColorStop(0.55, `rgba(128, 178, 240, ${Math.min(1, midBlue * 0.72 * alphaScale)})`);
-  g.addColorStop(0.84, `rgba(64, 108, 182, ${Math.min(1, rightDeep * 1.1 * alphaScale)})`);
-  g.addColorStop(1, `rgba(38, 72, 138, ${Math.min(1, rightDeep * 0.55 * alphaScale)})`);
+  g.addColorStop(0.0, 'rgba(202, 228, 255, 0)');
+  g.addColorStop(0.24, `rgba(244, 250, 255, ${Math.min(1, brightLeft * alphaScale)})`);
+  g.addColorStop(0.5, `rgba(182, 216, 252, ${Math.min(1, midBlue * alphaScale)})`);
+  g.addColorStop(0.78, `rgba(74, 122, 198, ${Math.min(1, rightDeep * alphaScale)})`);
+  g.addColorStop(1.0, 'rgba(38, 72, 138, 0)');
   return g;
 }
 
@@ -285,18 +285,19 @@ export function startBootCanvasEngine(
       };
     });
 
-    a5DiskArcs = Array.from({ length: 148 }, () => {
-      const radiusNorm = 1.14 + a5Rand() * (3.62 - 1.14);
+    a5DiskArcs = Array.from({ length: 148 }, (_, i) => {
+      const band = Math.pow(i / 148, 0.85);
+      const radiusNorm = 1.14 + band * 2.48;
       const speed = (0.42 + a5Rand() * 0.28) / Math.pow(radiusNorm, 1.38);
       return {
         radiusNorm,
         angle: a5Rand() * Math.PI * 2,
         arcLen: 0.22 + a5Rand() * (1.14 - 0.22),
         speed,
-        width: 0.75 + a5Rand() * 2.6,
-        alpha: 0.14 + a5Rand() * 0.34,
-        yOffset: (a5Rand() - 0.5) * 3.5,
-        band: a5Rand(),
+        width: 0.55 + (1 - band) * 2.45 + a5Rand() * 0.75,
+        alpha: 0.12 + (1 - band) * 0.46 + a5Rand() * 0.18,
+        yOffset: (a5Rand() - 0.5) * 0.055 * (1 - band * 0.35),
+        band,
       };
     });
 
@@ -991,7 +992,7 @@ export function startBootCanvasEngine(
       ctx.save();
       const glowAlpha = Math.min(1, 0.68 + p * 0.24 + a5IgnitionFlash * 0.32);
       ctx.globalAlpha = glowAlpha;
-      const glowSize = R * 6.8;
+      const glowSize = R * 8.4;
       if (a5GlowCanvas && typeof ctx.drawImage === 'function') {
         ctx.drawImage(a5GlowCanvas, -glowSize * 0.5, -glowSize * 0.5, glowSize, glowSize);
       } else {
@@ -1008,7 +1009,8 @@ export function startBootCanvasEngine(
       ctx.restore();
       ctx.globalAlpha = 1;
 
-      // Upper & lower gravitationally lensed Einstein arches (5 layered soft passes)
+      // Upper & lower gravitationally lensed Einstein arches hugging the black core (5 soft passes)
+      const rScale = R / 78;
       const archPasses: ReadonlyArray<[number, number]> = [
         [28, 0.11],
         [17, 0.19],
@@ -1017,31 +1019,34 @@ export function startBootCanvasEngine(
         [1.8, 0.72],
       ];
       for (const [lw, a] of archPasses) {
-        const archGrad = makeDopplerArcGradient(ctx, R * 1.4, a * (0.9 + a5IgnitionFlash * 0.35));
-        ctx.strokeStyle = archGrad;
-        ctx.lineWidth = lw;
+        const alphaBoost = 0.9 + a5IgnitionFlash * 0.35;
         ctx.lineCap = 'round';
-        // Upper lensed arch
+        // Upper lensed arch hugging R * 1.0
+        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 1.32, a * alphaBoost);
+        ctx.lineWidth = lw * rScale;
         ctx.beginPath();
-        drawSafeEllipse(ctx, 0, -R * 0.05, R * 1.24, R * 1.18, 0, Math.PI * 1.03, Math.PI * 1.97);
+        drawSafeEllipse(ctx, 0, -R * 0.035, R * 1.12, R * 1.1, 0, Math.PI * 1.03, Math.PI * 1.97);
         ctx.stroke();
-        // Lower lensed arch
+        // Lower lensed arch (softer ~0.64x brightness, thinner 0.68x width)
+        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 1.28, a * alphaBoost * 0.64);
+        ctx.lineWidth = lw * 0.68 * rScale;
         ctx.beginPath();
-        drawSafeEllipse(ctx, 0, R * 0.06, R * 1.16, R * 1.07, 0, Math.PI * 0.05, Math.PI * 0.95);
+        drawSafeEllipse(ctx, 0, R * 0.045, R * 1.1, R * 1.02, 0, Math.PI * 0.06, Math.PI * 0.94);
         ctx.stroke();
       }
 
       // Back half of accretion disk (3 soft passes + Kepler arcs + infall particles)
       const backPasses: ReadonlyArray<[number, number]> = [
-        [24, 0.1],
-        [11, 0.22],
-        [3.6, 0.42],
+        [28, 0.14],
+        [14, 0.24],
+        [5.5, 0.34],
       ];
       for (const [lw, a] of backPasses) {
-        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 2.8, a);
-        ctx.lineWidth = lw;
+        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 3.5, a);
+        ctx.lineWidth = lw * rScale;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        drawSafeEllipse(ctx, 0, 0, R * 2.25, R * 2.25 * flatY, 0, Math.PI, Math.PI * 2);
+        drawSafeEllipse(ctx, 0, 0, R * 2.18, R * 2.18 * flatY, 0, Math.PI, Math.PI * 2);
         ctx.stroke();
       }
 
@@ -1053,13 +1058,13 @@ export function startBootCanvasEngine(
         const doppler = 0.62 + 0.52 * (-Math.cos(midA) * 0.5 + 0.5);
         const alpha = Math.min(0.85, arc.alpha * doppler * (0.78 + p * 0.3));
         ctx.strokeStyle =
-          arc.band > 0.62
+          arc.band < 0.38
             ? `rgba(232, 244, 255, ${alpha})`
             : `rgba(116, 168, 236, ${alpha})`;
-        ctx.lineWidth = arc.width;
+        ctx.lineWidth = arc.width * rScale;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        drawSafeEllipse(ctx, 0, arc.yOffset, rx, ry, 0, arc.angle, arc.angle + arc.arcLen);
+        drawSafeEllipse(ctx, 0, arc.yOffset * R, rx, ry, 0, arc.angle, arc.angle + arc.arcLen);
         ctx.stroke();
       }
 
@@ -1121,25 +1126,25 @@ export function startBootCanvasEngine(
       }
 
       // Layer 6: Front Plasma Bridge + Front Infall Dust + Anamorphic Optical Flare
-      const frontPasses: ReadonlyArray<[number, number]> = [
-        [26, 0.14],
-        [14, 0.26],
-        [6.5, 0.48],
-        [2.4, 0.84],
+      const frontPasses: ReadonlyArray<{ w: number; a: number; rad: number }> = [
+        { w: 28, a: 0.16, rad: 2.16 },
+        { w: 16, a: 0.28, rad: 2.1 },
+        { w: 8.5, a: 0.44, rad: 2.0 },
+        { w: 3.4, a: 0.76, rad: 1.92 },
       ];
-      for (const [lw, a] of frontPasses) {
+      for (const fp of frontPasses) {
         ctx.strokeStyle = makeDopplerArcGradient(
           ctx,
-          R * 2.55,
-          a * (0.95 + a5IgnitionFlash * 0.3),
+          R * 3.6,
+          fp.a * (0.95 + a5IgnitionFlash * 0.3),
           1.0,
           0.74,
           0.26,
         );
-        ctx.lineWidth = lw;
+        ctx.lineWidth = fp.w * rScale;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        drawSafeEllipse(ctx, 0, 0, R * 1.92, R * 1.92 * flatY, 0, 0.03, Math.PI - 0.03);
+        drawSafeEllipse(ctx, 0, 0, R * fp.rad, R * fp.rad * flatY, 0, 0.03, Math.PI - 0.03);
         ctx.stroke();
       }
 
@@ -1151,13 +1156,13 @@ export function startBootCanvasEngine(
         const doppler = 0.65 + 0.55 * (-Math.cos(midA) * 0.5 + 0.5);
         const alpha = Math.min(0.95, arc.alpha * 1.2 * doppler * (0.82 + p * 0.28));
         ctx.strokeStyle =
-          arc.band > 0.5
+          arc.band < 0.45
             ? `rgba(244, 250, 255, ${alpha})`
             : `rgba(138, 188, 248, ${alpha})`;
-        ctx.lineWidth = arc.width * 1.08;
+        ctx.lineWidth = arc.width * rScale;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        drawSafeEllipse(ctx, 0, arc.yOffset, rx, ry, 0, arc.angle, arc.angle + arc.arcLen);
+        drawSafeEllipse(ctx, 0, arc.yOffset * R, rx, ry, 0, arc.angle, arc.angle + arc.arcLen);
         ctx.stroke();
       }
 
@@ -1275,7 +1280,11 @@ export function startBootCanvasEngine(
     },
     destroy: () => {
       destroyed = true;
-      a5GlowCanvas = null;
+      if (a5GlowCanvas) {
+        a5GlowCanvas.width = 0;
+        a5GlowCanvas.height = 0;
+        a5GlowCanvas = null;
+      }
       if (rafId) {
         window.cancelAnimationFrame(rafId);
       }
