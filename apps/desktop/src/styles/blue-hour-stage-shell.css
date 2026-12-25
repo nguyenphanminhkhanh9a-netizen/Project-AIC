@@ -776,6 +776,59 @@
   color: var(--text-muted);
 }
 
+.bh-vf-mic-btn.handsfree-btn--os-muted {
+  border-color: rgba(214, 147, 141, 0.44);
+  background: rgba(24, 13, 18, 0.74);
+}
+
+.bh-vf-mic-btn.handsfree-btn--os-muted .bh-vf-ring-1 {
+  border: 1px dashed rgba(214, 147, 141, 0.32);
+  transform: none;
+}
+
+.bh-vf-mic-core.is-os-muted {
+  background: rgba(214, 147, 141, 0.16);
+  border: 1px solid rgba(214, 147, 141, 0.42);
+  color: #ebb6b0;
+}
+
+.bh-vf-mic-btn.is-compact .bh-vf-mic-core.is-os-muted {
+  width: 34px;
+  height: 34px;
+}
+
+.bh-vf-caption--os-muted {
+  color: #ebb6b0;
+}
+
+.bh-vf-rose-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--status-error, #d6938d);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.bh-vf-muted-hint {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 300;
+  color: var(--text-muted);
+  margin-top: -4px;
+  text-align: center;
+}
+
+.stage-mic-pill.handsfree-btn--os-muted {
+  border-color: rgba(214, 147, 141, 0.38);
+  color: #ebb6b0;
+}
+
+.bh-chat-mic-badge.is-os-muted {
+  background: rgba(214, 147, 141, 0.18);
+  color: #ebb6b0;
+}
+
 /* ── 6. Free Left Space Adjustments (Left Monolith Collapsed by Default) ─── */
 .stage-workspace--messenger .character-stage-slot {
   left: 24px;

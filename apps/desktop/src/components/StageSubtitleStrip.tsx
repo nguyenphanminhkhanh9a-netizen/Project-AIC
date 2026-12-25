@@ -12,6 +12,7 @@ export interface StageSubtitleStripProps {
   isSpeakingAudio?: boolean;
   isThinking?: boolean;
   handsFreeEnabled?: boolean;
+  isSystemMicMuted?: boolean;
   voiceState?: VoicePipelineState;
   micLevel?: number;
   voiceError?: string | null;
@@ -67,6 +68,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
   isSpeakingAudio = false,
   isThinking = false,
   handsFreeEnabled = false,
+  isSystemMicMuted = false,
   voiceState = 'off',
   micLevel = 0,
   voiceError = null,
@@ -115,7 +117,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
     const prev = prevHandsFreeRef.current;
     prevHandsFreeRef.current = handsFreeEnabled;
 
-    if (!chatCollapsed || !handsFreeEnabled || textExpandedRef.current) {
+    if (!chatCollapsed || !handsFreeEnabled || isSystemMicMuted || textExpandedRef.current) {
       cancelPulse();
       return;
     }
@@ -123,7 +125,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
     if (prev === null || prev === false) {
       triggerPulse();
     }
-  }, [chatCollapsed, handsFreeEnabled, cancelPulse, triggerPulse]);
+  }, [chatCollapsed, handsFreeEnabled, isSystemMicMuted, cancelPulse, triggerPulse]);
 
   useEffect(() => {
     return () => {
@@ -197,11 +199,12 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
     }
   };
 
+  const isOsMutedActive = handsFreeEnabled && isSystemMicMuted;
   const morphState = !handsFreeEnabled
     ? 'off'
     : textExpanded
       ? 'compact'
-      : isPulsing
+      : isPulsing && !isOsMutedActive
         ? 'pulse'
         : 'rest';
 
@@ -278,15 +281,27 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
               type="button"
               className={`bh-vf-mic-btn ptt-btn handsfree-btn ${
                 handsFreeEnabled ? 'handsfree-btn--active' : ''
-              } ${voiceState === 'hearing_speech' ? 'handsfree-btn--hearing' : ''} ${
-                isPulsing && !textExpanded ? 'is-pulsing' : ''
-              } ${textExpanded ? 'is-compact' : ''}`}
+              } ${isOsMutedActive ? 'handsfree-btn--os-muted' : ''} ${
+                voiceState === 'hearing_speech' && !isOsMutedActive ? 'handsfree-btn--hearing' : ''
+              } ${isPulsing && !textExpanded && !isOsMutedActive ? 'is-pulsing' : ''} ${
+                textExpanded ? 'is-compact' : ''
+              }`}
               data-morph-state={morphState}
               aria-pressed={handsFreeEnabled}
-              aria-label={handsFreeEnabled ? 'Micro tự động: BẬT' : 'Micro tự động: TẮT'}
-              title="Micro tự động lắng nghe khi bạn nói (không cần giữ nút). Bấm để tắt hoặc bật."
+              aria-label={
+                isOsMutedActive
+                  ? 'Micro máy tính đang tắt tiếng'
+                  : handsFreeEnabled
+                    ? 'Micro tự động: BẬT'
+                    : 'Micro tự động: TẮT'
+              }
+              title={
+                isOsMutedActive
+                  ? 'Micro trên Windows đang bị tắt tiếng. Bật lại trên bàn phím hoặc Sound Settings.'
+                  : 'Micro tự động lắng nghe khi bạn nói (không cần giữ nút). Bấm để tắt hoặc bật.'
+              }
               style={
-                handsFreeEnabled
+                handsFreeEnabled && !isOsMutedActive
                   ? ({ '--mic-ring-scale': String(ringScale) } as React.CSSProperties)
                   : undefined
               }
@@ -294,14 +309,22 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
             >
               {handsFreeEnabled && (
                 <>
-                  <span className="bh-vf-ring-2" aria-hidden="true" />
+                  {!isOsMutedActive && <span className="bh-vf-ring-2" aria-hidden="true" />}
                   <span className="bh-vf-ring-1" aria-hidden="true" />
                 </>
               )}
               <span className="bh-vf-inner">
                 <span className="bh-vf-core-slot" aria-hidden="true">
-                  <span className={`bh-vf-mic-core ${handsFreeEnabled ? 'is-on' : 'is-off'}`}>
-                    {handsFreeEnabled ? <IconMic size={17} /> : <IconMicOff size={17} />}
+                  <span
+                    className={`bh-vf-mic-core ${
+                      isOsMutedActive ? 'is-os-muted' : handsFreeEnabled ? 'is-on' : 'is-off'
+                    }`}
+                  >
+                    {handsFreeEnabled && !isOsMutedActive ? (
+                      <IconMic size={17} />
+                    ) : (
+                      <IconMicOff size={17} />
+                    )}
                   </span>
                 </span>
                 <span
@@ -425,17 +448,29 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
             )}
           </div>
 
-          {!textExpanded && !(handsFreeEnabled && isPulsing) && (
-            <div className="bh-vf-caption">
-              {handsFreeEnabled ? (
-                <>
-                  <span className="bh-vf-coral-dot bh-vf-coral-dot--sm" aria-hidden="true" />
-                  <span>đang lắng nghe</span>
-                </>
-              ) : (
-                <span>micro đang tắt</span>
+          {!textExpanded && !(handsFreeEnabled && isPulsing && !isOsMutedActive) && (
+            <>
+              <div className={`bh-vf-caption ${isOsMutedActive ? 'bh-vf-caption--os-muted' : ''}`}>
+                {isOsMutedActive ? (
+                  <>
+                    <span className="bh-vf-rose-dot" aria-hidden="true" />
+                    <span>Micro máy tính đang tắt tiếng</span>
+                  </>
+                ) : handsFreeEnabled ? (
+                  <>
+                    <span className="bh-vf-coral-dot bh-vf-coral-dot--sm" aria-hidden="true" />
+                    <span>đang lắng nghe</span>
+                  </>
+                ) : (
+                  <span>micro đang tắt</span>
+                )}
+              </div>
+              {isOsMutedActive && (
+                <div className="bh-vf-muted-hint">
+                  Bấm phím mở micro trên bàn phím hoặc Sound Settings · tự sáng lại ngay khi bật
+                </div>
               )}
-            </div>
+            </>
           )}
         </div>
       ) : (
@@ -444,20 +479,41 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
             type="button"
             className={`stage-mic-pill ptt-btn handsfree-btn ${
               handsFreeEnabled ? 'handsfree-btn--active' : ''
-            } ${voiceState === 'hearing_speech' ? 'handsfree-btn--hearing' : ''}`}
+            } ${isOsMutedActive ? 'handsfree-btn--os-muted' : ''} ${
+              voiceState === 'hearing_speech' && !isOsMutedActive ? 'handsfree-btn--hearing' : ''
+            }`}
             aria-pressed={handsFreeEnabled}
-            title="Micro tự động lắng nghe khi bạn nói (không cần giữ nút). Bấm để tắt hoặc bật."
+            title={
+              isOsMutedActive
+                ? 'Micro trên Windows đang bị tắt tiếng. Bật lại trên bàn phím hoặc Sound Settings.'
+                : 'Micro tự động lắng nghe khi bạn nói (không cần giữ nút). Bấm để tắt hoặc bật.'
+            }
             style={
-              handsFreeEnabled
+              handsFreeEnabled && !isOsMutedActive
                 ? ({ '--mic-ring-scale': String(ringScale) } as React.CSSProperties)
                 : undefined
             }
             onClick={handleMicClick}
           >
-            <span className={`bh-chat-mic-badge ${handsFreeEnabled ? 'is-on' : 'is-off'}`} aria-hidden="true">
-              {handsFreeEnabled ? <IconMic size={12} /> : <IconMicOff size={12} />}
+            <span
+              className={`bh-chat-mic-badge ${
+                isOsMutedActive ? 'is-os-muted' : handsFreeEnabled ? 'is-on' : 'is-off'
+              }`}
+              aria-hidden="true"
+            >
+              {handsFreeEnabled && !isOsMutedActive ? (
+                <IconMic size={12} />
+              ) : (
+                <IconMicOff size={12} />
+              )}
             </span>
-            <span>{handsFreeEnabled ? 'Micro tự động: BẬT' : 'Micro tự động: TẮT'}</span>
+            <span>
+              {isOsMutedActive
+                ? 'Micro máy đang tắt tiếng'
+                : handsFreeEnabled
+                  ? 'Micro tự động: BẬT'
+                  : 'Micro tự động: TẮT'}
+            </span>
           </button>
 
           {(isThinking || isSpeakingAudio) && (

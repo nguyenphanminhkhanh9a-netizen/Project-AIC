@@ -266,6 +266,7 @@ def _to_public_profile(
     record: ProviderProfileRecord,
     *,
     has_credential: bool,
+    status_override: ProfileStatusLiteral | None = None,
 ) -> ProviderProfilePublic:
     return ProviderProfilePublic(
         profile_id=record.profile_id,
@@ -275,13 +276,39 @@ def _to_public_profile(
         access_mode=AIAccessMode(record.access_mode),
         credential_ref=record.credential_ref,
         base_url=record.base_url,
-        status=record.status,  # type: ignore[arg-type]
+        status=status_override if status_override is not None else record.status,  # type: ignore[arg-type]
         has_credential=has_credential,
         disclosure_accepted=record.disclosure_accepted,
         extra_config=dict(record.extra_config_json),
         created_at=record.created_at,
         updated_at=record.updated_at,
     )
+
+
+def _has_shared_stt_llm_credential(
+    records: list[ProviderProfileRecord],
+    provider: str,
+    extra_config: dict[str, Any],
+    store: CredentialStore,
+) -> bool:
+    if provider not in ("groq", "gemini"):
+        return False
+    if provider == "groq" and extra_config.get("stt_shared_with_groq", True) is False:
+        return False
+    if provider == "gemini" and extra_config.get("stt_shared_with_gemini", True) is False:
+        return False
+    for item in records:
+        if (
+            item.capability == AICapability.LLM.value
+            and item.access_mode == AIAccessMode.BYOK_DIRECT.value
+            and item.provider == provider
+        ):
+            try:
+                if store.exists(item.credential_ref):
+                    return True
+            except CredentialVaultUnavailableError:
+                return False
+    return False
 
 
 def _enforce_supported_access_mode(
@@ -348,6 +375,7 @@ async def list_provider_profiles(
     public_profiles: list[ProviderProfilePublic] = []
     for record in records:
         has_cred = False
+        status_override: ProfileStatusLiteral | None = None
         if record.access_mode == AIAccessMode.BYOK_DIRECT.value and vault_available:
             try:
                 has_cred = store.exists(record.credential_ref)
@@ -355,7 +383,27 @@ async def list_provider_profiles(
                 vault_available = False
                 vault_error = exc.detail
                 has_cred = False
-        public_profiles.append(_to_public_profile(record, has_credential=has_cred))
+            if (
+                not has_cred
+                and vault_available
+                and record.capability == AICapability.STT.value
+                and _has_shared_stt_llm_credential(
+                    records,
+                    record.provider,
+                    record.extra_config_json or {},
+                    store,
+                )
+            ):
+                has_cred = True
+                if record.status == "missing":
+                    status_override = "configured"
+        public_profiles.append(
+            _to_public_profile(
+                record,
+                has_credential=has_cred,
+                status_override=status_override,
+            )
+        )
 
     supported_models: dict[str, list[str]] = {
         "gemini": list(SUPPORTED_GEMINI_MODELS),
@@ -559,12 +607,38 @@ async def upsert_provider_profile(
         await run_migrations(conn)
         repo = ProviderProfileRepository(conn)
         existing = await repo.get(payload.profile_id)
+        shared_stt_configured = False
+        if (
+            payload.capability == AICapability.STT
+            and payload.access_mode == AIAccessMode.BYOK_DIRECT
+            and payload.api_key is None
+            and not has_credential
+        ):
+            all_records = await repo.list_all()
+            if _has_shared_stt_llm_credential(
+                all_records,
+                payload.provider,
+                sanitized_extra,
+                store,
+            ):
+                has_credential = True
+                shared_stt_configured = True
+
         if payload.access_mode == AIAccessMode.LOCAL:
             next_status: ProfileStatusLiteral = (
                 existing.status if existing is not None else "missing"  # type: ignore[assignment]
             )
         elif not has_credential:
             next_status = "missing"
+        elif shared_stt_configured:
+            if (
+                existing is None
+                or existing.status == "missing"
+                or existing.provider != payload.provider
+            ):
+                next_status = "configured"
+            else:
+                next_status = existing.status  # type: ignore[assignment]
         elif existing is not None and payload.api_key is None:
             next_status = existing.status  # type: ignore[assignment]
         else:

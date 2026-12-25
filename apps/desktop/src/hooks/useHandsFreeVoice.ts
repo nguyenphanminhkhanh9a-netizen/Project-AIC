@@ -20,7 +20,11 @@ import {
 const PCM_PRE_ROLL_SECONDS = 0.4;
 const PCM_TARGET_SAMPLE_RATE = 16000;
 const PCM_MAX_CAPTURE_SECONDS = 60;
-const MUSIC_START_THRESHOLD_MULTIPLIER = 1.5;
+const MUSIC_START_THRESHOLD_MULTIPLIER = 1.2;
+const TRACK_RESTART_DEBOUNCE_MS = 350;
+const TRACK_RESTART_WINDOW_MS = 10_000;
+const TRACK_MAX_RESTARTS_PER_WINDOW = 2;
+const TRACK_STABILITY_RESET_MS = 5_000;
 
 export interface UseHandsFreeVoiceOptions {
   isSpeakingAudio: boolean;
@@ -42,6 +46,7 @@ export interface UseHandsFreeVoiceOptions {
 
 export interface UseHandsFreeVoiceResult {
   handsFreeEnabled: boolean;
+  isTrackMuted: boolean;
   voiceState: VoicePipelineState;
   micLevel: number;
   voiceError: string | null;
@@ -122,6 +127,7 @@ export function useHandsFreeVoice(
   } = options;
 
   const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
+  const [isTrackMuted, setIsTrackMuted] = useState(false);
   const [voiceState, setVoiceState] = useState<VoicePipelineState>('off');
   const [micLevel, setMicLevel] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -186,6 +192,13 @@ export function useHandsFreeVoice(
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const wakeupDetachRef = useRef<(() => void) | null>(null);
+  const trackRestartTimerRef = useRef<number | null>(null);
+  const trackStabilityTimerRef = useRef<number | null>(null);
+  const trackRestartTimestampsRef = useRef<number[]>([]);
+  const enableHandsFreeRef = useRef<((opts?: { silentOnError?: boolean }) => Promise<void>) | null>(
+    null,
+  );
   const chunksRef = useRef<Blob[]>([]);
   const discardNextStopRef = useRef(false);
   const pendingDurationMsRef = useRef(0);
@@ -243,6 +256,19 @@ export function useHandsFreeVoice(
     bargeInSuppressReleaseRef.current = false;
     setTtsSoftDucked(false);
     setUserSpeechActive(false);
+
+    if (wakeupDetachRef.current) {
+      wakeupDetachRef.current();
+      wakeupDetachRef.current = null;
+    }
+    if (trackRestartTimerRef.current !== null) {
+      window.clearTimeout(trackRestartTimerRef.current);
+      trackRestartTimerRef.current = null;
+    }
+    if (trackStabilityTimerRef.current !== null) {
+      window.clearTimeout(trackStabilityTimerRef.current);
+      trackStabilityTimerRef.current = null;
+    }
 
     if (pollTimerRef.current !== null) {
       window.clearInterval(pollTimerRef.current);
@@ -302,18 +328,27 @@ export function useHandsFreeVoice(
     }
     chunksRef.current = [];
     if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        track.stop();
+      const tracks =
+        typeof streamRef.current.getTracks === 'function' ? streamRef.current.getTracks() : [];
+      for (const track of tracks) {
+        if (track) {
+          track.onmute = null;
+          track.onunmute = null;
+          track.onended = null;
+          track.stop?.();
+        }
       }
       streamRef.current = null;
     }
     if (audioCtxRef.current) {
+      audioCtxRef.current.onstatechange = null;
       void audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
     vadRef.current.reset();
     isTranscribingRef.current = false;
     utteranceSeqRef.current += 1;
+    setIsTrackMuted(false);
     setMicLevel(0);
   }, [setTtsSoftDucked, setUserSpeechActive]);
 
@@ -480,6 +515,124 @@ export function useHandsFreeVoice(
         const audioCtx = new AudioCtx();
         localAudioCtx = audioCtx;
         audioCtxRef.current = audioCtx;
+
+        const armAudioContextWakeup = (ctx: AudioContext) => {
+          if (wakeupDetachRef.current) {
+            wakeupDetachRef.current();
+            wakeupDetachRef.current = null;
+          }
+          if (ctx.state !== 'suspended' || typeof window === 'undefined') {
+            return;
+          }
+          const detachWakeup = () => {
+            if (wakeupDetachRef.current) {
+              wakeupDetachRef.current();
+              wakeupDetachRef.current = null;
+            }
+          };
+          const onGesture = () => {
+            if (ctx.state === 'running') {
+              detachWakeup();
+              return;
+            }
+            if (typeof ctx.resume === 'function' && ctx.state === 'suspended') {
+              void ctx
+                .resume()
+                .then(() => {
+                  if (audioCtxRef.current === ctx && ctx.state === 'running') {
+                    detachWakeup();
+                  }
+                })
+                .catch(() => {});
+            }
+          };
+          window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
+          window.addEventListener('keydown', onGesture, { capture: true, passive: true });
+          wakeupDetachRef.current = () => {
+            window.removeEventListener('pointerdown', onGesture, { capture: true });
+            window.removeEventListener('keydown', onGesture, { capture: true });
+          };
+        };
+
+        armAudioContextWakeup(audioCtx);
+        if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+          void audioCtx
+            .resume()
+            .then(() => {
+              if (
+                audioCtxRef.current === audioCtx &&
+                audioCtx.state === 'running' &&
+                wakeupDetachRef.current
+              ) {
+                wakeupDetachRef.current();
+                wakeupDetachRef.current = null;
+              }
+            })
+            .catch(() => {});
+        }
+        if ('onstatechange' in audioCtx) {
+          audioCtx.onstatechange = () => {
+            if (audioCtxRef.current !== audioCtx || !enabledRef.current) {
+              return;
+            }
+            if (audioCtx.state === 'running' && wakeupDetachRef.current) {
+              wakeupDetachRef.current();
+              wakeupDetachRef.current = null;
+            } else if (audioCtx.state === 'suspended') {
+              if (typeof audioCtx.resume === 'function') {
+                void audioCtx.resume().catch(() => {});
+              }
+              armAudioContextWakeup(audioCtx);
+            }
+          };
+        }
+
+        const audioTrack =
+          (typeof stream.getAudioTracks === 'function'
+            ? stream.getAudioTracks()[0]
+            : stream.getTracks?.()[0]) ?? null;
+        setIsTrackMuted(Boolean(audioTrack?.muted));
+        if (audioTrack) {
+          audioTrack.onmute = () => {
+            if (streamRef.current === stream) {
+              setIsTrackMuted(true);
+            }
+          };
+          audioTrack.onunmute = () => {
+            if (streamRef.current === stream) {
+              setIsTrackMuted(false);
+            }
+          };
+          audioTrack.onended = () => {
+            if (!enabledRef.current || streamRef.current !== stream) {
+              return;
+            }
+            const nowTs = Date.now();
+            trackRestartTimestampsRef.current = trackRestartTimestampsRef.current.filter(
+              (ts) => nowTs - ts < TRACK_RESTART_WINDOW_MS,
+            );
+            if (trackRestartTimestampsRef.current.length >= TRACK_MAX_RESTARTS_PER_WINDOW) {
+              enabledRef.current = false;
+              setHandsFreeEnabled(false);
+              cleanupResources();
+              setVoiceError(
+                'Micro bị ngắt kết nối liên tục. Vui lòng kiểm tra thiết bị và bấm bật lại micro.',
+              );
+              setVoiceState('error');
+              return;
+            }
+            trackRestartTimestampsRef.current.push(nowTs);
+            if (trackRestartTimerRef.current !== null) {
+              window.clearTimeout(trackRestartTimerRef.current);
+            }
+            trackRestartTimerRef.current = window.setTimeout(() => {
+              trackRestartTimerRef.current = null;
+              if (enabledRef.current) {
+                void enableHandsFreeRef.current?.({ silentOnError: false });
+              }
+            }, TRACK_RESTART_DEBOUNCE_MS);
+          };
+        }
         const source = audioCtx.createMediaStreamSource(stream);
         mediaSourceRef.current = source;
         const analyser = audioCtx.createAnalyser();
@@ -604,6 +757,15 @@ export function useHandsFreeVoice(
         enabledRef.current = true;
         setHandsFreeEnabled(true);
         setVoiceState('listening');
+        if (trackStabilityTimerRef.current !== null) {
+          window.clearTimeout(trackStabilityTimerRef.current);
+        }
+        trackStabilityTimerRef.current = window.setTimeout(() => {
+          trackStabilityTimerRef.current = null;
+          if (enabledRef.current && streamRef.current === stream) {
+            trackRestartTimestampsRef.current = [];
+          }
+        }, TRACK_STABILITY_RESET_MS);
 
         const readFrameMetrics = (): { rms: number; spectral?: SpectralFrameFeatures } => {
           analyser.getFloatTimeDomainData(sampleBuffer);
@@ -788,6 +950,7 @@ export function useHandsFreeVoice(
       vadConfig,
     ],
   );
+  enableHandsFreeRef.current = enableHandsFree;
 
   useEffect(() => {
     if (!autoStart || !autoStartReady || hasAutoStartedRef.current) {
@@ -821,6 +984,7 @@ export function useHandsFreeVoice(
 
   return {
     handsFreeEnabled,
+    isTrackMuted,
     voiceState,
     micLevel,
     voiceError,

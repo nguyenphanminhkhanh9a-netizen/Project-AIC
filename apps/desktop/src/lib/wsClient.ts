@@ -32,6 +32,8 @@ export interface SessionWsCallbacks {
   onConnectionChange?: (connected: boolean) => void;
 }
 
+const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 12000];
+
 export class SidecarWsClient {
   private ws: WebSocket | null = null;
   private readonly url: string;
@@ -39,6 +41,8 @@ export class SidecarWsClient {
   private readonly conversationId: string;
   private readonly callbacks: SessionWsCallbacks;
   private closedByClient = false;
+  private reconnectAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     connection: SidecarConnectionInfo,
@@ -52,12 +56,55 @@ export class SidecarWsClient {
     this.callbacks = callbacks;
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (
+      this.closedByClient ||
+      this.reconnectTimer !== null ||
+      this.reconnectAttempts >= RECONNECT_DELAYS_MS.length
+    ) {
+      return;
+    }
+    const delayMs = RECONNECT_DELAYS_MS[this.reconnectAttempts];
+    this.reconnectAttempts += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.closedByClient) {
+        this.openSocket();
+      }
+    }, delayMs);
+  }
+
   connect(): void {
     this.closedByClient = false;
+    this.reconnectAttempts = 0;
+    this.clearReconnectTimer();
+    this.openSocket();
+  }
+
+  private openSocket(): void {
+    if (this.ws) {
+      const prev = this.ws;
+      this.ws = null;
+      prev.onopen = null;
+      prev.onmessage = null;
+      prev.onclose = null;
+      prev.onerror = null;
+      prev.close(1000, 'Reconnecting');
+    }
     const socket = new WebSocket(this.url);
     this.ws = socket;
 
     socket.onopen = () => {
+      if (this.ws !== socket) {
+        return;
+      }
       socket.send(
         JSON.stringify({
           type: 'auth',
@@ -68,6 +115,9 @@ export class SidecarWsClient {
     };
 
     socket.onmessage = (event) => {
+      if (this.ws !== socket) {
+        return;
+      }
       if (typeof event.data !== 'string') {
         return;
       }
@@ -81,6 +131,7 @@ export class SidecarWsClient {
 
       switch (envelope.type) {
         case 'session.ready':
+          this.reconnectAttempts = 0;
           this.callbacks.onConnectionChange?.(true);
           this.callbacks.onReady?.(envelope);
           break;
@@ -168,14 +219,26 @@ export class SidecarWsClient {
       }
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
+      if (this.ws !== socket) {
+        return;
+      }
+      this.ws = null;
       this.callbacks.onConnectionChange?.(false);
-      if (!this.closedByClient) {
-        this.ws = null;
+      if (
+        !this.closedByClient &&
+        event.code !== 1000 &&
+        event.code !== 1008 &&
+        this.reconnectAttempts < RECONNECT_DELAYS_MS.length
+      ) {
+        this.scheduleReconnect();
       }
     };
 
     socket.onerror = () => {
+      if (this.ws !== socket) {
+        return;
+      }
       this.callbacks.onConnectionChange?.(false);
     };
   }
@@ -253,9 +316,15 @@ export class SidecarWsClient {
 
   disconnect(): void {
     this.closedByClient = true;
+    this.clearReconnectTimer();
     if (this.ws) {
-      this.ws.close(1000, 'Main window closing');
+      const socket = this.ws;
       this.ws = null;
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.close(1000, 'Main window closing');
     }
   }
 }

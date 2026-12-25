@@ -267,6 +267,7 @@ export function App() {
 
   const {
     handsFreeEnabled,
+    isTrackMuted,
     voiceState,
     micLevel,
     voiceError,
@@ -807,6 +808,7 @@ export function App() {
             isSpeakingAudio={isSpeakingAudio}
             isThinking={isThinking}
             handsFreeEnabled={handsFreeEnabled}
+            isSystemMicMuted={handsFreeEnabled && (audioOutput.isOsMicMuted || isTrackMuted)}
             voiceState={voiceState}
             micLevel={micLevel}
             voiceError={voiceError}

@@ -609,6 +609,7 @@ export function useSidecarSession(
   const [characters, setCharacters] = useState<CharacterSummary[]>([]);
   const [activeCharacterId, setActiveCharacterId] = useState<string>('miku_nakano');
   const [wsConnected, setWsConnected] = useState(false);
+  const wsConnectedRef = useRef(false);
   const [activeEmotion, setActiveEmotion] = useState<EmotionKey>('shy');
   const [activeScene, setActiveScene] = useState<ScenePresetId>('default');
   const [spriteRefreshNonce, setSpriteRefreshNonce] = useState<number>(0);
@@ -1254,8 +1255,10 @@ export function useSidecarSession(
       characterDisplayName: string,
     ) => {
       wsRef.current?.disconnect();
+      wsConnectedRef.current = false;
       const wsClient = new SidecarWsClient(conn, targetConversationId, {
         onConnectionChange: (connected) => {
+          wsConnectedRef.current = connected;
           setWsConnected(connected);
         },
         onSttFinal: (payload, envelope) => {
@@ -2423,8 +2426,66 @@ export function useSidecarSession(
       }
       setMissingKeyError(null);
       const charId = character?.character_id ?? activeCharacterIdRef.current;
+      const charDisplayName = character?.display_name ?? 'Nakano Miku';
       try {
-        await apiRef.current.submitVoiceTurn(conversationId, audioBlob, charId, durationMs);
+        const res = await apiRef.current.submitVoiceTurn(
+          conversationId,
+          audioBlob,
+          charId,
+          durationMs,
+        );
+        if (res.ignored_empty || res.cancelled) {
+          // Owner U2 decision: keep UI completely quiet on empty/filtered utterances.
+          return;
+        }
+        if (!wsConnectedRef.current) {
+          const nowIso = new Date().toISOString();
+          const nowTime = new Date().toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
+          const cleanTranscript = res.transcript_text?.trim();
+          if (cleanTranscript) {
+            appendLiveHistoryEntry({
+              id: `voice-${res.turn_id}`,
+              timestamp: nowTime,
+              createdAt: nowIso,
+              conversationId: res.conversation_id || conversationIdRef.current,
+              role: 'user',
+              speaker: 'Bạn',
+              textJa: cleanTranscript,
+              textVi: cleanTranscript,
+              emotionLabel: 'Giọng nói',
+            });
+          }
+          if (res.assistant_text) {
+            const nextEmotion = normalizeEmotionKey(res.emotion);
+            const subVi = res.subtitle_translations?.['vi-VN'] ?? res.assistant_text;
+            setActiveEmotion(nextEmotion);
+            if (res.asset_id) {
+              setActiveAssetId(res.asset_id);
+            }
+            setDialogueJa(res.assistant_text);
+            setDialogueVi(subVi);
+            setSubtitleRevision((r) => r + 1);
+            appendLiveHistoryEntry({
+              id: res.turn_id,
+              timestamp: nowTime,
+              createdAt: nowIso,
+              conversationId: res.conversation_id || conversationIdRef.current,
+              role: 'assistant',
+              speaker: charDisplayName,
+              textJa: res.assistant_text,
+              textVi: subVi,
+              emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
+            });
+            if (res.audio_id) {
+              enqueueEphemeralAudioChunk(res.turn_id, 0, res.audio_id, true);
+            }
+            setTurnCompletedCount((c) => c + 1);
+          }
+        }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Không thể nhận diện giọng nói.';
         if (/api key|vault|chưa cấu hình/i.test(msg)) {
@@ -2434,7 +2495,7 @@ export function useSidecarSession(
         }
       }
     },
-    [character, conversationId, notifyPlaceholder],
+    [appendLiveHistoryEntry, character, conversationId, enqueueEphemeralAudioChunk, notifyPlaceholder],
   );
 
   const startNewConversation = useCallback(async () => {

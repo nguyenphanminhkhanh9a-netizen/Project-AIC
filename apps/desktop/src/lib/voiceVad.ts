@@ -43,8 +43,8 @@ export function computeRms(samples: Float32Array): number {
 }
 
 /**
- * Compute voice-band energy ratio (300–3400 Hz vs 80–7500 Hz) and Wiener spectral flatness
- * over linear FFT power in the human voice band (300–3400 Hz).
+ * Compute voice-band energy ratio (120–3400 Hz vs 80–7500 Hz) and Wiener spectral flatness
+ * over linear FFT power in the human voice band (120–3400 Hz).
  */
 export function computeSpectralFeatures(
   freqDb: Float32Array,
@@ -58,7 +58,7 @@ export function computeSpectralFeatures(
   const binHz = sampleRate / fftSize;
   const totalStartBin = Math.max(0, Math.floor(80 / binHz));
   const totalEndBin = Math.min(freqDb.length - 1, Math.ceil(7500 / binHz));
-  const voiceStartBin = Math.max(totalStartBin, Math.floor(300 / binHz));
+  const voiceStartBin = Math.max(totalStartBin, Math.floor(120 / binHz));
   const voiceEndBin = Math.min(totalEndBin, Math.ceil(3400 / binHz));
 
   let totalEnergy = 0;
