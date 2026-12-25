@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import threading
 from pathlib import Path
@@ -97,7 +98,8 @@ async def list_custom_scenes(
 ) -> CustomSceneListResponse:
     """List all custom static and live scene backgrounds."""
     store = _resolve_scene_store(request)
-    return CustomSceneListResponse(scenes=store.list_scenes())
+    scenes = await asyncio.to_thread(store.list_scenes)
+    return CustomSceneListResponse(scenes=scenes)
 
 
 @router.post("/upload", response_model=CustomSceneEntry, status_code=status.HTTP_201_CREATED)
@@ -121,7 +123,8 @@ async def upload_custom_scene(
             raw_thumb = await _read_upload_limited(thumbnail, MAX_THUMB_BYTES)
             if raw_thumb:
                 client_thumb_bytes = raw_thumb
-        return store.save_scene_from_file(
+        return await asyncio.to_thread(
+            store.save_scene_from_file,
             tmp_path,
             original_filename=file.filename,
             title=title,
@@ -211,7 +214,7 @@ async def delete_custom_scene(
     """Delete a custom scene and remove its folder and manifest record."""
     store = _resolve_scene_store(request)
     try:
-        store.delete_scene(scene_id)
+        await asyncio.to_thread(store.delete_scene, scene_id)
     except SceneValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

@@ -353,4 +353,54 @@ describe('PR #87 Custom Static & Live Scenes', () => {
     URL.createObjectURL = origCreate;
     URL.revokeObjectURL = origRevoke;
   });
+
+  it('re-triggers play() when switching directly from Video 1 to Video 2 and on loadeddata', () => {
+    const VIDEO_SCENE_2: CustomSceneEntry = {
+      ...VIDEO_SCENE,
+      scene_id: 'scene_video02',
+      title: '2 giờ sáng',
+      luminance: 0.16,
+    };
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => {});
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+
+    const { container, rerender } = render(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="Bình tĩnh"
+        scene="default"
+        activeCustomScene={VIDEO_SCENE}
+        customSceneMediaUrl="blob:v1"
+        customSceneThumbUrl="blob:thumb-v1"
+        liveSceneMotionEnabled={true}
+        subpageActive={false}
+        adaptiveLightingEnabled={true}
+      />,
+    );
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    playSpy.mockClear();
+    rerender(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="Bình tĩnh"
+        scene="default"
+        activeCustomScene={VIDEO_SCENE_2}
+        customSceneMediaUrl="blob:v2"
+        customSceneThumbUrl="blob:thumb-v2"
+        liveSceneMotionEnabled={true}
+        subpageActive={false}
+        adaptiveLightingEnabled={true}
+      />,
+    );
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    playSpy.mockClear();
+    const videoEl = container.querySelector('video.bh-custom-scene-media') as HTMLVideoElement;
+    expect(videoEl).not.toBeNull();
+    fireEvent.loadedData(videoEl);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+  });
 });

@@ -232,21 +232,22 @@ export function App() {
   const appUpdater = useAppUpdater();
   const audioOutput = useAudioOutputRoute();
   const customSceneState = useCustomScenes(connection);
+  const { selectCustomScene } = customSceneState;
   const [scrollToScenesNonce, setScrollToScenesNonce] = useState(0);
 
   const handleSelectPresetScene = useCallback(
     (preset: ScenePresetId) => {
-      customSceneState.selectCustomScene(null);
+      selectCustomScene(null);
       selectScene(preset);
     },
-    [customSceneState, selectScene],
+    [selectCustomScene, selectScene],
   );
 
   const handleSelectCustomScene = useCallback(
     (sceneId: string) => {
-      customSceneState.selectCustomScene(sceneId);
+      selectCustomScene(sceneId);
     },
-    [customSceneState],
+    [selectCustomScene],
   );
   const shouldDuckMusicOnMicRef = useRef(audioOutput.shouldDuckMusicOnMic);
   const userSpeechActiveRef = useRef(false);

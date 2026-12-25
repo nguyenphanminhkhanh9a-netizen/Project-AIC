@@ -143,6 +143,8 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
       customSceneMediaUrl,
   );
 
+  const activeCustomSceneId = activeCustomScene?.scene_id ?? null;
+
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl || !isCustomVideo) {
@@ -156,7 +158,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
     } else {
       videoEl.pause?.();
     }
-  }, [isCustomVideo, shouldPlayCustomVideo]);
+  }, [isCustomVideo, shouldPlayCustomVideo, customSceneMediaUrl, activeCustomSceneId]);
 
   const updateMetricsIfChanged = useCallback((next: OutfitLuminanceMetrics) => {
     setOutfitMetrics((prev) => {
@@ -254,6 +256,14 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
                 loop
                 playsInline
                 preload={shouldPlayCustomVideo ? 'auto' : 'metadata'}
+                onLoadedData={(e) => {
+                  if (shouldPlayCustomVideo) {
+                    const playPromise = e.currentTarget.play?.();
+                    if (playPromise && typeof playPromise.catch === 'function') {
+                      playPromise.catch(() => {});
+                    }
+                  }
+                }}
               />
             ) : (
               (customSceneMediaUrl || customSceneThumbUrl) && (

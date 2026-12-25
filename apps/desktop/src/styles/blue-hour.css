@@ -954,13 +954,14 @@ body {
   pointer-events: none;
 }
 
-.bh-p3-badge {
+.bh-p3-stage .bh-scene-video-badge.bh-p3-badge {
   top: 7px;
   left: auto;
   right: 7px;
+  width: auto;
 }
 
-.bh-p3-nav {
+.bh-right-panel .bh-p3-nav {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
@@ -982,16 +983,16 @@ body {
   transition: background 150ms ease, border-color 150ms ease;
 }
 
-.bh-p3-nav:hover {
+.bh-right-panel .bh-p3-nav:hover {
   background: rgba(16, 24, 40, 0.86);
   border-color: rgba(236, 239, 244, 0.48);
 }
 
-.bh-p3-nav--prev {
+.bh-right-panel .bh-p3-nav--prev {
   left: 6px;
 }
 
-.bh-p3-nav--next {
+.bh-right-panel .bh-p3-nav--next {
   right: 6px;
 }
 
@@ -1003,28 +1004,28 @@ body {
   margin-bottom: 8px;
 }
 
-.bh-p3-dot {
+.bh-right-panel .bh-p3-dot {
   width: 5px;
   height: 5px;
   border-radius: 999px;
   padding: 0;
   border: 0;
-  background: rgba(236, 239, 244, 0.28);
+  background: rgba(236, 239, 244, 0.34);
   cursor: pointer;
   transition: width 160ms ease, background 160ms ease;
 }
 
-.bh-p3-dot:hover {
+.bh-right-panel .bh-p3-dot:hover {
   background: rgba(236, 239, 244, 0.56);
 }
 
-.bh-p3-dot.is-active {
+.bh-right-panel .bh-p3-dot.is-active {
   width: 16px;
   height: 4px;
   background: var(--text-primary);
 }
 
-.bh-p3-manage-btn {
+.bh-right-panel .bh-p3-manage-btn {
   width: 100%;
   display: flex;
   align-items: center;
@@ -1036,11 +1037,12 @@ body {
   background: rgba(236, 239, 244, 0.03);
   color: var(--text-secondary);
   font-size: 11px;
+  font-weight: 400;
   cursor: pointer;
   transition: color 150ms ease, border-color 150ms ease, background 150ms ease;
 }
 
-.bh-p3-manage-btn:hover {
+.bh-right-panel .bh-p3-manage-btn:hover {
   color: var(--text-primary);
   border-color: var(--bh-line-bright);
   background: rgba(236, 239, 244, 0.07);

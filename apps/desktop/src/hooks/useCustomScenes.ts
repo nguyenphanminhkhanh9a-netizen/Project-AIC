@@ -65,13 +65,13 @@ export function useCustomScenes(
     readStoredBool(LIVE_SCENE_MOTION_KEY, true),
   );
   const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
-  const [activeMediaUrl, setActiveMediaUrl] = useState<string | null>(null);
+  const [activeMedia, setActiveMedia] = useState<{ sceneId: string; url: string } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
   const thumbUrlsRef = useRef<Record<string, string>>({});
   thumbUrlsRef.current = thumbUrls;
-  const activeMediaUrlRef = useRef<string | null>(null);
-  activeMediaUrlRef.current = activeMediaUrl;
+  const activeMediaRef = useRef<{ sceneId: string; url: string } | null>(null);
+  activeMediaRef.current = activeMedia;
   const activeSceneIdRef = useRef<string | null>(activeCustomSceneId);
   activeSceneIdRef.current = activeCustomSceneId;
 
@@ -169,12 +169,17 @@ export function useCustomScenes(
   // Fetch original media blob ONLY for the currently active custom scene
   useEffect(() => {
     if (!api || !activeCustomSceneId) {
-      if (activeMediaUrlRef.current) {
-        safeRevoke(activeMediaUrlRef.current);
-        activeMediaUrlRef.current = null;
+      if (activeMediaRef.current) {
+        safeRevoke(activeMediaRef.current.url);
+        activeMediaRef.current = null;
       }
-      setActiveMediaUrl(null);
+      setActiveMedia(null);
       return;
+    }
+    if (activeMediaRef.current && activeMediaRef.current.sceneId !== activeCustomSceneId) {
+      safeRevoke(activeMediaRef.current.url);
+      activeMediaRef.current = null;
+      setActiveMedia(null);
     }
     if (!activeSceneExists) {
       return;
@@ -188,17 +193,19 @@ export function useCustomScenes(
           return;
         }
         const nextUrl = URL.createObjectURL(blob);
-        setActiveMediaUrl((prev) => {
-          if (prev && prev !== nextUrl) {
-            safeRevoke(prev);
+        setActiveMedia((prev) => {
+          if (prev && prev.url !== nextUrl) {
+            safeRevoke(prev.url);
           }
-          return nextUrl;
+          return { sceneId: activeCustomSceneId, url: nextUrl };
         });
       })
       .catch(() => {
         if (!cancelled) {
-          setActiveMediaUrl((prev) => {
-            safeRevoke(prev);
+          setActiveMedia((prev) => {
+            if (prev) {
+              safeRevoke(prev.url);
+            }
             return null;
           });
         }
@@ -216,8 +223,10 @@ export function useCustomScenes(
         safeRevoke(url);
       }
       thumbUrlsRef.current = {};
-      safeRevoke(activeMediaUrlRef.current);
-      activeMediaUrlRef.current = null;
+      if (activeMediaRef.current) {
+        safeRevoke(activeMediaRef.current.url);
+        activeMediaRef.current = null;
+      }
     };
   }, []);
 
@@ -284,6 +293,8 @@ export function useCustomScenes(
   }, [activeCustomSceneId, customScenes]);
 
   const activeThumbUrl = activeCustomScene ? (thumbUrls[activeCustomScene.scene_id] ?? null) : null;
+  const activeMediaUrl =
+    activeMedia && activeMedia.sceneId === activeCustomSceneId ? activeMedia.url : null;
 
   return {
     customScenes,

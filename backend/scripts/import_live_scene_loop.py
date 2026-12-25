@@ -174,7 +174,7 @@ def _render_seamless_loop(
         "+faststart",
         str(output_path),
     ]
-    proc = subprocess.run(cmd, check=False)
+    proc = subprocess.run(cmd, check=False, timeout=300)
     if proc.returncode != 0 or not output_path.is_file():
         raise RuntimeError(f"ffmpeg render thất bại với mã lỗi {proc.returncode}.")
 
