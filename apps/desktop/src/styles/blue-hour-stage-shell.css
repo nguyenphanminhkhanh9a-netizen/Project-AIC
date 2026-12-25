@@ -792,6 +792,11 @@
   color: #ebb6b0;
 }
 
+.bh-vf-mic-btn.is-compact .bh-vf-mic-core.is-os-muted {
+  width: 34px;
+  height: 34px;
+}
+
 .bh-vf-caption--os-muted {
   color: #ebb6b0;
 }

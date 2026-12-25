@@ -89,6 +89,15 @@ export class SidecarWsClient {
   }
 
   private openSocket(): void {
+    if (this.ws) {
+      const prev = this.ws;
+      this.ws = null;
+      prev.onopen = null;
+      prev.onmessage = null;
+      prev.onclose = null;
+      prev.onerror = null;
+      prev.close(1000, 'Reconnecting');
+    }
     const socket = new WebSocket(this.url);
     this.ws = socket;
 

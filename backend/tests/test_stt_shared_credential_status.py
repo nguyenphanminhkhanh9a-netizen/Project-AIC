@@ -122,3 +122,121 @@ def test_stt_groq_shares_llm_groq_credential_status(
     )
     assert stt_listed_2["has_credential"] is False
     assert stt_listed_2["status"] == "missing"
+
+
+def test_stt_groq_preserves_connected_status_and_gemini_shares_key(
+    isolated_providers_env: tuple[TestClient, dict[str, str], _InMemoryCredentialStore],
+) -> None:
+    import sqlite3
+
+    client, headers, _ = isolated_providers_env
+
+    # 1. Seed Groq LLM + shared STT, then mark STT as "connected" in isolated SQLite DB
+    assert (
+        client.post(
+            "/api/v1/providers/profiles",
+            headers=headers,
+            json={
+                "profile_id": "llm_groq_default",
+                "capability": "llm",
+                "provider": "groq",
+                "model_id": "llama-3.3-70b-versatile",
+                "access_mode": "byok_direct",
+                "api_key": "gsk_keep_connected",
+                "disclosure_accepted": True,
+                "extra_config": {},
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/v1/providers/profiles",
+            headers=headers,
+            json={
+                "profile_id": "stt_groq_default",
+                "capability": "stt",
+                "provider": "groq",
+                "model_id": "whisper-large-v3-turbo",
+                "access_mode": "byok_direct",
+                "disclosure_accepted": True,
+                "extra_config": {"stt_shared_with_groq": True},
+            },
+        ).status_code
+        == 200
+    )
+    db_path = client.app.state.db_manager.db_path  # type: ignore[attr-defined]
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE provider_profiles SET status = 'connection_failed' WHERE profile_id = 'stt_groq_default'"
+        )
+        conn.commit()
+
+    res_keep = client.post(
+        "/api/v1/providers/profiles",
+        headers=headers,
+        json={
+            "profile_id": "stt_groq_default",
+            "capability": "stt",
+            "provider": "groq",
+            "model_id": "whisper-large-v3",
+            "access_mode": "byok_direct",
+            "disclosure_accepted": True,
+            "extra_config": {"stt_shared_with_groq": True},
+        },
+    )
+    assert res_keep.status_code == 200
+    assert res_keep.json()["has_credential"] is True
+    assert res_keep.json()["status"] == "connection_failed"
+
+    # 2. Gemini LLM + shared STT Gemini
+    assert (
+        client.post(
+            "/api/v1/providers/profiles",
+            headers=headers,
+            json={
+                "profile_id": "llm_gemini_default",
+                "capability": "llm",
+                "provider": "gemini",
+                "model_id": "gemini-2.5-flash",
+                "access_mode": "byok_direct",
+                "api_key": "AIza_gemini_shared_test",
+                "disclosure_accepted": True,
+                "extra_config": {},
+            },
+        ).status_code
+        == 200
+    )
+    res_gem_shared = client.post(
+        "/api/v1/providers/profiles",
+        headers=headers,
+        json={
+            "profile_id": "stt_gemini_default",
+            "capability": "stt",
+            "provider": "gemini",
+            "model_id": "gemini-2.5-flash",
+            "access_mode": "byok_direct",
+            "disclosure_accepted": True,
+            "extra_config": {"stt_shared_with_gemini": True},
+        },
+    )
+    assert res_gem_shared.status_code == 200
+    assert res_gem_shared.json()["has_credential"] is True
+    assert res_gem_shared.json()["status"] == "configured"
+
+    res_gem_unshared = client.post(
+        "/api/v1/providers/profiles",
+        headers=headers,
+        json={
+            "profile_id": "stt_gemini_default",
+            "capability": "stt",
+            "provider": "gemini",
+            "model_id": "gemini-2.5-flash",
+            "access_mode": "byok_direct",
+            "disclosure_accepted": True,
+            "extra_config": {"stt_shared_with_gemini": False},
+        },
+    )
+    assert res_gem_unshared.status_code == 200
+    assert res_gem_unshared.json()["has_credential"] is False
+    assert res_gem_unshared.json()["status"] == "missing"

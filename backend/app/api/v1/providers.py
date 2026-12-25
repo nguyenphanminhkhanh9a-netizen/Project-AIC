@@ -631,7 +631,14 @@ async def upsert_provider_profile(
         elif not has_credential:
             next_status = "missing"
         elif shared_stt_configured:
-            next_status = "configured"
+            if (
+                existing is None
+                or existing.status == "missing"
+                or existing.provider != payload.provider
+            ):
+                next_status = "configured"
+            else:
+                next_status = existing.status  # type: ignore[assignment]
         elif existing is not None and payload.api_key is None:
             next_status = existing.status  # type: ignore[assignment]
         else:

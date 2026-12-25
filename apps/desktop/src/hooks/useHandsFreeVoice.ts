@@ -516,14 +516,6 @@ export function useHandsFreeVoice(
         localAudioCtx = audioCtx;
         audioCtxRef.current = audioCtx;
 
-        if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
-          await audioCtx.resume().catch(() => {});
-          if (mySetupSeq !== setupSeqRef.current) {
-            releaseLocalIfDetached();
-            return;
-          }
-        }
-
         const armAudioContextWakeup = (ctx: AudioContext) => {
           if (wakeupDetachRef.current) {
             wakeupDetachRef.current();
@@ -532,13 +524,26 @@ export function useHandsFreeVoice(
           if (ctx.state !== 'suspended' || typeof window === 'undefined') {
             return;
           }
-          const onGesture = () => {
-            if (typeof ctx.resume === 'function' && ctx.state === 'suspended') {
-              void ctx.resume().catch(() => {});
-            }
-            if (ctx.state === 'running' && wakeupDetachRef.current) {
+          const detachWakeup = () => {
+            if (wakeupDetachRef.current) {
               wakeupDetachRef.current();
               wakeupDetachRef.current = null;
+            }
+          };
+          const onGesture = () => {
+            if (ctx.state === 'running') {
+              detachWakeup();
+              return;
+            }
+            if (typeof ctx.resume === 'function' && ctx.state === 'suspended') {
+              void ctx
+                .resume()
+                .then(() => {
+                  if (audioCtxRef.current === ctx && ctx.state === 'running') {
+                    detachWakeup();
+                  }
+                })
+                .catch(() => {});
             }
           };
           window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
@@ -550,6 +555,21 @@ export function useHandsFreeVoice(
         };
 
         armAudioContextWakeup(audioCtx);
+        if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+          void audioCtx
+            .resume()
+            .then(() => {
+              if (
+                audioCtxRef.current === audioCtx &&
+                audioCtx.state === 'running' &&
+                wakeupDetachRef.current
+              ) {
+                wakeupDetachRef.current();
+                wakeupDetachRef.current = null;
+              }
+            })
+            .catch(() => {});
+        }
         if ('onstatechange' in audioCtx) {
           audioCtx.onstatechange = () => {
             if (audioCtxRef.current !== audioCtx || !enabledRef.current) {
@@ -592,6 +612,9 @@ export function useHandsFreeVoice(
               (ts) => nowTs - ts < TRACK_RESTART_WINDOW_MS,
             );
             if (trackRestartTimestampsRef.current.length >= TRACK_MAX_RESTARTS_PER_WINDOW) {
+              enabledRef.current = false;
+              setHandsFreeEnabled(false);
+              cleanupResources();
               setVoiceError(
                 'Micro bị ngắt kết nối liên tục. Vui lòng kiểm tra thiết bị và bấm bật lại micro.',
               );
