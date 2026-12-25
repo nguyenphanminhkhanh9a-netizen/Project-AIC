@@ -742,9 +742,12 @@ def test_onnx_preview_invalidates_wav_cache_when_deberta_appears_and_protects_li
     test_app.state.characters_dir = tmp_path / "characters"
     test_app.state.onnx_session_factory = lambda _p: _FakeSession()
     test_app.state.onnx_phonemizer = _FakePhonemizer()
+    def _bert_factory(_path: Path, _providers: list[str]) -> Any:
+        return _FakeBertSession()
+
     test_app.state.onnx_bert_engine = OnnxJapaneseDebertaEngine(
         managed_dir=managed_bert,
-        session_factory=lambda _p: _FakeBertSession(),
+        session_factory=_bert_factory,
     )
     monkeypatch.setattr(settings, "session_token", "preview-bert-tok")
     monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))
