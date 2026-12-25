@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
   CharacterSummary,
+  CustomSceneEntry,
   EmotionKey,
   MouthLevel,
   ScenePresetId,
@@ -13,6 +14,8 @@ export interface VnLivePreviewCardProps {
   activeEmotion: EmotionKey;
   emotionLabel: string;
   activeScene: ScenePresetId;
+  activeCustomScene?: CustomSceneEntry | null;
+  customSceneThumbUrl?: string | null;
   activeVnState?: VnRenderState | null;
   spriteUrl?: string | null;
   isSpeaking?: boolean;
@@ -30,6 +33,8 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
   activeEmotion,
   emotionLabel,
   activeScene,
+  activeCustomScene = null,
+  customSceneThumbUrl = null,
   activeVnState = null,
   spriteUrl = null,
   isSpeaking = false,
@@ -110,6 +115,17 @@ export const VnLivePreviewCard: React.FC<VnLivePreviewCardProps> = ({
 
       <div className={`bh-preview-frame ${railOpen ? 'is-rail-open' : ''}`}>
         <div className={`bh-preview-viewport stage-scene--${activeScene}`}>
+          {activeCustomScene && customSceneThumbUrl && (
+            <>
+              <img
+                className="bh-preview-custom-bg"
+                src={customSceneThumbUrl}
+                alt=""
+                aria-hidden="true"
+              />
+              <div className="bh-preview-custom-scrim" aria-hidden="true" />
+            </>
+          )}
           <span className="bh-preview-sync-pill">
             <span className="bh-preview-sync-dot" aria-hidden="true" />
             <span>Đồng bộ Trang chủ</span>

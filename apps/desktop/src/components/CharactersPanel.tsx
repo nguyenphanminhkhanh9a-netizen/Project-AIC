@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveCharacterShortKanji, resolveCharacterShortName } from '../lib/characterDisplay';
 import type {
   ActiveMusicState,
   CharacterAssetSummary,
   CharacterSummary,
+  CustomSceneEntry,
   EmotionKey,
   MoodPreset,
   MouthLevel,
@@ -29,12 +30,22 @@ export interface CharactersPanelProps {
   activePreset?: MoodPreset;
   activeAssetId?: string | null;
   activeScene?: ScenePresetId;
+  customScenes?: CustomSceneEntry[];
+  activeCustomSceneId?: string | null;
+  customSceneThumbUrls?: Record<string, string>;
+  liveSceneMotionEnabled?: boolean;
+  isUploadingScene?: boolean;
+  scrollToScenesNonce?: number;
   relationshipProfile?: RelationshipProfilePublic | null;
   onnxVoicePackStatus: OnnxVoicePackStatus;
   onPreviewAsset?: (asset: CharacterAssetSummary) => void;
   onSelectEmotion?: (emotion: EmotionKey) => void;
   onSwitchCharacter?: (characterId: string) => void | Promise<void>;
   onSelectScene?: (scene: ScenePresetId) => void;
+  onSelectCustomScene?: (sceneId: string) => void;
+  onUploadCustomScene?: (file: File, title?: string) => Promise<CustomSceneEntry>;
+  onDeleteCustomScene?: (sceneId: string) => Promise<void>;
+  onToggleLiveSceneMotion?: (enabled: boolean) => void;
   onLoadThumbnail?: (characterId: string, assetId: string) => Promise<string | null>;
   onConfigureVnPackPath?: (path: string | null) => Promise<CharacterSummary>;
   onImportVnPackArchive?: (file: File) => Promise<CharacterSummary>;
@@ -129,10 +140,20 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   activeCharacterId,
   activeEmotion,
   activeScene = 'default',
+  customScenes = [],
+  activeCustomSceneId = null,
+  customSceneThumbUrls = {},
+  liveSceneMotionEnabled = true,
+  isUploadingScene = false,
+  scrollToScenesNonce = 0,
   onnxVoicePackStatus,
   onSelectEmotion,
   onSwitchCharacter,
   onSelectScene,
+  onSelectCustomScene,
+  onUploadCustomScene,
+  onDeleteCustomScene,
+  onToggleLiveSceneMotion,
   onLoadThumbnail,
   onConfigureVnPackPath,
   onImportVnPackArchive,
@@ -165,6 +186,69 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   const [statusToast, setStatusToast] = useState<StatusToastState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const sceneFileInputRef = useRef<HTMLInputElement | null>(null);
+  const scenesSectionRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (scrollToScenesNonce > 0) {
+      scenesSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
+  }, [scrollToScenesNonce]);
+
+  const activeCustomSceneEntry = useMemo(
+    () =>
+      activeCustomSceneId
+        ? (customScenes.find((item) => item.scene_id === activeCustomSceneId) ?? null)
+        : null,
+    [activeCustomSceneId, customScenes],
+  );
+  const activeCustomSceneThumbUrl = activeCustomSceneEntry
+    ? (customSceneThumbUrls[activeCustomSceneEntry.scene_id] ?? null)
+    : null;
+
+  const handleSceneFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !onUploadCustomScene) {
+      return;
+    }
+    try {
+      setErrorMessage(null);
+      const created = await onUploadCustomScene(file);
+      setStatusToast({
+        variant: 'success',
+        title: 'Đã thêm hình nền mới.',
+        subtitle: created.title,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Không thể thêm hình nền này. Vui lòng thử tệp khác.';
+      setErrorMessage(msg);
+    }
+  };
+
+  const handleDeleteSceneClick = async (entry: CustomSceneEntry) => {
+    if (!onDeleteCustomScene) {
+      return;
+    }
+    try {
+      setErrorMessage(null);
+      await onDeleteCustomScene(entry.scene_id);
+      setStatusToast({
+        variant: 'info',
+        title: 'Đã xoá hình nền.',
+        subtitle: entry.title,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Không thể xoá hình nền này.';
+      setErrorMessage(msg);
+    }
+  };
 
   useEffect(() => {
     setStatusToast(null);
@@ -421,7 +505,12 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           )}
 
           {character && onSelectScene && (
-            <section className="bh-char-section" aria-label="Khung cảnh nền">
+            <section
+              ref={scenesSectionRef}
+              id="bh-scenes-section"
+              className="bh-char-section"
+              aria-label="Khung cảnh nền"
+            >
               <h3 className="bh-section-heading">
                 <span className="bh-section-heading-text">Khung cảnh nền</span>
                 <span className="bh-section-heading-line" aria-hidden="true" />
@@ -429,7 +518,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
 
               <div className="bh-scene-swatches">
                 {SCENE_OPTIONS.map((sceneOpt) => {
-                  const isActiveScene = activeScene === sceneOpt.id;
+                  const isActiveScene = !activeCustomSceneId && activeScene === sceneOpt.id;
                   return (
                     <button
                       key={sceneOpt.id}
@@ -444,7 +533,100 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                     </button>
                   );
                 })}
+
+                {customScenes.map((entry) => {
+                  const isActiveCustom = activeCustomSceneId === entry.scene_id;
+                  const thumbUrl = customSceneThumbUrls[entry.scene_id] ?? null;
+                  return (
+                    <div key={entry.scene_id} className="bh-scene-card-wrap">
+                      <button
+                        type="button"
+                        className={`bh-scene-card bh-scene-card--custom ${
+                          isActiveCustom ? 'is-active' : ''
+                        }`}
+                        aria-pressed={isActiveCustom}
+                        onClick={() => onSelectCustomScene?.(entry.scene_id)}
+                      >
+                        {thumbUrl && (
+                          <img
+                            className="bh-scene-card-img"
+                            src={thumbUrl}
+                            alt=""
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="bh-scene-card-scrim" aria-hidden="true" />
+                        {entry.kind === 'video' && (
+                          <span className="bh-scene-video-badge">ĐỘNG</span>
+                        )}
+                        <span className="bh-scene-card-label">{entry.title}</span>
+                      </button>
+                      {onDeleteCustomScene && (
+                        <button
+                          type="button"
+                          className="bh-scene-delete-btn"
+                          aria-label={`Xoá hình nền ${entry.title}`}
+                          title={`Xoá ${entry.title}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDeleteSceneClick(entry);
+                          }}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {onUploadCustomScene && (
+                  <>
+                    <button
+                      type="button"
+                      className="bh-scene-card bh-scene-add-card"
+                      disabled={isUploadingScene}
+                      onClick={() => sceneFileInputRef.current?.click()}
+                    >
+                      <span className="bh-scene-add-plus" aria-hidden="true">+</span>
+                      <span className="bh-scene-add-title">
+                        {isUploadingScene ? 'Đang thêm hình nền…' : 'Thêm hình nền'}
+                      </span>
+                      <span className="bh-scene-add-sub">Ảnh · Video MP4/WebM</span>
+                    </button>
+                    <input
+                      ref={sceneFileInputRef}
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.webp,.mp4,.webm,image/png,image/jpeg,image/webp,video/mp4,video/webm"
+                      hidden
+                      aria-label="Chọn tệp hình nền"
+                      onChange={(e) => {
+                        void handleSceneFileChange(e);
+                      }}
+                    />
+                  </>
+                )}
               </div>
+
+              {onToggleLiveSceneMotion && (
+                <div className="bh-scene-motion-row">
+                  <div className="bh-scene-motion-copy">
+                    <span className="bh-scene-motion-title">Phát hình nền động</span>
+                    <span className="bh-scene-motion-sub">
+                      Tắt để đứng yên khung hình như ảnh tĩnh, giúp nhẹ máy hơn
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={liveSceneMotionEnabled}
+                    aria-label="Phát hình nền động"
+                    className={`bh-switch-btn ${liveSceneMotionEnabled ? 'is-on' : ''}`}
+                    onClick={() => onToggleLiveSceneMotion(!liveSceneMotionEnabled)}
+                  >
+                    <span className="bh-switch-thumb" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
             </section>
           )}
         </div>
@@ -455,6 +637,8 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
             activeEmotion={activeEmotion}
             emotionLabel={EMOTION_LABELS_PREVIEW[activeEmotion] ?? activeEmotion}
             activeScene={activeScene}
+            activeCustomScene={activeCustomSceneEntry}
+            customSceneThumbUrl={activeCustomSceneThumbUrl}
             activeVnState={activeVnState}
             spriteUrl={spriteUrl}
             isSpeaking={isSpeaking}

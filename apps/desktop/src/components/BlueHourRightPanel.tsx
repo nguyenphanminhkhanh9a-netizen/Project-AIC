@@ -1,9 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { ScenePresetId } from '../lib/types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { CustomSceneEntry, ScenePresetId } from '../lib/types';
 import { IconScene } from './Icons';
 
 export interface BlueHourRightPanelProps {
   activeScene: ScenePresetId;
+  customScenes?: CustomSceneEntry[];
+  activeCustomSceneId?: string | null;
+  thumbUrls?: Record<string, string>;
   scrimOpacity: number;
   activeMemoryCount: number;
   characterShortName: string;
@@ -13,20 +16,29 @@ export interface BlueHourRightPanelProps {
   hideTrigger?: boolean;
   triggerRef?: React.RefObject<HTMLButtonElement>;
   onSelectScene: (scene: ScenePresetId) => void;
+  onSelectCustomScene?: (sceneId: string) => void;
+  onOpenSceneManager?: () => void;
   onChangeScrimOpacity: (opacity: number) => void;
   adaptiveLightingEnabled?: boolean;
   onToggleAdaptiveLighting?: (enabled: boolean) => void;
   onOpenMemories: () => void;
 }
 
-const SCENE_ITEMS: Array<{ id: ScenePresetId; label: string; short: string }> = [
-  { id: 'default', label: 'Giờ xanh', short: 'Tuyết nhẹ' },
-  { id: 'cozy_study', label: 'Sương mù', short: 'Tĩnh lặng' },
-  { id: 'sunset_warm', label: 'Hoàng hôn', short: 'Chạng vạng' },
+const PRESET_SCENES: Array<{ id: ScenePresetId; label: string }> = [
+  { id: 'default', label: 'Giờ xanh' },
+  { id: 'cozy_study', label: 'Sương mù' },
+  { id: 'sunset_warm', label: 'Hoàng hôn' },
 ];
+
+type UnifiedSceneItem =
+  | { key: string; label: string; isCustom: false; presetId: ScenePresetId }
+  | { key: string; label: string; isCustom: true; entry: CustomSceneEntry };
 
 export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
   activeScene,
+  customScenes = [],
+  activeCustomSceneId = null,
+  thumbUrls = {},
   scrimOpacity,
   activeMemoryCount,
   characterShortName,
@@ -36,6 +48,8 @@ export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
   hideTrigger = false,
   triggerRef,
   onSelectScene,
+  onSelectCustomScene,
+  onOpenSceneManager,
   onChangeScrimOpacity,
   adaptiveLightingEnabled = true,
   onToggleAdaptiveLighting,
@@ -88,8 +102,74 @@ export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
     };
   }, [isCollapsed, controlledCollapsed, onCollapsedChange, triggerRef]);
 
-  const currentScene = SCENE_ITEMS.find((item) => item.id === activeScene) ?? SCENE_ITEMS[0];
+  const allScenes = useMemo<UnifiedSceneItem[]>(
+    () => [
+      ...PRESET_SCENES.map((item) => ({
+        key: `preset:${item.id}`,
+        label: item.label,
+        isCustom: false as const,
+        presetId: item.id,
+      })),
+      ...customScenes.map((entry) => ({
+        key: `custom:${entry.scene_id}`,
+        label: entry.title,
+        isCustom: true as const,
+        entry,
+      })),
+    ],
+    [customScenes],
+  );
+
+  const activeIndex = useMemo(() => {
+    if (activeCustomSceneId) {
+      const customIdx = allScenes.findIndex(
+        (item) => item.isCustom && item.entry.scene_id === activeCustomSceneId,
+      );
+      if (customIdx >= 0) {
+        return customIdx;
+      }
+    }
+    const presetIdx = allScenes.findIndex(
+      (item) => !item.isCustom && item.presetId === activeScene,
+    );
+    return presetIdx >= 0 ? presetIdx : 0;
+  }, [allScenes, activeCustomSceneId, activeScene]);
+
+  const currentItem = allScenes[activeIndex] ?? allScenes[0];
+  const currentCustomEntry = currentItem?.isCustom ? currentItem.entry : null;
+  const currentThumbUrl = currentCustomEntry ? (thumbUrls[currentCustomEntry.scene_id] ?? null) : null;
   const scrimPercent = Math.round(scrimOpacity * 100);
+
+  const activateItem = (item: UnifiedSceneItem) => {
+    if (item.isCustom) {
+      onSelectCustomScene?.(item.entry.scene_id);
+    } else {
+      onSelectScene(item.presetId);
+    }
+  };
+
+  const handleCycle = (delta: number) => {
+    if (allScenes.length <= 1) {
+      return;
+    }
+    const nextIdx = (activeIndex + delta + allScenes.length) % allScenes.length;
+    const nextItem = allScenes[nextIdx];
+    if (nextItem) {
+      activateItem(nextItem);
+    }
+  };
+
+  const lightingMeta = !adaptiveLightingEnabled
+    ? 'màu trang phục gốc'
+    : currentCustomEntry
+      ? currentCustomEntry.luminance >= 0.65
+        ? 'nền sáng · giữ màu gốc'
+        : 'tản đều · tự động'
+      : activeScene === 'cozy_study'
+        ? 'tản sương · tự động'
+        : activeScene === 'sunset_warm'
+          ? 'chiều tà · tự động'
+          : 'ánh trăng · tự động';
 
   if (isCollapsed) {
     if (hideTrigger) {
@@ -124,29 +204,65 @@ export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
           </button>
         </div>
 
-        <div className="bh-right-scene-val">
-          <strong>{currentScene.label}</strong>
-          <span>{currentScene.short}</span>
+        <div
+          className={`bh-p3-stage ${
+            !currentItem.isCustom ? `stage-scene--${currentItem.presetId}` : 'is-custom'
+          }`}
+        >
+          {currentCustomEntry && currentThumbUrl && (
+            <img className="bh-p3-stage-img" src={currentThumbUrl} alt="" aria-hidden="true" />
+          )}
+          {currentCustomEntry?.kind === 'video' && (
+            <span className="bh-scene-video-badge bh-p3-badge">ĐỘNG</span>
+          )}
+          <div className="bh-p3-scrim" aria-hidden="true" />
+          <span className="bh-p3-title">{currentItem.label}</span>
+
+          <button
+            type="button"
+            className="bh-p3-nav bh-p3-nav--prev"
+            aria-label="Khung cảnh trước"
+            onClick={() => handleCycle(-1)}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            className="bh-p3-nav bh-p3-nav--next"
+            aria-label="Khung cảnh tiếp theo"
+            onClick={() => handleCycle(1)}
+          >
+            ›
+          </button>
         </div>
 
-        <div className="bh-scene-seg" role="group" aria-label="Chọn khung cảnh sân khấu">
-          {SCENE_ITEMS.map((item) => {
-            const isSelected = item.id === activeScene;
+        <div className="bh-p3-dots" role="group" aria-label="Chọn khung cảnh sân khấu">
+          {allScenes.map((item, idx) => {
+            const isSelected = idx === activeIndex;
             return (
               <button
-                key={item.id}
+                key={item.key}
                 type="button"
-                className={`bh-scene-seg-btn ${isSelected ? 'is-active' : ''}`}
+                className={`bh-p3-dot ${isSelected ? 'is-active' : ''}`}
+                aria-label={item.label}
                 aria-pressed={isSelected}
                 title={item.label}
-                onClick={() => onSelectScene(item.id)}
-              >
-                <span className="bh-scene-seg-bar" aria-hidden="true" />
-                <span className="bh-scene-seg-label">{item.label}</span>
-              </button>
+                onClick={() => activateItem(item)}
+              />
             );
           })}
         </div>
+
+        {onOpenSceneManager && (
+          <button
+            type="button"
+            className="bh-p3-manage-btn"
+            onClick={onOpenSceneManager}
+          >
+            <span>Quản lý &amp; thêm hình nền</span>
+            <span aria-hidden="true">›</span>
+          </button>
+        )}
 
         <label className="bh-scrim-control">
           <span className="bh-scrim-head">
@@ -186,15 +302,7 @@ export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
               Tắt
             </button>
           </div>
-          <span className="bh-lighting-meta">
-            {!adaptiveLightingEnabled
-              ? 'màu trang phục gốc'
-              : activeScene === 'cozy_study'
-                ? 'tản sương · tự động'
-                : activeScene === 'sunset_warm'
-                  ? 'chiều tà · tự động'
-                  : 'ánh trăng · tự động'}
-          </span>
+          <span className="bh-lighting-meta">{lightingMeta}</span>
         </div>
       </div>
 

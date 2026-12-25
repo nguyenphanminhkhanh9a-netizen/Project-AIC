@@ -8,6 +8,7 @@ import {
 } from '../lib/sceneLighting';
 import type {
   ActiveMusicState,
+  CustomSceneEntry,
   MouthLevel,
   MusicPlaybackState,
   ScenePresetId,
@@ -43,6 +44,10 @@ interface CompanionStageProps {
   onVnLoadError?: () => void;
   adaptiveLightingEnabled?: boolean;
   backdropLuminance?: number | null;
+  activeCustomScene?: CustomSceneEntry | null;
+  customSceneMediaUrl?: string | null;
+  customSceneThumbUrl?: string | null;
+  liveSceneMotionEnabled?: boolean;
   activeMusic?: ActiveMusicState | null;
   musicPlaybackState?: MusicPlaybackState;
   connection?: SidecarConnectionInfo | null;
@@ -76,6 +81,10 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   onVnLoadError,
   adaptiveLightingEnabled = true,
   backdropLuminance = null,
+  activeCustomScene = null,
+  customSceneMediaUrl = null,
+  customSceneThumbUrl = null,
+  liveSceneMotionEnabled = true,
   activeMusic = null,
   musicPlaybackState,
   connection = null,
@@ -93,6 +102,61 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   const lightingFilterId = `bh-stage-lighting-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [outfitMetrics, setOutfitMetrics] = useState<OutfitLuminanceMetrics | null>(null);
   const lastLightingSourceRef = useRef<{ img: HTMLImageElement; cacheKey: string } | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [docHidden, setDocHidden] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.hidden) : false,
+  );
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      setDocHidden(Boolean(document.hidden));
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = () => setPrefersReducedMotion(mq.matches);
+    mq.addEventListener?.('change', handleChange);
+    return () => mq.removeEventListener?.('change', handleChange);
+  }, []);
+
+  const isCustomVideo = activeCustomScene?.kind === 'video';
+  const shouldPlayCustomVideo = Boolean(
+    isCustomVideo &&
+      liveSceneMotionEnabled &&
+      !subpageActive &&
+      !docHidden &&
+      !prefersReducedMotion &&
+      customSceneMediaUrl,
+  );
+
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl || !isCustomVideo) {
+      return;
+    }
+    if (shouldPlayCustomVideo) {
+      const playPromise = videoEl.play?.();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {});
+      }
+    } else {
+      videoEl.pause?.();
+    }
+  }, [isCustomVideo, shouldPlayCustomVideo]);
 
   const updateMetricsIfChanged = useCallback((next: OutfitLuminanceMetrics) => {
     setOutfitMetrics((prev) => {
@@ -142,9 +206,10 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   const lightingProfile = useMemo(
     () =>
       computeAdaptiveLightingProfile(scene, outfitMetrics ?? DEFAULT_OUTFIT_METRICS, {
-        backdropLuminance,
+        backdropLuminance: activeCustomScene ? activeCustomScene.luminance : backdropLuminance,
+        lightDirectionOverride: activeCustomScene ? 'ambient' : null,
       }),
-    [scene, outfitMetrics, backdropLuminance],
+    [scene, outfitMetrics, activeCustomScene, backdropLuminance],
   );
 
   const isLightingActive =
@@ -159,7 +224,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
     >
       <div className="stage-scene-layers" aria-hidden="true">
         {SCENE_IDS.map((sceneId) => {
-          const isActive = scene === sceneId;
+          const isActive = !activeCustomScene && scene === sceneId;
           return (
             <div
               key={sceneId}
@@ -172,9 +237,39 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
             </div>
           );
         })}
+        {activeCustomScene && (
+          <div
+            className="stage-scene-layer stage-scene-layer--custom is-active"
+            data-scene-layer="custom"
+            data-custom-scene-id={activeCustomScene.scene_id}
+            data-custom-scene-kind={activeCustomScene.kind}
+          >
+            {activeCustomScene.kind === 'video' ? (
+              <video
+                ref={videoRef}
+                className="bh-custom-scene-media"
+                src={customSceneMediaUrl ?? undefined}
+                poster={customSceneThumbUrl ?? undefined}
+                muted
+                loop
+                playsInline
+                preload="auto"
+              />
+            ) : (
+              (customSceneMediaUrl || customSceneThumbUrl) && (
+                <img
+                  className="bh-custom-scene-media"
+                  src={customSceneMediaUrl ?? customSceneThumbUrl ?? undefined}
+                  alt=""
+                  draggable={false}
+                />
+              )
+            )}
+          </div>
+        )}
       </div>
       <div className="bh-stage-scrim" aria-hidden="true" />
-      <BlueHourSnowCanvas active={scene === 'default' || scene === 'sunset_warm'} />
+      <BlueHourSnowCanvas active={!activeCustomScene && (scene === 'default' || scene === 'sunset_warm')} />
       <div className="stage-vignette" aria-hidden="true" />
       <div className="bh-stage-bottom-fog" aria-hidden="true" />
       <EmotionEffectsLayer effects={effects} />

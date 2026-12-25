@@ -108,6 +108,21 @@ body {
   transform: none;
 }
 
+.stage-scene-layer--custom {
+  z-index: 1;
+  background: #050912;
+}
+
+.bh-custom-scene-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
 .bh-scene-art {
   position: absolute;
   inset: 0;
@@ -882,6 +897,153 @@ body {
 
 .bh-scene-seg-btn.is-active .bh-scene-seg-label {
   color: var(--text-primary);
+}
+
+/* ---------- Kiểu P3: Unified Scene Preview Stage + Dots + Manage Link ---------- */
+.bh-p3-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--bh-line);
+  background: #070c16;
+  margin-bottom: 8px;
+}
+
+.bh-p3-stage.stage-scene--default {
+  background: linear-gradient(180deg, #070c16 0%, #1d2c44 68%, #53627a 100%);
+}
+
+.bh-p3-stage.stage-scene--cozy_study {
+  background: linear-gradient(180deg, #3c4249 0%, #6d737a 68%, #a6acb3 100%);
+}
+
+.bh-p3-stage.stage-scene--sunset_warm {
+  background: linear-gradient(180deg, #141a2b 0%, #3b4a6b 58%, #d9a3a0 100%);
+}
+
+.bh-p3-stage-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bh-p3-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(5, 9, 18, 0.08) 0%, rgba(5, 9, 18, 0.72) 100%);
+  pointer-events: none;
+}
+
+.bh-p3-title {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: 7px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #eceff4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.bh-p3-badge {
+  top: 7px;
+  left: auto;
+  right: 7px;
+}
+
+.bh-p3-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(236, 239, 244, 0.24);
+  background: rgba(8, 13, 24, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #eceff4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.bh-p3-nav:hover {
+  background: rgba(16, 24, 40, 0.86);
+  border-color: rgba(236, 239, 244, 0.48);
+}
+
+.bh-p3-nav--prev {
+  left: 6px;
+}
+
+.bh-p3-nav--next {
+  right: 6px;
+}
+
+.bh-p3-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.bh-p3-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  padding: 0;
+  border: 0;
+  background: rgba(236, 239, 244, 0.28);
+  cursor: pointer;
+  transition: width 160ms ease, background 160ms ease;
+}
+
+.bh-p3-dot:hover {
+  background: rgba(236, 239, 244, 0.56);
+}
+
+.bh-p3-dot.is-active {
+  width: 16px;
+  height: 4px;
+  background: var(--text-primary);
+}
+
+.bh-p3-manage-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 9px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  border: 1px solid var(--bh-line);
+  background: rgba(236, 239, 244, 0.03);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background 150ms ease;
+}
+
+.bh-p3-manage-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--bh-line-bright);
+  background: rgba(236, 239, 244, 0.07);
 }
 
 .bh-scrim-control {

@@ -1277,12 +1277,221 @@
 .bh-scene-card-label {
   position: absolute;
   left: 10px;
+  right: 10px;
   bottom: 8px;
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 300;
   color: #eceff4;
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bh-scene-card-wrap {
+  position: relative;
+  display: block;
+}
+
+.bh-scene-card-wrap .bh-scene-card {
+  width: 100%;
+  display: block;
+}
+
+.bh-scene-card--custom {
+  background: #070c16;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  min-height: 74px;
+}
+
+.bh-scene-card-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bh-scene-card-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(5, 9, 18, 0.12) 0%, rgba(5, 9, 18, 0.76) 100%);
+  pointer-events: none;
+}
+
+.bh-scene-video-badge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(236, 239, 244, 0.28);
+  background: rgba(8, 13, 24, 0.68);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: #eceff4;
+  pointer-events: none;
+}
+
+.bh-scene-delete-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(236, 239, 244, 0.3);
+  background: rgba(8, 13, 24, 0.78);
+  color: #eceff4;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 150ms ease, background 150ms ease, border-color 150ms ease;
+}
+
+.bh-scene-card-wrap:hover .bh-scene-delete-btn,
+.bh-scene-card-wrap:focus-within .bh-scene-delete-btn,
+.bh-scene-delete-btn:focus-visible {
+  opacity: 1;
+}
+
+.bh-scene-delete-btn:hover {
+  background: rgba(24, 34, 54, 0.94);
+  border-color: rgba(236, 239, 244, 0.6);
+}
+
+.bh-scene-add-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 1px dashed rgba(236, 239, 244, 0.24);
+  background: rgba(8, 13, 24, 0.42);
+  color: var(--text-secondary);
+  min-height: 74px;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+
+.bh-scene-add-card:hover:not(:disabled) {
+  border-color: rgba(236, 239, 244, 0.52);
+  background: rgba(14, 21, 36, 0.64);
+  color: var(--text-primary);
+}
+
+.bh-scene-add-card:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.bh-scene-add-plus {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.bh-scene-add-title {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.bh-scene-add-sub {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.bh-scene-motion-row {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--bh-line);
+  background: rgba(8, 13, 24, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bh-scene-motion-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bh-scene-motion-title {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.bh-scene-motion-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.bh-switch-btn {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(236, 239, 244, 0.24);
+  background: rgba(236, 239, 244, 0.08);
+  padding: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.bh-switch-btn.is-on {
+  background: rgba(236, 239, 244, 0.24);
+  border-color: rgba(236, 239, 244, 0.56);
+}
+
+.bh-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  transition: transform 160ms ease;
+}
+
+.bh-switch-btn.is-on .bh-switch-thumb {
+  transform: translateX(16px);
+}
+
+.bh-preview-custom-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  display: block;
+}
+
+.bh-preview-custom-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: linear-gradient(180deg, rgba(5, 9, 18, 0.14) 0%, rgba(5, 9, 18, 0.42) 100%);
+  pointer-events: none;
 }
 
 /* Right Column: Live Preview Card (Kieu 2: 304px + Right Edge Handle + 1:1 Rail) */

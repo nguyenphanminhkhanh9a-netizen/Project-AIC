@@ -920,3 +920,25 @@ export interface AudioVoicePreferences {
   smartBargeInEnabled: boolean;
   musicDuckMode: MusicMicDuckModePref;
 }
+
+export type CustomSceneKind = 'image' | 'video';
+
+export interface CustomSceneEntry {
+  scene_id: string;
+  title: string;
+  kind: CustomSceneKind;
+  mime_type: string;
+  file_name: string;
+  thumb_file_name: string | null;
+  has_thumbnail: boolean;
+  luminance: number;
+  width: number | null;
+  height: number | null;
+  duration_s: number | null;
+  file_size_bytes: number;
+  created_at: string;
+}
+
+export interface CustomSceneListResponse {
+  scenes: CustomSceneEntry[];
+}
