@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Annotated
@@ -24,13 +25,21 @@ from app.storage.scene_store import (
 )
 
 _UPLOAD_CHUNK_BYTES = 64 * 1024
+_DEFAULT_STORE_LOCK = threading.Lock()
 
 router = APIRouter()
 
 
 def _resolve_scene_store(request: Request) -> SceneStore:
     active = getattr(request.app.state, "scene_store", None)
-    return active if isinstance(active, SceneStore) else SceneStore()
+    if isinstance(active, SceneStore):
+        return active
+    with _DEFAULT_STORE_LOCK:
+        active = getattr(request.app.state, "scene_store", None)
+        if not isinstance(active, SceneStore):
+            active = SceneStore()
+            request.app.state.scene_store = active
+        return active
 
 
 async def _stream_upload_to_temp_file(upload: UploadFile, max_bytes: int) -> Path:

@@ -162,6 +162,10 @@ export function useCustomScenes(
     };
   }, [api, customScenes]);
 
+  const activeSceneExists = Boolean(
+    activeCustomSceneId && customScenes.some((item) => item.scene_id === activeCustomSceneId),
+  );
+
   // Fetch original media blob ONLY for the currently active custom scene
   useEffect(() => {
     if (!api || !activeCustomSceneId) {
@@ -172,8 +176,7 @@ export function useCustomScenes(
       setActiveMediaUrl(null);
       return;
     }
-    const targetExists = customScenes.some((item) => item.scene_id === activeCustomSceneId);
-    if (!targetExists) {
+    if (!activeSceneExists) {
       return;
     }
 
@@ -204,7 +207,7 @@ export function useCustomScenes(
     return () => {
       cancelled = true;
     };
-  }, [api, activeCustomSceneId, customScenes]);
+  }, [api, activeCustomSceneId, activeSceneExists]);
 
   // Revoke all blob URLs on unmount
   useEffect(() => {

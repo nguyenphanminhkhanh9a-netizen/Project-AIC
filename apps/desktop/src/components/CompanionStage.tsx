@@ -253,7 +253,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
                 muted
                 loop
                 playsInline
-                preload="auto"
+                preload={shouldPlayCustomVideo ? 'auto' : 'metadata'}
               />
             ) : (
               (customSceneMediaUrl || customSceneThumbUrl) && (

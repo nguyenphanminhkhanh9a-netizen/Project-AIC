@@ -127,9 +127,10 @@ def _download_section(
         "bestvideo[height<=1080][ext=mp4]/bestvideo[height<=1080]/best[height<=1080]",
         "-o",
         output_tpl,
+        "--",
         url,
     ]
-    proc = subprocess.run(cmd, check=False)
+    proc = subprocess.run(cmd, check=False, timeout=180)
     if proc.returncode != 0:
         raise RuntimeError(f"yt-dlp thất bại với mã lỗi {proc.returncode}.")
     candidates = sorted(dest_path.glob("clip.*"))
