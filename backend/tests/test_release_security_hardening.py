@@ -69,7 +69,20 @@ _SENSITIVE_RESPONSE_KEYS = frozenset(
 )
 
 _BINARY_SUFFIXES = frozenset(
-    {".png", ".webp", ".jpg", ".jpeg", ".ico", ".pyc", ".npy", ".onnx", ".exe", ".dll"}
+    {
+        ".png",
+        ".webp",
+        ".jpg",
+        ".jpeg",
+        ".ico",
+        ".pyc",
+        ".npy",
+        ".onnx",
+        ".exe",
+        ".dll",
+        ".mp4",
+        ".webm",
+    }
 )
 
 _ALLOWED_SECRET_PLACEHOLDERS = (

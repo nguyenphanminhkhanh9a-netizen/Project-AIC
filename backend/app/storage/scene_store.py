@@ -70,6 +70,10 @@ class ScenePayloadTooLargeError(SceneStoreError):
     """Raised when uploaded file exceeds size limits (HTTP 413)."""
 
 
+class SceneReadOnlyError(SceneStoreError):
+    """Raised when attempting to modify or delete a built-in scene (HTTP 403)."""
+
+
 class SceneNotFoundError(SceneStoreError):
     """Raised when requested custom scene or thumbnail does not exist (HTTP 404)."""
 
@@ -90,6 +94,7 @@ class CustomSceneEntry(BaseModel):
     duration_s: float | None = None
     file_size_bytes: int = Field(ge=0)
     created_at: str
+    is_builtin: bool = False
 
 
 class CustomSceneListResponse(BaseModel):
@@ -121,6 +126,11 @@ def resolve_custom_scenes_dir() -> Path:
     if db_path and db_path != ":memory:":
         return Path(db_path).parent / "scenes"
     return Path("data/scenes")
+
+
+def resolve_builtin_scenes_dir() -> Path:
+    """Resolve packaged read-only directory for bundled built-in live scenes."""
+    return Path(__file__).resolve().parents[1] / "resources" / "scenes"
 
 
 def resolve_ffmpeg_executable(explicit_path: str | None = None) -> Path | None:
@@ -320,11 +330,18 @@ class SceneStore:
         self,
         scenes_root: Path | None = None,
         *,
-        ffmpeg_path: Path | None = None,
+        builtin_scenes_dir: Path | None = None,
+        include_builtins: bool | None = None,
+        ffmpeg_path: Path | str | None = None,
         disable_ffmpeg_probe: bool = False,
     ) -> None:
         self._scenes_root = scenes_root
-        self._ffmpeg_path = ffmpeg_path
+        self._builtin_scenes_dir = builtin_scenes_dir
+        if include_builtins is None:
+            self._include_builtins = (scenes_root is None) or (builtin_scenes_dir is not None)
+        else:
+            self._include_builtins = include_builtins
+        self._ffmpeg_path = Path(ffmpeg_path) if isinstance(ffmpeg_path, str) else ffmpeg_path
         self._disable_ffmpeg_probe = disable_ffmpeg_probe
         self._lock = threading.Lock()
 
@@ -332,15 +349,49 @@ class SceneStore:
     def root_dir(self) -> Path:
         return self._scenes_root if self._scenes_root is not None else resolve_custom_scenes_dir()
 
-    def _safe_resolve(self, *parts: str) -> Path:
-        root_resolved = self.root_dir.resolve()
+    @property
+    def builtin_dir(self) -> Path:
+        return (
+            self._builtin_scenes_dir
+            if self._builtin_scenes_dir is not None
+            else resolve_builtin_scenes_dir()
+        )
+
+    def _safe_resolve_under(self, base_dir: Path, *parts: str) -> Path:
+        root_resolved = base_dir.resolve()
         candidate = (root_resolved.joinpath(*parts)).resolve()
         if not candidate.is_relative_to(root_resolved):
             raise SceneValidationError("Đường dẫn hình nền không hợp lệ.")
         return candidate
 
+    def _safe_resolve(self, *parts: str) -> Path:
+        return self._safe_resolve_under(self.root_dir, *parts)
+
     def _manifest_path(self) -> Path:
         return self._safe_resolve("manifest.json")
+
+    def _read_builtin_scenes_locked(self) -> list[CustomSceneEntry]:
+        if not self._include_builtins:
+            return []
+        try:
+            manifest_path = self._safe_resolve_under(self.builtin_dir, "manifest.json")
+            if not manifest_path.is_file():
+                return []
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+            parsed = _SceneManifestFile.model_validate(raw)
+        except (OSError, json.JSONDecodeError, ValidationError, ValueError, SceneValidationError):
+            logger.warning("Failed to read built-in scene manifest at %s.", self.builtin_dir)
+            return []
+
+        entries: list[CustomSceneEntry] = []
+        for entry in parsed.scenes:
+            try:
+                validate_safe_identifier(entry.scene_id, "scene_id")
+            except SceneValidationError:
+                logger.warning("Skipping invalid built-in scene_id: %r", entry.scene_id)
+                continue
+            entries.append(entry.model_copy(update={"is_builtin": True}))
+        return entries
 
     def _read_manifest_locked(self) -> _SceneManifestFile:
         manifest_path = self._manifest_path()
@@ -360,19 +411,38 @@ class SceneStore:
         _atomic_write_bytes(self._manifest_path(), payload)
 
     def list_scenes(self) -> list[CustomSceneEntry]:
-        """Return stored custom scenes in insertion order."""
+        """Return built-in scenes followed by non-duplicate user custom scenes."""
         with self._lock:
-            return list(self._read_manifest_locked().scenes)
+            builtins = self._read_builtin_scenes_locked()
+            builtin_fingerprints = {
+                (entry.title.strip().lower(), entry.kind, entry.file_size_bytes)
+                for entry in builtins
+            }
+            user_scenes = self._read_manifest_locked().scenes
+            deduped_user = [
+                entry.model_copy(update={"is_builtin": False})
+                for entry in user_scenes
+                if (entry.title.strip().lower(), entry.kind, entry.file_size_bytes)
+                not in builtin_fingerprints
+            ]
+            return builtins + deduped_user
+
+    def _resolve_entry_and_base_locked(self, safe_id: str) -> tuple[CustomSceneEntry, Path]:
+        for entry in self._read_builtin_scenes_locked():
+            if entry.scene_id == safe_id:
+                return entry, self.builtin_dir
+        manifest = self._read_manifest_locked()
+        for entry in manifest.scenes:
+            if entry.scene_id == safe_id:
+                return entry.model_copy(update={"is_builtin": False}), self.root_dir
+        raise SceneNotFoundError("Không tìm thấy hình nền tuỳ chỉnh.")
 
     def get_scene(self, scene_id: str) -> CustomSceneEntry:
-        """Fetch a single custom scene entry by safe ID."""
+        """Fetch a single built-in or custom scene entry by safe ID."""
         safe_id = validate_safe_identifier(scene_id, "scene_id")
         with self._lock:
-            manifest = self._read_manifest_locked()
-            for entry in manifest.scenes:
-                if entry.scene_id == safe_id:
-                    return entry
-        raise SceneNotFoundError("Không tìm thấy hình nền tuỳ chỉnh.")
+            entry, _ = self._resolve_entry_and_base_locked(safe_id)
+            return entry
 
     def save_scene_from_file(
         self,
@@ -497,24 +567,28 @@ class SceneStore:
 
     def resolve_media_path(self, scene_id: str) -> tuple[CustomSceneEntry, Path]:
         """Return `(entry, resolved_media_path)` or raise `SceneNotFoundError`."""
-        entry = self.get_scene(scene_id)
+        safe_id = validate_safe_identifier(scene_id, "scene_id")
+        with self._lock:
+            entry, base_dir = self._resolve_entry_and_base_locked(safe_id)
         safe_name = Path(entry.file_name).name
         if safe_name != entry.file_name:
             raise SceneValidationError("Tên tệp hình nền không hợp lệ.")
-        media_path = self._safe_resolve(entry.scene_id, safe_name)
+        media_path = self._safe_resolve_under(base_dir, entry.scene_id, safe_name)
         if not media_path.is_file():
             raise SceneNotFoundError("Không tìm thấy tệp hình nền.")
         return entry, media_path
 
     def resolve_thumb_path(self, scene_id: str) -> Path:
         """Return resolved thumbnail path or raise `SceneNotFoundError`."""
-        entry = self.get_scene(scene_id)
+        safe_id = validate_safe_identifier(scene_id, "scene_id")
+        with self._lock:
+            entry, base_dir = self._resolve_entry_and_base_locked(safe_id)
         if not entry.has_thumbnail or not entry.thumb_file_name:
             raise SceneNotFoundError("Hình nền này chưa có ảnh xem trước.")
         safe_name = Path(entry.thumb_file_name).name
         if safe_name != entry.thumb_file_name:
             raise SceneValidationError("Tên ảnh xem trước không hợp lệ.")
-        thumb_path = self._safe_resolve(entry.scene_id, safe_name)
+        thumb_path = self._safe_resolve_under(base_dir, entry.scene_id, safe_name)
         if not thumb_path.is_file():
             raise SceneNotFoundError("Không tìm thấy ảnh xem trước.")
         return thumb_path
@@ -523,6 +597,8 @@ class SceneStore:
         """Delete custom scene folder and remove entry from manifest."""
         safe_id = validate_safe_identifier(scene_id, "scene_id")
         with self._lock:
+            if any(entry.scene_id == safe_id for entry in self._read_builtin_scenes_locked()):
+                raise SceneReadOnlyError("Không thể xoá hình nền mặc định của ứng dụng.")
             manifest = self._read_manifest_locked()
             remaining = [entry for entry in manifest.scenes if entry.scene_id != safe_id]
             if len(remaining) == len(manifest.scenes):
