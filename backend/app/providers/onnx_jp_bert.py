@@ -530,10 +530,12 @@ class OnnxDebertaDownloader:
         managed_dir: Path | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         min_free_bytes: int = DEBERTA_MIN_FREE_DISK_BYTES,
+        on_download_complete: Callable[[Path], None] | None = None,
     ) -> None:
         self._default_managed_dir = managed_dir
         self._transport = transport
         self._min_free_bytes = min_free_bytes
+        self._on_download_complete = on_download_complete
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         self._status = OnnxBertStatus()
@@ -829,6 +831,9 @@ class OnnxDebertaDownloader:
                 active_providers=_select_bert_providers(),
                 message="Đã tải và xác minh bộ não ngữ điệu DeBERTa ONNX thành công.",
             )
+            if self._on_download_complete is not None:
+                with contextlib.suppress(Exception):
+                    self._on_download_complete(dest_dir)
         except asyncio.CancelledError:
             self._cleanup_parts()
             self._status = OnnxBertStatus(

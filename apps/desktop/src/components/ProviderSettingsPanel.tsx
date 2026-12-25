@@ -142,6 +142,51 @@ function formatModelOptionLabel(modelId: string): string {
   return MODEL_SPEED_LABELS[modelId] ?? modelId;
 }
 
+const REASONING_MODEL_TOKENS = ['gpt-oss', 'qwen3', 'deepseek-r1', 'qwq', '/o1', '/o3'] as const;
+
+function isReasoningModelId(modelId: string): boolean {
+  const lowered = modelId.trim().toLowerCase();
+  if (!lowered) {
+    return false;
+  }
+  return REASONING_MODEL_TOKENS.some((token) => lowered.includes(token));
+}
+
+function resolveInitialLaneModels(
+  provider: LlmBrainProvider,
+  profile: ProviderProfilePublic | null,
+  preset: BrainPreset,
+): { fastModel: string; deepModel: string } {
+  const extra = (profile?.extra_config ?? {}) as Record<string, unknown>;
+  const savedFast =
+    typeof extra.fast_model_id === 'string' && extra.fast_model_id.trim()
+      ? extra.fast_model_id.trim()
+      : null;
+  const savedDeep =
+    typeof extra.deep_model_id === 'string' && extra.deep_model_id.trim()
+      ? extra.deep_model_id.trim()
+      : null;
+  const rawModel = profile?.model_id?.trim() || '';
+
+  if (provider === 'groq' || provider === 'openrouter') {
+    if (rawModel && isReasoningModelId(rawModel)) {
+      return {
+        fastModel: savedFast ?? preset.defaultModel,
+        deepModel: savedDeep ?? rawModel,
+      };
+    }
+    return {
+      fastModel: savedFast ?? (rawModel || preset.defaultModel),
+      deepModel: savedDeep ?? preset.defaultDeepModel,
+    };
+  }
+
+  return {
+    fastModel: savedFast ?? (rawModel || preset.defaultModel),
+    deepModel: savedDeep ?? (rawModel || preset.defaultDeepModel),
+  };
+}
+
 const RESPONSE_MODE_OPTIONS: ReadonlyArray<{
   mode: LlmResponseMode;
   label: string;
@@ -465,14 +510,13 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const [responseMode, setResponseMode] = useState<LlmResponseMode>(
     parseResponseMode(selectedBrainExtra.response_mode),
   );
-  const [selectedModel, setSelectedModel] = useState<string>(
-    selectedBrainProfile?.model_id ?? currentPreset.defaultModel,
+  const initialLaneModels = resolveInitialLaneModels(
+    selectedProvider,
+    selectedBrainProfile,
+    currentPreset,
   );
-  const [selectedDeepModel, setSelectedDeepModel] = useState<string>(
-    typeof selectedBrainExtra.deep_model_id === 'string' && selectedBrainExtra.deep_model_id.trim()
-      ? selectedBrainExtra.deep_model_id.trim()
-      : currentPreset.defaultDeepModel,
-  );
+  const [selectedModel, setSelectedModel] = useState<string>(initialLaneModels.fastModel);
+  const [selectedDeepModel, setSelectedDeepModel] = useState<string>(initialLaneModels.deepModel);
   const [selectedBaseUrl, setSelectedBaseUrl] = useState<string>(
     selectedBrainProfile?.base_url ?? currentPreset.defaultBaseUrl,
   );
@@ -654,17 +698,14 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   useEffect(() => {
     const preset = BRAIN_PRESETS[selectedProvider];
     const nextExtra = (selectedBrainProfile?.extra_config ?? {}) as Record<string, unknown>;
+    const laneModels = resolveInitialLaneModels(selectedProvider, selectedBrainProfile, preset);
     setSelectedMode(preset.accessMode);
-    setSelectedModel(selectedBrainProfile?.model_id ?? preset.defaultModel);
+    setSelectedModel(laneModels.fastModel);
     setSelectedBaseUrl(selectedBrainProfile?.base_url ?? preset.defaultBaseUrl);
     setDisclosureAccepted(selectedBrainProfile?.disclosure_accepted ?? false);
     const nextRm = nextExtra.response_mode;
     setResponseMode(nextRm === 'fast' || nextRm === 'deep' || nextRm === 'auto' ? nextRm : 'auto');
-    const nextDeep =
-      typeof nextExtra.deep_model_id === 'string' && nextExtra.deep_model_id.trim()
-        ? nextExtra.deep_model_id.trim()
-        : preset.defaultDeepModel;
-    setSelectedDeepModel(nextDeep);
+    setSelectedDeepModel(laneModels.deepModel);
   }, [
     selectedProvider,
     selectedBrainProfile?.profile_id,
@@ -768,6 +809,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const hasCredential = selectedBrainProfile?.has_credential ?? false;
   const profileId = selectedBrainProfile?.profile_id ?? currentPreset.profileId;
   const isLocalOllama = selectedProvider === 'ollama';
+  const isEditingDeepInPrimary = responseMode === 'deep' && !isLocalOllama;
+  const effectivePrimaryModel = isEditingDeepInPrimary ? selectedDeepModel : selectedModel;
 
   const canSubmit =
     !isSubmitting &&
@@ -801,7 +844,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       provider: selectedProvider,
       accessMode: isLocalOllama ? 'local' : 'byok_direct',
       baseUrl: selectedBaseUrl,
-      modelId: selectedModel,
+      modelId: effectivePrimaryModel,
       apiKey: isLocalOllama ? '' : apiKeyInput,
       disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
       extraConfig: {
@@ -1006,17 +1049,25 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     <span className="bh-setting-row-sub">
                       {responseMode === 'auto' && !isLocalOllama
                         ? 'Mô hình nhanh dùng cho trò chuyện thường'
-                        : 'Chọn mô hình phù hợp với tốc độ phản hồi bạn muốn'}
+                        : isEditingDeepInPrimary
+                          ? 'Mô hình dùng cố định cho chế độ suy nghĩ sâu'
+                          : 'Chọn mô hình phù hợp với tốc độ phản hồi bạn muốn'}
                     </span>
                   </div>
                   <div className="bh-setting-row-control">
                     <select
                       className="bh-inline-select"
                       aria-label="Mô hình"
-                      value={selectedModel}
-                      onChange={(e) => setSelectedModel(e.target.value)}
+                      value={isEditingDeepInPrimary ? selectedDeepModel : selectedModel}
+                      onChange={(e) => {
+                        if (isEditingDeepInPrimary) {
+                          setSelectedDeepModel(e.target.value);
+                        } else {
+                          setSelectedModel(e.target.value);
+                        }
+                      }}
                     >
-                      {modelOptions.map((model) => (
+                      {(isEditingDeepInPrimary ? deepModelOptions : modelOptions).map((model) => (
                         <option key={model} value={model}>
                           {formatModelOptionLabel(model)}
                         </option>
@@ -1043,7 +1094,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         disabled={
                           (!isLocalOllama && !vaultAvailable) ||
                           isSubmitting ||
-                          !selectedModel.trim()
+                          !effectivePrimaryModel.trim()
                         }
                         onClick={() => {
                           void onSaveModelOnly({
@@ -1051,7 +1102,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                             provider: selectedProvider,
                             accessMode: isLocalOllama ? 'local' : 'byok_direct',
                             baseUrl: selectedBaseUrl,
-                            modelId: selectedModel,
+                            modelId: effectivePrimaryModel,
                             disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
                             extraConfig: {
                               response_mode: responseMode,

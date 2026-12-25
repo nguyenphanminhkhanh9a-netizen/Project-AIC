@@ -271,103 +271,121 @@ class GeminiLLMProvider:
     ) -> dict[str, Any] | None:
         from app.providers.streaming_turn_parser import IncrementalTurnClauseExtractor
 
-        extractor = IncrementalTurnClauseExtractor(on_first_clause)
         text_parts: list[str] = []
 
-        try:
-            async with client.stream(
-                "POST",
-                stream_url,
-                headers={
-                    "x-goog-api-key": self._api_key,
-                    "Content-Type": "application/json",
-                    "Accept": "text/event-stream",
-                },
-                json=request_body,
-                timeout=httpx.Timeout(self._timeout_seconds),
-            ) as response:
-                if response.status_code == 400:
-                    return None
-                if response.status_code in (401, 403):
-                    raise LLMProviderError(
-                        "invalid_api_key",
-                        "Google Gemini API key không hợp lệ hoặc bị từ chối quyền truy cập.",
-                    )
-                if response.status_code == 404:
-                    raise LLMProviderError(
-                        "model_not_found",
-                        f"Model '{self._model_id}' không tồn tại hoặc không hỗ trợ streamGenerateContent trên Google Gemini API (HTTP 404).",
-                    )
-                if response.status_code == 429:
-                    raise LLMProviderError(
-                        "quota_exceeded",
-                        "Google Gemini API key đã vượt hạn mức (quota/rate limit).",
-                    )
-                if response.status_code != 200:
-                    raise LLMProviderError(
-                        "network_error",
-                        f"Google Gemini API trả về mã lỗi HTTP {response.status_code}.",
-                    )
+        for attempt in range(self._max_retries + 1):
+            extractor = IncrementalTurnClauseExtractor(on_first_clause)
+            text_parts = []
+            retry_transient = False
 
-                content_type = (response.headers.get("content-type") or "").lower()
-                if "application/json" in content_type:
-                    raw_bytes = await response.aread()
-                    try:
-                        parsed = json.loads(raw_bytes.decode("utf-8"))
-                    except ValueError as exc:
-                        raise LLMProviderError(
-                            "invalid_model_output",
-                            "Phản hồi HTTP từ Google Gemini không phải JSON hợp lệ.",
-                        ) from exc
-                    if isinstance(parsed, dict):
-                        return parsed
-                    raise LLMProviderError(
-                        "invalid_model_output",
-                        "Phản hồi HTTP từ Google Gemini không phải JSON hợp lệ.",
-                    )
+            try:
+                async with client.stream(
+                    "POST",
+                    stream_url,
+                    headers={
+                        "x-goog-api-key": self._api_key,
+                        "Content-Type": "application/json",
+                        "Accept": "text/event-stream",
+                    },
+                    json=request_body,
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                ) as response:
+                    if response.status_code == 400:
+                        return None
+                    if response.status_code in _TRANSIENT_HTTP_STATUSES and attempt < self._max_retries:
+                        retry_transient = True
+                    else:
+                        if response.status_code in (401, 403):
+                            raise LLMProviderError(
+                                "invalid_api_key",
+                                "Google Gemini API key không hợp lệ hoặc bị từ chối quyền truy cập.",
+                            )
+                        if response.status_code == 404:
+                            raise LLMProviderError(
+                                "model_not_found",
+                                f"Model '{self._model_id}' không tồn tại hoặc không hỗ trợ streamGenerateContent trên Google Gemini API (HTTP 404).",
+                            )
+                        if response.status_code == 429:
+                            raise LLMProviderError(
+                                "quota_exceeded",
+                                "Google Gemini API key đã vượt hạn mức (quota/rate limit).",
+                            )
+                        if response.status_code != 200:
+                            raise LLMProviderError(
+                                "network_error",
+                                f"Google Gemini API trả về mã lỗi HTTP {response.status_code}.",
+                            )
 
-                async for line in response.aiter_lines():
-                    stripped = line.strip()
-                    if not stripped or not stripped.startswith("data:"):
-                        continue
-                    data_str = stripped[5:].strip()
-                    if not data_str or data_str == "[DONE]":
-                        continue
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(chunk, dict):
-                        continue
-                    candidates = chunk.get("candidates")
-                    if not isinstance(candidates, list) or not candidates:
-                        continue
-                    first = candidates[0]
-                    if not isinstance(first, dict):
-                        continue
-                    content = first.get("content")
-                    parts = content.get("parts") if isinstance(content, dict) else None
-                    if not isinstance(parts, list):
-                        continue
-                    for part in parts:
-                        if not isinstance(part, dict):
-                            continue
-                        if part.get("thought") is True:
-                            continue
-                        piece = part.get("text")
-                        if isinstance(piece, str) and piece:
-                            text_parts.append(piece)
-                            extractor.feed(piece)
-        except httpx.TimeoutException as exc:
-            raise LLMProviderError(
-                "network_error",
-                "Kết nối tới Google Gemini API bị quá thời gian chờ (timeout).",
-            ) from exc
-        except httpx.RequestError as exc:
-            raise LLMProviderError(
-                "network_error",
-                "Không thể kết nối mạng tới Google Gemini API.",
-            ) from exc
+                        content_type = (response.headers.get("content-type") or "").lower()
+                        if "application/json" in content_type:
+                            raw_bytes = await response.aread()
+                            try:
+                                parsed = json.loads(raw_bytes.decode("utf-8"))
+                            except ValueError as exc:
+                                raise LLMProviderError(
+                                    "invalid_model_output",
+                                    "Phản hồi HTTP từ Google Gemini không phải JSON hợp lệ.",
+                                ) from exc
+                            if isinstance(parsed, dict):
+                                return parsed
+                            raise LLMProviderError(
+                                "invalid_model_output",
+                                "Phản hồi HTTP từ Google Gemini không phải JSON hợp lệ.",
+                            )
+
+                        async for line in response.aiter_lines():
+                            stripped = line.strip()
+                            if not stripped or not stripped.startswith("data:"):
+                                continue
+                            data_str = stripped[5:].strip()
+                            if not data_str or data_str == "[DONE]":
+                                continue
+                            try:
+                                chunk = json.loads(data_str)
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(chunk, dict):
+                                continue
+                            candidates = chunk.get("candidates")
+                            if not isinstance(candidates, list) or not candidates:
+                                continue
+                            first = candidates[0]
+                            if not isinstance(first, dict):
+                                continue
+                            content = first.get("content")
+                            parts = content.get("parts") if isinstance(content, dict) else None
+                            if not isinstance(parts, list):
+                                continue
+                            for part in parts:
+                                if not isinstance(part, dict):
+                                    continue
+                                if part.get("thought") is True:
+                                    continue
+                                piece = part.get("text")
+                                if isinstance(piece, str) and piece:
+                                    text_parts.append(piece)
+                                    extractor.feed(piece)
+            except httpx.TimeoutException as exc:
+                if not text_parts and not extractor.fired and attempt < self._max_retries:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                    continue
+                raise LLMProviderError(
+                    "network_error",
+                    "Kết nối tới Google Gemini API bị quá thời gian chờ (timeout).",
+                ) from exc
+            except httpx.RequestError as exc:
+                if not text_parts and not extractor.fired and attempt < self._max_retries:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                    continue
+                raise LLMProviderError(
+                    "network_error",
+                    "Không thể kết nối mạng tới Google Gemini API.",
+                ) from exc
+
+            if retry_transient:
+                await asyncio.sleep(0.05 * (attempt + 1))
+                continue
+            break
 
         return {
             "candidates": [

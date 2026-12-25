@@ -815,103 +815,122 @@ class OpenAICompatibleLLMProvider:
             stream=True,
         )
         stream_headers = {**headers, "Accept": "text/event-stream"}
-        extractor = IncrementalTurnClauseExtractor(on_first_clause)
         content_parts: list[str] = []
         last_finish_reason: str | None = None
 
-        try:
-            async with client.stream(
-                "POST",
-                target_url,
-                headers=stream_headers,
-                json=body,
-                timeout=httpx.Timeout(self._timeout_seconds),
-            ) as response:
-                if response.status_code == 400:
-                    return None  # Caller falls back cleanly to non-streaming
-                if response.status_code in (401, 403):
-                    raise LLMProviderError(
-                        "invalid_api_key",
-                        f"{label} API key không hợp lệ hoặc bị từ chối quyền truy cập.",
-                    )
-                if response.status_code == 404:
-                    raise LLMProviderError(
-                        "model_not_found",
-                        redact_secret(
-                            f"Model '{self._model_id}' không tồn tại hoặc chưa được cài trên {label} (HTTP 404).",
-                            self._api_key,
-                        ),
-                    )
-                if response.status_code == 429:
-                    raise LLMProviderError(
-                        "quota_exceeded",
-                        f"{label} đã vượt hạn mức tốc độ hoặc quota (HTTP 429).",
-                    )
-                if response.status_code != 200:
-                    raise LLMProviderError(
-                        "network_error",
-                        redact_secret(
-                            f"{label} trả về mã lỗi HTTP {response.status_code}.",
-                            self._api_key,
-                        ),
-                    )
+        for attempt in range(self._max_retries + 1):
+            extractor = IncrementalTurnClauseExtractor(on_first_clause)
+            content_parts = []
+            last_finish_reason = None
+            retry_transient = False
 
-                content_type = (response.headers.get("content-type") or "").lower()
-                if "application/json" in content_type:
-                    raw_bytes = await response.aread()
-                    try:
-                        return json.loads(raw_bytes.decode("utf-8"))
-                    except ValueError as exc:
-                        raise LLMProviderError(
-                            "invalid_model_output",
-                            f"Phản hồi HTTP từ {label} không phải JSON hợp lệ.",
-                        ) from exc
+            try:
+                async with client.stream(
+                    "POST",
+                    target_url,
+                    headers=stream_headers,
+                    json=body,
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                ) as response:
+                    if response.status_code == 400:
+                        return None  # Caller falls back cleanly to non-streaming
+                    if response.status_code in _TRANSIENT_HTTP_STATUSES and attempt < self._max_retries:
+                        retry_transient = True
+                    else:
+                        if response.status_code in (401, 403):
+                            raise LLMProviderError(
+                                "invalid_api_key",
+                                f"{label} API key không hợp lệ hoặc bị từ chối quyền truy cập.",
+                            )
+                        if response.status_code == 404:
+                            raise LLMProviderError(
+                                "model_not_found",
+                                redact_secret(
+                                    f"Model '{self._model_id}' không tồn tại hoặc chưa được cài trên {label} (HTTP 404).",
+                                    self._api_key,
+                                ),
+                            )
+                        if response.status_code == 429:
+                            raise LLMProviderError(
+                                "quota_exceeded",
+                                f"{label} đã vượt hạn mức tốc độ hoặc quota (HTTP 429).",
+                            )
+                        if response.status_code != 200:
+                            raise LLMProviderError(
+                                "network_error",
+                                redact_secret(
+                                    f"{label} trả về mã lỗi HTTP {response.status_code}.",
+                                    self._api_key,
+                                ),
+                            )
 
-                async for line in response.aiter_lines():
-                    stripped = line.strip()
-                    if not stripped or not stripped.startswith("data:"):
-                        continue
-                    data_str = stripped[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(chunk, dict):
-                        continue
-                    choices = chunk.get("choices")
-                    if not isinstance(choices, list) or not choices:
-                        continue
-                    first = choices[0]
-                    if not isinstance(first, dict):
-                        continue
-                    finish_reason = first.get("finish_reason")
-                    if isinstance(finish_reason, str) and finish_reason:
-                        last_finish_reason = finish_reason
-                    delta = first.get("delta")
-                    if not isinstance(delta, dict):
-                        continue
-                    # Ignore delta.reasoning / delta.reasoning_content strictly
-                    piece = delta.get("content")
-                    if isinstance(piece, str) and piece:
-                        content_parts.append(piece)
-                        extractor.feed(piece)
-        except httpx.TimeoutException as exc:
-            raise LLMProviderError(
-                "network_error",
-                f"Kết nối tới {label} bị quá thời gian chờ (timeout).",
-            ) from exc
-        except httpx.RequestError as exc:
-            hint = (
-                " Hãy đảm bảo Ollama đang chạy trên máy (http://127.0.0.1:11434)."
-                if self.provider_id == "ollama"
-                else ""
-            )
-            raise LLMProviderError(
-                "network_error",
-                f"Không thể kết nối mạng tới {label}.{hint}",
-            ) from exc
+                        content_type = (response.headers.get("content-type") or "").lower()
+                        if "application/json" in content_type:
+                            raw_bytes = await response.aread()
+                            try:
+                                return json.loads(raw_bytes.decode("utf-8"))
+                            except ValueError as exc:
+                                raise LLMProviderError(
+                                    "invalid_model_output",
+                                    f"Phản hồi HTTP từ {label} không phải JSON hợp lệ.",
+                                ) from exc
+
+                        async for line in response.aiter_lines():
+                            stripped = line.strip()
+                            if not stripped or not stripped.startswith("data:"):
+                                continue
+                            data_str = stripped[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(chunk, dict):
+                                continue
+                            choices = chunk.get("choices")
+                            if not isinstance(choices, list) or not choices:
+                                continue
+                            first = choices[0]
+                            if not isinstance(first, dict):
+                                continue
+                            finish_reason = first.get("finish_reason")
+                            if isinstance(finish_reason, str) and finish_reason:
+                                last_finish_reason = finish_reason
+                            delta = first.get("delta")
+                            if not isinstance(delta, dict):
+                                continue
+                            # Ignore delta.reasoning / delta.reasoning_content strictly
+                            piece = delta.get("content")
+                            if isinstance(piece, str) and piece:
+                                content_parts.append(piece)
+                                extractor.feed(piece)
+            except httpx.TimeoutException as exc:
+                if not content_parts and not extractor.fired and attempt < self._max_retries:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                    continue
+                raise LLMProviderError(
+                    "network_error",
+                    f"Kết nối tới {label} bị quá thời gian chờ (timeout).",
+                ) from exc
+            except httpx.RequestError as exc:
+                if not content_parts and not extractor.fired and attempt < self._max_retries:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                    continue
+                hint = (
+                    " Hãy đảm bảo Ollama đang chạy trên máy (http://127.0.0.1:11434)."
+                    if self.provider_id == "ollama"
+                    else ""
+                )
+                raise LLMProviderError(
+                    "network_error",
+                    f"Không thể kết nối mạng tới {label}.{hint}",
+                ) from exc
+
+            if retry_transient:
+                await asyncio.sleep(0.05 * (attempt + 1))
+                continue
+            break
 
         return {
             "choices": [

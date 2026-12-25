@@ -69,6 +69,7 @@ class IncrementalTurnClauseExtractor:
         self._str_chars: list[str] = []
         self._str_escape = False
         self._unicode_hex: str | None = None
+        self._pending_high_surrogate: int | None = None
         self._num_buf = ""
         self._skip_depth = 0
         self._skip_in_str = False
@@ -144,6 +145,7 @@ class IncrementalTurnClauseExtractor:
         self._str_chars.clear()
         self._str_escape = False
         self._unicode_hex = None
+        self._pending_high_surrogate = None
 
     def _read_json_string_step(self, ch: str) -> tuple[bool, str | None]:
         """Advance string decoder by one char. Returns `(closed, decoded_char_or_None)`."""
@@ -151,13 +153,29 @@ class IncrementalTurnClauseExtractor:
             if ch in "0123456789abcdefABCDEF":
                 self._unicode_hex += ch
                 if len(self._unicode_hex) == 4:
-                    decoded = chr(int(self._unicode_hex, 16))
+                    code = int(self._unicode_hex, 16)
                     self._unicode_hex = None
+                    if self._pending_high_surrogate is not None:
+                        high = self._pending_high_surrogate
+                        self._pending_high_surrogate = None
+                        if 0xDC00 <= code <= 0xDFFF:
+                            combined = chr(0x10000 + ((high - 0xD800) << 10) + (code - 0xDC00))
+                            self._str_chars.append(combined)
+                            return False, combined
+                        # Drop unpaired high surrogate and handle current code normally
+                    if 0xD800 <= code <= 0xDBFF:
+                        self._pending_high_surrogate = code
+                        return False, None
+                    if 0xDC00 <= code <= 0xDFFF:
+                        # Ignore orphan low surrogate safely
+                        return False, None
+                    decoded = chr(code)
                     self._str_chars.append(decoded)
                     return False, decoded
                 return False, None
             # Invalid escape sequence; abort cleanly
             self._unicode_hex = None
+            self._pending_high_surrogate = None
             return False, None
 
         if self._str_escape:
@@ -165,6 +183,7 @@ class IncrementalTurnClauseExtractor:
             if ch == "u":
                 self._unicode_hex = ""
                 return False, None
+            self._pending_high_surrogate = None
             decoded = _SIMPLE_ESCAPES.get(ch, ch)
             self._str_chars.append(decoded)
             return False, decoded
@@ -172,6 +191,7 @@ class IncrementalTurnClauseExtractor:
         if ch == "\\":
             self._str_escape = True
             return False, None
+        self._pending_high_surrogate = None
         if ch == '"':
             return True, None
 

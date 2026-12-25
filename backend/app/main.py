@@ -192,6 +192,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if isinstance(onnx_bert_engine, OnnxJapaneseDebertaEngine):
             with contextlib.suppress(Exception):
                 onnx_bert_engine.unload()
+        onnx_preview_bert_engine = getattr(app.state, "onnx_preview_bert_engine", None)
+        if isinstance(onnx_preview_bert_engine, OnnxJapaneseDebertaEngine):
+            with contextlib.suppress(Exception):
+                onnx_preview_bert_engine.unload()
+            app.state.onnx_preview_bert_engine = None
         audio_store = getattr(app.state, "audio_store", None)
         if isinstance(audio_store, EphemeralAudioStore):
             audio_store.clear()
@@ -226,6 +231,7 @@ def create_app() -> FastAPI:
     application.state.onnx_preview_provider_cache = {}
     application.state.onnx_preview_wav_cache = OrderedDict()
     application.state.onnx_bert_engine = OnnxJapaneseDebertaEngine()
+    application.state.onnx_preview_bert_engine = None
     application.state.onnx_bert_downloader = None
     application.state.resolve_provider_dns = True
     application.state.proactive_tick_interval_seconds = 30.0

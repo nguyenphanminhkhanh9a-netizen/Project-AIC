@@ -145,4 +145,117 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
     );
     expect(screen.getByText('Miku đang suy nghĩ kỹ hơn…')).toBeInTheDocument();
   });
+
+  it('normalizes legacy Groq openai/gpt-oss-120b profile into fast + deep lanes without corrupting fast_model_id', async () => {
+    const user = userEvent.setup();
+    const onSaveModelOnly = vi.fn(async () => true);
+    const legacyGroq: ProviderProfilePublic = {
+      ...GROQ_PROFILE,
+      model_id: 'openai/gpt-oss-120b',
+      extra_config: {
+        llm_active: true,
+        stt_shared_with_groq: true,
+      },
+    };
+
+    render(
+      <ProviderSettingsPanel
+        profiles={[legacyGroq]}
+        accessModes={[]}
+        supportedModels={{
+          groq: [
+            'llama-3.3-70b-versatile',
+            'openai/gpt-oss-120b',
+            'qwen/qwen3-32b',
+            'llama-3.1-8b-instant',
+          ],
+          gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+        }}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        onSaveAndTest={vi.fn(async () => true)}
+        onSaveModelOnly={onSaveModelOnly}
+        onDeleteCredential={vi.fn(async () => true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    expect((screen.getByLabelText('Mô hình') as HTMLSelectElement).value).toBe(
+      'llama-3.3-70b-versatile',
+    );
+    expect((screen.getByLabelText('Mô hình suy nghĩ sâu') as HTMLSelectElement).value).toBe(
+      'openai/gpt-oss-120b',
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Lưu mô hình' }));
+    expect(onSaveModelOnly).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: 'llm_groq_default',
+        provider: 'groq',
+        modelId: 'llama-3.3-70b-versatile',
+        extraConfig: {
+          response_mode: 'auto',
+          fast_model_id: 'llama-3.3-70b-versatile',
+          deep_model_id: 'openai/gpt-oss-120b',
+        },
+      }),
+    );
+  });
+
+  it('edits and saves deep_model_id from primary selector in "Luôn sâu" mode while preserving fast_model_id', async () => {
+    const user = userEvent.setup();
+    const onSaveModelOnly = vi.fn(async () => true);
+
+    render(
+      <ProviderSettingsPanel
+        profiles={[GROQ_PROFILE]}
+        accessModes={[]}
+        supportedModels={{
+          groq: [
+            'llama-3.3-70b-versatile',
+            'openai/gpt-oss-120b',
+            'qwen/qwen3-32b',
+            'llama-3.1-8b-instant',
+          ],
+          gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+        }}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        onSaveAndTest={vi.fn(async () => true)}
+        onSaveModelOnly={onSaveModelOnly}
+        onDeleteCredential={vi.fn(async () => true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('radio', { name: 'Luôn sâu' }));
+    expect(screen.queryByLabelText('Mô hình suy nghĩ sâu')).toBeNull();
+    expect((screen.getByLabelText('Mô hình') as HTMLSelectElement).value).toBe(
+      'openai/gpt-oss-120b',
+    );
+
+    await user.selectOptions(screen.getByLabelText('Mô hình'), 'qwen/qwen3-32b');
+    await user.click(screen.getByRole('button', { name: 'Lưu mô hình' }));
+
+    expect(onSaveModelOnly).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: 'llm_groq_default',
+        provider: 'groq',
+        modelId: 'qwen/qwen3-32b',
+        extraConfig: {
+          response_mode: 'deep',
+          fast_model_id: 'llama-3.3-70b-versatile',
+          deep_model_id: 'qwen/qwen3-32b',
+        },
+      }),
+    );
+  });
 });

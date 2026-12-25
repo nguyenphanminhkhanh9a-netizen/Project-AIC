@@ -505,6 +505,7 @@ class ConversationOrchestrator:
         early_clause_ja: str | None = None
         early_emotion: str | None = None
         early_intensity: float | None = None
+        early_voice: str | None = None
 
         async def _synthesize_sentence(
             sentence_ja: str,
@@ -573,7 +574,7 @@ class ConversationOrchestrator:
                     self._audio_store.delete(done_audio_id)
 
         def _on_first_clause(clause_ja: str, emotion_hint: str, intensity_hint: float) -> None:
-            nonlocal early_first_task, early_clause_ja, early_emotion, early_intensity, tts_start, tts_voice
+            nonlocal early_first_task, early_clause_ja, early_emotion, early_intensity, early_voice, tts_start, tts_voice
             if early_first_task is not None:
                 return
             if active_tts_profile is None or self._audio_store is None or not sync_first:
@@ -584,6 +585,7 @@ class ConversationOrchestrator:
             early_clause_ja = clause_ja
             early_emotion = emotion_hint
             early_intensity = intensity_hint
+            early_voice = tts_voice
             tts_start = time.monotonic()
             early_first_task = asyncio.create_task(
                 _synthesize_sentence(
@@ -779,6 +781,7 @@ class ConversationOrchestrator:
                         and early_emotion == turn.emotion.label
                         and early_intensity is not None
                         and abs(early_intensity - turn.emotion.intensity) <= 0.01
+                        and early_voice == tts_voice
                     )
                     if early_matches and early_first_task is not None:
                         pending_first = early_first_task

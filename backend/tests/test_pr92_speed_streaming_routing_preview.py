@@ -518,8 +518,278 @@ async def test_database_manager_ensure_migrated_skips_repeat_on_file_db(
         await file_db.ensure_migrated(conn)
     assert calls == 1
 
+    # Write a real record and close connection to trigger WAL auto-checkpoint
+    async with file_db.get_connection() as conn:
+        await conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+            ("pr92_wal_check", '{"ok":true}', "2026-12-25T00:00:00Z"),
+        )
+        await conn.commit()
+    async with file_db.get_connection() as conn:
+        await file_db.ensure_migrated(conn)
+    assert calls == 1
+
     mem_db = DatabaseManager(":memory:")
     async with mem_db.get_connection() as conn:
         await mem_db.ensure_migrated(conn)
         await mem_db.ensure_migrated(conn)
     assert calls == 3
+
+
+# ---------------------------------------------------------------------------
+# 7. Round 2 regression tests: surrogate pairs, SSE 503 retry, DeBERTa cache
+# ---------------------------------------------------------------------------
+
+
+def test_streaming_extractor_decodes_split_utf16_surrogate_pair() -> None:
+    emitted: list[tuple[str, str, float]] = []
+    ext = IncrementalTurnClauseExtractor(lambda c, e, i: emitted.append((c, e, i)))
+
+    payload = (
+        '{"emotion":"happy","intensity":0.85,'
+        '"reply_ja":"嬉しいよ\\uD83D\\uDE0A！",'
+        '"subtitle_vi":"Vui lắm!"}'
+    )
+    split_at = payload.index("\\uDE0A")
+    ext.feed(payload[:split_at])
+    ext.feed(payload[split_at:])
+
+    expected_text = json.loads(payload)["reply_ja"]
+    assert expected_text == "嬉しいよ😊！"
+    assert len(emitted) == 1
+    clause, emotion, intensity = emitted[0]
+    assert clause == expected_text
+    assert "\U0001f60a" in clause
+    assert not any(0xD800 <= ord(ch) <= 0xDFFF for ch in clause)
+    assert emotion == "happy"
+    assert intensity == pytest.approx(0.85)
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_sse_retries_transient_503_once() -> None:
+    attempts = 0
+    emitted: list[tuple[str, str, float]] = []
+
+    class _StreamBody(httpx.AsyncByteStream):
+        def __init__(self, lines: list[str]) -> None:
+            self._lines = lines
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            for line in self._lines:
+                yield line.encode("utf-8")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, json={"error": {"message": "busy"}})
+        chunk = json.dumps(
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "content": (
+                                '{"emotion":"happy","intensity":0.8,'
+                                '"reply_ja":"大丈夫だよ！今日もよろしくね。",'
+                                '"subtitle_vi":"Ổn mà!"}'
+                            )
+                        },
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_StreamBody([f"data: {chunk}\n\n", "data: [DONE]\n\n"]),
+        )
+
+    provider = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_test_retry",
+        model_id="llama-3.3-70b-versatile",
+        transport=httpx.MockTransport(handler),
+    )
+    turn = await provider.generate_turn(
+        prompt="chào em",
+        on_first_clause=lambda c, e, i: emitted.append((c, e, i)),
+    )
+    assert attempts == 2
+    assert turn.emotion.label == "happy"
+    assert len(emitted) == 1
+    assert emitted[0][0] == "大丈夫だよ！"
+
+
+@pytest.mark.asyncio
+async def test_gemini_sse_retries_transient_503_once() -> None:
+    attempts = 0
+    emitted: list[tuple[str, str, float]] = []
+
+    class _StreamBody(httpx.AsyncByteStream):
+        def __init__(self, lines: list[str]) -> None:
+            self._lines = lines
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            for line in self._lines:
+                yield line.encode("utf-8")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
+        chunk = json.dumps(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": (
+                                        '{"emotion":"comforting","intensity":0.9,'
+                                        '"reply_ja":"大丈夫だよ！いつでも話してね。",'
+                                        '"subtitle_vi":"Ổn mà!"}'
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_StreamBody([f"data: {chunk}\n\n", "data: [DONE]\n\n"]),
+        )
+
+    provider = GeminiLLMProvider(
+        api_key="AIzaFakeRetry",
+        model_id="gemini-2.5-flash",
+        transport=httpx.MockTransport(handler),
+    )
+    turn = await provider.generate_turn(
+        prompt="mình buồn quá",
+        on_first_clause=lambda c, e, i: emitted.append((c, e, i)),
+    )
+    assert attempts == 2
+    assert turn.emotion.label == "comforting"
+    assert len(emitted) == 1
+    assert emitted[0][0] == "大丈夫だよ！"
+
+
+def test_onnx_preview_invalidates_wav_cache_when_deberta_appears_and_protects_live_bert(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.providers.onnx_jp_bert import (
+        DEBERTA_ONNX_MODEL_FILENAME,
+        DEBERTA_ONNX_VOCAB_FILENAME,
+        OnnxJapaneseDebertaEngine,
+    )
+
+    pack_dir = tmp_path / "characters" / "miku_nakano" / "voice"
+    pack_dir.mkdir(parents=True)
+    (pack_dir / "voice.onnx").write_bytes(b"fake-onnx")
+    (pack_dir / "config.json").write_text(
+        json.dumps({"sampling_rate": 44100, "style2id": {"Neutral": 0}}),
+        encoding="utf-8",
+    )
+    np.save(pack_dir / "style_vectors.npy", np.zeros((1, 256), dtype=np.float32))
+
+    managed_bert = tmp_path / "managed_bert"
+    dir_a = tmp_path / "bert_a"
+    dir_b = tmp_path / "bert_b"
+    for d in (dir_a, dir_b):
+        d.mkdir(parents=True)
+        (d / DEBERTA_ONNX_MODEL_FILENAME).write_bytes(b"fake-bert-model")
+        (d / DEBERTA_ONNX_VOCAB_FILENAME).write_text("[PAD]\n[UNK]\n[CLS]\n[SEP]\nあ\n", encoding="utf-8")
+
+    session_runs = 0
+
+    class _FakeSession:
+        def get_inputs(self) -> list[Any]:
+            return []
+
+        def run(self, _outputs: Any, _feeds: dict[str, Any]) -> list[np.ndarray]:
+            nonlocal session_runs
+            session_runs += 1
+            return [np.zeros((1, 2205), dtype=np.float32)]
+
+    class _FakePhonemizer:
+        def phonemize(self, _text: str, _s2i: dict[str, int]) -> PhonemeFeatures:
+            return PhonemeFeatures(
+                phones=np.array([[1, 2, 3]], dtype=np.int64),
+                tones=np.array([[0, 0, 0]], dtype=np.int64),
+                word2ph=np.ones((1, 3), dtype=np.int64),
+                language_ids=np.zeros((1, 3), dtype=np.int64),
+            )
+
+    class _FakeBertSession:
+        def get_inputs(self) -> list[Any]:
+            return []
+
+        def run(self, _outputs: Any, feeds: dict[str, Any]) -> list[np.ndarray]:
+            return [np.ones((1, int(feeds["input_ids"].shape[1]), 1024), dtype=np.float32)]
+
+    test_app = create_app()
+    test_app.state.db_manager = DatabaseManager(str(tmp_path / "preview_bert.db"))
+    test_app.state.auto_warmup_onnx_on_boot = False
+    test_app.state.characters_dir = tmp_path / "characters"
+    test_app.state.onnx_session_factory = lambda _p: _FakeSession()
+    test_app.state.onnx_phonemizer = _FakePhonemizer()
+    test_app.state.onnx_bert_engine = OnnxJapaneseDebertaEngine(
+        managed_dir=managed_bert,
+        session_factory=lambda _p: _FakeBertSession(),
+    )
+    monkeypatch.setattr(settings, "session_token", "preview-bert-tok")
+    monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))
+    monkeypatch.setattr(
+        "app.api.v1.providers.default_managed_deberta_dir",
+        lambda: managed_bert,
+    )
+
+    headers = {"X-AIC-Session-Token": "preview-bert-tok"}
+    base_body = {
+        "character_id": "miku_nakano",
+        "text": "こんにちは！",
+        "emotion": "neutral",
+        "intensity": 0.5,
+        "soul_engine_enabled": True,
+    }
+
+    with TestClient(test_app) as client:
+        # 1. Preview BEFORE DeBERTa exists in managed dir
+        r1 = client.post("/api/v1/providers/tts/onnx/preview", headers=headers, json=base_body)
+        assert r1.status_code == 200
+        assert session_runs == 1
+
+        # 2. DeBERTa model files appear -> cache miss, re-synthesizes!
+        managed_bert.mkdir(parents=True, exist_ok=True)
+        (managed_bert / DEBERTA_ONNX_MODEL_FILENAME).write_bytes(b"new-bert-model")
+        (managed_bert / DEBERTA_ONNX_VOCAB_FILENAME).write_text(
+            "[PAD]\n[UNK]\n[CLS]\n[SEP]\nあ\n", encoding="utf-8"
+        )
+        r2 = client.post("/api/v1/providers/tts/onnx/preview", headers=headers, json=base_body)
+        assert r2.status_code == 200
+        assert session_runs == 2
+
+        # 3. Preview with dir_b while live_bert is loaded with dir_a does NOT unload live_bert
+        live_bert: OnnxJapaneseDebertaEngine = test_app.state.onnx_bert_engine
+        live_bert.configure_dir(external_dir=str(dir_a), managed_dir=managed_bert)
+        live_bert._session = _FakeBertSession()
+        live_bert._loaded_dir = dir_a.resolve()
+        assert live_bert.is_loaded is True
+
+        r3 = client.post(
+            "/api/v1/providers/tts/onnx/preview",
+            headers=headers,
+            json={**base_body, "bert_model_dir": str(dir_b)},
+        )
+        assert r3.status_code == 200
+        assert live_bert.is_loaded is True
+        assert live_bert._loaded_dir == dir_a.resolve()

@@ -58,10 +58,13 @@ from app.providers.local_whisper_stt import (
     probe_local_whisper_readiness,
 )
 from app.providers.onnx_jp_bert import (
+    DEBERTA_ONNX_MODEL_FILENAME,
+    DEBERTA_ONNX_VOCAB_FILENAME,
     OnnxBertStatus,
     OnnxDebertaDownloader,
     OnnxJapaneseDebertaEngine,
     default_managed_deberta_dir,
+    resolve_deberta_model_dir,
 )
 from app.providers.onnx_sbv2_tts import (
     OnnxStyleBertVits2TTSProvider,
@@ -88,7 +91,7 @@ from app.providers.openai_compatible_llm import (
 )
 from app.providers.tts_errors import TTSProviderError
 from app.storage.custom_asset_store import CustomAssetStore
-from app.storage.database import DatabaseManager, db_manager
+from app.storage.database import DatabaseManager, db_manager, ensure_db_migrated
 from app.storage.migrations import run_migrations
 from app.storage.repositories import (
     AppSettingRepository,
@@ -1072,6 +1075,12 @@ def _invalidate_onnx_caches(app_state: Any, character_id: str | None = None) -> 
     wav_cache = getattr(app_state, "onnx_preview_wav_cache", None)
     if isinstance(wav_cache, OrderedDict):
         wav_cache.clear()
+    if character_id is None:
+        preview_bert = getattr(app_state, "onnx_preview_bert_engine", None)
+        if isinstance(preview_bert, OnnxJapaneseDebertaEngine):
+            with contextlib.suppress(Exception):
+                preview_bert.unload()
+            app_state.onnx_preview_bert_engine = None
 
 
 def _invalidate_onnx_tts_cache(app_state: Any, character_id: str) -> None:
@@ -1088,6 +1097,17 @@ def _stat_onnx_pack_signature(pack_dir: Path) -> tuple[int, ...]:
         except OSError:
             sig.append(0)
     return tuple(sig)
+
+
+def _stat_deberta_signature(bert_dir: Path | None) -> tuple[int, int, int, int]:
+    if bert_dir is None:
+        return (0, 0, 0, 0)
+    try:
+        m = (bert_dir / DEBERTA_ONNX_MODEL_FILENAME).stat()
+        v = (bert_dir / DEBERTA_ONNX_VOCAB_FILENAME).stat()
+        return (m.st_mtime_ns, m.st_size, v.st_mtime_ns, v.st_size)
+    except OSError:
+        return (0, 0, 0, 0)
 
 
 def _get_onnx_downloader(request: Request) -> OnnxVoiceCatalogDownloader:
@@ -1165,11 +1185,19 @@ def _get_onnx_bert_downloader(request: Request) -> OnnxDebertaDownloader:
     existing = getattr(request.app.state, "onnx_bert_downloader", None)
     if isinstance(existing, OnnxDebertaDownloader):
         return existing
+    app_state = request.app.state
+
+    def _on_bert_ready(_dest_dir: Path) -> None:
+        wav_cache = getattr(app_state, "onnx_preview_wav_cache", None)
+        if isinstance(wav_cache, OrderedDict):
+            wav_cache.clear()
+
     downloader = OnnxDebertaDownloader(
         managed_dir=default_managed_deberta_dir(),
-        transport=getattr(request.app.state, "onnx_bert_transport", None),
+        transport=getattr(app_state, "onnx_bert_transport", None),
+        on_download_complete=_on_bert_ready,
     )
-    request.app.state.onnx_bert_downloader = downloader
+    app_state.onnx_bert_downloader = downloader
     return downloader
 
 
@@ -1331,11 +1359,37 @@ async def preview_onnx_voice_endpoint(
     effective_ext_dir = (payload.voice_pack_dir or "").strip() or None
     session_factory = getattr(request.app.state, "onnx_session_factory", None)
     phonemizer = getattr(request.app.state, "onnx_phonemizer", None)
-    bert_engine = _get_onnx_bert_engine(request)
-    bert_engine.configure_dir(
-        external_dir=payload.bert_model_dir,
-        managed_dir=default_managed_deberta_dir(),
-    )
+    managed_bert_dir = default_managed_deberta_dir()
+    try:
+        resolved_bert_path, _ = resolve_deberta_model_dir(
+            payload.bert_model_dir,
+            managed_dir=managed_bert_dir,
+        )
+    except ValueError:
+        resolved_bert_path = None
+
+    live_bert = _get_onnx_bert_engine(request)
+    if (
+        live_bert.is_loaded
+        and live_bert._loaded_dir is not None
+        and resolved_bert_path != live_bert._loaded_dir
+    ):
+        preview_bert = getattr(request.app.state, "onnx_preview_bert_engine", None)
+        if not isinstance(preview_bert, OnnxJapaneseDebertaEngine):
+            preview_bert = OnnxJapaneseDebertaEngine(session_factory=live_bert._session_factory)
+            request.app.state.onnx_preview_bert_engine = preview_bert
+        preview_bert.configure_dir(
+            external_dir=payload.bert_model_dir,
+            managed_dir=managed_bert_dir,
+        )
+        bert_engine = preview_bert
+    else:
+        bert_engine = live_bert
+        if not live_bert.is_loaded:
+            live_bert.configure_dir(
+                external_dir=payload.bert_model_dir,
+                managed_dir=managed_bert_dir,
+            )
 
     pronunciation_map: tuple[tuple[str, str], ...] = ()
     try:
@@ -1375,16 +1429,23 @@ async def preview_onnx_voice_endpoint(
     except TTSProviderError:
         pass
 
-    resolved_bert_dir_str = ""
-    if payload.soul_engine_enabled:
-        raw_bert_ext = (payload.bert_model_dir or "").strip()
-        resolved_bert_dir_str = raw_bert_ext or str(default_managed_deberta_dir())
+    resolved_bert_dir_str = (
+        str(resolved_bert_path)
+        if payload.soul_engine_enabled and resolved_bert_path is not None
+        else ""
+    )
+    bert_sig = (
+        _stat_deberta_signature(resolved_bert_path)
+        if payload.soul_engine_enabled
+        else (0, 0, 0, 0)
+    )
 
     wav_cache_key: tuple[Any, ...] = (
         clean_id,
         resolved_pack_dir_str,
         pack_mtime_sig,
         resolved_bert_dir_str,
+        bert_sig,
         bool(payload.soul_engine_enabled),
         spoken_text,
         payload.emotion,
@@ -1421,34 +1482,26 @@ async def preview_onnx_voice_endpoint(
 
     existing_live = tts_cache.get(clean_id)
     provider: OnnxStyleBertVits2TTSProvider
+    cache_target: Literal["live", "preview"] | None = None
+    created_new_provider = False
     if isinstance(existing_live, OnnxStyleBertVits2TTSProvider) and _matches_provider(existing_live):
         provider = existing_live
         # Do NOT mutate _soul_engine_enabled on the live chat session
         provider.configure_soul_engine(bert_engine=bert_engine)
     elif existing_live is None:
-        provider = OnnxStyleBertVits2TTSProvider(
-            characters_dir=chars_dir,
-            character_id=clean_id,
-            voice_pack_dir=effective_ext_dir,
-            imported_voice_dir=imported_dir,
-            session_factory=session_factory,
-            phonemizer=phonemizer,
-            bert_engine=bert_engine,
-            soul_engine_enabled=payload.soul_engine_enabled,
-            owns_bert_engine=False,
-        )
-        tts_cache[clean_id] = provider
-    else:
-        existing_preview = preview_provider_cache.get(clean_id)
-        if isinstance(existing_preview, OnnxStyleBertVits2TTSProvider) and _matches_provider(existing_preview):
-            provider = existing_preview
-            provider.configure_soul_engine(bert_engine=bert_engine)
-        else:
-            for old_key in list(preview_provider_cache.keys()):
-                old_prov = preview_provider_cache.pop(old_key, None)
-                if old_prov is not None and hasattr(old_prov, "unload"):
-                    with contextlib.suppress(Exception):
-                        old_prov.unload()
+        saved_voice_pack_dir: str | None = None
+        active_db = _get_db_manager(request)
+        with contextlib.suppress(Exception):
+            async with active_db.get_connection() as conn:
+                await ensure_db_migrated(active_db, conn)
+                saved_profile = await ProviderProfileRepository(conn).get("tts_onnx_default")
+                if saved_profile is not None:
+                    raw_saved = str(
+                        (saved_profile.extra_config_json or {}).get("voice_pack_dir") or ""
+                    ).strip()
+                    saved_voice_pack_dir = raw_saved or None
+
+        if saved_voice_pack_dir == effective_ext_dir:
             provider = OnnxStyleBertVits2TTSProvider(
                 characters_dir=chars_dir,
                 character_id=clean_id,
@@ -1460,7 +1513,49 @@ async def preview_onnx_voice_endpoint(
                 soul_engine_enabled=payload.soul_engine_enabled,
                 owns_bert_engine=False,
             )
-            preview_provider_cache[clean_id] = provider
+            cache_target = "live"
+            created_new_provider = True
+        else:
+            existing_preview = preview_provider_cache.get(clean_id)
+            if (
+                isinstance(existing_preview, OnnxStyleBertVits2TTSProvider)
+                and _matches_provider(existing_preview)
+            ):
+                provider = existing_preview
+                provider.configure_soul_engine(bert_engine=bert_engine)
+            else:
+                provider = OnnxStyleBertVits2TTSProvider(
+                    characters_dir=chars_dir,
+                    character_id=clean_id,
+                    voice_pack_dir=effective_ext_dir,
+                    imported_voice_dir=imported_dir,
+                    session_factory=session_factory,
+                    phonemizer=phonemizer,
+                    bert_engine=bert_engine,
+                    soul_engine_enabled=payload.soul_engine_enabled,
+                    owns_bert_engine=False,
+                )
+                cache_target = "preview"
+                created_new_provider = True
+    else:
+        existing_preview = preview_provider_cache.get(clean_id)
+        if isinstance(existing_preview, OnnxStyleBertVits2TTSProvider) and _matches_provider(existing_preview):
+            provider = existing_preview
+            provider.configure_soul_engine(bert_engine=bert_engine)
+        else:
+            provider = OnnxStyleBertVits2TTSProvider(
+                characters_dir=chars_dir,
+                character_id=clean_id,
+                voice_pack_dir=effective_ext_dir,
+                imported_voice_dir=imported_dir,
+                session_factory=session_factory,
+                phonemizer=phonemizer,
+                bert_engine=bert_engine,
+                soul_engine_enabled=payload.soul_engine_enabled,
+                owns_bert_engine=False,
+            )
+            cache_target = "preview"
+            created_new_provider = True
 
     try:
         audio_bytes = await provider.synthesize(
@@ -1477,6 +1572,9 @@ async def preview_onnx_voice_endpoint(
             soul_engine_enabled=payload.soul_engine_enabled,
         )
     except TTSProviderError as exc:
+        if created_new_provider:
+            with contextlib.suppress(Exception):
+                provider.unload()
         safe_msg = sanitize_installer_error(exc.message, chars_dir, imported_dir)
         status_code = (
             status.HTTP_400_BAD_REQUEST
@@ -1487,6 +1585,16 @@ async def preview_onnx_voice_endpoint(
             status_code=status_code,
             detail={"error": exc.error_code, "message": safe_msg},
         ) from exc
+
+    if cache_target == "live":
+        tts_cache[clean_id] = provider
+    elif cache_target == "preview":
+        for old_key in list(preview_provider_cache.keys()):
+            old_prov = preview_provider_cache.pop(old_key, None)
+            if old_prov is not None and old_prov is not provider and hasattr(old_prov, "unload"):
+                with contextlib.suppress(Exception):
+                    old_prov.unload()
+        preview_provider_cache[clean_id] = provider
 
     preview_wav_cache[wav_cache_key] = audio_bytes
     preview_wav_cache.move_to_end(wav_cache_key)

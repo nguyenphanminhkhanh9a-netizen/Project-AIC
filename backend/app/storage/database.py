@@ -47,7 +47,7 @@ class DatabaseManager:
             # Ensure runtime storage directory exists
             path.parent.mkdir(parents=True, exist_ok=True)
             self._resolved_path = str(path)
-        self._migrated_file_identity: tuple[str, int, int] | None = None
+        self._migrated_file_identity: tuple[str, int, int, int] | None = None
 
     async def ensure_migrated(self, conn: aiosqlite.Connection) -> int:
         """Run schema migrations once per file identity; always migrate `:memory:`."""
@@ -56,19 +56,28 @@ class DatabaseManager:
         path = Path(self._resolved_path)
         try:
             st = path.stat()
-            identity = (self._resolved_path, st.st_ino, st.st_ctime_ns)
-            if self._migrated_file_identity == identity:
+            identity = (
+                self._resolved_path,
+                st.st_dev,
+                st.st_ino,
+                int(getattr(st, "st_birthtime_ns", 0)),
+            )
+            if st.st_size > 0 and self._migrated_file_identity == identity:
                 return 0
         except OSError:
             pass
         applied = await run_migrations(conn)
         try:
             st_after = path.stat()
-            self._migrated_file_identity = (
-                self._resolved_path,
-                st_after.st_ino,
-                st_after.st_ctime_ns,
-            )
+            if st_after.st_size > 0:
+                self._migrated_file_identity = (
+                    self._resolved_path,
+                    st_after.st_dev,
+                    st_after.st_ino,
+                    int(getattr(st_after, "st_birthtime_ns", 0)),
+                )
+            else:
+                self._migrated_file_identity = None
         except OSError:
             self._migrated_file_identity = None
         return applied
