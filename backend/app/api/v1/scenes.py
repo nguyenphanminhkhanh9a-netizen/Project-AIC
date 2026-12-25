@@ -21,6 +21,7 @@ from app.storage.scene_store import (
     SceneLimitExceededError,
     SceneNotFoundError,
     ScenePayloadTooLargeError,
+    SceneReadOnlyError,
     SceneStore,
     SceneValidationError,
 )
@@ -166,6 +167,11 @@ async def get_custom_scene_media(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+    except SceneReadOnlyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
     except SceneNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -193,6 +199,11 @@ async def get_custom_scene_thumbnail(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+    except SceneReadOnlyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
     except SceneNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -218,6 +229,11 @@ async def delete_custom_scene(
     except SceneValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except SceneReadOnlyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
             detail=str(exc),
         ) from exc
     except SceneNotFoundError as exc:

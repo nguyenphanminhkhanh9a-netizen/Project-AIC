@@ -403,4 +403,46 @@ describe('PR #87 Custom Static & Live Scenes', () => {
     fireEvent.loadedData(videoEl);
     expect(playSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('hides delete button for built-in scenes while keeping delete button for user scenes', () => {
+    const BUILTIN_SCENE: CustomSceneEntry = {
+      ...VIDEO_SCENE,
+      scene_id: 'builtin_rainy_highrise',
+      title: 'Đêm mưa cao tầng',
+      is_builtin: true,
+    };
+    const USER_SCENE: CustomSceneEntry = {
+      ...BRIGHT_IMAGE_SCENE,
+      scene_id: 'scene_user01',
+      title: 'Cảnh người dùng',
+      is_builtin: false,
+    };
+
+    render(
+      <CharactersPanel
+        character={MOCK_CHARACTER}
+        activeEmotion="neutral"
+        activeScene="default"
+        customScenes={[BUILTIN_SCENE, USER_SCENE]}
+        activeCustomSceneId={BUILTIN_SCENE.scene_id}
+        customSceneThumbUrls={{
+          [BUILTIN_SCENE.scene_id]: 'blob:thumb-builtin',
+          [USER_SCENE.scene_id]: 'blob:thumb-user',
+        }}
+        liveSceneMotionEnabled={true}
+        onnxVoicePackStatus="unconfigured"
+        onSelectScene={vi.fn()}
+        onSelectCustomScene={vi.fn()}
+        onDeleteCustomScene={vi.fn(async () => {})}
+        onOpenSettings={vi.fn()}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    const section = screen.getByRole('region', { name: 'Khung cảnh nền' });
+    expect(within(section).getByRole('button', { name: /ĐỘNG Đêm mưa cao tầng/ })).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: 'Xoá hình nền Đêm mưa cao tầng' })).toBeNull();
+    expect(within(section).getByRole('button', { name: 'Cảnh người dùng' })).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Xoá hình nền Cảnh người dùng' })).toBeInTheDocument();
+  });
 });

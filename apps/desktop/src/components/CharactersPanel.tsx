@@ -561,7 +561,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                         )}
                         <span className="bh-scene-card-label">{entry.title}</span>
                       </button>
-                      {onDeleteCustomScene && (
+                      {onDeleteCustomScene && !entry.is_builtin && (
                         <button
                           type="button"
                           className="bh-scene-delete-btn"

@@ -944,6 +944,7 @@ export interface CustomSceneEntry {
   duration_s: number | null;
   file_size_bytes: number;
   created_at: string;
+  is_builtin?: boolean;
 }
 
 export interface CustomSceneListResponse {

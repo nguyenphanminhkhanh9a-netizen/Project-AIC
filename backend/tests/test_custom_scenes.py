@@ -213,3 +213,95 @@ def test_import_live_scene_loop_helpers() -> None:
 
     with pytest.raises(ValueError):
         build_seamless_loop_filtergraph(duration_s=3.0, fade_s=2.0)
+
+
+def test_bundled_builtin_live_scenes_load_stream_readonly_and_dedup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_app()
+    app.state.db_manager = DatabaseManager(str(tmp_path / "test_builtin.db"))
+    app.state.auto_warmup_onnx_on_boot = False
+    store = SceneStore(
+        tmp_path / "user_scenes",
+        include_builtins=True,
+        disable_ffmpeg_probe=True,
+    )
+    app.state.scene_store = store
+    headers = {"X-AIC-Session-Token": settings.session_token}
+
+    with TestClient(app) as client:
+        res = client.get("/api/v1/scenes", headers=headers)
+        assert res.status_code == 200
+        scenes = res.json()["scenes"]
+        assert len(scenes) == 3
+
+        expected_ids = {
+            "builtin_rainy_highrise",
+            "builtin_2am_city",
+            "builtin_ny_blue_hour_rain",
+        }
+        assert {s["scene_id"] for s in scenes} == expected_ids
+
+        for entry in scenes:
+            assert entry["is_builtin"] is True
+            assert entry["kind"] == "video"
+            assert entry["mime_type"] == "video/mp4"
+            assert entry["has_thumbnail"] is True
+
+            media_res = client.get(f"/api/v1/scenes/{entry['scene_id']}/media", headers=headers)
+            assert media_res.status_code == 200
+            assert media_res.headers["content-type"].startswith("video/mp4")
+            raw_mp4 = media_res.content
+            assert len(raw_mp4) >= 12 and raw_mp4[4:8] == b"ftyp"
+            assert b"soun" not in raw_mp4
+
+            thumb_res = client.get(f"/api/v1/scenes/{entry['scene_id']}/thumb", headers=headers)
+            assert thumb_res.status_code == 200
+            assert thumb_res.headers["content-type"].startswith("image/webp")
+            with Image.open(io.BytesIO(thumb_res.content)) as im:
+                assert im.size == (640, 360)
+
+            del_res = client.delete(f"/api/v1/scenes/{entry['scene_id']}", headers=headers)
+            assert del_res.status_code == 403
+
+        # Dedup hides user scene matching (title.strip().lower(), kind, file_size_bytes)
+        # without deleting the user's file on disk.
+        sample_builtin = scenes[0]
+        dup_mp4 = _make_fake_mp4_bytes(extra_len=sample_builtin["file_size_bytes"] - 28)
+        assert len(dup_mp4) == sample_builtin["file_size_bytes"]
+        dup_entry = store.save_scene_from_file(
+            tmp_path / "dup.mp4"
+            if (tmp_path / "dup.mp4").exists()
+            else _write_bytes(tmp_path / "dup.mp4", dup_mp4),
+            original_filename="dup.mp4",
+            title=f"  {sample_builtin['title'].upper()}  ",
+        )
+        listed_after_dup = client.get("/api/v1/scenes", headers=headers).json()["scenes"]
+        assert len(listed_after_dup) == 3
+        assert (store.root_dir / dup_entry.scene_id / "media.mp4").is_file()
+
+        # MAX_CUSTOM_SCENES counts user scenes only (not built-ins).
+        monkeypatch.setattr(scene_store_mod, "MAX_CUSTOM_SCENES", 2)
+        png = _make_image_bytes((20, 30, 45), fmt="PNG", size=(64, 64))
+        upload_user = client.post(
+            "/api/v1/scenes/upload",
+            headers=headers,
+            data={"title": "Cảnh riêng của tôi"},
+            files={"file": ("mine.png", png, "image/png")},
+        )
+        assert upload_user.status_code == 201
+        assert upload_user.json()["is_builtin"] is False
+
+        overflow = client.post(
+            "/api/v1/scenes/upload",
+            headers=headers,
+            data={"title": "Vượt giới hạn"},
+            files={"file": ("mine2.png", png, "image/png")},
+        )
+        assert overflow.status_code == 400
+
+
+def _write_bytes(path: Path, data: bytes) -> Path:
+    path.write_bytes(data)
+    return path
