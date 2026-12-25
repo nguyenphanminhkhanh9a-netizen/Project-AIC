@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type {
   AppUpdateStatus,
+  AudioInputMuteInfo,
   AudioOutputRouteInfo,
   AudioVoicePreferences,
   OverlayGeometry,
@@ -265,11 +266,36 @@ export async function listenAppUpdateStateChanged(
   });
 }
 
+export const DEFAULT_AUDIO_INPUT_MUTE: AudioInputMuteInfo = {
+  muted: false,
+  volumeLevel: null,
+  deviceName: null,
+  source: 'fallback',
+};
+
 export async function getAudioOutputRoute(): Promise<AudioOutputRouteInfo> {
   if (!isTauriRuntime()) {
     return { ...DEFAULT_AUDIO_OUTPUT_ROUTE };
   }
   return invoke<AudioOutputRouteInfo>('get_audio_output_route');
+}
+
+export async function getAudioInputMute(): Promise<AudioInputMuteInfo> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_AUDIO_INPUT_MUTE };
+  }
+  return invoke<AudioInputMuteInfo>('get_audio_input_mute');
+}
+
+export async function listenAudioInputMuteChanged(
+  handler: (info: AudioInputMuteInfo) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<AudioInputMuteInfo>('audio-input-mute-changed', (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function listenAudioOutputRouteChanged(

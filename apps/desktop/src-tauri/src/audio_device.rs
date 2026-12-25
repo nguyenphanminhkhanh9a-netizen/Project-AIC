@@ -35,6 +35,34 @@ impl AudioOutputRouteInfo {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioInputMuteInfo {
+    pub muted: bool,
+    pub volume_level: Option<f32>,
+    pub device_name: Option<String>,
+    pub source: String,
+}
+
+impl AudioInputMuteInfo {
+    pub fn fallback() -> Self {
+        Self {
+            muted: false,
+            volume_level: None,
+            device_name: None,
+            source: "fallback".to_string(),
+        }
+    }
+
+    pub fn has_meaningful_change(&self, other: &Self) -> bool {
+        let vol_bucket = |v: Option<f32>| v.filter(|x| x.is_finite()).map(|x| (x * 100.0).round() as i32);
+        self.muted != other.muted
+            || self.device_name != other.device_name
+            || self.source != other.source
+            || vol_bucket(self.volume_level) != vol_bucket(other.volume_level)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioOutputModePref {
@@ -183,9 +211,12 @@ mod windows_impl {
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE, S_FALSE, S_OK};
     use windows::Win32::Media::Audio::{
-        eMultimedia, eRender, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
-        IMMNotificationClient_Impl, MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor,
-        DEVICE_STATE,
+        eCapture, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDeviceEnumerator,
+        IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
+        PKEY_AudioEndpoint_FormFactor, AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE,
+    };
+    use windows::Win32::Media::Audio::Endpoints::{
+        IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -193,6 +224,7 @@ mod windows_impl {
     };
 
     const WATCHER_DEBOUNCE_MS: u64 = 120;
+    const CAPTURE_MUTE_DEBOUNCE_MS: u64 = 80;
 
     struct ComGuard {
         should_uninit: bool,
@@ -265,9 +297,100 @@ mod windows_impl {
         }
     }
 
+    pub fn detect_default_audio_input_mute() -> AudioInputMuteInfo {
+        let Ok(_com) = ComGuard::init() else {
+            return AudioInputMuteInfo::fallback();
+        };
+
+        let enumerator: IMMDeviceEnumerator =
+            match unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) } {
+                Ok(e) => e,
+                Err(_) => return AudioInputMuteInfo::fallback(),
+            };
+
+        let device = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) }
+            .or_else(|_| unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eMultimedia) });
+        let Ok(device) = device else {
+            return AudioInputMuteInfo::fallback();
+        };
+
+        let device_name = unsafe { device.OpenPropertyStore(STGM_READ) }
+            .ok()
+            .and_then(|store| unsafe { store.GetValue(&PKEY_Device_FriendlyName) }.ok())
+            .map(|prop| prop.to_string().trim().to_string())
+            .filter(|name| !name.is_empty());
+
+        let vol: IAudioEndpointVolume = match unsafe { device.Activate(CLSCTX_ALL, None) } {
+            Ok(v) => v,
+            Err(_) => return AudioInputMuteInfo::fallback(),
+        };
+
+        let muted = unsafe { vol.GetMute() }.map(|b| b.as_bool()).unwrap_or(false);
+        let volume_level = unsafe { vol.GetMasterVolumeLevelScalar() }
+            .ok()
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 1.0));
+
+        AudioInputMuteInfo {
+            muted,
+            volume_level,
+            device_name,
+            source: "wasapi_endpoint_volume".to_string(),
+        }
+    }
+
     enum WatcherCmd {
         Refresh,
+        RefreshCaptureMute,
         Stop,
+    }
+
+    #[implement(IAudioEndpointVolumeCallback)]
+    struct CaptureVolumeNotificationClient {
+        tx: mpsc::Sender<WatcherCmd>,
+    }
+
+    impl IAudioEndpointVolumeCallback_Impl for CaptureVolumeNotificationClient_Impl {
+        fn OnNotify(
+            &self,
+            _pnotify: *mut AUDIO_VOLUME_NOTIFICATION_DATA,
+        ) -> windows::core::Result<()> {
+            let _ = self.tx.send(WatcherCmd::RefreshCaptureMute);
+            Ok(())
+        }
+    }
+
+    fn unbind_capture_volume(
+        vol_opt: &mut Option<IAudioEndpointVolume>,
+        cb_opt: &mut Option<IAudioEndpointVolumeCallback>,
+    ) {
+        if let (Some(vol), Some(cb)) = (vol_opt.as_ref(), cb_opt.as_ref()) {
+            let _ = unsafe { vol.UnregisterControlChangeNotify(cb) };
+        }
+        drop(cb_opt.take());
+        drop(vol_opt.take());
+    }
+
+    fn bind_capture_volume(
+        enumerator: &IMMDeviceEnumerator,
+        tx: &mpsc::Sender<WatcherCmd>,
+    ) -> (Option<IAudioEndpointVolume>, Option<IAudioEndpointVolumeCallback>) {
+        let device = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) }
+            .or_else(|_| unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eMultimedia) });
+        let Ok(device) = device else {
+            return (None, None);
+        };
+        let Ok(vol) = (unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }) else {
+            return (None, None);
+        };
+        let cb: IAudioEndpointVolumeCallback =
+            CaptureVolumeNotificationClient { tx: tx.clone() }.into();
+        if unsafe { vol.RegisterControlChangeNotify(&cb) }.is_err() {
+            drop(cb);
+            drop(vol);
+            return (None, None);
+        }
+        (Some(vol), Some(cb))
     }
 
     #[implement(IMMNotificationClient)]
@@ -341,6 +464,7 @@ mod windows_impl {
 
             let (tx, rx) = mpsc::channel::<WatcherCmd>();
             let cb_tx = tx.clone();
+            let capture_tx = tx.clone();
 
             let Ok(join) = thread::Builder::new()
                 .name("aic-wasapi-route-watcher".to_string())
@@ -365,7 +489,10 @@ mod windows_impl {
                     }
 
                     let mut last_emitted = detect_default_audio_output_route();
+                    let mut last_capture_mute = detect_default_audio_input_mute();
+                    let (mut capture_vol, mut capture_cb) = bind_capture_volume(&enumerator, &capture_tx);
                     let debounce = Duration::from_millis(WATCHER_DEBOUNCE_MS);
+                    let mute_debounce = Duration::from_millis(CAPTURE_MUTE_DEBOUNCE_MS);
 
                     'outer: while let Ok(cmd) = rx.recv() {
                         match cmd {
@@ -374,7 +501,8 @@ mod windows_impl {
                                 // Debounce burst WASAPI notifications cleanly before re-querying.
                                 loop {
                                     match rx.recv_timeout(debounce) {
-                                        Ok(WatcherCmd::Refresh) => continue,
+                                        Ok(WatcherCmd::Refresh)
+                                        | Ok(WatcherCmd::RefreshCaptureMute) => continue,
                                         Ok(WatcherCmd::Stop)
                                         | Err(RecvTimeoutError::Disconnected) => break 'outer,
                                         Err(RecvTimeoutError::Timeout) => break,
@@ -385,10 +513,55 @@ mod windows_impl {
                                     last_emitted = next;
                                     let _ = app.emit("audio-output-route-changed", &last_emitted);
                                 }
+                                unbind_capture_volume(&mut capture_vol, &mut capture_cb);
+                                let (next_vol, next_cb) = bind_capture_volume(&enumerator, &capture_tx);
+                                capture_vol = next_vol;
+                                capture_cb = next_cb;
+
+                                let next_mute = detect_default_audio_input_mute();
+                                if next_mute.has_meaningful_change(&last_capture_mute) {
+                                    last_capture_mute = next_mute;
+                                    let _ =
+                                        app.emit("audio-input-mute-changed", &last_capture_mute);
+                                }
+                            }
+                            WatcherCmd::RefreshCaptureMute => {
+                                let mut escalated_to_full = false;
+                                loop {
+                                    match rx.recv_timeout(mute_debounce) {
+                                        Ok(WatcherCmd::RefreshCaptureMute) => continue,
+                                        Ok(WatcherCmd::Refresh) => {
+                                            escalated_to_full = true;
+                                            continue;
+                                        }
+                                        Ok(WatcherCmd::Stop)
+                                        | Err(RecvTimeoutError::Disconnected) => break 'outer,
+                                        Err(RecvTimeoutError::Timeout) => break,
+                                    }
+                                }
+                                if escalated_to_full {
+                                    let next = detect_default_audio_output_route();
+                                    if next != last_emitted {
+                                        last_emitted = next;
+                                        let _ =
+                                            app.emit("audio-output-route-changed", &last_emitted);
+                                    }
+                                    unbind_capture_volume(&mut capture_vol, &mut capture_cb);
+                                    let (next_vol, next_cb) = bind_capture_volume(&enumerator, &capture_tx);
+                                    capture_vol = next_vol;
+                                    capture_cb = next_cb;
+                                }
+                                let next_mute = detect_default_audio_input_mute();
+                                if next_mute.has_meaningful_change(&last_capture_mute) {
+                                    last_capture_mute = next_mute;
+                                    let _ =
+                                        app.emit("audio-input-mute-changed", &last_capture_mute);
+                                }
                             }
                         }
                     }
 
+                    unbind_capture_volume(&mut capture_vol, &mut capture_cb);
                     let _ = unsafe { enumerator.UnregisterEndpointNotificationCallback(&client) };
                     drop(client);
                     drop(enumerator);
@@ -434,6 +607,10 @@ mod fallback_impl {
         AudioOutputRouteInfo::fallback()
     }
 
+    pub fn detect_default_audio_input_mute() -> AudioInputMuteInfo {
+        AudioInputMuteInfo::fallback()
+    }
+
     pub struct AudioRouteWatcher {
         _inner: Mutex<()>,
     }
@@ -452,10 +629,14 @@ mod fallback_impl {
 }
 
 #[cfg(target_os = "windows")]
-pub use windows_impl::{detect_default_audio_output_route, AudioRouteWatcher};
+pub use windows_impl::{
+    detect_default_audio_input_mute, detect_default_audio_output_route, AudioRouteWatcher,
+};
 
 #[cfg(not(target_os = "windows"))]
-pub use fallback_impl::{detect_default_audio_output_route, AudioRouteWatcher};
+pub use fallback_impl::{
+    detect_default_audio_input_mute, detect_default_audio_output_route, AudioRouteWatcher,
+};
 
 #[cfg(test)]
 mod tests {
@@ -561,6 +742,43 @@ mod tests {
         assert!(matches!(
             info.source.as_str(),
             "wasapi_form_factor" | "device_name_heuristic" | "fallback"
+        ));
+    }
+
+    #[test]
+    fn audio_input_mute_info_serde_camel_case_roundtrip() {
+        let sample = AudioInputMuteInfo {
+            muted: true,
+            volume_level: Some(0.42),
+            device_name: Some("USB Mic".to_string()),
+            source: "wasapi_endpoint_volume".to_string(),
+        };
+        let raw = serde_json::to_string(&sample).unwrap();
+        assert!(raw.contains("\"muted\":true"));
+        assert!(raw.contains("\"volumeLevel\":0.42"));
+        assert!(raw.contains("\"deviceName\":\"USB Mic\""));
+        assert!(raw.contains("\"source\":\"wasapi_endpoint_volume\""));
+        let restored: AudioInputMuteInfo = serde_json::from_str(&raw).unwrap();
+        assert_eq!(restored, sample);
+
+        let slightly_different = AudioInputMuteInfo {
+            volume_level: Some(0.421),
+            ..sample.clone()
+        };
+        assert!(!sample.has_meaningful_change(&slightly_different));
+        let unmuted = AudioInputMuteInfo {
+            muted: false,
+            ..sample.clone()
+        };
+        assert!(sample.has_meaningful_change(&unmuted));
+    }
+
+    #[test]
+    fn detect_default_audio_input_mute_never_panics() {
+        let info = detect_default_audio_input_mute();
+        assert!(matches!(
+            info.source.as_str(),
+            "wasapi_endpoint_volume" | "fallback"
         ));
     }
 }

@@ -3,8 +3,9 @@ pub mod sidecar;
 pub mod updater;
 
 use audio_device::{
-    detect_default_audio_output_route, load_audio_prefs, save_audio_prefs, AudioOutputRouteInfo,
-    AudioRouteWatcher, AudioVoicePreferences,
+    detect_default_audio_input_mute, detect_default_audio_output_route, load_audio_prefs,
+    save_audio_prefs, AudioInputMuteInfo, AudioOutputRouteInfo, AudioRouteWatcher,
+    AudioVoicePreferences,
 };
 use serde::{Deserialize, Serialize};
 use sidecar::{SidecarConnectionInfo, SidecarManager, SidecarStatus};
@@ -765,6 +766,11 @@ fn get_audio_output_route() -> AudioOutputRouteInfo {
 }
 
 #[tauri::command]
+fn get_audio_input_mute() -> AudioInputMuteInfo {
+    detect_default_audio_input_mute()
+}
+
+#[tauri::command]
 fn get_audio_preferences(
     prefs_state: tauri::State<'_, Arc<Mutex<AudioVoicePreferences>>>,
 ) -> Result<AudioVoicePreferences, String> {
@@ -958,6 +964,7 @@ pub fn run() {
             download_app_update,
             restart_to_apply_update,
             get_audio_output_route,
+            get_audio_input_mute,
             get_audio_preferences,
             set_audio_preferences
         ])

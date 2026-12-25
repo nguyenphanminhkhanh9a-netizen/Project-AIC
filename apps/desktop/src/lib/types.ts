@@ -912,6 +912,13 @@ export interface AudioOutputRouteInfo {
   source: string;
 }
 
+export interface AudioInputMuteInfo {
+  muted: boolean;
+  volumeLevel: number | null;
+  deviceName: string | null;
+  source: string;
+}
+
 export type AudioOutputModePref = 'auto' | 'headphone' | 'speaker';
 export type MusicMicDuckModePref = 'auto' | 'always_duck' | 'keep_full';
 
