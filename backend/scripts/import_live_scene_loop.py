@@ -10,6 +10,7 @@ No media files are ever committed to git; output is stored in runtime `data/scen
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -62,12 +63,9 @@ def resolve_ytdlp_command() -> list[str] | None:
     exe = shutil.which("yt-dlp")
     if exe:
         return [exe]
-    try:
-        import yt_dlp  # noqa: F401
-
+    if importlib.util.find_spec("yt_dlp") is not None:
         return [sys.executable, "-m", "yt_dlp"]
-    except ImportError:
-        return None
+    return None
 
 
 def build_seamless_loop_filtergraph(duration_s: float, fade_s: float) -> str:
