@@ -169,21 +169,12 @@ function drawSafeEllipse(
   ctx.restore();
 }
 
-function makeDopplerArcGradient(
-  ctx: CanvasRenderingContext2D,
-  radius: number,
-  alphaScale: number,
-  brightLeft = 0.96,
-  midBlue = 0.62,
-  rightDeep = 0.24,
-): CanvasGradient {
-  const g = ctx.createLinearGradient(-radius, 0, radius, 0);
-  g.addColorStop(0.0, 'rgba(202, 228, 255, 0)');
-  g.addColorStop(0.24, `rgba(244, 250, 255, ${Math.min(1, brightLeft * alphaScale)})`);
-  g.addColorStop(0.5, `rgba(182, 216, 252, ${Math.min(1, midBlue * alphaScale)})`);
-  g.addColorStop(0.78, `rgba(74, 122, 198, ${Math.min(1, rightDeep * alphaScale)})`);
-  g.addColorStop(1.0, 'rgba(38, 72, 138, 0)');
-  return g;
+function a5PlasmaColor(band: number, dopplerFactor: number, a: number): string {
+  const hot = Math.min(1, dopplerFactor);
+  const r = Math.round((246 - band * 150) * (0.68 + 0.32 * hot));
+  const g = Math.round((250 - band * 96) * (0.76 + 0.24 * hot));
+  const b = Math.round(255 - band * 26);
+  return `rgba(${r},${g},${b},${a})`;
 }
 
 export function startBootCanvasEngine(
@@ -272,28 +263,24 @@ export function startBootCanvasEngine(
   };
 
   if (variant === 'a5') {
-    a5Stars = Array.from({ length: 180 }, () => {
-      const depth = 0.25 + a5Rand() * 0.95;
-      return {
-        x: a5Rand(),
-        y: a5Rand(),
-        r: (0.45 + a5Rand() * 1.35) * (0.65 + depth * 0.45),
-        phase: a5Rand() * Math.PI * 2,
-        twinkle: 0.9 + a5Rand() * 2.2,
-        depth,
-        blueBias: a5Rand(),
-      };
-    });
+    a5Stars = Array.from({ length: 180 }, () => ({
+      x: a5Rand(),
+      y: a5Rand(),
+      r: 0.45 + a5Rand() * 1.45,
+      phase: a5Rand() * Math.PI * 2,
+      twinkle: 0.7 + a5Rand() * 2.1,
+      depth: 0.25 + a5Rand() * 1.0,
+      blueBias: a5Rand(),
+    }));
 
     a5DiskArcs = Array.from({ length: 148 }, (_, i) => {
       const band = Math.pow(i / 148, 0.85);
       const radiusNorm = 1.14 + band * 2.48;
-      const speed = (0.42 + a5Rand() * 0.28) / Math.pow(radiusNorm, 1.38);
       return {
         radiusNorm,
         angle: a5Rand() * Math.PI * 2,
-        arcLen: 0.22 + a5Rand() * (1.14 - 0.22),
-        speed,
+        arcLen: 0.22 + a5Rand() * 0.92,
+        speed: (0.28 + 1.05 / Math.pow(radiusNorm, 1.38)) * (0.86 + a5Rand() * 0.28),
         width: 0.55 + (1 - band) * 2.45 + a5Rand() * 0.75,
         alpha: 0.12 + (1 - band) * 0.46 + a5Rand() * 0.18,
         yOffset: (a5Rand() - 0.5) * 0.055 * (1 - band * 0.35),
@@ -316,11 +303,12 @@ export function startBootCanvasEngine(
         off.height = 512;
         const offCtx = off.getContext('2d');
         if (offCtx) {
-          const g = offCtx.createRadialGradient(256, 256, 18, 256, 256, 256);
-          g.addColorStop(0, 'rgba(208, 232, 255, 0.42)');
-          g.addColorStop(0.28, 'rgba(110, 162, 232, 0.22)');
-          g.addColorStop(0.62, 'rgba(32, 66, 128, 0.08)');
-          g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          const c = 256;
+          const g = offCtx.createRadialGradient(c, c, 512 * 0.14, c, c, 512 * 0.49);
+          g.addColorStop(0.0, 'rgba(208, 232, 255, 0.42)');
+          g.addColorStop(0.24, 'rgba(110, 162, 232, 0.22)');
+          g.addColorStop(0.55, 'rgba(32, 66, 128, 0.08)');
+          g.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
           offCtx.fillStyle = g;
           offCtx.fillRect(0, 0, 512, 512);
           a5GlowCanvas = off;
@@ -925,42 +913,44 @@ export function startBootCanvasEngine(
         let stretch = 0;
         let magBoost = 1;
         if (dist > R * 0.45 && dist < R * 4.4) {
-          const deflect = Math.min(R * 0.92, einsteinR2 / Math.max(dist, R * 0.72));
-          drawX = baseX + ux * deflect;
-          drawY = baseY + uy * deflect;
-          const proximity = 1 - (dist - R * 0.45) / (R * 3.95);
-          stretch = proximity * proximity * 8.5;
-          magBoost = 1 + proximity * 0.85;
+          const safeD = Math.max(dist, R * 0.72);
+          const deflect = Math.min(R * 0.92, einsteinR2 / safeD);
+          drawX = cx + dx * (1 + deflect / safeD);
+          drawY = cy + dy * (1 + deflect / safeD);
+          const proximity = Math.max(0, 1 - (dist - R * 0.9) / (R * 2.2));
+          stretch = proximity * proximity * 9.5;
+          magBoost = 1 + proximity * 0.9;
         }
 
-        const tw = 0.58 + 0.42 * Math.sin(t * s.twinkle + s.phase);
-        const alpha = Math.min(0.96, (0.28 + s.depth * 0.52) * tw * magBoost);
-        const cR = Math.round(212 + s.blueBias * 38);
-        const cG = Math.round(226 + s.blueBias * 24);
+        const twinkle = 0.24 + 0.5 * (0.5 + 0.5 * Math.sin(t * s.twinkle + s.phase));
+        const alpha = Math.min(0.95, twinkle * magBoost);
+        const col =
+          s.blueBias > 0.35
+            ? `rgba(216, 234, 255, ${alpha})`
+            : `rgba(240, 244, 252, ${alpha * 0.9})`;
 
         if (warpStrength > 0.01) {
+          const shift = warpStrength * dist * 0.22;
           const streakLen = warpStrength * (24 + dist * 0.38) * s.depth;
-          const gx = drawX + ux * streakLen;
-          const gy = drawY + uy * streakLen;
-          ctx.strokeStyle = `rgba(${cR}, ${cG}, 255, ${Math.min(1, alpha * (0.75 + warpStrength * 0.45))})`;
-          ctx.lineWidth = Math.max(0.8, s.r * (0.85 + warpStrength * 0.45));
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(0.8, s.r * (1 + warpStrength * 0.5));
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(drawX, drawY);
-          ctx.lineTo(gx, gy);
+          ctx.moveTo(drawX + ux * shift, drawY + uy * shift);
+          ctx.lineTo(drawX + ux * (shift + streakLen), drawY + uy * (shift + streakLen));
           ctx.stroke();
         } else if (stretch > 1.2) {
           const tx = -uy * stretch * 0.5;
           const ty = ux * stretch * 0.5;
-          ctx.strokeStyle = `rgba(${cR}, ${cG}, 255, ${alpha})`;
-          ctx.lineWidth = Math.max(0.75, s.r * 0.95);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = s.r * 1.15;
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(drawX - tx, drawY - ty);
           ctx.lineTo(drawX + tx, drawY + ty);
           ctx.stroke();
         } else {
-          ctx.fillStyle = `rgba(${cR}, ${cG}, 255, ${alpha})`;
+          ctx.fillStyle = col;
           ctx.beginPath();
           ctx.arc(drawX, drawY, s.r, 0, Math.PI * 2);
           ctx.fill();
@@ -974,8 +964,9 @@ export function startBootCanvasEngine(
         arc.angle = (arc.angle + arc.speed * speedMult * dt) % (Math.PI * 2);
       }
       for (const pt of a5InfallParticles) {
-        pt.radiusNorm -= pt.infallSpeed * (0.75 + p * 0.7) * dt;
-        pt.angle += (1.1 / Math.pow(Math.max(1.02, pt.radiusNorm), 1.35)) * speedMult * dt;
+        pt.angle +=
+          dt * (0.65 + 1.85 / Math.pow(Math.max(1.02, pt.radiusNorm), 1.45)) * speedMult;
+        pt.radiusNorm -= pt.infallSpeed * dt * (0.9 + p * 0.6);
         if (pt.radiusNorm <= 1.04) {
           pt.radiusNorm = 2.7 + a5Rand() * 1.5;
           pt.angle = a5Rand() * Math.PI * 2;
@@ -996,14 +987,14 @@ export function startBootCanvasEngine(
       if (a5GlowCanvas && typeof ctx.drawImage === 'function') {
         ctx.drawImage(a5GlowCanvas, -glowSize * 0.5, -glowSize * 0.5, glowSize, glowSize);
       } else {
-        const fbGlow = ctx.createRadialGradient(0, 0, R * 0.4, 0, 0, glowSize * 0.5);
-        fbGlow.addColorStop(0, 'rgba(208, 232, 255, 0.42)');
-        fbGlow.addColorStop(0.28, 'rgba(110, 162, 232, 0.22)');
-        fbGlow.addColorStop(0.62, 'rgba(32, 66, 128, 0.08)');
-        fbGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        const fbGlow = ctx.createRadialGradient(0, 0, R * 1.176, 0, 0, R * 4.116);
+        fbGlow.addColorStop(0.0, 'rgba(208, 232, 255, 0.42)');
+        fbGlow.addColorStop(0.24, 'rgba(110, 162, 232, 0.22)');
+        fbGlow.addColorStop(0.55, 'rgba(32, 66, 128, 0.08)');
+        fbGlow.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = fbGlow;
         ctx.beginPath();
-        ctx.arc(0, 0, glowSize * 0.5, 0, Math.PI * 2);
+        ctx.arc(0, 0, R * 4.116, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -1011,24 +1002,34 @@ export function startBootCanvasEngine(
 
       // Upper & lower gravitationally lensed Einstein arches hugging the black core (5 soft passes)
       const rScale = R / 78;
-      const archPasses: ReadonlyArray<[number, number]> = [
+      const shimmer = 0.94 + 0.06 * Math.sin(t * 1.8);
+      const domePasses: ReadonlyArray<[number, number]> = [
         [28, 0.11],
-        [17, 0.19],
-        [9.5, 0.32],
-        [4.5, 0.5],
+        [18, 0.18],
+        [10, 0.28],
+        [4.5, 0.44],
         [1.8, 0.72],
       ];
-      for (const [lw, a] of archPasses) {
-        const alphaBoost = 0.9 + a5IgnitionFlash * 0.35;
-        ctx.lineCap = 'round';
-        // Upper lensed arch hugging R * 1.0
-        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 1.32, a * alphaBoost);
+      for (const [lw, a] of domePasses) {
+        const gTop = ctx.createLinearGradient(-R * 1.5, -R, R * 1.5, -R);
+        gTop.addColorStop(0.0, 'rgba(72,126,210,0)');
+        gTop.addColorStop(0.26, `rgba(244,250,255,${Math.min(1, a * 1.08 * shimmer)})`);
+        gTop.addColorStop(0.52, `rgba(164,208,255,${Math.min(1, a * 0.78 * shimmer)})`);
+        gTop.addColorStop(0.82, `rgba(68,118,200,${Math.min(1, a * 0.32 * shimmer)})`);
+        gTop.addColorStop(1.0, 'rgba(68,118,200,0)');
+        ctx.strokeStyle = gTop;
         ctx.lineWidth = lw * rScale;
+        ctx.lineCap = 'butt';
         ctx.beginPath();
         drawSafeEllipse(ctx, 0, -R * 0.035, R * 1.12, R * 1.1, 0, Math.PI * 1.03, Math.PI * 1.97);
         ctx.stroke();
-        // Lower lensed arch (softer ~0.64x brightness, thinner 0.68x width)
-        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 1.28, a * alphaBoost * 0.64);
+
+        const gBot = ctx.createLinearGradient(-R * 1.4, R, R * 1.4, R);
+        gBot.addColorStop(0.0, 'rgba(68,118,200,0)');
+        gBot.addColorStop(0.3, `rgba(202,228,255,${Math.min(1, a * 0.64 * shimmer)})`);
+        gBot.addColorStop(0.68, `rgba(88,140,218,${Math.min(1, a * 0.3 * shimmer)})`);
+        gBot.addColorStop(1.0, 'rgba(68,118,200,0)');
+        ctx.strokeStyle = gBot;
         ctx.lineWidth = lw * 0.68 * rScale;
         ctx.beginPath();
         drawSafeEllipse(ctx, 0, R * 0.045, R * 1.1, R * 1.02, 0, Math.PI * 0.06, Math.PI * 0.94);
@@ -1042,9 +1043,15 @@ export function startBootCanvasEngine(
         [5.5, 0.34],
       ];
       for (const [lw, a] of backPasses) {
-        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 3.5, a);
+        const backGrad = ctx.createLinearGradient(-R * 3.5, 0, R * 3.5, 0);
+        backGrad.addColorStop(0.0, 'rgba(58,108,188,0)');
+        backGrad.addColorStop(0.24, `rgba(228,242,255,${Math.min(1, a * 1.25)})`);
+        backGrad.addColorStop(0.5, `rgba(142,190,248,${Math.min(1, a * 0.85)})`);
+        backGrad.addColorStop(0.78, `rgba(64,114,194,${Math.min(1, a * 0.42)})`);
+        backGrad.addColorStop(1.0, 'rgba(58,108,188,0)');
+        ctx.strokeStyle = backGrad;
         ctx.lineWidth = lw * rScale;
-        ctx.lineCap = 'round';
+        ctx.lineCap = 'butt';
         ctx.beginPath();
         drawSafeEllipse(ctx, 0, 0, R * 2.18, R * 2.18 * flatY, 0, Math.PI, Math.PI * 2);
         ctx.stroke();
@@ -1055,12 +1062,8 @@ export function startBootCanvasEngine(
         if (Math.sin(midA) >= 0) continue;
         const rx = R * arc.radiusNorm;
         const ry = rx * flatY;
-        const doppler = 0.62 + 0.52 * (-Math.cos(midA) * 0.5 + 0.5);
-        const alpha = Math.min(0.85, arc.alpha * doppler * (0.78 + p * 0.3));
-        ctx.strokeStyle =
-          arc.band < 0.38
-            ? `rgba(232, 244, 255, ${alpha})`
-            : `rgba(116, 168, 236, ${alpha})`;
+        const doppler = 0.5 + 0.78 * Math.max(0, -Math.cos(midA));
+        ctx.strokeStyle = a5PlasmaColor(arc.band, doppler, Math.min(0.88, arc.alpha * 0.6 * doppler));
         ctx.lineWidth = arc.width * rScale;
         ctx.lineCap = 'round';
         ctx.beginPath();
@@ -1071,12 +1074,11 @@ export function startBootCanvasEngine(
       for (const pt of a5InfallParticles) {
         if (Math.sin(pt.angle) >= 0) continue;
         const px = Math.cos(pt.angle) * R * pt.radiusNorm;
-        const py = Math.sin(pt.angle) * R * pt.radiusNorm * flatY;
-        const heat = 1 - Math.min(1, (pt.radiusNorm - 1.04) / 3.0);
-        const doppler = 0.55 + 0.55 * (-Math.cos(pt.angle) * 0.5 + 0.5);
-        ctx.fillStyle = `rgba(220, 238, 255, ${Math.min(0.92, (0.28 + heat * 0.6) * doppler)})`;
+        const py = Math.sin(pt.angle) * R * pt.radiusNorm * flatY * 1.35;
+        const flare = Math.min(1, Math.max(0, 1.8 - pt.radiusNorm));
+        ctx.fillStyle = `rgba(228, 242, 255, ${0.32 + flare * 0.52})`;
         ctx.beginPath();
-        ctx.arc(px, py, pt.size * (0.85 + heat * 0.4), 0, Math.PI * 2);
+        ctx.arc(px, py, pt.size * (0.85 + flare * 0.4), 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -1094,14 +1096,13 @@ export function startBootCanvasEngine(
 
       // Layer 5: Dual Photon Ring + Monotonic Progress Arc (3 soft passes, 0 ctx.filter)
       ctx.globalCompositeOperation = 'lighter';
-      const causticFlicker = 0.42 + 0.14 * Math.sin(t * 5.2) + a5IgnitionFlash * 0.55;
-      ctx.strokeStyle = `rgba(202, 228, 255, ${Math.min(1, causticFlicker)})`;
+      ctx.strokeStyle = `rgba(176, 214, 255, ${Math.min(1, 0.14 + 0.08 * Math.sin(t * 2.4) + a5IgnitionFlash * 0.35)})`;
       ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.arc(0, 0, R * 1.048, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.strokeStyle = `rgba(240, 248, 255, ${Math.min(1, 0.72 + a5IgnitionFlash * 0.28)})`;
+      ctx.strokeStyle = `rgba(228, 240, 255, ${Math.min(1, 0.36 + a5IgnitionFlash * 0.5)})`;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.arc(0, 0, R * 1.005, 0, Math.PI * 2);
@@ -1111,8 +1112,8 @@ export function startBootCanvasEngine(
         const startA = -Math.PI / 2;
         const endA = startA + Math.PI * 2 * p;
         const progPasses: ReadonlyArray<[number, string]> = [
-          [8.5, `rgba(148, 198, 255, ${Math.min(1, 0.28 + a5IgnitionFlash * 0.35)})`],
-          [3.8, `rgba(218, 236, 255, ${Math.min(1, 0.62 + a5IgnitionFlash * 0.32)})`],
+          [8.5, `rgba(164, 206, 255, ${Math.min(1, 0.26 + a5IgnitionFlash * 0.35)})`],
+          [3.8, `rgba(208, 232, 255, ${Math.min(1, 0.52 + a5IgnitionFlash * 0.4)})`],
           [1.8, '#f8fbff'],
         ];
         ctx.lineCap = 'round';
@@ -1133,16 +1134,15 @@ export function startBootCanvasEngine(
         { w: 3.4, a: 0.76, rad: 1.92 },
       ];
       for (const fp of frontPasses) {
-        ctx.strokeStyle = makeDopplerArcGradient(
-          ctx,
-          R * 3.6,
-          fp.a * (0.95 + a5IgnitionFlash * 0.3),
-          1.0,
-          0.74,
-          0.26,
-        );
+        const gFront = ctx.createLinearGradient(-R * 3.6, 0, R * 3.6, 0);
+        gFront.addColorStop(0.0, 'rgba(62,114,196,0)');
+        gFront.addColorStop(0.22, `rgba(246,251,255,${Math.min(1, fp.a * (1.18 + p * 0.18))})`);
+        gFront.addColorStop(0.46, `rgba(182,218,255,${Math.min(1, fp.a * (0.94 + p * 0.14))})`);
+        gFront.addColorStop(0.76, `rgba(74,128,210,${Math.min(1, fp.a * 0.46)})`);
+        gFront.addColorStop(1.0, 'rgba(62,114,196,0)');
+        ctx.strokeStyle = gFront;
         ctx.lineWidth = fp.w * rScale;
-        ctx.lineCap = 'round';
+        ctx.lineCap = 'butt';
         ctx.beginPath();
         drawSafeEllipse(ctx, 0, 0, R * fp.rad, R * fp.rad * flatY, 0, 0.03, Math.PI - 0.03);
         ctx.stroke();
@@ -1153,12 +1153,8 @@ export function startBootCanvasEngine(
         if (Math.sin(midA) < 0) continue;
         const rx = R * arc.radiusNorm;
         const ry = rx * flatY;
-        const doppler = 0.65 + 0.55 * (-Math.cos(midA) * 0.5 + 0.5);
-        const alpha = Math.min(0.95, arc.alpha * 1.2 * doppler * (0.82 + p * 0.28));
-        ctx.strokeStyle =
-          arc.band < 0.45
-            ? `rgba(244, 250, 255, ${alpha})`
-            : `rgba(138, 188, 248, ${alpha})`;
+        const doppler = 0.48 + 0.85 * Math.max(0, -Math.cos(midA));
+        ctx.strokeStyle = a5PlasmaColor(arc.band, doppler, Math.min(0.96, arc.alpha * doppler));
         ctx.lineWidth = arc.width * rScale;
         ctx.lineCap = 'round';
         ctx.beginPath();
@@ -1169,12 +1165,12 @@ export function startBootCanvasEngine(
       for (const pt of a5InfallParticles) {
         if (Math.sin(pt.angle) < 0) continue;
         const px = Math.cos(pt.angle) * R * pt.radiusNorm;
-        const py = Math.sin(pt.angle) * R * pt.radiusNorm * flatY;
-        const heat = 1 - Math.min(1, (pt.radiusNorm - 1.04) / 3.0);
-        const doppler = 0.6 + 0.55 * (-Math.cos(pt.angle) * 0.5 + 0.5);
-        ctx.fillStyle = `rgba(244, 250, 255, ${Math.min(1, (0.38 + heat * 0.62) * doppler)})`;
+        const py = Math.sin(pt.angle) * R * pt.radiusNorm * flatY * 1.35;
+        const flare = Math.min(1, Math.max(0, 1.9 - pt.radiusNorm));
+        const dopplerBoost = 0.65 + 0.55 * Math.max(0, -Math.cos(pt.angle));
+        ctx.fillStyle = `rgba(244, 250, 255, ${Math.min(1, (0.42 + flare * 0.58) * dopplerBoost)})`;
         ctx.beginPath();
-        ctx.arc(px, py, pt.size * (0.9 + heat * 0.5), 0, Math.PI * 2);
+        ctx.arc(px, py, pt.size * (0.95 + flare * 0.55), 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -1185,10 +1181,9 @@ export function startBootCanvasEngine(
       ctx.translate(0, flareY);
       ctx.scale(1, 0.08);
       const flareGrad = ctx.createRadialGradient(-R * 0.45, 0, R * 0.15, 0, 0, R * 4.2);
-      flareGrad.addColorStop(0, `rgba(244, 250, 255, ${Math.min(1, 0.36 + a5IgnitionFlash * 0.35)})`);
-      flareGrad.addColorStop(0.28, 'rgba(176, 214, 255, 0.18)');
-      flareGrad.addColorStop(0.65, 'rgba(92, 146, 224, 0.05)');
-      flareGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      flareGrad.addColorStop(0.0, `rgba(240, 248, 255, ${Math.min(1, 0.24 + a5IgnitionFlash * 0.25)})`);
+      flareGrad.addColorStop(0.36, `rgba(164, 208, 255, ${Math.min(1, 0.11 + a5IgnitionFlash * 0.12)})`);
+      flareGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = flareGrad;
       ctx.beginPath();
       ctx.arc(0, 0, R * 4.2, 0, Math.PI * 2);
@@ -1199,41 +1194,48 @@ export function startBootCanvasEngine(
 
       // Layer 7: Portal Dive Reveal (Gravitational Shockwave + destination-out cutout)
       if (a5RevealActive) {
-        // Gravitational shockwave (0ms -> 520ms)
-        if (a5RevealElapsedMs <= 520) {
-          const shockRaw = Math.min(1, a5RevealElapsedMs / 520);
+        // Gravitational shockwave (0ms -> 560ms)
+        if (a5RevealElapsedMs <= 560) {
+          const shockRaw = Math.min(1, a5RevealElapsedMs / 560);
           const easeOutExpo = shockRaw >= 1 ? 1 : 1 - Math.pow(2, -10 * shockRaw);
-          const shockR = R * (1.02 + easeOutExpo * 5.8);
+          const shockR = R * (1.02 + easeOutExpo * 5.6);
           const shockAlpha = (1 - shockRaw) * 0.75;
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          ctx.strokeStyle = `rgba(228, 242, 255, ${shockAlpha})`;
-          ctx.lineWidth = 3.2 * (1 - shockRaw * 0.65);
+          ctx.strokeStyle = `rgba(220, 238, 255, ${shockAlpha})`;
+          ctx.lineWidth = 2.4 * (1 - shockRaw * 0.6);
           ctx.beginPath();
           ctx.arc(cx, cy, shockR, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.strokeStyle = `rgba(154, 198, 248, ${shockAlpha * 0.55})`;
-          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = `rgba(148, 198, 255, ${shockAlpha * 0.38})`;
+          ctx.lineWidth = 10 * (1 - shockRaw * 0.5);
           ctx.beginPath();
-          ctx.arc(cx, cy, shockR * 0.86, 0, Math.PI * 2);
+          ctx.arc(cx, cy, shockR, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
 
-        // Radial portal cutout (120ms -> 740ms)
-        if (a5RevealElapsedMs >= 120) {
-          const openDelay = Math.max(
-            0,
-            Math.min(1, (a5RevealElapsedMs - 120) / (A5_PORTAL_REVEAL_MS - 120)),
-          );
-          const holeR = R * 0.25 + Math.pow(openDelay, 2.05) * Math.hypot(width, height) * 0.98;
+        // Radial portal cutout (150ms -> A5_PORTAL_REVEAL_MS)
+        const openDelay = Math.max(
+          0,
+          Math.min(1, (a5RevealElapsedMs - 150) / (A5_PORTAL_REVEAL_MS - 150)),
+        );
+        if (openDelay > 0) {
+          const holeR = R * 0.25 + Math.pow(openDelay, 2.05) * Math.hypot(width, height) * 0.96;
 
           ctx.save();
           ctx.globalCompositeOperation = 'destination-out';
-          const maskGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, holeR);
+          const maskGrad = ctx.createRadialGradient(
+            cx,
+            cy,
+            Math.max(1, holeR * 0.72),
+            cx,
+            cy,
+            holeR,
+          );
           maskGrad.addColorStop(0, 'rgba(0, 0, 0, 1)');
-          maskGrad.addColorStop(0.84, 'rgba(0, 0, 0, 1)');
+          maskGrad.addColorStop(0.84, 'rgba(0, 0, 0, 0.96)');
           maskGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
           ctx.fillStyle = maskGrad;
           ctx.beginPath();
@@ -1246,8 +1248,8 @@ export function startBootCanvasEngine(
           if (lipAlpha > 0.01) {
             ctx.save();
             ctx.globalCompositeOperation = 'lighter';
-            ctx.strokeStyle = `rgba(228, 242, 255, ${lipAlpha})`;
-            ctx.lineWidth = 2.0;
+            ctx.strokeStyle = `rgba(220, 238, 255, ${lipAlpha})`;
+            ctx.lineWidth = 2.2;
             ctx.beginPath();
             ctx.arc(cx, cy, holeR * 0.92, 0, Math.PI * 2);
             ctx.stroke();
