@@ -128,6 +128,7 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
     if (phase !== 'revealing') {
       return;
     }
+    engineRef.current?.triggerReveal?.();
     const timer = window.setTimeout(() => {
       setPhase('done');
       revealedCbRef.current?.();
@@ -233,6 +234,23 @@ export const StartupBootCurtain: React.FC<StartupBootCurtainProps> = ({
               {kanji}
             </p>
           </div>
+        </div>
+      )}
+
+      {variant === 'a5' && (
+        <div className="bh-boot-fg bh-boot-fg--a5" aria-hidden="true">
+          <div className="bh-boot-a5-caption">
+            <span className="bh-boot-a5-word">{renderMaskedWord('project aic', 70, 42)}</span>
+            <div className="bh-boot-a5-sub">
+              <span>事象の地平面</span>
+              <span aria-hidden="true">·</span>
+              <span className="bh-boot-a5-kanji">{kanji}</span>
+            </div>
+          </div>
+          <span className="bh-boot-corner bh-boot-corner--tl" />
+          <span className="bh-boot-corner bh-boot-corner--tr" />
+          <span className="bh-boot-corner bh-boot-corner--bl" />
+          <span className="bh-boot-corner bh-boot-corner--br" />
         </div>
       )}
 

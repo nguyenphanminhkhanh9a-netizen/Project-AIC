@@ -298,26 +298,29 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
     expect(onVisualReady).toHaveBeenCalledWith('blob:fallback-sprite');
   });
 
-  it('cycles boot variant indices 0 -> 1 -> 2 -> 3 -> 0 safely for null, negative, and invalid values', () => {
+  it('cycles boot variant indices 0 -> 1 -> 2 -> 3 -> 4 -> 0 safely for null, negative, and invalid values', () => {
     expect(resolveBootVariantIndex(null)).toBe(0);
     expect(resolveBootVariantIndex('abc')).toBe(0);
     expect(resolveBootVariantIndex('-5')).toBe(0);
-    expect(resolveBootVariantIndex('5')).toBe(1);
+    expect(resolveBootVariantIndex('5')).toBe(0);
+    expect(resolveBootVariantIndex('6')).toBe(1);
 
     expect(getBootVariantByIndex(0)).toBe('a1');
     expect(getBootVariantByIndex(1)).toBe('a2');
     expect(getBootVariantByIndex(2)).toBe('a3');
     expect(getBootVariantByIndex(3)).toBe('a4');
-    expect(getBootVariantByIndex(4)).toBe('a1');
-    expect(getBootVariantByIndex(-1)).toBe('a4');
+    expect(getBootVariantByIndex(4)).toBe('a5');
+    expect(getBootVariantByIndex(5)).toBe('a1');
+    expect(getBootVariantByIndex(-1)).toBe('a5');
 
     expect(getNextBootVariantIndex(0)).toBe(1);
     expect(getNextBootVariantIndex(1)).toBe(2);
     expect(getNextBootVariantIndex(2)).toBe(3);
-    expect(getNextBootVariantIndex(3)).toBe(0);
+    expect(getNextBootVariantIndex(3)).toBe(4);
+    expect(getNextBootVariantIndex(4)).toBe(0);
   });
 
-  it('renders all 4 variants (a1..a4) with kanji, 01/03 counter, zero dialog/status roles, and null-canvas safety', () => {
+  it('renders all 5 variants (a1..a5) with kanji, 01/03 counter, zero dialog/status roles, and null-canvas safety', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 
     for (const variant of BOOT_VARIANTS) {
@@ -338,6 +341,9 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
       expect(curtain).toHaveAttribute('data-boot-variant', variant);
       expect(screen.getByText('中野 三玖')).toBeInTheDocument();
       expect(screen.getByText('01 / 03')).toBeInTheDocument();
+      if (variant === 'a5') {
+        expect(screen.getByText('MẪU 5 / 5 · CHÂN TRỜI SỰ KIỆN')).toBeInTheDocument();
+      }
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(screen.queryByRole('status')).toBeNull();
       unmount();
@@ -733,6 +739,193 @@ describe('StartupBootCurtain (Kiểu B1 · Tategaki Cinema Shutter)', () => {
       expect(decodeMock).toHaveBeenCalled();
     } finally {
       delete (HTMLImageElement.prototype as unknown as { decode?: unknown }).decode;
+    }
+  });
+
+  it('PR #90 Test A: renders a5 Gargantua without ctx.filter and runs destination-out portal dive reveal', () => {
+    vi.useFakeTimers();
+    const gradientStub = { addColorStop: vi.fn() };
+    const compositeHistory: string[] = [];
+    let currentComposite = 'source-over';
+    const ctxStub = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      scale: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arc: vi.fn(),
+      ellipse: vi.fn(),
+      rect: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      fillRect: vi.fn(),
+      fillText: vi.fn(),
+      drawImage: vi.fn(),
+      setLineDash: vi.fn(),
+      createRadialGradient: vi.fn(() => gradientStub),
+      createLinearGradient: vi.fn(() => gradientStub),
+      get globalCompositeOperation() {
+        return currentComposite;
+      },
+      set globalCompositeOperation(val: string) {
+        currentComposite = val;
+        compositeHistory.push(val);
+      },
+      globalAlpha: 1,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      filter: 'none',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+    } as unknown as CanvasRenderingContext2D;
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctxStub);
+    let rafTs = 0;
+    let pendingRaf: FrameRequestCallback | null = null;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      pendingRaf = cb;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      pendingRaf = null;
+    });
+    const stepFrame = (ms: number) => {
+      rafTs += ms;
+      const cb = pendingRaf;
+      pendingRaf = null;
+      cb?.(rafTs);
+    };
+
+    const onRevealed = vi.fn();
+    const { container, rerender, queryByTestId } = render(
+      <StartupBootCurtain
+        ready={false}
+        step={1}
+        hasError={false}
+        timedOut={false}
+        characterName="Nakano Miku"
+        variant="a5"
+        onRetry={vi.fn()}
+        onSkip={vi.fn()}
+        onRevealed={onRevealed}
+      />,
+    );
+
+    const pctEl = container.querySelector('.bh-boot-pct') as HTMLElement;
+    act(() => {
+      stepFrame(16);
+      stepFrame(40);
+      stepFrame(40);
+    });
+    expect(Number.parseInt(pctEl.textContent || '0', 10)).toBeGreaterThanOrEqual(4);
+    expect(ctxStub.filter).toBe('none');
+    expect(compositeHistory).not.toContain('destination-out');
+
+    compositeHistory.length = 0;
+    rerender(
+      <StartupBootCurtain
+        ready={true}
+        step={3}
+        hasError={false}
+        timedOut={false}
+        characterName="Nakano Miku"
+        variant="a5"
+        onRetry={vi.fn()}
+        onSkip={vi.fn()}
+        onRevealed={onRevealed}
+      />,
+    );
+    expect(screen.getByTestId('startup-boot-curtain')).toHaveClass('is-revealing');
+
+    // Run 10 frames * 40ms = 400ms (inside the 120ms -> 740ms portal cutout window)
+    act(() => {
+      for (let i = 0; i < 10; i += 1) {
+        stepFrame(40);
+      }
+    });
+    expect(compositeHistory).toContain('destination-out');
+    expect(currentComposite).toBe('source-over');
+    expect(ctxStub.filter).toBe('none');
+
+    act(() => {
+      vi.advanceTimersByTime(759);
+    });
+    expect(onRevealed).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(onRevealed).toHaveBeenCalledTimes(1);
+    expect(queryByTestId('startup-boot-curtain')).toBeNull();
+  });
+
+  it('PR #90 Test B: immediately reveals and unmounts a5 when prefers-reduced-motion is reduce', () => {
+    vi.useFakeTimers();
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((query: string) => ({
+        matches: query.includes('prefers-reduced-motion: reduce'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(() => false),
+      })),
+    });
+
+    try {
+      const onRevealed = vi.fn();
+      const { rerender, queryByTestId } = render(
+        <StartupBootCurtain
+          ready={false}
+          step={1}
+          hasError={false}
+          timedOut={false}
+          characterName="Nakano Miku"
+          variant="a5"
+          onRetry={vi.fn()}
+          onSkip={vi.fn()}
+          onRevealed={onRevealed}
+        />,
+      );
+
+      expect(screen.getByTestId('startup-boot-curtain')).toBeInTheDocument();
+
+      rerender(
+        <StartupBootCurtain
+          ready={true}
+          step={3}
+          hasError={false}
+          timedOut={false}
+          characterName="Nakano Miku"
+          variant="a5"
+          onRetry={vi.fn()}
+          onSkip={vi.fn()}
+          onRevealed={onRevealed}
+        />,
+      );
+
+      expect(onRevealed).toHaveBeenCalledTimes(1);
+      expect(queryByTestId('startup-boot-curtain')).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
     }
   });
 });

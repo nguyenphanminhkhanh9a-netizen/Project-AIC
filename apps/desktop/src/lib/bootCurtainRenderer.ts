@@ -1,13 +1,14 @@
-export type BootVariantId = 'a1' | 'a2' | 'a3' | 'a4';
+export type BootVariantId = 'a1' | 'a2' | 'a3' | 'a4' | 'a5';
 
-export const BOOT_VARIANTS: readonly BootVariantId[] = ['a1', 'a2', 'a3', 'a4'] as const;
+export const BOOT_VARIANTS: readonly BootVariantId[] = ['a1', 'a2', 'a3', 'a4', 'a5'] as const;
 export const BOOT_VARIANT_STORAGE_KEY = 'aic_boot_variant_idx';
 
 export const BOOT_VARIANT_LABELS: Record<BootVariantId, string> = {
-  a1: 'MẪU 1 / 4 · RÈM ĐIỆN ẢNH',
-  a2: 'MẪU 2 / 4 · NHẬT THỰC THIÊN VĂN',
-  a3: 'MẪU 3 / 4 · SÓNG LỤA & NHỊP THỞ',
-  a4: 'MẪU 4 / 4 · SAO BĂNG SHINKAI',
+  a1: 'MẪU 1 / 5 · RÈM ĐIỆN ẢNH',
+  a2: 'MẪU 2 / 5 · NHẬT THỰC THIÊN VĂN',
+  a3: 'MẪU 3 / 5 · SÓNG LỤA & NHỊP THỞ',
+  a4: 'MẪU 4 / 5 · SAO BĂNG SHINKAI',
+  a5: 'MẪU 5 / 5 · CHÂN TRỜI SỰ KIỆN',
 };
 
 export function resolveBootVariantIndex(savedRaw: string | null): number {
@@ -34,6 +35,7 @@ export function getNextBootVariantIndex(currentIndex: number): number {
 
 export interface BootCanvasController {
   setTargetProgress: (p: number) => void;
+  triggerReveal?: () => void;
   destroy: () => void;
 }
 
@@ -113,6 +115,77 @@ function drawStarCross(
   ctx.restore();
 }
 
+interface A5Star {
+  x: number;
+  y: number;
+  r: number;
+  phase: number;
+  twinkle: number;
+  depth: number;
+  blueBias: number;
+}
+
+interface A5DiskArc {
+  radiusNorm: number;
+  angle: number;
+  arcLen: number;
+  speed: number;
+  width: number;
+  alpha: number;
+  yOffset: number;
+  band: number;
+}
+
+interface A5InfallParticle {
+  angle: number;
+  radiusNorm: number;
+  infallSpeed: number;
+  size: number;
+  phase: number;
+}
+
+const A5_PORTAL_REVEAL_MS = 740;
+
+function drawSafeEllipse(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+  rotation: number,
+  startAngle: number,
+  endAngle: number,
+  counterclockwise?: boolean,
+): void {
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(x, y, rx, ry, rotation, startAngle, endAngle, counterclockwise);
+    return;
+  }
+  ctx.save();
+  ctx.translate(x, y);
+  if (rotation !== 0) ctx.rotate(rotation);
+  ctx.scale(1, ry / Math.max(0.001, rx));
+  ctx.arc(0, 0, rx, startAngle, endAngle, counterclockwise);
+  ctx.restore();
+}
+
+function makeDopplerArcGradient(
+  ctx: CanvasRenderingContext2D,
+  radius: number,
+  alphaScale: number,
+  brightLeft = 0.96,
+  midBlue = 0.62,
+  rightDeep = 0.24,
+): CanvasGradient {
+  const g = ctx.createLinearGradient(-radius, 0, radius, 0);
+  g.addColorStop(0.0, 'rgba(202, 228, 255, 0)');
+  g.addColorStop(0.24, `rgba(244, 250, 255, ${Math.min(1, brightLeft * alphaScale)})`);
+  g.addColorStop(0.5, `rgba(182, 216, 252, ${Math.min(1, midBlue * alphaScale)})`);
+  g.addColorStop(0.78, `rgba(74, 122, 198, ${Math.min(1, rightDeep * alphaScale)})`);
+  g.addColorStop(1.0, 'rgba(38, 72, 138, 0)');
+  return g;
+}
+
 export function startBootCanvasEngine(
   canvas: HTMLCanvasElement,
   variant: BootVariantId,
@@ -135,6 +208,7 @@ export function startBootCanvasEngine(
       setTargetProgress: (p: number) => {
         options.onProgressPercent?.(Math.round(Math.max(0, Math.min(1, p)) * 100));
       },
+      triggerReveal: () => {},
       destroy: () => {},
     };
   }
@@ -180,6 +254,82 @@ export function startBootCanvasEngine(
     life: number;
     max: number;
   }> = [];
+
+  // Lazy-init a5 (Gargantua Băng Bạc) resources ONLY when variant === 'a5'
+  // so a1..a4 never allocate offscreen canvases or invoke getContext('2d') twice.
+  let a5Stars: A5Star[] = [];
+  let a5DiskArcs: A5DiskArc[] = [];
+  let a5InfallParticles: A5InfallParticle[] = [];
+  let a5GlowCanvas: HTMLCanvasElement | null = null;
+  let a5RevealActive = false;
+  let a5RevealElapsedMs = 0;
+  let a5IgnitionFlash = 0;
+
+  let a5RandState = 42089;
+  const a5Rand = () => {
+    a5RandState = (a5RandState * 1664525 + 1013904223) >>> 0;
+    return a5RandState / 0x100000000;
+  };
+
+  if (variant === 'a5') {
+    a5Stars = Array.from({ length: 180 }, () => {
+      const depth = 0.25 + a5Rand() * 0.95;
+      return {
+        x: a5Rand(),
+        y: a5Rand(),
+        r: (0.45 + a5Rand() * 1.35) * (0.65 + depth * 0.45),
+        phase: a5Rand() * Math.PI * 2,
+        twinkle: 0.9 + a5Rand() * 2.2,
+        depth,
+        blueBias: a5Rand(),
+      };
+    });
+
+    a5DiskArcs = Array.from({ length: 148 }, (_, i) => {
+      const band = Math.pow(i / 148, 0.85);
+      const radiusNorm = 1.14 + band * 2.48;
+      const speed = (0.42 + a5Rand() * 0.28) / Math.pow(radiusNorm, 1.38);
+      return {
+        radiusNorm,
+        angle: a5Rand() * Math.PI * 2,
+        arcLen: 0.22 + a5Rand() * (1.14 - 0.22),
+        speed,
+        width: 0.55 + (1 - band) * 2.45 + a5Rand() * 0.75,
+        alpha: 0.12 + (1 - band) * 0.46 + a5Rand() * 0.18,
+        yOffset: (a5Rand() - 0.5) * 0.055 * (1 - band * 0.35),
+        band,
+      };
+    });
+
+    a5InfallParticles = Array.from({ length: 38 }, () => ({
+      angle: a5Rand() * Math.PI * 2,
+      radiusNorm: 1.35 + a5Rand() * (4.1 - 1.35),
+      infallSpeed: 0.16 + a5Rand() * (0.4 - 0.16),
+      size: 0.75 + a5Rand() * (2.2 - 0.75),
+      phase: a5Rand() * Math.PI * 2,
+    }));
+
+    if (typeof document !== 'undefined') {
+      try {
+        const off = document.createElement('canvas');
+        off.width = 512;
+        off.height = 512;
+        const offCtx = off.getContext('2d');
+        if (offCtx) {
+          const g = offCtx.createRadialGradient(256, 256, 18, 256, 256, 256);
+          g.addColorStop(0, 'rgba(208, 232, 255, 0.42)');
+          g.addColorStop(0.28, 'rgba(110, 162, 232, 0.22)');
+          g.addColorStop(0.62, 'rgba(32, 66, 128, 0.08)');
+          g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          offCtx.fillStyle = g;
+          offCtx.fillRect(0, 0, 512, 512);
+          a5GlowCanvas = off;
+        }
+      } catch {
+        a5GlowCanvas = null;
+      }
+    }
+  }
 
   const resize = () => {
     if (!ctx) return;
@@ -699,6 +849,416 @@ export function startBootCanvasEngine(
       bm.addColorStop(1, 'rgba(5, 9, 17, 0.86)');
       ctx.fillStyle = bm;
       ctx.fillRect(0, baseY - 65, width, 72);
+    } else if (variant === 'a5') {
+      // Event Horizon · Gargantua Băng Bạc (0 spacetime grid, 0 ctx.filter)
+      const cx = width * 0.5 + mxNorm * 32;
+      const cy = height * 0.43 + myNorm * 24;
+      const R = Math.min(width, height) * 0.145;
+      const tilt = -0.13 + mxNorm * 0.11;
+      const flatY = 0.185 + myNorm * 0.064;
+
+      a5IgnitionFlash = Math.max(0, a5IgnitionFlash - dt * 1.65);
+
+      let portalProgress = 0;
+      let warpStrength = 0;
+      if (a5RevealActive) {
+        a5RevealElapsedMs += dt * 1000;
+        if (a5RevealElapsedMs >= A5_PORTAL_REVEAL_MS) {
+          // Keep canvas cleared until React unmounts at REVEAL_DURATION_MS = 760
+          rafId = window.requestAnimationFrame(frame);
+          return;
+        }
+        const raw = Math.min(1, a5RevealElapsedMs / A5_PORTAL_REVEAL_MS);
+        portalProgress =
+          raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+        warpStrength = Math.sin(Math.min(1, raw * 1.15) * Math.PI);
+      }
+
+      // Layer 1: Deep space radial backdrop + slow-drifting nebula mist (NO spacetime grid)
+      const bg = ctx.createRadialGradient(
+        cx,
+        cy,
+        12,
+        cx,
+        cy,
+        Math.max(width, height) * 0.78,
+      );
+      bg.addColorStop(0, '#0b162a');
+      bg.addColorStop(0.52, '#050a14');
+      bg.addColorStop(1, '#020409');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, width, height);
+
+      const nebX = cx + Math.sin(t * 0.18) * width * 0.08;
+      const nebY = cy + Math.cos(t * 0.14) * height * 0.06;
+      const neb = ctx.createRadialGradient(
+        nebX,
+        nebY,
+        24,
+        nebX,
+        nebY,
+        Math.max(width, height) * 0.52,
+      );
+      neb.addColorStop(0, 'rgba(46, 86, 152, 0.12)');
+      neb.addColorStop(0.55, 'rgba(24, 48, 96, 0.05)');
+      neb.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = neb;
+      ctx.fillRect(0, 0, width, height);
+
+      // Layer 2: Real-time Einstein Star Lensing (+ warp streaks during Portal Dive)
+      const einsteinR2 = R * R * 1.48;
+      ctx.save();
+      for (const s of a5Stars) {
+        const baseX =
+          (((s.x * width - mxNorm * 40 * s.depth + t * 2.2 * s.depth) % width) + width) %
+          width;
+        const baseY =
+          (((s.y * height - myNorm * 28 * s.depth) % height) + height) % height;
+        const dx = baseX - cx;
+        const dy = baseY - cy;
+        const dist = Math.hypot(dx, dy) || 0.001;
+        const ux = dx / dist;
+        const uy = dy / dist;
+
+        let drawX = baseX;
+        let drawY = baseY;
+        let stretch = 0;
+        let magBoost = 1;
+        if (dist > R * 0.45 && dist < R * 4.4) {
+          const deflect = Math.min(R * 0.92, einsteinR2 / Math.max(dist, R * 0.72));
+          drawX = baseX + ux * deflect;
+          drawY = baseY + uy * deflect;
+          const proximity = 1 - (dist - R * 0.45) / (R * 3.95);
+          stretch = proximity * proximity * 8.5;
+          magBoost = 1 + proximity * 0.85;
+        }
+
+        const tw = 0.58 + 0.42 * Math.sin(t * s.twinkle + s.phase);
+        const alpha = Math.min(0.96, (0.28 + s.depth * 0.52) * tw * magBoost);
+        const cR = Math.round(212 + s.blueBias * 38);
+        const cG = Math.round(226 + s.blueBias * 24);
+
+        if (warpStrength > 0.01) {
+          const streakLen = warpStrength * (24 + dist * 0.38) * s.depth;
+          const gx = drawX + ux * streakLen;
+          const gy = drawY + uy * streakLen;
+          ctx.strokeStyle = `rgba(${cR}, ${cG}, 255, ${Math.min(1, alpha * (0.75 + warpStrength * 0.45))})`;
+          ctx.lineWidth = Math.max(0.8, s.r * (0.85 + warpStrength * 0.45));
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(drawX, drawY);
+          ctx.lineTo(gx, gy);
+          ctx.stroke();
+        } else if (stretch > 1.2) {
+          const tx = -uy * stretch * 0.5;
+          const ty = ux * stretch * 0.5;
+          ctx.strokeStyle = `rgba(${cR}, ${cG}, 255, ${alpha})`;
+          ctx.lineWidth = Math.max(0.75, s.r * 0.95);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(drawX - tx, drawY - ty);
+          ctx.lineTo(drawX + tx, drawY + ty);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = `rgba(${cR}, ${cG}, 255, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(drawX, drawY, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+
+      // Advance Keplerian disk arcs and spiral infall particles
+      const speedMult = 0.85 + p * 0.85 + portalProgress * 2.2;
+      for (const arc of a5DiskArcs) {
+        arc.angle = (arc.angle + arc.speed * speedMult * dt) % (Math.PI * 2);
+      }
+      for (const pt of a5InfallParticles) {
+        pt.radiusNorm -= pt.infallSpeed * (0.75 + p * 0.7) * dt;
+        pt.angle += (1.1 / Math.pow(Math.max(1.02, pt.radiusNorm), 1.35)) * speedMult * dt;
+        if (pt.radiusNorm <= 1.04) {
+          pt.radiusNorm = 2.7 + a5Rand() * 1.5;
+          pt.angle = a5Rand() * Math.PI * 2;
+        }
+      }
+
+      // Layer 3: Glow sprite + Lensed upper/lower arches + Back half of disk
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1 + portalProgress * 0.38, 1 + portalProgress * 0.38);
+      ctx.rotate(tilt);
+      ctx.globalCompositeOperation = 'lighter';
+
+      ctx.save();
+      const glowAlpha = Math.min(1, 0.68 + p * 0.24 + a5IgnitionFlash * 0.32);
+      ctx.globalAlpha = glowAlpha;
+      const glowSize = R * 8.4;
+      if (a5GlowCanvas && typeof ctx.drawImage === 'function') {
+        ctx.drawImage(a5GlowCanvas, -glowSize * 0.5, -glowSize * 0.5, glowSize, glowSize);
+      } else {
+        const fbGlow = ctx.createRadialGradient(0, 0, R * 0.4, 0, 0, glowSize * 0.5);
+        fbGlow.addColorStop(0, 'rgba(208, 232, 255, 0.42)');
+        fbGlow.addColorStop(0.28, 'rgba(110, 162, 232, 0.22)');
+        fbGlow.addColorStop(0.62, 'rgba(32, 66, 128, 0.08)');
+        fbGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = fbGlow;
+        ctx.beginPath();
+        ctx.arc(0, 0, glowSize * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.globalAlpha = 1;
+
+      // Upper & lower gravitationally lensed Einstein arches hugging the black core (5 soft passes)
+      const rScale = R / 78;
+      const archPasses: ReadonlyArray<[number, number]> = [
+        [28, 0.11],
+        [17, 0.19],
+        [9.5, 0.32],
+        [4.5, 0.5],
+        [1.8, 0.72],
+      ];
+      for (const [lw, a] of archPasses) {
+        const alphaBoost = 0.9 + a5IgnitionFlash * 0.35;
+        ctx.lineCap = 'round';
+        // Upper lensed arch hugging R * 1.0
+        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 1.32, a * alphaBoost);
+        ctx.lineWidth = lw * rScale;
+        ctx.beginPath();
+        drawSafeEllipse(ctx, 0, -R * 0.035, R * 1.12, R * 1.1, 0, Math.PI * 1.03, Math.PI * 1.97);
+        ctx.stroke();
+        // Lower lensed arch (softer ~0.64x brightness, thinner 0.68x width)
+        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 1.28, a * alphaBoost * 0.64);
+        ctx.lineWidth = lw * 0.68 * rScale;
+        ctx.beginPath();
+        drawSafeEllipse(ctx, 0, R * 0.045, R * 1.1, R * 1.02, 0, Math.PI * 0.06, Math.PI * 0.94);
+        ctx.stroke();
+      }
+
+      // Back half of accretion disk (3 soft passes + Kepler arcs + infall particles)
+      const backPasses: ReadonlyArray<[number, number]> = [
+        [28, 0.14],
+        [14, 0.24],
+        [5.5, 0.34],
+      ];
+      for (const [lw, a] of backPasses) {
+        ctx.strokeStyle = makeDopplerArcGradient(ctx, R * 3.5, a);
+        ctx.lineWidth = lw * rScale;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        drawSafeEllipse(ctx, 0, 0, R * 2.18, R * 2.18 * flatY, 0, Math.PI, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      for (const arc of a5DiskArcs) {
+        const midA = (arc.angle + arc.arcLen * 0.5) % (Math.PI * 2);
+        if (Math.sin(midA) >= 0) continue;
+        const rx = R * arc.radiusNorm;
+        const ry = rx * flatY;
+        const doppler = 0.62 + 0.52 * (-Math.cos(midA) * 0.5 + 0.5);
+        const alpha = Math.min(0.85, arc.alpha * doppler * (0.78 + p * 0.3));
+        ctx.strokeStyle =
+          arc.band < 0.38
+            ? `rgba(232, 244, 255, ${alpha})`
+            : `rgba(116, 168, 236, ${alpha})`;
+        ctx.lineWidth = arc.width * rScale;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        drawSafeEllipse(ctx, 0, arc.yOffset * R, rx, ry, 0, arc.angle, arc.angle + arc.arcLen);
+        ctx.stroke();
+      }
+
+      for (const pt of a5InfallParticles) {
+        if (Math.sin(pt.angle) >= 0) continue;
+        const px = Math.cos(pt.angle) * R * pt.radiusNorm;
+        const py = Math.sin(pt.angle) * R * pt.radiusNorm * flatY;
+        const heat = 1 - Math.min(1, (pt.radiusNorm - 1.04) / 3.0);
+        const doppler = 0.55 + 0.55 * (-Math.cos(pt.angle) * 0.5 + 0.5);
+        ctx.fillStyle = `rgba(220, 238, 255, ${Math.min(0.92, (0.28 + heat * 0.6) * doppler)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, pt.size * (0.85 + heat * 0.4), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Layer 4: Opaque pure-black Event Horizon core (hides background stars 100%)
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      const voidGrad = ctx.createRadialGradient(0, 0, R * 0.65, 0, 0, R * 1.01);
+      voidGrad.addColorStop(0, '#010205');
+      voidGrad.addColorStop(0.92, '#010206');
+      voidGrad.addColorStop(1, '#040812');
+      ctx.fillStyle = voidGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, R, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Layer 5: Dual Photon Ring + Monotonic Progress Arc (3 soft passes, 0 ctx.filter)
+      ctx.globalCompositeOperation = 'lighter';
+      const causticFlicker = 0.42 + 0.14 * Math.sin(t * 5.2) + a5IgnitionFlash * 0.55;
+      ctx.strokeStyle = `rgba(202, 228, 255, ${Math.min(1, causticFlicker)})`;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(0, 0, R * 1.048, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(240, 248, 255, ${Math.min(1, 0.72 + a5IgnitionFlash * 0.28)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, R * 1.005, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (p > 0.005) {
+        const startA = -Math.PI / 2;
+        const endA = startA + Math.PI * 2 * p;
+        const progPasses: ReadonlyArray<[number, string]> = [
+          [8.5, `rgba(148, 198, 255, ${Math.min(1, 0.28 + a5IgnitionFlash * 0.35)})`],
+          [3.8, `rgba(218, 236, 255, ${Math.min(1, 0.62 + a5IgnitionFlash * 0.32)})`],
+          [1.8, '#f8fbff'],
+        ];
+        ctx.lineCap = 'round';
+        for (const [lw, color] of progPasses) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = lw;
+          ctx.beginPath();
+          ctx.arc(0, 0, R * 1.005, startA, endA);
+          ctx.stroke();
+        }
+      }
+
+      // Layer 6: Front Plasma Bridge + Front Infall Dust + Anamorphic Optical Flare
+      const frontPasses: ReadonlyArray<{ w: number; a: number; rad: number }> = [
+        { w: 28, a: 0.16, rad: 2.16 },
+        { w: 16, a: 0.28, rad: 2.1 },
+        { w: 8.5, a: 0.44, rad: 2.0 },
+        { w: 3.4, a: 0.76, rad: 1.92 },
+      ];
+      for (const fp of frontPasses) {
+        ctx.strokeStyle = makeDopplerArcGradient(
+          ctx,
+          R * 3.6,
+          fp.a * (0.95 + a5IgnitionFlash * 0.3),
+          1.0,
+          0.74,
+          0.26,
+        );
+        ctx.lineWidth = fp.w * rScale;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        drawSafeEllipse(ctx, 0, 0, R * fp.rad, R * fp.rad * flatY, 0, 0.03, Math.PI - 0.03);
+        ctx.stroke();
+      }
+
+      for (const arc of a5DiskArcs) {
+        const midA = (arc.angle + arc.arcLen * 0.5) % (Math.PI * 2);
+        if (Math.sin(midA) < 0) continue;
+        const rx = R * arc.radiusNorm;
+        const ry = rx * flatY;
+        const doppler = 0.65 + 0.55 * (-Math.cos(midA) * 0.5 + 0.5);
+        const alpha = Math.min(0.95, arc.alpha * 1.2 * doppler * (0.82 + p * 0.28));
+        ctx.strokeStyle =
+          arc.band < 0.45
+            ? `rgba(244, 250, 255, ${alpha})`
+            : `rgba(138, 188, 248, ${alpha})`;
+        ctx.lineWidth = arc.width * rScale;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        drawSafeEllipse(ctx, 0, arc.yOffset * R, rx, ry, 0, arc.angle, arc.angle + arc.arcLen);
+        ctx.stroke();
+      }
+
+      for (const pt of a5InfallParticles) {
+        if (Math.sin(pt.angle) < 0) continue;
+        const px = Math.cos(pt.angle) * R * pt.radiusNorm;
+        const py = Math.sin(pt.angle) * R * pt.radiusNorm * flatY;
+        const heat = 1 - Math.min(1, (pt.radiusNorm - 1.04) / 3.0);
+        const doppler = 0.6 + 0.55 * (-Math.cos(pt.angle) * 0.5 + 0.5);
+        ctx.fillStyle = `rgba(244, 250, 255, ${Math.min(1, (0.38 + heat * 0.62) * doppler)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, pt.size * (0.9 + heat * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft horizontal optical flare aligned strictly along the FRONT plasma bridge
+      // (never cuts across y = 0 inside the black hole void)
+      const flareY = R * 1.92 * flatY * 0.88;
+      ctx.save();
+      ctx.translate(0, flareY);
+      ctx.scale(1, 0.08);
+      const flareGrad = ctx.createRadialGradient(-R * 0.45, 0, R * 0.15, 0, 0, R * 4.2);
+      flareGrad.addColorStop(0, `rgba(244, 250, 255, ${Math.min(1, 0.36 + a5IgnitionFlash * 0.35)})`);
+      flareGrad.addColorStop(0.28, 'rgba(176, 214, 255, 0.18)');
+      flareGrad.addColorStop(0.65, 'rgba(92, 146, 224, 0.05)');
+      flareGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = flareGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, R * 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.restore();
+
+      // Layer 7: Portal Dive Reveal (Gravitational Shockwave + destination-out cutout)
+      if (a5RevealActive) {
+        // Gravitational shockwave (0ms -> 520ms)
+        if (a5RevealElapsedMs <= 520) {
+          const shockRaw = Math.min(1, a5RevealElapsedMs / 520);
+          const easeOutExpo = shockRaw >= 1 ? 1 : 1 - Math.pow(2, -10 * shockRaw);
+          const shockR = R * (1.02 + easeOutExpo * 5.8);
+          const shockAlpha = (1 - shockRaw) * 0.75;
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.strokeStyle = `rgba(228, 242, 255, ${shockAlpha})`;
+          ctx.lineWidth = 3.2 * (1 - shockRaw * 0.65);
+          ctx.beginPath();
+          ctx.arc(cx, cy, shockR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(154, 198, 248, ${shockAlpha * 0.55})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(cx, cy, shockR * 0.86, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Radial portal cutout (120ms -> 740ms)
+        if (a5RevealElapsedMs >= 120) {
+          const openDelay = Math.max(
+            0,
+            Math.min(1, (a5RevealElapsedMs - 120) / (A5_PORTAL_REVEAL_MS - 120)),
+          );
+          const holeR = R * 0.25 + Math.pow(openDelay, 2.05) * Math.hypot(width, height) * 0.98;
+
+          ctx.save();
+          ctx.globalCompositeOperation = 'destination-out';
+          const maskGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, holeR);
+          maskGrad.addColorStop(0, 'rgba(0, 0, 0, 1)');
+          maskGrad.addColorStop(0.84, 'rgba(0, 0, 0, 1)');
+          maskGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = maskGrad;
+          ctx.beginPath();
+          ctx.arc(cx, cy, holeR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Silver lip sliding outward along the portal edge
+          const lipAlpha = Math.sin(openDelay * Math.PI) * 0.62;
+          if (lipAlpha > 0.01) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.strokeStyle = `rgba(228, 242, 255, ${lipAlpha})`;
+            ctx.lineWidth = 2.0;
+            ctx.beginPath();
+            ctx.arc(cx, cy, holeR * 0.92, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+
+      // Defensive reset (also covers jsdom stubs where save/restore are no-ops)
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
     }
 
     rafId = window.requestAnimationFrame(frame);
@@ -710,8 +1270,21 @@ export function startBootCanvasEngine(
     setTargetProgress: (p: number) => {
       targetProgress = Math.max(0, Math.min(1, p));
     },
+    triggerReveal: () => {
+      targetProgress = 1;
+      if (variant === 'a5' && !a5RevealActive) {
+        a5RevealActive = true;
+        a5RevealElapsedMs = 0;
+        a5IgnitionFlash = 1;
+      }
+    },
     destroy: () => {
       destroyed = true;
+      if (a5GlowCanvas) {
+        a5GlowCanvas.width = 0;
+        a5GlowCanvas.height = 0;
+        a5GlowCanvas = null;
+      }
       if (rafId) {
         window.cancelAnimationFrame(rafId);
       }

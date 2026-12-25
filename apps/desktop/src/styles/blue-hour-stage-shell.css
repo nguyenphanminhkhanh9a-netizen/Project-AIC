@@ -888,7 +888,7 @@
   }
 }
 
-/* ── 7. Startup Boot Curtain (V2 Fluid Cinema · A1→A4 Rotation) ─── */
+/* ── 7. Startup Boot Curtain (V2 Fluid Cinema · A1→A5 Rotation) ─── */
 .bh-boot-curtain {
   position: fixed;
   inset: 0;
@@ -915,6 +915,19 @@
 
 .bh-boot-curtain.is-revealing .bh-boot-canvas {
   opacity: 0;
+}
+
+.bh-boot-curtain--a5 {
+  background: radial-gradient(circle at 50% 43%, #0b162a 0%, #050a14 54%, #020409 100%);
+}
+
+.bh-boot-curtain--a5.is-revealing {
+  background: transparent;
+}
+
+.bh-boot-curtain--a5.is-revealing .bh-boot-canvas {
+  opacity: 1;
+  transition: none;
 }
 
 .bh-boot-wing {
@@ -1212,6 +1225,43 @@
   overflow: hidden;
   opacity: 0;
   writing-mode: horizontal-tb;
+}
+
+.bh-boot-a5-caption {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(84px, 12vh, 128px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.bh-boot-a5-word {
+  font-family: var(--font-serif);
+  font-size: clamp(26px, 3vw, 38px);
+  font-weight: 400;
+  letter-spacing: 0.18em;
+  color: rgba(244, 248, 255, 0.94);
+  text-shadow: 0 0 28px rgba(178, 214, 255, 0.28);
+}
+
+.bh-boot-a5-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-jp);
+  font-size: 12px;
+  letter-spacing: 0.24em;
+  color: rgba(216, 230, 248, 0.56);
+}
+
+.bh-boot-curtain--a5.is-revealing .bh-boot-fg--a5 {
+  opacity: 0;
+  transform: translateY(12px) scale(0.96);
 }
 
 .bh-boot-corner {
