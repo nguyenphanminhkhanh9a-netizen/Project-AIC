@@ -194,7 +194,6 @@ class ByokDirectStrategy:
         model_id = default_model
         if stt_profile is not None:
             base_url = stt_profile.base_url or default_base
-            model_id = stt_profile.model_id or default_model
             try:
                 candidate = self._credential_store.get(stt_profile.credential_ref)
                 if candidate and candidate.strip():
@@ -398,7 +397,9 @@ class ByokDirectStrategy:
                                 )
                                 effective_model_id = fb_model
                                 break
-                            except STTProviderError:
+                            except STTProviderError as fb_exc:
+                                if fb_exc.error_code == "invalid_api_key":
+                                    break
                                 continue
 
                     # 2. 1-hop cross-provider auto-fallback if a 2nd key exists in Vault

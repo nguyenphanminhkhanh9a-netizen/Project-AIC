@@ -145,4 +145,112 @@ describe('PR #94 STT Auto-Save, 10 Languages & Active Sibling Sync', () => {
     expect((groqSibling?.extra_config as { stt_active?: boolean } | undefined)?.stt_active).toBe(false);
     expect((geminiSaved?.extra_config as { stt_active?: boolean } | undefined)?.stt_active).toBe(true);
   });
+
+  it('serializes concurrent saveSttByok calls FIFO and ignores stale responses', async () => {
+    const connection: SidecarConnectionInfo = {
+      host: '127.0.0.1',
+      port: 8765,
+      sessionToken: 'pr94-fe-fifo',
+      baseUrl: 'http://127.0.0.1:8765',
+    };
+
+    const pendingPosts: Array<{
+      body: Record<string, unknown>;
+      resolve: (res: Response) => void;
+    }> = [];
+
+    const makeProfileResponse = (body: Record<string, unknown>) =>
+      new Response(
+        JSON.stringify({
+          profile_id: body.profile_id,
+          capability: body.capability,
+          provider: body.provider,
+          model_id: body.model_id,
+          access_mode: body.access_mode,
+          credential_ref: 'byok:gemini:stt_gemini_default',
+          base_url: body.base_url,
+          status: 'configured',
+          has_credential: true,
+          disclosure_accepted: true,
+          extra_config: body.extra_config,
+          created_at: '2026-12-26T00:00:00Z',
+          updated_at: '2026-12-26T00:00:01Z',
+        }),
+        { status: 200 },
+      );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/providers/profiles') && (!init?.method || init.method === 'GET')) {
+          return new Response(
+            JSON.stringify({
+              profiles: [GROQ_STT_PROFILE],
+              access_modes: [],
+              supported_models: {},
+              vault_available: true,
+              vault_error: null,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/v1/providers/profiles') && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          return new Promise<Response>((resolve) => {
+            pendingPosts.push({ body, resolve });
+          });
+        }
+        return new Response('{}', { status: 200 });
+      }),
+    );
+
+    const { result } = renderHook(() => useProviderSettings(connection));
+    await waitFor(() => {
+      expect(result.current.profiles.length).toBe(1);
+    });
+
+    let p1!: Promise<boolean>;
+    let p2!: Promise<boolean>;
+    act(() => {
+      p1 = result.current.saveSttByok('vi', { background: true });
+      p2 = result.current.saveSttByok('auto', { background: true });
+    });
+
+    await waitFor(() => {
+      expect(pendingPosts.length).toBe(1);
+    });
+    expect(
+      (pendingPosts[0].body.extra_config as { stt_language?: string } | undefined)?.stt_language,
+    ).toBe('vi');
+
+    act(() => {
+      pendingPosts[0].resolve(makeProfileResponse(pendingPosts[0].body));
+    });
+
+    await waitFor(() => {
+      expect(pendingPosts.length).toBe(2);
+    });
+    expect(
+      (pendingPosts[1].body.extra_config as { stt_language?: string } | undefined)?.stt_language,
+    ).toBe('auto');
+    expect(
+      result.current.profiles.find((p) => p.profile_id === 'stt_gemini_default'),
+    ).toBeUndefined();
+
+    act(() => {
+      pendingPosts[1].resolve(makeProfileResponse(pendingPosts[1].body));
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toBe(true);
+    expect(r2).toBe(true);
+
+    const finalGemini = result.current.profiles.find(
+      (p) => p.profile_id === 'stt_gemini_default',
+    );
+    expect(
+      (finalGemini?.extra_config as { stt_language?: string } | undefined)?.stt_language,
+    ).toBe('auto');
+  });
 });

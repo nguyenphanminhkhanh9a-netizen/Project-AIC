@@ -388,6 +388,147 @@ async def test_byok_single_key_429_returns_quota_error_without_crash(tmp_path: P
     assert res.data["error_code"] == "quota_exceeded"
 
 
+@pytest.mark.asyncio
+async def test_byok_groq_429_failover_ignores_stale_gemini_2_5_model_id(tmp_path: Path) -> None:
+    db = DatabaseManager(str(tmp_path / "failover_stale_gemini.db"))
+    store = InMemoryCredentialStore()
+    groq_ref = build_byok_credential_ref("groq", "stt_groq_default")
+    gem_llm_ref = build_byok_credential_ref("gemini", "llm_gemini_default")
+    store.set(groq_ref, "gsk_fake_primary")
+    store.set(gem_llm_ref, "AIzaFakeGeminiShared")
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        await repo.upsert(
+            ProviderProfileRecord(
+                profile_id="stt_groq_default",
+                capability="stt",
+                provider="groq",
+                model_id=DEFAULT_GROQ_STT_MODEL,
+                access_mode="byok_direct",
+                credential_ref=groq_ref,
+                base_url=GROQ_DEFAULT_BASE_URL,
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={"stt_active": True, "stt_language": "vi"},
+            )
+        )
+        await repo.upsert(
+            ProviderProfileRecord(
+                profile_id="stt_gemini_default",
+                capability="stt",
+                provider="gemini",
+                model_id="gemini-2.5-flash",
+                access_mode="byok_direct",
+                credential_ref=build_byok_credential_ref("gemini", "stt_gemini_default"),
+                base_url=DEFAULT_GEMINI_BASE_URL,
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={"stt_active": False, "stt_shared_with_gemini": True},
+            )
+        )
+        await repo.upsert(
+            ProviderProfileRecord(
+                profile_id="llm_gemini_default",
+                capability="llm",
+                provider="gemini",
+                model_id="gemini-2.5-flash",
+                access_mode="byok_direct",
+                credential_ref=gem_llm_ref,
+                base_url=DEFAULT_GEMINI_BASE_URL,
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={"llm_active": True, "stt_shared_with_gemini": True},
+            )
+        )
+
+    called_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        called_urls.append(url)
+        if "api.groq.com" in url:
+            return httpx.Response(429, json={"error": "rate limit"})
+        if "gemini-2.5-flash" in url:
+            return httpx.Response(404, json={"error": "deprecated"})
+        return _gemini_stt_ok("xin chào", "vi-VN")
+
+    strategy = ByokDirectStrategy(
+        db_manager=db,
+        credential_store=store,
+        stt_transport=httpx.MockTransport(handler),
+        resolve_dns=False,
+    )
+    wav_b64 = base64.b64encode(_encode_pcm16_wav(np.zeros(1024, dtype=np.float64))).decode("ascii")
+    res = await strategy.execute(
+        AIExecutionRequest(
+            capability=AICapability.STT,
+            action="transcribe",
+            payload={"audio_bytes_b64": wav_b64, "mime_type": "audio/wav", "duration_ms": 1000},
+        )
+    )
+    assert res.success is True
+    assert res.data["provider"] == "gemini"
+    assert res.data["model_id"] == DEFAULT_GEMINI_STT_MODEL
+    assert res.data["fallback_from"] == "groq"
+    assert not any("gemini-2.5-flash" in u for u in called_urls)
+    assert any(DEFAULT_GEMINI_STT_MODEL in u for u in called_urls)
+
+
+@pytest.mark.asyncio
+async def test_byok_gemini_404_recovery_stops_early_on_invalid_api_key(tmp_path: Path) -> None:
+    db = DatabaseManager(str(tmp_path / "gemini_401_stop.db"))
+    store = InMemoryCredentialStore()
+    gem_ref = build_byok_credential_ref("gemini", "stt_gemini_default")
+    store.set(gem_ref, "AIzaBadKey")
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        await ProviderProfileRepository(conn).upsert(
+            ProviderProfileRecord(
+                profile_id="stt_gemini_default",
+                capability="stt",
+                provider="gemini",
+                model_id="gemini-2.5-flash",
+                access_mode="byok_direct",
+                credential_ref=gem_ref,
+                base_url=DEFAULT_GEMINI_BASE_URL,
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={"stt_active": True},
+            )
+        )
+
+    called_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        called_urls.append(url)
+        if "gemini-2.5-flash" in url:
+            return httpx.Response(404, json={"error": "deprecated"})
+        return httpx.Response(401, json={"error": {"message": "API key not valid"}})
+
+    strategy = ByokDirectStrategy(
+        db_manager=db,
+        credential_store=store,
+        stt_transport=httpx.MockTransport(handler),
+        resolve_dns=False,
+    )
+    wav_b64 = base64.b64encode(_encode_pcm16_wav(np.zeros(1024, dtype=np.float64))).decode("ascii")
+    res = await strategy.execute(
+        AIExecutionRequest(
+            capability=AICapability.STT,
+            action="transcribe",
+            payload={"audio_bytes_b64": wav_b64, "mime_type": "audio/wav", "duration_ms": 1000},
+        )
+    )
+    assert res.success is False
+    assert len(called_urls) == 2
+    assert "gemini-2.5-flash" in called_urls[0]
+    assert DEFAULT_GEMINI_STT_MODEL in called_urls[1]
+
+
 # ---------------------------------------------------------------------------
 # 3. Enhancer DSP + Truncated WAV + Fail-safe Orchestrator + Prompt Echo + Merge
 # ---------------------------------------------------------------------------

@@ -175,6 +175,23 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [onnxSoulSetupDismissed, setOnnxSoulSetupDismissed] = useState<boolean | null>(null);
   const [isOnnxBusy, setIsOnnxBusy] = useState(false);
   const activeBertTargetDirRef = useRef<string | null>(null);
+  const sttSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const sttSaveSeqRef = useRef(0);
+  const manualSttSubmitCountRef = useRef(0);
+
+  const enqueueSttSave = useCallback(
+    <T,>(task: (seq: number) => Promise<T>): Promise<T> => {
+      const seq = ++sttSaveSeqRef.current;
+      const run = () => task(seq);
+      const resultPromise = sttSaveQueueRef.current.then(run, run);
+      sttSaveQueueRef.current = resultPromise.then(
+        () => undefined,
+        () => undefined,
+      );
+      return resultPromise;
+    },
+    [],
+  );
 
   const client = useMemo(
     () => (connection ? new SidecarApiClient(connection) : null),
@@ -668,41 +685,51 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       }
       const isBackground = opts?.background === true;
       if (!isBackground) {
+        manualSttSubmitCountRef.current += 1;
         setIsSubmitting(true);
         setFeedback(null);
       }
-      try {
-        const saved = await client.upsertProviderProfile({
-          profile_id: 'stt_gemini_default',
-          capability: 'stt',
-          provider: 'gemini',
-          model_id: 'gemini-3.1-flash-lite-preview',
-          access_mode: 'byok_direct',
-          base_url: 'https://generativelanguage.googleapis.com',
-          disclosure_accepted: true,
-          extra_config: {
-            stt_active: true,
-            stt_shared_with_gemini: true,
-            stt_language: sttLanguage,
-          },
-        });
-        upsertLocalProfile(saved);
-        setFeedback({
-          kind: 'success',
-          message: 'Đã lưu micro: Gemini Audio (tự dự phòng Groq nếu hết hạn mức).',
-        });
-        return true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình STT BYOK.';
-        setFeedback({ kind: 'error', message: msg });
-        return false;
-      } finally {
-        if (!isBackground) {
-          setIsSubmitting(false);
+      return enqueueSttSave(async (seq) => {
+        try {
+          const saved = await client.upsertProviderProfile({
+            profile_id: 'stt_gemini_default',
+            capability: 'stt',
+            provider: 'gemini',
+            model_id: 'gemini-3.1-flash-lite-preview',
+            access_mode: 'byok_direct',
+            base_url: 'https://generativelanguage.googleapis.com',
+            disclosure_accepted: true,
+            extra_config: {
+              stt_active: true,
+              stt_shared_with_gemini: true,
+              stt_language: sttLanguage,
+            },
+          });
+          if (seq === sttSaveSeqRef.current) {
+            upsertLocalProfile(saved);
+            setFeedback({
+              kind: 'success',
+              message: 'Đã lưu micro: Gemini Audio (tự dự phòng Groq nếu hết hạn mức).',
+            });
+          }
+          return true;
+        } catch (err) {
+          if (seq === sttSaveSeqRef.current) {
+            const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình STT BYOK.';
+            setFeedback({ kind: 'error', message: msg });
+          }
+          return false;
+        } finally {
+          if (!isBackground) {
+            manualSttSubmitCountRef.current = Math.max(0, manualSttSubmitCountRef.current - 1);
+            if (manualSttSubmitCountRef.current === 0) {
+              setIsSubmitting(false);
+            }
+          }
         }
-      }
+      });
     },
-    [client, upsertLocalProfile],
+    [client, enqueueSttSave, upsertLocalProfile],
   );
 
   const saveSttGroq = useCallback(
@@ -716,41 +743,51 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       }
       const isBackground = opts?.background === true;
       if (!isBackground) {
+        manualSttSubmitCountRef.current += 1;
         setIsSubmitting(true);
         setFeedback(null);
       }
-      try {
-        const saved = await client.upsertProviderProfile({
-          profile_id: 'stt_groq_default',
-          capability: 'stt',
-          provider: 'groq',
-          model_id: 'whisper-large-v3-turbo',
-          access_mode: 'byok_direct',
-          base_url: 'https://api.groq.com/openai/v1',
-          disclosure_accepted: true,
-          extra_config: {
-            stt_active: true,
-            stt_shared_with_groq: true,
-            stt_language: sttLanguage,
-          },
-        });
-        upsertLocalProfile(saved);
-        setFeedback({
-          kind: 'success',
-          message: 'Đã lưu micro: Groq Whisper.',
-        });
-        return true;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình Groq STT.';
-        setFeedback({ kind: 'error', message: msg });
-        return false;
-      } finally {
-        if (!isBackground) {
-          setIsSubmitting(false);
+      return enqueueSttSave(async (seq) => {
+        try {
+          const saved = await client.upsertProviderProfile({
+            profile_id: 'stt_groq_default',
+            capability: 'stt',
+            provider: 'groq',
+            model_id: 'whisper-large-v3-turbo',
+            access_mode: 'byok_direct',
+            base_url: 'https://api.groq.com/openai/v1',
+            disclosure_accepted: true,
+            extra_config: {
+              stt_active: true,
+              stt_shared_with_groq: true,
+              stt_language: sttLanguage,
+            },
+          });
+          if (seq === sttSaveSeqRef.current) {
+            upsertLocalProfile(saved);
+            setFeedback({
+              kind: 'success',
+              message: 'Đã lưu micro: Groq Whisper.',
+            });
+          }
+          return true;
+        } catch (err) {
+          if (seq === sttSaveSeqRef.current) {
+            const msg = err instanceof Error ? err.message : 'Không thể lưu cấu hình Groq STT.';
+            setFeedback({ kind: 'error', message: msg });
+          }
+          return false;
+        } finally {
+          if (!isBackground) {
+            manualSttSubmitCountRef.current = Math.max(0, manualSttSubmitCountRef.current - 1);
+            if (manualSttSubmitCountRef.current === 0) {
+              setIsSubmitting(false);
+            }
+          }
         }
-      }
+      });
     },
-    [client, upsertLocalProfile],
+    [client, enqueueSttSave, upsertLocalProfile],
   );
 
   const saveAndTestSttLocal = useCallback(
@@ -759,36 +796,48 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return false;
       }
+      manualSttSubmitCountRef.current += 1;
       setIsSubmitting(true);
       setFeedback(null);
-      try {
-        const saved = await client.upsertProviderProfile({
-          profile_id: 'stt_local_default',
-          capability: 'stt',
-          provider: 'faster_whisper',
-          model_id: modelSize,
-          access_mode: 'local',
-          base_url: 'local://faster-whisper',
-          disclosure_accepted: true,
-          extra_config: { device, stt_active: true, stt_language: sttLanguage },
-        });
-        upsertLocalProfile(saved);
-        const tested = await client.testProviderProfile(saved.profile_id);
-        upsertLocalProfile(tested.profile);
-        setFeedback({
-          kind: tested.probe.ok ? 'success' : 'error',
-          message: tested.probe.message,
-        });
-        return tested.probe.ok;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Kiểm tra Local STT thất bại.';
-        setFeedback({ kind: 'error', message: msg });
-        return false;
-      } finally {
-        setIsSubmitting(false);
-      }
+      return enqueueSttSave(async (seq) => {
+        try {
+          const saved = await client.upsertProviderProfile({
+            profile_id: 'stt_local_default',
+            capability: 'stt',
+            provider: 'faster_whisper',
+            model_id: modelSize,
+            access_mode: 'local',
+            base_url: 'local://faster-whisper',
+            disclosure_accepted: true,
+            extra_config: { device, stt_active: true, stt_language: sttLanguage },
+          });
+          if (seq === sttSaveSeqRef.current) {
+            upsertLocalProfile(saved);
+          }
+          const tested = await client.testProviderProfile(saved.profile_id);
+          if (seq === sttSaveSeqRef.current) {
+            upsertLocalProfile(tested.profile);
+            setFeedback({
+              kind: tested.probe.ok ? 'success' : 'error',
+              message: tested.probe.message,
+            });
+          }
+          return tested.probe.ok;
+        } catch (err) {
+          if (seq === sttSaveSeqRef.current) {
+            const msg = err instanceof Error ? err.message : 'Kiểm tra Local STT thất bại.';
+            setFeedback({ kind: 'error', message: msg });
+          }
+          return false;
+        } finally {
+          manualSttSubmitCountRef.current = Math.max(0, manualSttSubmitCountRef.current - 1);
+          if (manualSttSubmitCountRef.current === 0) {
+            setIsSubmitting(false);
+          }
+        }
+      });
     },
-    [client, upsertLocalProfile],
+    [client, enqueueSttSave, upsertLocalProfile],
   );
 
   const importOnnxVoicePack = useCallback(
