@@ -29,7 +29,7 @@ from app.domain.contracts import (
 )
 from app.providers.gemini import ProbeResult
 from app.providers.gemini_stt import STTProviderError, normalize_audio_mime_type
-from app.providers.stt_noise_filter import filter_whisper_transcript
+from app.providers.stt_noise_filter import build_stt_context_prompt, filter_whisper_transcript
 
 ALLOWED_WHISPER_MODELS: tuple[str, ...] = ("tiny", "base", "small")
 ALLOWED_WHISPER_DEVICES: tuple[str, ...] = ("auto", "cpu", "cuda")
@@ -171,6 +171,7 @@ class LocalWhisperSTTProvider:
             lang_hint = language.strip().split("-", 1)[0].lower()
 
         audio_stream = io.BytesIO(audio_data)
+        prompt_hint = build_stt_context_prompt(lang_hint)
         try:
             transcribe_kwargs: dict[str, Any] = {
                 "language": lang_hint,
@@ -178,13 +179,18 @@ class LocalWhisperSTTProvider:
             }
             try:
                 params = inspect.signature(model.transcribe).parameters
-                accepts_condition_flag = "condition_on_previous_text" in params or any(
+                has_var_kw = any(
                     param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
                 )
+                accepts_condition_flag = "condition_on_previous_text" in params or has_var_kw
+                accepts_initial_prompt = "initial_prompt" in params or has_var_kw
             except (TypeError, ValueError):
                 accepts_condition_flag = False
+                accepts_initial_prompt = False
             if accepts_condition_flag:
                 transcribe_kwargs["condition_on_previous_text"] = False
+            if accepts_initial_prompt:
+                transcribe_kwargs["initial_prompt"] = prompt_hint
 
             segments_iter, info = model.transcribe(audio_stream, **transcribe_kwargs)
             parts: list[str] = []
@@ -204,6 +210,7 @@ class LocalWhisperSTTProvider:
                 " ".join(parts).strip(),
                 segments=segment_dicts or None,
                 duration_ms=duration_ms,
+                prompt_hint=prompt_hint,
             )
 
             raw_lang = getattr(info, "language", None)

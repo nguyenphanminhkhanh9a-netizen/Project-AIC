@@ -18,6 +18,7 @@ import contextlib
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -171,6 +172,7 @@ class ConversationOrchestrator:
         songbook_director: SongbookDirector | None = None,
         songbook_store: SongbookStore | None = None,
         speech_gate: SpeechGate | None = None,
+        audio_enhancer: Callable[[bytes, str], bytes] | None = None,
         lane_resolver: LlmLaneResolver | None = None,
     ) -> None:
         self._db_manager = db_manager
@@ -199,6 +201,7 @@ class ConversationOrchestrator:
             songbook_store if songbook_store is not None else SongbookStore()
         )
         self._speech_gate = speech_gate
+        self._audio_enhancer = audio_enhancer
         self._lane_resolver = lane_resolver
 
     async def _process_turn_memory_nonfatal(
@@ -250,12 +253,19 @@ class ConversationOrchestrator:
         turn_id: str | None = None,
         stt_latency_ms: int | None = None,
         turn_started_at: float | None = None,
+        user_locale: str = "vi-VN",
     ) -> TurnExecutionOutcome:
         """Process one user text turn end-to-end and broadcast events to all windows."""
         overall_start = turn_started_at if turn_started_at is not None else time.monotonic()
         clean_text = text.strip() if isinstance(text, str) else ""
         if not clean_text:
             raise OrchestratorTurnError("empty_message", "Nội dung tin nhắn không được để trống.")
+        raw_locale = user_locale.strip() if isinstance(user_locale, str) else ""
+        resolved_user_locale = (
+            raw_locale
+            if 2 <= len(raw_locale) <= 16 and raw_locale.lower() != "und"
+            else "vi-VN"
+        )
 
         resolved_turn_id = turn_id or str(uuid4())
         pack_dir = self._resolve_pack_dir(character_id)
@@ -318,7 +328,7 @@ class ConversationOrchestrator:
                         conversation_id=conversation_id,
                         role="user",
                         text=clean_text,
-                        locale="vi-VN",
+                        locale=resolved_user_locale,
                         metadata_json={"turn_id": resolved_turn_id},
                     )
                 )
@@ -1213,6 +1223,21 @@ class ConversationOrchestrator:
                 audio_bytes = vad_decision.trimmed_wav_bytes
                 mime_type = "audio/wav"
 
+        if self._audio_enhancer is not None:
+            try:
+                audio_bytes = await asyncio.to_thread(
+                    self._audio_enhancer,
+                    audio_bytes,
+                    mime_type,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - speech enhancer failure must never break voice turn
+                logger.warning(
+                    "STT audio enhancer failed (%s); forwarding original audio.",
+                    type(exc).__name__,
+                )
+
         encoded_b64 = base64.b64encode(audio_bytes).decode("ascii")
         stt_request = AIExecutionRequest(
             capability=AICapability.STT,
@@ -1317,6 +1342,7 @@ class ConversationOrchestrator:
             turn_id=resolved_turn_id,
             stt_latency_ms=stt_latency_ms,
             turn_started_at=stt_start,
+            user_locale=transcript.detected_language,
         )
         return VoiceTurnOutcome(
             conversation_id=conversation_id,

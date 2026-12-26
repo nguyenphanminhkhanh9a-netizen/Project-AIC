@@ -14,7 +14,37 @@ import type {
 } from '../lib/types';
 
 export type LlmBrainProvider = 'gemini' | 'groq' | 'openrouter' | 'ollama';
-export type SttLanguageOption = 'vi' | 'auto' | 'en' | 'ja';
+export type SttLanguageOption =
+  | 'auto'
+  | 'vi'
+  | 'en'
+  | 'ja'
+  | 'ko'
+  | 'zh'
+  | 'fr'
+  | 'de'
+  | 'es'
+  | 'th';
+
+export const STT_LANGUAGE_OPTIONS: ReadonlyArray<{
+  value: SttLanguageOption;
+  label: string;
+}> = [
+  { value: 'auto', label: 'Tự động (đa ngôn ngữ)' },
+  { value: 'vi', label: 'Tiếng Việt' },
+  { value: 'en', label: 'Tiếng Anh' },
+  { value: 'ja', label: 'Tiếng Nhật' },
+  { value: 'ko', label: 'Tiếng Hàn' },
+  { value: 'zh', label: 'Tiếng Trung' },
+  { value: 'fr', label: 'Tiếng Pháp' },
+  { value: 'de', label: 'Tiếng Đức' },
+  { value: 'es', label: 'Tiếng Tây Ban Nha' },
+  { value: 'th', label: 'Tiếng Thái' },
+];
+
+export function isSttLanguageOption(raw: unknown): raw is SttLanguageOption {
+  return typeof raw === 'string' && STT_LANGUAGE_OPTIONS.some((opt) => opt.value === raw);
+}
 
 export interface ProviderFeedback {
   kind: 'success' | 'error' | 'info';
@@ -91,7 +121,7 @@ const DEFAULT_STT_ACCESS_MODES: AccessModeDescriptor[] = [
     label: 'BYOK Direct (Google Gemini Audio STT)',
     status: 'available',
     description:
-      'Dùng luôn API Key Google Gemini đã lưu để nhận diện Việt/Anh/Nhật (không cần GPU).',
+      'Dùng luôn API Key đã lưu để nhận diện đa ngôn ngữ (Việt, Anh, Nhật, Hàn, Trung…).',
   },
   {
     mode: 'local',
@@ -274,6 +304,20 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
             return {
               ...item,
               extra_config: { ...(item.extra_config ?? {}), llm_active: false },
+            };
+          }
+          return item;
+        });
+      }
+      if (
+        updated.capability === 'stt' &&
+        (updated.extra_config as { stt_active?: boolean } | undefined)?.stt_active === true
+      ) {
+        return next.map((item) => {
+          if (item.capability === 'stt' && item.profile_id !== updated.profile_id) {
+            return {
+              ...item,
+              extra_config: { ...(item.extra_config ?? {}), stt_active: false },
             };
           }
           return item;
@@ -614,19 +658,25 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   );
 
   const saveSttByok = useCallback(
-    async (sttLanguage: SttLanguageOption = 'vi'): Promise<boolean> => {
+    async (
+      sttLanguage: SttLanguageOption = 'vi',
+      opts?: { background?: boolean },
+    ): Promise<boolean> => {
       if (!client) {
         setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return false;
       }
-      setIsSubmitting(true);
-      setFeedback(null);
+      const isBackground = opts?.background === true;
+      if (!isBackground) {
+        setIsSubmitting(true);
+        setFeedback(null);
+      }
       try {
         const saved = await client.upsertProviderProfile({
           profile_id: 'stt_gemini_default',
           capability: 'stt',
           provider: 'gemini',
-          model_id: 'gemini-2.5-flash',
+          model_id: 'gemini-3.1-flash-lite-preview',
           access_mode: 'byok_direct',
           base_url: 'https://generativelanguage.googleapis.com',
           disclosure_accepted: true,
@@ -639,7 +689,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         upsertLocalProfile(saved);
         setFeedback({
           kind: 'success',
-          message: 'Đã lưu cài đặt micro (Nhận diện qua Gemini).',
+          message: 'Đã lưu micro: Gemini Audio (tự dự phòng Groq nếu hết hạn mức).',
         });
         return true;
       } catch (err) {
@@ -647,20 +697,28 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         setFeedback({ kind: 'error', message: msg });
         return false;
       } finally {
-        setIsSubmitting(false);
+        if (!isBackground) {
+          setIsSubmitting(false);
+        }
       }
     },
     [client, upsertLocalProfile],
   );
 
   const saveSttGroq = useCallback(
-    async (sttLanguage: SttLanguageOption = 'vi'): Promise<boolean> => {
+    async (
+      sttLanguage: SttLanguageOption = 'vi',
+      opts?: { background?: boolean },
+    ): Promise<boolean> => {
       if (!client) {
         setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
         return false;
       }
-      setIsSubmitting(true);
-      setFeedback(null);
+      const isBackground = opts?.background === true;
+      if (!isBackground) {
+        setIsSubmitting(true);
+        setFeedback(null);
+      }
       try {
         const saved = await client.upsertProviderProfile({
           profile_id: 'stt_groq_default',
@@ -679,7 +737,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         upsertLocalProfile(saved);
         setFeedback({
           kind: 'success',
-          message: 'Đã lưu cài đặt micro (Nhận diện qua Groq).',
+          message: 'Đã lưu micro: Groq Whisper.',
         });
         return true;
       } catch (err) {
@@ -687,7 +745,9 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         setFeedback({ kind: 'error', message: msg });
         return false;
       } finally {
-        setIsSubmitting(false);
+        if (!isBackground) {
+          setIsSubmitting(false);
+        }
       }
     },
     [client, upsertLocalProfile],
