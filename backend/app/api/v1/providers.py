@@ -69,6 +69,7 @@ from app.providers.onnx_jp_bert import (
 from app.providers.onnx_sbv2_tts import (
     OnnxStyleBertVits2TTSProvider,
     OnnxVoicePackInspection,
+    OpenJTalkPhonemizer,
     inspect_onnx_voice_pack,
     probe_onnx_voice_pack,
 )
@@ -1471,13 +1472,18 @@ async def preview_onnx_voice_endpoint(
         )
 
     def _matches_provider(candidate: Any) -> bool:
+        phonemizer_matches = (
+            isinstance(candidate._phonemizer, OpenJTalkPhonemizer)
+            if phonemizer is None
+            else candidate._phonemizer is phonemizer
+        )
         return (
             isinstance(candidate, OnnxStyleBertVits2TTSProvider)
             and candidate.voice_pack_dir == effective_ext_dir
             and candidate._characters_dir == chars_dir
             and candidate._imported_voice_dir == imported_dir
             and candidate._session_factory is session_factory
-            and candidate._phonemizer is phonemizer
+            and phonemizer_matches
         )
 
     existing_live = tts_cache.get(clean_id)

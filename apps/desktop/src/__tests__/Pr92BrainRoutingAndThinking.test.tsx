@@ -60,20 +60,35 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
     );
 
     // Default auto mode shows both selectors with exact primary aria-label="Mô hình"
+    expect(screen.getByRole('radiogroup', { name: 'Chế độ trả lời' })).toBeInTheDocument();
     expect(screen.getByLabelText('Mô hình')).toBeInTheDocument();
-    expect(screen.getByLabelText('Mô hình suy nghĩ sâu')).toBeInTheDocument();
+    expect(screen.getByLabelText('Mô hình suy nghĩ kỹ')).toBeInTheDocument();
 
-    // Switch to Luôn nhanh -> hides deep model selector
-    await user.click(screen.getByRole('radio', { name: 'Luôn nhanh' }));
-    expect(screen.queryByLabelText('Mô hình suy nghĩ sâu')).toBeNull();
+    // Switch to Nhanh -> hides deep model selector & auto-saves immediately
+    await user.click(screen.getByRole('radio', { name: 'Nhanh' }));
+    expect(screen.queryByLabelText('Mô hình suy nghĩ kỹ')).toBeNull();
+    expect(onSaveModelOnly).toHaveBeenCalledTimes(1);
+    expect(onSaveModelOnly).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        profileId: 'llm_groq_default',
+        provider: 'groq',
+        modelId: 'llama-3.3-70b-versatile',
+        extraConfig: {
+          response_mode: 'fast',
+          fast_model_id: 'llama-3.3-70b-versatile',
+          deep_model_id: 'openai/gpt-oss-120b',
+        },
+      }),
+    );
 
-    // Switch back to Tự động and click Lưu mô hình
+    // Switch back to Tự động -> auto-saves & restores deep selector
     await user.click(screen.getByRole('radio', { name: 'Tự động' }));
-    expect(screen.getByLabelText('Mô hình suy nghĩ sâu')).toBeInTheDocument();
+    expect(screen.getByLabelText('Mô hình suy nghĩ kỹ')).toBeInTheDocument();
+    expect(onSaveModelOnly).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByRole('button', { name: 'Lưu mô hình' }));
-    expect(onSaveModelOnly).toHaveBeenCalledTimes(1);
-    expect(onSaveModelOnly).toHaveBeenCalledWith(
+    expect(onSaveModelOnly).toHaveBeenCalledTimes(3);
+    expect(onSaveModelOnly).toHaveBeenLastCalledWith(
       expect.objectContaining({
         profileId: 'llm_groq_default',
         provider: 'groq',
@@ -89,7 +104,7 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
     // Switching provider to Gemini resets deep model cleanly (no Groq leak)
     await user.selectOptions(screen.getByLabelText('Dịch vụ'), 'gemini');
     expect(
-      (screen.getByLabelText('Mô hình suy nghĩ sâu') as HTMLSelectElement).value,
+      (screen.getByLabelText('Mô hình suy nghĩ kỹ') as HTMLSelectElement).value,
     ).toBe('gemini-2.5-flash');
   });
 
@@ -187,7 +202,7 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
     expect((screen.getByLabelText('Mô hình') as HTMLSelectElement).value).toBe(
       'llama-3.3-70b-versatile',
     );
-    expect((screen.getByLabelText('Mô hình suy nghĩ sâu') as HTMLSelectElement).value).toBe(
+    expect((screen.getByLabelText('Mô hình suy nghĩ kỹ') as HTMLSelectElement).value).toBe(
       'openai/gpt-oss-120b',
     );
 
@@ -236,8 +251,20 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
       />,
     );
 
-    await user.click(screen.getByRole('radio', { name: 'Luôn sâu' }));
-    expect(screen.queryByLabelText('Mô hình suy nghĩ sâu')).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Suy nghĩ kỹ' }));
+    expect(screen.queryByLabelText('Mô hình suy nghĩ kỹ')).toBeNull();
+    expect(onSaveModelOnly).toHaveBeenCalledWith(
+      expect.objectContaining({
+        profileId: 'llm_groq_default',
+        provider: 'groq',
+        modelId: 'openai/gpt-oss-120b',
+        extraConfig: {
+          response_mode: 'deep',
+          fast_model_id: 'llama-3.3-70b-versatile',
+          deep_model_id: 'openai/gpt-oss-120b',
+        },
+      }),
+    );
     expect((screen.getByLabelText('Mô hình') as HTMLSelectElement).value).toBe(
       'openai/gpt-oss-120b',
     );
@@ -245,7 +272,7 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
     await user.selectOptions(screen.getByLabelText('Mô hình'), 'qwen/qwen3-32b');
     await user.click(screen.getByRole('button', { name: 'Lưu mô hình' }));
 
-    expect(onSaveModelOnly).toHaveBeenCalledWith(
+    expect(onSaveModelOnly).toHaveBeenLastCalledWith(
       expect.objectContaining({
         profileId: 'llm_groq_default',
         provider: 'groq',

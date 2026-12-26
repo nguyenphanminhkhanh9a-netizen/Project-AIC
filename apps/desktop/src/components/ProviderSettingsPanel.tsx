@@ -195,17 +195,17 @@ const RESPONSE_MODE_OPTIONS: ReadonlyArray<{
   {
     mode: 'auto',
     label: 'Tự động',
-    hint: 'Trò chuyện thường phản hồi nhanh; gặp câu khó hoặc tâm sự sâu sẽ tự chuyển sang mô hình suy nghĩ kỹ.',
+    hint: 'Trò chuyện thường trả lời nhanh; câu khó hoặc tâm sự tự chuyển sang suy nghĩ kỹ',
   },
   {
     mode: 'fast',
-    label: 'Luôn nhanh',
-    hint: 'Ưu tiên tốc độ tối đa cho mọi câu trò chuyện.',
+    label: 'Nhanh',
+    hint: 'Ưu tiên phản hồi nhanh cho mọi cuộc trò chuyện',
   },
   {
     mode: 'deep',
-    label: 'Luôn sâu',
-    hint: 'Luôn dùng mô hình suy luận sâu cho mọi câu trả lời.',
+    label: 'Suy nghĩ kỹ',
+    hint: 'Luôn dùng mô hình mạnh để phân tích và trả lời sâu hơn',
   },
 ];
 
@@ -1013,16 +1013,16 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
                 <div className="bh-setting-row">
                   <div className="bh-setting-row-copy">
-                    <span className="bh-setting-row-title">Nhịp phản hồi</span>
+                    <span className="bh-setting-row-title">Chế độ trả lời</span>
                     <span className="bh-setting-row-sub">
                       {RESPONSE_MODE_OPTIONS.find((opt) => opt.mode === responseMode)?.hint}
                     </span>
                   </div>
                   <div className="bh-setting-row-control">
                     <div
-                      className="bh-segmented-group"
+                      className="bh-segmented-group bh-segmented-track"
                       role="radiogroup"
-                      aria-label="Nhịp phản hồi"
+                      aria-label="Chế độ trả lời"
                     >
                       {RESPONSE_MODE_OPTIONS.map((opt) => {
                         const isActive = responseMode === opt.mode;
@@ -1033,7 +1033,40 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                             role="radio"
                             aria-checked={isActive}
                             className={`bh-segmented-btn ${isActive ? 'active' : ''}`}
-                            onClick={() => setResponseMode(opt.mode)}
+                            onClick={() => {
+                              if (opt.mode === responseMode) {
+                                return;
+                              }
+                              setResponseMode(opt.mode);
+                              if (
+                                (isLocalOllama || hasCredential) &&
+                                onSaveModelOnly &&
+                                (isLocalOllama || vaultAvailable) &&
+                                !isSubmitting
+                              ) {
+                                const nextIsEditingDeep = opt.mode === 'deep' && !isLocalOllama;
+                                const nextPrimaryModel = nextIsEditingDeep
+                                  ? selectedDeepModel
+                                  : selectedModel;
+                                if (nextPrimaryModel.trim()) {
+                                  void onSaveModelOnly({
+                                    profileId,
+                                    provider: selectedProvider,
+                                    accessMode: isLocalOllama ? 'local' : 'byok_direct',
+                                    baseUrl: selectedBaseUrl,
+                                    modelId: nextPrimaryModel,
+                                    disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
+                                    extraConfig: {
+                                      response_mode: opt.mode,
+                                      fast_model_id: selectedModel,
+                                      deep_model_id: isLocalOllama
+                                        ? selectedModel
+                                        : selectedDeepModel,
+                                    },
+                                  });
+                                }
+                              }
+                            }}
                           >
                             {opt.label}
                           </button>
@@ -1045,18 +1078,24 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
                 <div className="bh-setting-row">
                   <div className="bh-setting-row-copy">
-                    <span className="bh-setting-row-title">Mô hình</span>
+                    <span className="bh-setting-row-title">
+                      {responseMode === 'auto' && !isLocalOllama
+                        ? 'Mô hình trả lời nhanh'
+                        : isEditingDeepInPrimary
+                          ? 'Mô hình suy nghĩ kỹ'
+                          : 'Mô hình'}
+                    </span>
                     <span className="bh-setting-row-sub">
                       {responseMode === 'auto' && !isLocalOllama
                         ? 'Mô hình nhanh dùng cho trò chuyện thường'
                         : isEditingDeepInPrimary
-                          ? 'Mô hình dùng cố định cho chế độ suy nghĩ sâu'
+                          ? 'Mô hình dùng cố định cho chế độ suy nghĩ kỹ'
                           : 'Chọn mô hình phù hợp với tốc độ phản hồi bạn muốn'}
                     </span>
                   </div>
                   <div className="bh-setting-row-control">
                     <select
-                      className="bh-inline-select"
+                      className="bh-inline-select bh-brain-model-select"
                       aria-label="Mô hình"
                       value={isEditingDeepInPrimary ? selectedDeepModel : selectedModel}
                       onChange={(e) => {
@@ -1073,7 +1112,37 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         </option>
                       ))}
                     </select>
-                    {(isLocalOllama || hasCredential) && onRefreshModels && (
+                  </div>
+                </div>
+
+                {responseMode === 'auto' && !isLocalOllama && (
+                  <div className="bh-setting-row">
+                    <div className="bh-setting-row-copy">
+                      <span className="bh-setting-row-title">Mô hình suy nghĩ kỹ</span>
+                      <span className="bh-setting-row-sub">
+                        Tự dùng cho câu hỏi khó, lập trình/toán hoặc khi bạn cần tâm sự
+                      </span>
+                    </div>
+                    <div className="bh-setting-row-control">
+                      <select
+                        className="bh-inline-select bh-brain-model-select"
+                        aria-label="Mô hình suy nghĩ kỹ"
+                        value={selectedDeepModel}
+                        onChange={(e) => setSelectedDeepModel(e.target.value)}
+                      >
+                        {deepModelOptions.map((model) => (
+                          <option key={model} value={model}>
+                            {formatModelOptionLabel(model)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {(isLocalOllama || hasCredential) && (onRefreshModels || onSaveModelOnly) && (
+                  <div className="bh-brain-model-actions">
+                    {onRefreshModels && (
                       <button
                         type="button"
                         className="settings-icon-btn"
@@ -1087,7 +1156,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         <IconRefresh size={14} />
                       </button>
                     )}
-                    {(isLocalOllama || hasCredential) && onSaveModelOnly && (
+                    {onSaveModelOnly && (
                       <button
                         type="button"
                         className="bh-btn-secondary-crisp"
@@ -1116,31 +1185,6 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         <span>Lưu mô hình</span>
                       </button>
                     )}
-                  </div>
-                </div>
-
-                {responseMode === 'auto' && !isLocalOllama && (
-                  <div className="bh-setting-row">
-                    <div className="bh-setting-row-copy">
-                      <span className="bh-setting-row-title">Mô hình suy nghĩ sâu</span>
-                      <span className="bh-setting-row-sub">
-                        Tự kích hoạt cho câu khó, code/toán hoặc tâm sự cần an ủi kỹ
-                      </span>
-                    </div>
-                    <div className="bh-setting-row-control">
-                      <select
-                        className="bh-inline-select"
-                        aria-label="Mô hình suy nghĩ sâu"
-                        value={selectedDeepModel}
-                        onChange={(e) => setSelectedDeepModel(e.target.value)}
-                      >
-                        {deepModelOptions.map((model) => (
-                          <option key={model} value={model}>
-                            {formatModelOptionLabel(model)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
                   </div>
                 )}
 
@@ -1403,9 +1447,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
                   <div className="bh-setting-row">
                     <div className="bh-setting-row-copy">
-                      <span className="bh-setting-row-title">Giọng có hồn</span>
+                      <span className="bh-setting-row-title">Ngữ điệu tự nhiên</span>
                       <span className="bh-setting-row-sub">
-                        Tự điều chỉnh cảm xúc giọng đọc theo từng câu chuyện
+                        Phân tích ngữ cảnh câu để giọng đọc nhấn nhá tự nhiên hơn
                       </span>
                     </div>
                     <div className="bh-setting-row-control">
@@ -1446,7 +1490,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       <input
                         type="checkbox"
                         role="switch"
-                        aria-label="Giọng có hồn"
+                        aria-label="Ngữ điệu tự nhiên"
                         className="bh-switch-input"
                         aria-checked={onnxSoulEngineEnabled}
                         checked={onnxSoulEngineEnabled}

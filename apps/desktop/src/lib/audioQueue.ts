@@ -13,6 +13,7 @@ export interface AudioQueuePlayerOptions {
   onSpeakingChange: (speaking: boolean) => void;
   onMouthLevelChange?: (level: MouthLevel) => void;
   onQueueDrained?: () => void;
+  interChunkPauseMs?: number;
 }
 
 interface PendingSlot {
@@ -25,6 +26,7 @@ interface PendingSlot {
 }
 
 const SOFT_DUCK_VOLUME = 0.22;
+const DEFAULT_INTER_CHUNK_PAUSE_MS = 160;
 
 /**
  * Single-Owner sequential audio queue player with eager background prefetching,
@@ -35,6 +37,7 @@ export class AudioQueuePlayer {
   private readonly onSpeakingChange: (speaking: boolean) => void;
   private readonly onMouthLevelChange?: (level: MouthLevel) => void;
   private readonly onQueueDrained?: () => void;
+  private readonly interChunkPauseMs: number;
   private readonly lipSyncAnalyser = new LipSyncAnalyser();
 
   private generation = 0;
@@ -43,6 +46,7 @@ export class AudioQueuePlayer {
   private isPlaying = false;
   private softDucked = false;
   private hasEnqueuedSinceDrain = false;
+  private pauseTimerId: number | null = null;
   private currentAudio: HTMLAudioElement | null = null;
   private currentAudioUrl: string | null = null;
   private readonly slots = new Map<number, PendingSlot>();
@@ -54,6 +58,7 @@ export class AudioQueuePlayer {
     this.onSpeakingChange = options.onSpeakingChange;
     this.onMouthLevelChange = options.onMouthLevelChange;
     this.onQueueDrained = options.onQueueDrained;
+    this.interChunkPauseMs = options.interChunkPauseMs ?? DEFAULT_INTER_CHUNK_PAUSE_MS;
   }
 
   enqueue(chunk: QueuedAudioChunkInput): void {
@@ -138,6 +143,11 @@ export class AudioQueuePlayer {
     this.softDucked = false;
     this.hasEnqueuedSinceDrain = false;
 
+    if (this.pauseTimerId !== null) {
+      window.clearTimeout(this.pauseTimerId);
+      this.pauseTimerId = null;
+    }
+
     if (this.currentAudio) {
       this.currentAudio.onended = null;
       this.currentAudio.onerror = null;
@@ -166,7 +176,7 @@ export class AudioQueuePlayer {
   }
 
   private pumpQueue(): void {
-    if (this.currentAudio !== null) {
+    if (this.currentAudio !== null || this.pauseTimerId !== null) {
       return;
     }
 
@@ -220,6 +230,16 @@ export class AudioQueuePlayer {
           URL.revokeObjectURL(this.currentAudioUrl);
           this.createdBlobUrls.delete(this.currentAudioUrl);
           this.currentAudioUrl = null;
+        }
+        if (this.slots.size > 0 && this.interChunkPauseMs > 0) {
+          this.pauseTimerId = window.setTimeout(() => {
+            this.pauseTimerId = null;
+            if (expectedGeneration !== this.generation) {
+              return;
+            }
+            this.pumpQueue();
+          }, this.interChunkPauseMs);
+          return;
         }
         this.pumpQueue();
       };

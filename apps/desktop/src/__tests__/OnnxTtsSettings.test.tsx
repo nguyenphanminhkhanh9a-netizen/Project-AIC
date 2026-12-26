@@ -114,7 +114,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
     expect(screen.getByRole('switch', { name: 'Nói thành tiếng' })).toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: 'Giọng có hồn' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Ngữ điệu tự nhiên' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /tải bộ cảm xúc \(623 MB\)/i })).toBeInTheDocument();
     expect(screen.getAllByText('Nghe thử').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('button', { name: /vui vẻ/i })).toBeInTheDocument();
@@ -635,7 +635,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /Giọng nói & lắng nghe/i }));
 
-    expect(screen.getByText('Giọng có hồn')).toBeInTheDocument();
+    expect(screen.getByText('Ngữ điệu tự nhiên')).toBeInTheDocument();
 
     // Open Advanced drawer to access custom DeBERTa folder & scan button
     fireEvent.click(screen.getByText(/Gói giọng, thư mục & tốc độ đọc/i));
@@ -697,7 +697,7 @@ describe('Character Pack ONNX TTS Settings (ProviderSettingsPanel)', () => {
     });
 
     // Toggle Soul Engine switch, preview and save
-    const soulToggle = screen.getByRole('switch', { name: 'Giọng có hồn' });
+    const soulToggle = screen.getByRole('switch', { name: 'Ngữ điệu tự nhiên' });
     fireEvent.click(soulToggle);
     fireEvent.click(screen.getByRole('button', { name: /^Nghe thử$/i }));
     await waitFor(() => {

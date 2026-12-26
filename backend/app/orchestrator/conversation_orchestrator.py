@@ -757,7 +757,11 @@ class ConversationOrchestrator:
             if active_tts_profile is not None and self._audio_store is not None:
                 # ADR-003: Pass ONLY Japanese text (`turn.text`, ja-JP) to TTS, NEVER Vietnamese subtitle.
                 if active_tts_profile.provider == "onnx_sbv2" and sync_first:
-                    sentences = split_japanese_sentences(turn.text, first_clause_max_chars=42)
+                    sentences = split_japanese_sentences(
+                        turn.text,
+                        first_clause_max_chars=42,
+                        max_chunk_chars=52,
+                    )
                 else:
                     sentences = split_japanese_sentences(turn.text)
                 total_chunks = len(sentences)

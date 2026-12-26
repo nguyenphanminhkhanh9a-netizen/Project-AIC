@@ -796,3 +796,183 @@ def test_onnx_preview_invalidates_wav_cache_when_deberta_appears_and_protects_li
         assert r3.status_code == 200
         assert live_bert.is_loaded is True
         assert live_bert._loaded_dir == dir_a.resolve()
+
+
+# ---------------------------------------------------------------------------
+# 8. Round 3 real-world fixes: default phonemizer reuse, math G2P, long split
+# ---------------------------------------------------------------------------
+
+
+def test_onnx_preview_reuses_warm_live_session_when_default_phonemizer_is_none(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.providers.onnx_sbv2_tts import OpenJTalkPhonemizer
+
+    pack_dir = tmp_path / "characters" / "miku_nakano" / "voice"
+    pack_dir.mkdir(parents=True)
+    (pack_dir / "voice.onnx").write_bytes(b"fake-onnx")
+    (pack_dir / "config.json").write_text(
+        json.dumps({"sampling_rate": 44100, "style2id": {"Neutral": 0}}),
+        encoding="utf-8",
+    )
+    np.save(pack_dir / "style_vectors.npy", np.zeros((1, 256), dtype=np.float32))
+
+    session_loads = 0
+    session_runs = 0
+
+    class _FakeSession:
+        def get_inputs(self) -> list[Any]:
+            return []
+
+        def run(self, _outputs: Any, _feeds: dict[str, Any]) -> list[np.ndarray]:
+            nonlocal session_runs
+            session_runs += 1
+            return [np.zeros((1, 2205), dtype=np.float32)]
+
+    def _factory(_path: Path) -> _FakeSession:
+        nonlocal session_loads
+        session_loads += 1
+        return _FakeSession()
+
+    def _fake_phonemize(
+        self: OpenJTalkPhonemizer,
+        _text: str,
+        _s2i: dict[str, int],
+        *,
+        add_blank: bool = True,
+    ) -> PhonemeFeatures:
+        return PhonemeFeatures(
+            phones=np.array([[1, 2, 3]], dtype=np.int64),
+            tones=np.array([[0, 0, 0]], dtype=np.int64),
+            word2ph=np.ones((1, 3), dtype=np.int64),
+            language_ids=np.zeros((1, 3), dtype=np.int64),
+        )
+
+    monkeypatch.setattr(OpenJTalkPhonemizer, "phonemize", _fake_phonemize)
+
+    test_app = create_app()
+    test_app.state.db_manager = DatabaseManager(str(tmp_path / "default_phonemizer.db"))
+    test_app.state.auto_warmup_onnx_on_boot = False
+    test_app.state.characters_dir = tmp_path / "characters"
+    test_app.state.onnx_session_factory = _factory
+    test_app.state.onnx_phonemizer = None  # Production default!
+    monkeypatch.setattr(settings, "session_token", "real-phonemizer-tok")
+    monkeypatch.setattr(settings, "custom_characters_dir", str(tmp_path / "custom_chars"))
+
+    headers = {"X-AIC-Session-Token": "real-phonemizer-tok"}
+    with TestClient(test_app) as client:
+        r1 = client.post(
+            "/api/v1/providers/tts/onnx/preview",
+            headers=headers,
+            json={
+                "character_id": "miku_nakano",
+                "text": "こんにちは！",
+                "emotion": "neutral",
+                "intensity": 0.5,
+                "soul_engine_enabled": False,
+            },
+        )
+        assert r1.status_code == 200
+        assert session_loads == 1
+        assert session_runs == 1
+
+        # Change emotion (WAV cache miss) -> MUST still reuse warm live session!
+        r2 = client.post(
+            "/api/v1/providers/tts/onnx/preview",
+            headers=headers,
+            json={
+                "character_id": "miku_nakano",
+                "text": "こんにちは！",
+                "emotion": "happy",
+                "intensity": 0.8,
+                "soul_engine_enabled": False,
+            },
+        )
+        assert r2.status_code == 200
+        assert session_loads == 1
+        assert session_runs == 2
+
+
+def test_math_expression_g2p_and_english_song_preservation() -> None:
+    import re
+
+    from app.providers.onnx_jp_g2p import (
+        PUNCTUATION_SET,
+        g2p_jp_sbv2,
+        normalize_math_expressions_for_jp,
+    )
+
+    sample = "一次方程式 ax＋b＝0 で、係数 a が 0 で b が 0 でないとき"
+    converted = normalize_math_expressions_for_jp(sample)
+    for token in ("エー", "エックス", "プラス", "ビー", "イコール"):
+        assert token in converted, converted
+    assert not re.search(r"[A-Za-z]", converted), converted
+    assert "アクスブ" not in converted
+
+    # Song titles and proper names must stay untouched
+    song = "「Under your spell」を流すね！"
+    assert normalize_math_expressions_for_jp(song) == song
+    assert normalize_math_expressions_for_jp("Mikuだよ！") == "Mikuだよ！"
+
+    def _hira_to_kata(text: str) -> str:
+        return "".join(
+            chr(ord(ch) + 0x60) if 0x3041 <= ord(ch) <= 0x3096 else ch
+            for ch in text
+        )
+
+    class _FakeOpenJTalk:
+        def run_frontend(self, text: str) -> list[dict[str, str]]:
+            tokens = re.findall(r"[!?,.']+|[^\s!?,.']+", text)
+            return [
+                {
+                    "string": tok,
+                    "pron": tok if set(tok).issubset(PUNCTUATION_SET) else _hira_to_kata(tok),
+                }
+                for tok in tokens
+            ]
+
+        def make_label(self, parsed: list[dict[str, str]]) -> list[str]:
+            labels = ["sil"]
+            for part in parsed:
+                for ch in part["pron"]:
+                    if ch in ("ア", "イ", "ウ", "エ", "オ"):
+                        labels.append("x^x-a+x=x/A:0+1+1/F:2_0")
+            labels.append("sil")
+            return labels
+
+    clean_text, phones, tones, word2ph = g2p_jp_sbv2(sample, _FakeOpenJTalk())
+    assert "エー" in clean_text
+    assert "エックス" in clean_text
+    assert "プラス" in clean_text
+    assert "ビー" in clean_text
+    assert "イコール" in clean_text
+    assert "アクスブ" not in clean_text
+    assert not re.search(r"[A-Za-z]", clean_text)
+    assert len(phones) == len(tones) == sum(word2ph)
+    assert len(word2ph) == len(clean_text) + 2
+
+
+def test_split_japanese_sentences_max_chunk_chars_splits_long_second_chunk() -> None:
+    from app.orchestrator.sentence_splitter import split_japanese_sentences
+
+    chunk0 = "まずは基本を確認しようね！"
+    long_chunk1 = (
+        "一次方程式の解き方はまず左辺に文字の項をすべて集めて、"
+        "次に右辺に定数項をまとめて移項してから、"
+        "最後に係数で両辺を丁寧に割るのがコツだよ。"
+    )
+    assert len(long_chunk1) > 52
+    text = f"{chunk0}{long_chunk1}"
+
+    without_cap = split_japanese_sentences(text, first_clause_max_chars=42)
+    with_cap = split_japanese_sentences(
+        text,
+        first_clause_max_chars=42,
+        max_chunk_chars=52,
+    )
+
+    assert with_cap[0] == without_cap[0] == chunk0
+    assert len(with_cap) > len(without_cap)
+    for part in with_cap[1:]:
+        assert len(part) <= 52, part
