@@ -58,7 +58,23 @@ describe('PR #94 STT Auto-Save, 10 Languages & Active Sibling Sync', () => {
 
     const langSelect = screen.getByLabelText('Ngôn ngữ bạn nói') as HTMLSelectElement;
     const engineSelect = screen.getByLabelText('Dịch vụ nhận diện qua mạng') as HTMLSelectElement;
+    const modeRow = screen.getByRole('radiogroup', { name: 'Cách nhận diện giọng nói' });
     const saveBtn = screen.getByRole('button', { name: 'Lưu cài đặt micro' });
+
+    // Clean heading without AI-slop
+    expect(screen.getByText('Micro & Nhận diện giọng nói')).toBeInTheDocument();
+    expect(screen.queryByText(/Lắng nghe bạn/i)).toBeNull();
+
+    // Parent -> Child -> Detail DOM order
+    expect(modeRow.compareDocumentPosition(engineSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(engineSelect.compareDocumentPosition(langSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Clean option labels without parentheses
+    expect(Array.from(engineSelect.options).map((o) => o.text)).toEqual([
+      'Gemini Audio',
+      'Groq Whisper',
+    ]);
+    expect(Array.from(langSelect.options).find((o) => o.value === 'auto')?.text).toBe('Tự động');
 
     // Both controls visible immediately (no need to expand Advanced)
     expect(langSelect.options.length).toBe(STT_LANGUAGE_OPTIONS.length);

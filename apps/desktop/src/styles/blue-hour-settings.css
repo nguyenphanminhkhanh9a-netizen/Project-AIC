@@ -539,6 +539,11 @@
   width: 190px;
 }
 
+.bh-inline-select--stt {
+  width: 196px;
+  min-width: 196px;
+}
+
 .bh-inline-input--lg {
   width: 240px;
 }

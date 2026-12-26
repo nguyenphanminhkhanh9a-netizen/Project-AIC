@@ -97,7 +97,7 @@ describe('STT Settings Section (M2 Task 2.3)', () => {
 
     // Change preferred language to 'ja' and switch to Local faster-whisper
     fireEvent.change(langSelect, { target: { value: 'ja' } });
-    fireEvent.click(screen.getByRole('radio', { name: /Trên máy \(riêng tư\)/i }));
+    fireEvent.click(screen.getByRole('radio', { name: /^Trên máy$/i }));
     fireEvent.change(screen.getByLabelText('Kích thước mô hình nhận diện'), {
       target: { value: 'base' },
     });

@@ -30,7 +30,7 @@ export const STT_LANGUAGE_OPTIONS: ReadonlyArray<{
   value: SttLanguageOption;
   label: string;
 }> = [
-  { value: 'auto', label: 'Tự động (đa ngôn ngữ)' },
+  { value: 'auto', label: 'Tự động' },
   { value: 'vi', label: 'Tiếng Việt' },
   { value: 'en', label: 'Tiếng Anh' },
   { value: 'ja', label: 'Tiếng Nhật' },
