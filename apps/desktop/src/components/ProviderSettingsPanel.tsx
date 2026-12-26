@@ -2034,7 +2034,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         <div className="bh-setting-row-copy">
                           <span className="bh-setting-row-title">Ngôn ngữ bạn nói</span>
                           <span className="bh-setting-row-sub">
-                            Tự động lưu khi đổi · chọn Tự động để nhận diện nhiều ngôn ngữ
+                            Chọn Tự động để nhận diện nhiều ngôn ngữ
                           </span>
                         </div>
                         <div className="bh-setting-row-control">
