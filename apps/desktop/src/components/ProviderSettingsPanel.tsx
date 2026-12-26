@@ -416,13 +416,84 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const syncedAddrName = userAddressing?.profile.user_name ?? '';
   const syncedAddrUserPronoun = userAddressing?.profile.user_pronoun ?? 'cậu';
   const syncedAddrAssistantPronoun = userAddressing?.profile.assistant_pronoun ?? 'mình';
+  const focusedAddrFieldRef = useRef<'name' | 'userPronoun' | 'assistantPronoun' | null>(null);
+  const lastSavedAddrRef = useRef({
+    name: syncedAddrName,
+    userPronoun: syncedAddrUserPronoun,
+    assistantPronoun: syncedAddrAssistantPronoun,
+  });
 
   useEffect(() => {
     if (!hasUserAddressing) return;
-    setAddrUserName(syncedAddrName);
-    setAddrUserPronoun(syncedAddrUserPronoun);
-    setAddrAssistantPronoun(syncedAddrAssistantPronoun);
-  }, [hasUserAddressing, syncedAddrName, syncedAddrUserPronoun, syncedAddrAssistantPronoun]);
+    lastSavedAddrRef.current.name = syncedAddrName;
+    if (focusedAddrFieldRef.current !== 'name') {
+      setAddrUserName(syncedAddrName);
+    }
+  }, [hasUserAddressing, syncedAddrName]);
+
+  useEffect(() => {
+    if (!hasUserAddressing) return;
+    lastSavedAddrRef.current.userPronoun = syncedAddrUserPronoun;
+    if (focusedAddrFieldRef.current !== 'userPronoun') {
+      setAddrUserPronoun(syncedAddrUserPronoun);
+    }
+  }, [hasUserAddressing, syncedAddrUserPronoun]);
+
+  useEffect(() => {
+    if (!hasUserAddressing) return;
+    lastSavedAddrRef.current.assistantPronoun = syncedAddrAssistantPronoun;
+    if (focusedAddrFieldRef.current !== 'assistantPronoun') {
+      setAddrAssistantPronoun(syncedAddrAssistantPronoun);
+    }
+  }, [hasUserAddressing, syncedAddrAssistantPronoun]);
+
+  const handleAddressingBlur = () => {
+    if (!userAddressing) {
+      return;
+    }
+    const trimmedName = addrUserName.trim();
+    const trimmedUserPronoun = addrUserPronoun.trim();
+    const trimmedAssistantPronoun = addrAssistantPronoun.trim();
+
+    if (trimmedUserPronoun.length === 0) {
+      setAddrUserPronoun(lastSavedAddrRef.current.userPronoun);
+      return;
+    }
+    if (trimmedAssistantPronoun.length === 0) {
+      setAddrAssistantPronoun(lastSavedAddrRef.current.assistantPronoun);
+      return;
+    }
+    if (
+      trimmedName === lastSavedAddrRef.current.name &&
+      trimmedUserPronoun === lastSavedAddrRef.current.userPronoun &&
+      trimmedAssistantPronoun === lastSavedAddrRef.current.assistantPronoun
+    ) {
+      return;
+    }
+
+    const prevSaved = { ...lastSavedAddrRef.current };
+    lastSavedAddrRef.current = {
+      name: trimmedName,
+      userPronoun: trimmedUserPronoun,
+      assistantPronoun: trimmedAssistantPronoun,
+    };
+    setAddrUserName(trimmedName);
+    setAddrUserPronoun(trimmedUserPronoun);
+    setAddrAssistantPronoun(trimmedAssistantPronoun);
+
+    void userAddressing
+      .saveAddressing({
+        user_name: trimmedName,
+        user_pronoun: trimmedUserPronoun,
+        assistant_pronoun: trimmedAssistantPronoun,
+        has_configured: true,
+      })
+      .then((ok) => {
+        if (!ok) {
+          lastSavedAddrRef.current = prevSaved;
+        }
+      });
+  };
   const [dismissedFeedback, setDismissedFeedback] = useState<ProviderFeedback | null>(null);
   const activeFeedback = feedback && feedback !== dismissedFeedback ? feedback : null;
 
@@ -862,8 +933,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     }
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
+  const submitBrainSettings = () => {
     void onSaveAndTest({
       profileId,
       provider: selectedProvider,
@@ -882,6 +952,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         setApiKeyInput('');
       }
     });
+  };
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    submitBrainSettings();
   };
 
   const handleDelete = () => {
@@ -1359,6 +1434,120 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 </div>
               </form>
 
+              {userAddressing && (
+                <div className="settings-section" aria-label="Cách xưng hô">
+                  <h3 className="bh-section-heading bh-section-heading--spaced">
+                    <span className="bh-section-heading-text">Cách {shortName} gọi bạn</span>
+                    <span className="bh-section-heading-line" aria-hidden="true" />
+                  </h3>
+
+                  <div className="bh-setting-row">
+                    <div className="bh-setting-row-copy">
+                      <span className="bh-setting-row-title">Tên của bạn (tùy chọn)</span>
+                      <span className="bh-setting-row-sub">
+                        Để trống nếu chỉ muốn gọi bằng đại từ
+                      </span>
+                    </div>
+                    <div className="bh-setting-row-control">
+                      <input
+                        type="text"
+                        className="settings-input bh-inline-select--stt"
+                        aria-label="Tên của bạn (tùy chọn)"
+                        placeholder="Ví dụ: Khánh"
+                        maxLength={40}
+                        value={addrUserName}
+                        onChange={(e) => setAddrUserName(e.target.value)}
+                        onFocus={() => {
+                          focusedAddrFieldRef.current = 'name';
+                        }}
+                        onBlur={() => {
+                          if (focusedAddrFieldRef.current === 'name') {
+                            focusedAddrFieldRef.current = null;
+                          }
+                          handleAddressingBlur();
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="bh-setting-row">
+                    <div className="bh-setting-row-copy">
+                      <span className="bh-setting-row-title">Nhân vật gọi bạn là</span>
+                      <span className="bh-setting-row-sub">
+                        Ví dụ: anh, cậu, bạn, chị…
+                      </span>
+                    </div>
+                    <div className="bh-setting-row-control">
+                      <input
+                        type="text"
+                        className="settings-input bh-inline-select--stt"
+                        aria-label="Nhân vật gọi bạn là"
+                        placeholder="Ví dụ: anh, cậu, bạn…"
+                        maxLength={24}
+                        value={addrUserPronoun}
+                        onChange={(e) => setAddrUserPronoun(e.target.value)}
+                        onFocus={() => {
+                          focusedAddrFieldRef.current = 'userPronoun';
+                        }}
+                        onBlur={() => {
+                          if (focusedAddrFieldRef.current === 'userPronoun') {
+                            focusedAddrFieldRef.current = null;
+                          }
+                          handleAddressingBlur();
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="bh-setting-row">
+                    <div className="bh-setting-row-copy">
+                      <span className="bh-setting-row-title">Nhân vật tự xưng là</span>
+                      <span className="bh-setting-row-sub">
+                        Ví dụ: em, mình, tớ…
+                      </span>
+                    </div>
+                    <div className="bh-setting-row-control">
+                      <input
+                        type="text"
+                        className="settings-input bh-inline-select--stt"
+                        aria-label="Nhân vật tự xưng là"
+                        placeholder="Ví dụ: em, mình, tớ…"
+                        maxLength={24}
+                        value={addrAssistantPronoun}
+                        onChange={(e) => setAddrAssistantPronoun(e.target.value)}
+                        onFocus={() => {
+                          focusedAddrFieldRef.current = 'assistantPronoun';
+                        }}
+                        onBlur={() => {
+                          if (focusedAddrFieldRef.current === 'assistantPronoun') {
+                            focusedAddrFieldRef.current = null;
+                          }
+                          handleAddressingBlur();
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <details className="bh-advanced-details" aria-label="Cài đặt nâng cao">
                 <summary className="bh-advanced-summary">
                   <IconSlidersInline />
@@ -1405,6 +1594,16 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       </div>
                     </div>
                   )}
+                  <div className="settings-actions-row">
+                    <button
+                      type="button"
+                      className="bh-btn-secondary-crisp"
+                      disabled={!canSubmit}
+                      onClick={submitBrainSettings}
+                    >
+                      {isSubmitting ? 'Đang kiểm tra…' : 'Áp dụng và thử kết nối'}
+                    </button>
+                  </div>
                   {config && (
                     <div className="bh-spec-grid bh-spec-grid--3">
                       <div className="bh-spec-cell">
@@ -1425,97 +1624,6 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                   )}
                 </div>
               </details>
-
-              {userAddressing && (
-                <div className="settings-section" aria-label="Cách xưng hô">
-                  <h3 className="bh-section-heading bh-section-heading--spaced">
-                    <span className="bh-section-heading-text">Cách {shortName} gọi bạn</span>
-                    <span className="bh-section-heading-line" aria-hidden="true" />
-                  </h3>
-
-                  <div className="bh-setting-row">
-                    <div className="bh-setting-row-copy">
-                      <span className="bh-setting-row-title">Tên của bạn (tùy chọn)</span>
-                      <span className="bh-setting-row-sub">
-                        Để trống nếu chỉ muốn gọi bằng đại từ
-                      </span>
-                    </div>
-                    <div className="bh-setting-row-control">
-                      <input
-                        type="text"
-                        className="settings-input bh-inline-select--stt"
-                        aria-label="Tên của bạn (tùy chọn)"
-                        placeholder="Ví dụ: Khánh"
-                        maxLength={40}
-                        value={addrUserName}
-                        onChange={(e) => setAddrUserName(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="bh-setting-row">
-                    <div className="bh-setting-row-copy">
-                      <span className="bh-setting-row-title">Nhân vật gọi bạn là</span>
-                      <span className="bh-setting-row-sub">
-                        Ví dụ: anh, cậu, bạn, chị…
-                      </span>
-                    </div>
-                    <div className="bh-setting-row-control">
-                      <input
-                        type="text"
-                        className="settings-input bh-inline-select--stt"
-                        aria-label="Nhân vật gọi bạn là"
-                        placeholder="Ví dụ: anh, cậu, bạn…"
-                        maxLength={24}
-                        value={addrUserPronoun}
-                        onChange={(e) => setAddrUserPronoun(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="bh-setting-row">
-                    <div className="bh-setting-row-copy">
-                      <span className="bh-setting-row-title">Nhân vật tự xưng là</span>
-                      <span className="bh-setting-row-sub">
-                        Ví dụ: em, mình, tớ…
-                      </span>
-                    </div>
-                    <div className="bh-setting-row-control">
-                      <input
-                        type="text"
-                        className="settings-input bh-inline-select--stt"
-                        aria-label="Nhân vật tự xưng là"
-                        placeholder="Ví dụ: em, mình, tớ…"
-                        maxLength={24}
-                        value={addrAssistantPronoun}
-                        onChange={(e) => setAddrAssistantPronoun(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="settings-actions-row">
-                    <button
-                      type="button"
-                      className="settings-primary-btn"
-                      disabled={
-                        userAddressing.isSaving ||
-                        addrUserPronoun.trim().length === 0 ||
-                        addrAssistantPronoun.trim().length === 0
-                      }
-                      onClick={() => {
-                        void userAddressing.saveAddressing({
-                          user_name: addrUserName.trim(),
-                          user_pronoun: addrUserPronoun.trim(),
-                          assistant_pronoun: addrAssistantPronoun.trim(),
-                          has_configured: true,
-                        });
-                      }}
-                    >
-                      {userAddressing.isSaving ? 'Đang lưu…' : 'Lưu cách xưng hô'}
-                    </button>
-                  </div>
-                </div>
-              )}
             </>
           )}
 
