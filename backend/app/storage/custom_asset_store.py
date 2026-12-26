@@ -13,6 +13,7 @@ import os
 import re
 import threading
 import uuid
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -43,6 +44,11 @@ REJECTED_COOLDOWN_DAYS = 180
 MAX_DISCOVERY_HISTORY_ENTRIES = 300
 MAX_UNDO_HISTORY = 5
 _MANIFEST_WRITE_LOCK = threading.Lock()
+_CUSTOM_ASSETS_CACHE_MAX = 16
+_CUSTOM_ASSETS_CACHE: OrderedDict[
+    str,
+    tuple[tuple[int, int] | None, tuple[tuple[str, int, int], ...], list[AssetDefinition]],
+] = OrderedDict()
 
 
 class _CustomManifestFile(BaseModel):
@@ -825,17 +831,69 @@ class CustomAssetStore:
         return None
 
     def overlay_manifest(self, base_manifest: CharacterManifest) -> CharacterManifest:
-        """Return a copy of `base_manifest` merged with higher-priority custom assets."""
-        custom_assets = self.load_custom_assets(base_manifest.character_id)
+        """Return a copy of `base_manifest` merged with higher-priority custom assets (stat-cached)."""
+        safe_char_id = base_manifest.character_id
+        cache_key: str | None = None
+        m_sig: tuple[int, int] | None = None
+        try:
+            char_dir = self._character_dir(safe_char_id)
+            manifest_path = self._manifest_path(safe_char_id)
+            cache_key = str(char_dir.resolve())
+            if manifest_path.is_file():
+                st = manifest_path.stat()
+                m_sig = (st.st_mtime_ns, st.st_size)
+            with _MANIFEST_WRITE_LOCK:
+                cached = _CUSTOM_ASSETS_CACHE.get(cache_key)
+                if cached is not None and cached[0] == m_sig:
+                    valid = True
+                    for rel_path, exp_mtime, exp_size in cached[1]:
+                        try:
+                            a_stat = CharacterPackLoader.safe_resolve_path(char_dir, rel_path).stat()
+                        except (OSError, ValueError):
+                            valid = False
+                            break
+                        if a_stat.st_mtime_ns != exp_mtime or a_stat.st_size != exp_size:
+                            valid = False
+                            break
+                    if valid:
+                        _CUSTOM_ASSETS_CACHE.move_to_end(cache_key)
+                        custom_assets = list(cached[2])
+                        if not custom_assets:
+                            return base_manifest
+                        custom_by_id = {asset.asset_id: asset for asset in custom_assets}
+                        merged = [
+                            asset for asset in base_manifest.assets if asset.asset_id not in custom_by_id
+                        ]
+                        merged.extend(custom_assets)
+                        return base_manifest.model_copy(update={"assets": merged})
+        except (OSError, ValueError):
+            cache_key = None
+
+        custom_assets = self.load_custom_assets(safe_char_id)
+        if cache_key is not None:
+            try:
+                char_dir = self._character_dir(safe_char_id)
+                a_sigs: list[tuple[str, int, int]] = []
+                for asset in custom_assets:
+                    a_stat = CharacterPackLoader.safe_resolve_path(char_dir, asset.path).stat()
+                    a_sigs.append((asset.path, a_stat.st_mtime_ns, a_stat.st_size))
+                with _MANIFEST_WRITE_LOCK:
+                    _CUSTOM_ASSETS_CACHE[cache_key] = (m_sig, tuple(a_sigs), list(custom_assets))
+                    _CUSTOM_ASSETS_CACHE.move_to_end(cache_key)
+                    while len(_CUSTOM_ASSETS_CACHE) > _CUSTOM_ASSETS_CACHE_MAX:
+                        _CUSTOM_ASSETS_CACHE.popitem(last=False)
+            except (OSError, ValueError):
+                pass
+
         if not custom_assets:
             return base_manifest
 
         custom_by_id = {asset.asset_id: asset for asset in custom_assets}
-        merged: list[AssetDefinition] = [
+        merged_final: list[AssetDefinition] = [
             asset for asset in base_manifest.assets if asset.asset_id not in custom_by_id
         ]
-        merged.extend(custom_assets)
-        return base_manifest.model_copy(update={"assets": merged})
+        merged_final.extend(custom_assets)
+        return base_manifest.model_copy(update={"assets": merged_final})
 
     def _rotation_prefs_path(self, character_id: str) -> Path:
         char_dir = self._character_dir(character_id)

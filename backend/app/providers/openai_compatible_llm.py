@@ -39,6 +39,7 @@ OPENAI_COMPATIBLE_PROVIDERS: frozenset[str] = frozenset({"groq", "openrouter", "
 
 SUPPORTED_GROQ_MODELS: tuple[str, ...] = (
     "llama-3.3-70b-versatile",
+    "openai/gpt-oss-120b",
     "qwen/qwen3-32b",
     "llama-3.1-8b-instant",
 )
@@ -455,11 +456,11 @@ def _build_openai_messages(
 ) -> list[dict[str, str]]:
     messages: list[dict[str, str]] = []
     json_contract = (
-        "Output ONLY a valid JSON object with keys: "
-        '"reply_ja" (Japanese speech), '
-        '"subtitle_vi" (natural Vietnamese subtitle), '
+        "Output ONLY a valid JSON object with keys strictly in this order: "
         f'"emotion" (one of {sorted(ALLOWED_EMOTIONS)}), '
         '"intensity" (float 0.0 to 1.0), '
+        '"reply_ja" (Japanese speech), '
+        '"subtitle_vi" (natural Vietnamese subtitle), '
         'optional "music_action" (null, or {"type":"play","song_id":"<exact id from Local Music Box>","trigger":"user_request"|"comfort_accepted"}, or {"type":"stop"}). '
         "Do not output any extra text outside JSON."
     )
@@ -604,6 +605,8 @@ class OpenAICompatibleLLMProvider:
         fast_lane: bool = False,
         deep_reasoning: bool = True,
         retry_low_effort: bool = False,
+        reasoning_effort_override: str | None = None,
+        stream: bool = False,
     ) -> dict[str, Any]:
         is_gpt_oss = _is_gpt_oss_model(self._model_id)
         is_qwen3 = _is_qwen3_model(self._model_id)
@@ -624,9 +627,13 @@ class OpenAICompatibleLLMProvider:
             "max_tokens": effective_max_tokens,
             "temperature": self._temperature,
         }
+        if stream:
+            body["stream"] = True
         if include_optional_flags:
             body["response_format"] = {"type": "json_object"}
-            if fast_lane:
+            if reasoning_effort_override is not None and is_reasoning:
+                body["reasoning_effort"] = reasoning_effort_override
+            elif fast_lane:
                 if is_qwen3:
                     body["reasoning_effort"] = "none"
                 elif is_gpt_oss:
@@ -649,6 +656,7 @@ class OpenAICompatibleLLMProvider:
         fast_lane: bool,
         deep_reasoning: bool = True,
         retry_low_effort: bool = False,
+        reasoning_effort_override: str | None = None,
     ) -> httpx.Response:
         include_optional = True
         response: httpx.Response | None = None
@@ -662,6 +670,7 @@ class OpenAICompatibleLLMProvider:
                 fast_lane=fast_lane,
                 deep_reasoning=deep_reasoning,
                 retry_low_effort=retry_low_effort,
+                reasoning_effort_override=reasoning_effort_override,
             )
             try:
                 response = await client.post(
@@ -715,6 +724,7 @@ class OpenAICompatibleLLMProvider:
         fast_lane: bool,
         deep_reasoning: bool = True,
         retry_low_effort: bool = False,
+        reasoning_effort_override: str | None = None,
     ) -> Any:
         if self._client is not None:
             response = await self._send_with_client(
@@ -725,6 +735,7 @@ class OpenAICompatibleLLMProvider:
                 fast_lane=fast_lane,
                 deep_reasoning=deep_reasoning,
                 retry_low_effort=retry_low_effort,
+                reasoning_effort_override=reasoning_effort_override,
             )
         else:
             async with httpx.AsyncClient(
@@ -740,6 +751,7 @@ class OpenAICompatibleLLMProvider:
                     fast_lane=fast_lane,
                     deep_reasoning=deep_reasoning,
                     retry_low_effort=retry_low_effort,
+                    reasoning_effort_override=reasoning_effort_override,
                 )
 
         label = _PROVIDER_LABELS.get(self.provider_id, self.provider_id)
@@ -778,13 +790,169 @@ class OpenAICompatibleLLMProvider:
                 f"Phản hồi HTTP từ {label} không phải JSON hợp lệ.",
             ) from exc
 
+    async def _dispatch_stream_chat_request(
+        self,
+        client: httpx.AsyncClient,
+        target_url: str,
+        headers: dict[str, str],
+        messages: list[dict[str, str]],
+        *,
+        fast_lane: bool,
+        deep_reasoning: bool,
+        reasoning_effort_override: str | None,
+        on_first_clause: Any,
+    ) -> Any:
+        from app.providers.streaming_turn_parser import IncrementalTurnClauseExtractor
+
+        label = _PROVIDER_LABELS.get(self.provider_id, self.provider_id)
+        body = self._build_request_body(
+            messages,
+            include_optional_flags=True,
+            fast_lane=fast_lane,
+            deep_reasoning=deep_reasoning,
+            retry_low_effort=False,
+            reasoning_effort_override=reasoning_effort_override,
+            stream=True,
+        )
+        stream_headers = {**headers, "Accept": "text/event-stream"}
+        content_parts: list[str] = []
+        last_finish_reason: str | None = None
+
+        for attempt in range(self._max_retries + 1):
+            extractor = IncrementalTurnClauseExtractor(on_first_clause)
+            content_parts = []
+            last_finish_reason = None
+            retry_transient = False
+
+            try:
+                async with client.stream(
+                    "POST",
+                    target_url,
+                    headers=stream_headers,
+                    json=body,
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                ) as response:
+                    if response.status_code == 400:
+                        return None  # Caller falls back cleanly to non-streaming
+                    if response.status_code in _TRANSIENT_HTTP_STATUSES and attempt < self._max_retries:
+                        retry_transient = True
+                    else:
+                        if response.status_code in (401, 403):
+                            raise LLMProviderError(
+                                "invalid_api_key",
+                                f"{label} API key không hợp lệ hoặc bị từ chối quyền truy cập.",
+                            )
+                        if response.status_code == 404:
+                            raise LLMProviderError(
+                                "model_not_found",
+                                redact_secret(
+                                    f"Model '{self._model_id}' không tồn tại hoặc chưa được cài trên {label} (HTTP 404).",
+                                    self._api_key,
+                                ),
+                            )
+                        if response.status_code == 429:
+                            raise LLMProviderError(
+                                "quota_exceeded",
+                                f"{label} đã vượt hạn mức tốc độ hoặc quota (HTTP 429).",
+                            )
+                        if response.status_code != 200:
+                            raise LLMProviderError(
+                                "network_error",
+                                redact_secret(
+                                    f"{label} trả về mã lỗi HTTP {response.status_code}.",
+                                    self._api_key,
+                                ),
+                            )
+
+                        content_type = (response.headers.get("content-type") or "").lower()
+                        if "application/json" in content_type:
+                            raw_bytes = await response.aread()
+                            try:
+                                return json.loads(raw_bytes.decode("utf-8"))
+                            except ValueError as exc:
+                                raise LLMProviderError(
+                                    "invalid_model_output",
+                                    f"Phản hồi HTTP từ {label} không phải JSON hợp lệ.",
+                                ) from exc
+
+                        async for line in response.aiter_lines():
+                            stripped = line.strip()
+                            if not stripped or not stripped.startswith("data:"):
+                                continue
+                            data_str = stripped[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                            except json.JSONDecodeError:
+                                continue
+                            if not isinstance(chunk, dict):
+                                continue
+                            choices = chunk.get("choices")
+                            if not isinstance(choices, list) or not choices:
+                                continue
+                            first = choices[0]
+                            if not isinstance(first, dict):
+                                continue
+                            finish_reason = first.get("finish_reason")
+                            if isinstance(finish_reason, str) and finish_reason:
+                                last_finish_reason = finish_reason
+                            delta = first.get("delta")
+                            if not isinstance(delta, dict):
+                                continue
+                            # Ignore delta.reasoning / delta.reasoning_content strictly
+                            piece = delta.get("content")
+                            if isinstance(piece, str) and piece:
+                                content_parts.append(piece)
+                                extractor.feed(piece)
+            except httpx.TimeoutException as exc:
+                if not content_parts and not extractor.fired and attempt < self._max_retries:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                    continue
+                raise LLMProviderError(
+                    "network_error",
+                    f"Kết nối tới {label} bị quá thời gian chờ (timeout).",
+                ) from exc
+            except httpx.RequestError as exc:
+                if not content_parts and not extractor.fired and attempt < self._max_retries:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                    continue
+                hint = (
+                    " Hãy đảm bảo Ollama đang chạy trên máy (http://127.0.0.1:11434)."
+                    if self.provider_id == "ollama"
+                    else ""
+                )
+                raise LLMProviderError(
+                    "network_error",
+                    f"Không thể kết nối mạng tới {label}.{hint}",
+                ) from exc
+
+            if retry_transient:
+                await asyncio.sleep(0.05 * (attempt + 1))
+                continue
+            break
+
+        return {
+            "choices": [
+                {
+                    "message": {"content": "".join(content_parts)},
+                    "finish_reason": last_finish_reason,
+                }
+            ]
+        }
+
     async def generate_turn(
         self,
         prompt: str,
         context: list[dict[str, Any]] | None = None,
         system_instruction: str | None = None,
+        *,
+        on_first_clause: Any = None,
+        reasoning_effort_override: str | None = None,
     ) -> AssistantTurn:
-        """Call `{base_url}/chat/completions` and return a normalized `AssistantTurn`."""
+        """Call `{base_url}/chat/completions` (SSE streaming when callback set) and return `AssistantTurn`."""
+        from app.providers.streaming_turn_parser import active_first_clause_callback
+
         if not prompt or not prompt.strip():
             raise ValueError("Prompt must not be empty.")
 
@@ -794,15 +962,52 @@ class OpenAICompatibleLLMProvider:
         target_url = f"{self._base_url}/chat/completions"
         headers = self._build_headers()
         messages = _build_openai_messages(clean_prompt, context, system_instruction)
-
-        response_json = await self._dispatch_chat_request(
-            target_url,
-            headers,
-            messages,
-            fast_lane=fast_lane,
-            deep_reasoning=deep_reasoning,
-            retry_low_effort=False,
+        effective_cb = (
+            on_first_clause
+            if on_first_clause is not None
+            else active_first_clause_callback.get()
         )
+
+        response_json: Any = None
+        if effective_cb is not None:
+            if self._client is not None:
+                response_json = await self._dispatch_stream_chat_request(
+                    self._client,
+                    target_url,
+                    headers,
+                    messages,
+                    fast_lane=fast_lane,
+                    deep_reasoning=deep_reasoning,
+                    reasoning_effort_override=reasoning_effort_override,
+                    on_first_clause=effective_cb,
+                )
+            else:
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                    follow_redirects=False,
+                    transport=self._transport,
+                ) as temp_client:
+                    response_json = await self._dispatch_stream_chat_request(
+                        temp_client,
+                        target_url,
+                        headers,
+                        messages,
+                        fast_lane=fast_lane,
+                        deep_reasoning=deep_reasoning,
+                        reasoning_effort_override=reasoning_effort_override,
+                        on_first_clause=effective_cb,
+                    )
+
+        if response_json is None:
+            response_json = await self._dispatch_chat_request(
+                target_url,
+                headers,
+                messages,
+                fast_lane=fast_lane,
+                deep_reasoning=deep_reasoning,
+                retry_low_effort=False,
+                reasoning_effort_override=reasoning_effort_override,
+            )
 
         try:
             return _parse_chat_completion_payload(response_json)

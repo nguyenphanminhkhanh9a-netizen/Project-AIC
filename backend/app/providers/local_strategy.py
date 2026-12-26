@@ -22,6 +22,7 @@ from app.domain.contracts import (
 from app.pipeline.security.ssrf_guard import SSRFSecurityError, validate_local_loopback_url
 from app.providers.gemini_llm import LLMProviderError
 from app.providers.gemini_stt import STTProviderError
+from app.providers.llm_routing import resolve_llm_execution_plan
 from app.providers.local_whisper_stt import DEFAULT_WHISPER_MODEL, LocalWhisperSTTProvider
 from app.providers.onnx_jp_bert import (
     OnnxJapaneseDebertaEngine,
@@ -36,11 +37,11 @@ from app.providers.openai_compatible_llm import (
     OLLAMA_DEFAULT_BASE_URL,
     OpenAICompatibleLLMProvider,
 )
+from app.providers.streaming_turn_parser import active_first_clause_callback
 from app.providers.stt_noise_filter import resolve_stt_language
 from app.providers.tts_errors import TTSProviderError
 from app.storage.custom_asset_store import CustomAssetStore
-from app.storage.database import DatabaseManager
-from app.storage.migrations import run_migrations
+from app.storage.database import DatabaseManager, ensure_db_migrated
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
 
 
@@ -99,7 +100,7 @@ class LocalAccessStrategy:
         preferred_id: str,
     ) -> ProviderProfileRecord | None:
         async with self._db_manager.get_connection() as conn:
-            await run_migrations(conn)
+            await ensure_db_migrated(self._db_manager, conn)
             repo = ProviderProfileRepository(conn)
             profiles = await repo.list_by_capability(capability.value)
             local_profiles = [p for p in profiles if p.access_mode == AIAccessMode.LOCAL.value]
@@ -162,10 +163,17 @@ class LocalAccessStrategy:
         raw_sys = request.payload.get("system_instruction")
         system_instruction = str(raw_sys) if isinstance(raw_sys, str) else None
 
+        plan = resolve_llm_execution_plan(
+            provider="ollama",
+            model_id=profile.model_id,
+            extra_config=profile.extra_config_json,
+            prompt=prompt,
+            context=context,
+        )
         try:
             adapter = OpenAICompatibleLLMProvider(
                 provider_id="ollama",
-                model_id=profile.model_id,
+                model_id=plan.effective_model_id,
                 base_url=safe_base_url,
                 api_key=None,
                 client=self._http_client if self._transport is None else None,
@@ -175,6 +183,8 @@ class LocalAccessStrategy:
                 prompt=prompt,
                 context=context,
                 system_instruction=system_instruction,
+                on_first_clause=active_first_clause_callback.get(),
+                reasoning_effort_override=plan.reasoning_effort_override,
             )
         except LLMProviderError as exc:
             return self._error_result(AICapability.LLM, exc.error_code, exc.message)
@@ -185,7 +195,8 @@ class LocalAccessStrategy:
             data={
                 "assistant_turn": turn.model_dump(mode="json"),
                 "provider": profile.provider,
-                "model_id": profile.model_id,
+                "model_id": plan.effective_model_id,
+                "llm_lane": plan.lane,
             },
             route_used=AIAccessMode.LOCAL,
         )

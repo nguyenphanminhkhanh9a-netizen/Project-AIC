@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { resolveCharacterShortName } from '../lib/characterDisplay';
-import type { VoicePipelineState } from '../lib/types';
+import type { LlmLane, VoicePipelineState } from '../lib/types';
 import { IconKeyboard, IconMic, IconMicOff, IconX } from './Icons';
 
 export interface StageSubtitleStripProps {
@@ -11,6 +11,7 @@ export interface StageSubtitleStripProps {
   lastUserMessage?: string | null;
   isSpeakingAudio?: boolean;
   isThinking?: boolean;
+  thinkingLane?: LlmLane | null;
   handsFreeEnabled?: boolean;
   isSystemMicMuted?: boolean;
   voiceState?: VoicePipelineState;
@@ -32,6 +33,7 @@ function resolveCompanionStatus(
   voiceState: VoicePipelineState,
   isThinking: boolean,
   isSpeakingAudio: boolean,
+  thinkingLane: LlmLane | null,
 ): string | null {
   if (voiceState === 'hearing_speech') {
     return 'Đang nghe bạn nói…';
@@ -40,7 +42,7 @@ function resolveCompanionStatus(
     return 'Đang nhận diện…';
   }
   if (isThinking) {
-    return 'Đang suy nghĩ…';
+    return thinkingLane === 'deep' ? 'Đang suy nghĩ kỹ hơn…' : 'Đang suy nghĩ…';
   }
   if (isSpeakingAudio) {
     return 'Đang nói…';
@@ -67,6 +69,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
   lastUserMessage = null,
   isSpeakingAudio = false,
   isThinking = false,
+  thinkingLane = null,
   handsFreeEnabled = false,
   isSystemMicMuted = false,
   voiceState = 'off',
@@ -93,7 +96,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
 
   const shortName = resolveCharacterShortName(characterDisplayName);
   const waveActive = isSpeakingAudio || voiceState === 'hearing_speech';
-  const statusText = resolveCompanionStatus(voiceState, isThinking, isSpeakingAudio);
+  const statusText = resolveCompanionStatus(voiceState, isThinking, isSpeakingAudio, thinkingLane);
   const ringScale = 1 + Math.min(0.35, micLevel * 0.35);
 
   const cancelPulse = useCallback(() => {

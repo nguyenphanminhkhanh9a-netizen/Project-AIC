@@ -1,11 +1,17 @@
 import React, { useState } from 'react';
-import type { DialogueHistoryEntry, TurnLatencyMetrics, VoicePipelineState } from '../lib/types';
+import type {
+  DialogueHistoryEntry,
+  LlmLane,
+  TurnLatencyMetrics,
+  VoicePipelineState,
+} from '../lib/types';
 
 interface VisualNovelDialogueBoxProps {
   characterDisplayName: string;
   dialogueJa: string;
   dialogueVi: string;
   isThinking: boolean;
+  thinkingLane?: LlmLane | null;
   isSpeakingAudio?: boolean;
   isMuted?: boolean;
   handsFreeEnabled?: boolean;
@@ -64,6 +70,7 @@ function resolveVoiceStatusLabel(
   isThinking: boolean,
   isSpeakingAudio: boolean,
   shortName: string,
+  thinkingLane: LlmLane | null,
 ): string | null {
   if (voiceState === 'hearing_speech') {
     return 'Đang nghe bạn nói…';
@@ -72,7 +79,9 @@ function resolveVoiceStatusLabel(
     return 'Đang nhận diện giọng nói…';
   }
   if (isThinking) {
-    return `${shortName} đang suy nghĩ…`;
+    return thinkingLane === 'deep'
+      ? `${shortName} đang suy nghĩ kỹ hơn…`
+      : `${shortName} đang suy nghĩ…`;
   }
   if (isSpeakingAudio) {
     return `${shortName} đang nói…`;
@@ -88,6 +97,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
   dialogueJa,
   dialogueVi,
   isThinking,
+  thinkingLane = null,
   isSpeakingAudio = false,
   isMuted = false,
   handsFreeEnabled = false,
@@ -113,6 +123,7 @@ export const VisualNovelDialogueBox: React.FC<VisualNovelDialogueBoxProps> = ({
     isThinking,
     isSpeakingAudio,
     shortName,
+    thinkingLane,
   );
   const latencyLabel = formatLatencyBadge(lastTurnLatency);
   const waveActive = isSpeakingAudio || voiceState === 'hearing_speech';

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -174,6 +175,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     with contextlib.suppress(Exception):
                         cached_provider.unload()
             onnx_cache.clear()
+        onnx_preview_cache = getattr(app.state, "onnx_preview_provider_cache", None)
+        if isinstance(onnx_preview_cache, dict):
+            for cached_provider in list(onnx_preview_cache.values()):
+                if hasattr(cached_provider, "unload"):
+                    with contextlib.suppress(Exception):
+                        cached_provider.unload()
+            onnx_preview_cache.clear()
+        onnx_preview_wav_cache = getattr(app.state, "onnx_preview_wav_cache", None)
+        if isinstance(onnx_preview_wav_cache, OrderedDict):
+            onnx_preview_wav_cache.clear()
         onnx_bert_downloader = getattr(app.state, "onnx_bert_downloader", None)
         if isinstance(onnx_bert_downloader, OnnxDebertaDownloader):
             await onnx_bert_downloader.shutdown()
@@ -181,6 +192,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if isinstance(onnx_bert_engine, OnnxJapaneseDebertaEngine):
             with contextlib.suppress(Exception):
                 onnx_bert_engine.unload()
+        onnx_preview_bert_engine = getattr(app.state, "onnx_preview_bert_engine", None)
+        if isinstance(onnx_preview_bert_engine, OnnxJapaneseDebertaEngine):
+            with contextlib.suppress(Exception):
+                onnx_preview_bert_engine.unload()
+            app.state.onnx_preview_bert_engine = None
         audio_store = getattr(app.state, "audio_store", None)
         if isinstance(audio_store, EphemeralAudioStore):
             audio_store.clear()
@@ -212,7 +228,10 @@ def create_app() -> FastAPI:
     application.state.auto_warmup_onnx_on_boot = True
     application.state.onnx_warmup_task = None
     application.state.onnx_tts_cache = {}
+    application.state.onnx_preview_provider_cache = {}
+    application.state.onnx_preview_wav_cache = OrderedDict()
     application.state.onnx_bert_engine = OnnxJapaneseDebertaEngine()
+    application.state.onnx_preview_bert_engine = None
     application.state.onnx_bert_downloader = None
     application.state.resolve_provider_dns = True
     application.state.proactive_tick_interval_seconds = 30.0

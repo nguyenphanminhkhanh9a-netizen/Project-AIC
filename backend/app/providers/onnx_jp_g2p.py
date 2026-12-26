@@ -798,6 +798,126 @@ def _katakana_to_phonemes(yomi: str, prev_vowel: str | None) -> list[str]:
     return phonemes
 
 
+_SINGLE_LATIN_LETTER_KATA: dict[str, str] = {
+    "a": "エー",
+    "b": "ビー",
+    "c": "シー",
+    "d": "ディー",
+    "e": "イー",
+    "f": "エフ",
+    "g": "ジー",
+    "h": "エイチ",
+    "i": "アイ",
+    "j": "ジェー",
+    "k": "ケー",
+    "l": "エル",
+    "m": "エム",
+    "n": "エヌ",
+    "o": "オー",
+    "p": "ピー",
+    "q": "キュー",
+    "r": "アール",
+    "s": "エス",
+    "t": "ティー",
+    "u": "ユー",
+    "v": "ブイ",
+    "w": "ダブリュー",
+    "x": "エックス",
+    "y": "ワイ",
+    "z": "ゼット",
+}
+
+_COMMON_TWO_LETTER_ENGLISH: frozenset[str] = frozenset(
+    {
+        "am",
+        "an",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "go",
+        "he",
+        "hi",
+        "if",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "no",
+        "of",
+        "ok",
+        "on",
+        "or",
+        "so",
+        "to",
+        "up",
+        "us",
+        "we",
+    }
+)
+
+_MATH_TRIGGER_RE = re.compile(r"[+＋=＝×÷]|(?<![A-Za-z])[A-Za-z](?![A-Za-z])")
+_MATH_OP_RE = re.compile(r"(?<=[\dA-Za-z\s])([+＋=＝×÷])|([+＋=＝×÷])(?=[\dA-Za-z\s])")
+_MATH_TWO_LETTER_RE = re.compile(
+    r"(?<![A-Za-z])([a-z]{2})(?![A-Za-z])"
+)
+_STANDALONE_SINGLE_LATIN_RE = re.compile(
+    r"(?<![A-Za-z])([A-Za-z])(?![A-Za-z])"
+)
+_MATH_OP_KATA_MAP: dict[str, str] = {
+    "+": " プラス ",
+    "＋": " プラス ",
+    "=": " イコール ",
+    "＝": " イコール ",
+    "×": " かける ",
+    "÷": " わる ",
+}
+_MATH_NEAR_OP_WORDS = ("プラス", "イコール", "かける", "わる")
+
+
+def normalize_math_expressions_for_jp(text: str) -> str:
+    """Convert math operators and isolated algebraic variables to Katakana readings."""
+    if not text or not _MATH_TRIGGER_RE.search(text):
+        return text
+
+    def _replace_op(match: re.Match[str]) -> str:
+        op = match.group(1) or match.group(2)
+        return _MATH_OP_KATA_MAP.get(op, op)
+
+    out = _MATH_OP_RE.sub(_replace_op, text)
+
+    def _replace_two_letter(match: re.Match[str]) -> str:
+        pair = match.group(1)
+        if pair in _COMMON_TWO_LETTER_ENGLISH:
+            return pair
+        before = out[max(0, match.start() - 6) : match.start()]
+        after = out[match.end() : min(len(out), match.end() + 6)]
+        near_math = (
+            any(w in before or w in after for w in _MATH_NEAR_OP_WORDS)
+            or bool(re.search(r"\d", before))
+            or bool(re.search(r"\d", after))
+        )
+        if not near_math:
+            return pair
+        return f" {_SINGLE_LATIN_LETTER_KATA[pair[0]]} {_SINGLE_LATIN_LETTER_KATA[pair[1]]} "
+
+    out = _MATH_TWO_LETTER_RE.sub(_replace_two_letter, out)
+
+    def _replace_single(match: re.Match[str]) -> str:
+        ch = match.group(1)
+        before_tail = out[max(0, match.start() - 4) : match.start()]
+        after_head = out[match.end() : min(len(out), match.end() + 4)]
+        # Leave single letters that belong to an English phrase (e.g. "a song", "I am") alone.
+        if re.search(r"[A-Za-z]{2,}\s+$", before_tail) or re.match(r"^\s+[A-Za-z]{2,}", after_head):
+            return ch
+        return f" {_SINGLE_LATIN_LETTER_KATA[ch.lower()]} "
+
+    out = _STANDALONE_SINGLE_LATIN_RE.sub(_replace_single, out)
+    return _WHITESPACE_RE.sub(" ", out).strip()
+
+
 def g2p_jp_sbv2(text: str, pyopenjtalk_mod: Any) -> tuple[str, list[str], list[int], list[int]]:
     """Run punctuation-preserving Japanese G2P compatible with Style-Bert-VITS2 JP-Extra.
 
@@ -805,6 +925,7 @@ def g2p_jp_sbv2(text: str, pyopenjtalk_mod: Any) -> tuple[str, list[str], list[i
       - `len(phones) == len(tones) == sum(word2ph)`
       - `len(word2ph) == len(clean_text) + 2`
     """
+    text = normalize_math_expressions_for_jp(text)
     norm_text = normalize_jp_text(text)
     if not norm_text:
         raise TTSProviderError(

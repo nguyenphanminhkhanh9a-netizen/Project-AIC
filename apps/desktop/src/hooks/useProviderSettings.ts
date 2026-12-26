@@ -118,7 +118,12 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   );
   const [supportedModels, setSupportedModels] = useState<Record<string, string[]>>({
     gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
-    groq: ['llama-3.3-70b-versatile', 'qwen/qwen3-32b', 'llama-3.1-8b-instant'],
+    groq: [
+      'llama-3.3-70b-versatile',
+      'openai/gpt-oss-120b',
+      'qwen/qwen3-32b',
+      'llama-3.1-8b-instant',
+    ],
     openrouter: [
       'meta-llama/llama-3.3-70b-instruct:free',
       'google/gemma-3-27b-it:free',
@@ -305,6 +310,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
 
       setIsSubmitting(true);
       setFeedback(null);
+      const existingExtra =
+        profiles.find((p) => p.profile_id === profileId)?.extra_config ?? {};
       try {
         const saved = await client.upsertProviderProfile({
           profile_id: profileId,
@@ -314,7 +321,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
           access_mode: accessMode,
           ...(baseUrl && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
           disclosure_accepted: accessMode === 'local' ? true : disclosureAccepted,
-          extra_config: { ...(extraConfig ?? {}), llm_active: true },
+          extra_config: { ...existingExtra, ...(extraConfig ?? {}), llm_active: true },
           ...(accessMode === 'byok_direct' && trimmedKey.length > 0 ? { api_key: trimmedKey } : {}),
         });
         upsertLocalProfile(saved);
@@ -340,7 +347,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         setIsSubmitting(false);
       }
     },
-    [client, upsertLocalProfile],
+    [client, profiles, upsertLocalProfile],
   );
 
   const saveModelOnly = useCallback(
@@ -351,6 +358,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       baseUrl,
       modelId,
       disclosureAccepted,
+      extraConfig,
     }: {
       profileId: string;
       provider?: LlmBrainProvider;
@@ -358,6 +366,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       baseUrl?: string;
       modelId: string;
       disclosureAccepted: boolean;
+      extraConfig?: Record<string, unknown>;
     }): Promise<boolean> => {
       if (!client) {
         setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
@@ -370,6 +379,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       }
       setIsSubmitting(true);
       setFeedback(null);
+      const existingExtra =
+        profiles.find((p) => p.profile_id === profileId)?.extra_config ?? {};
       try {
         const saved = await client.upsertProviderProfile({
           profile_id: profileId,
@@ -379,7 +390,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
           access_mode: accessMode,
           ...(baseUrl && baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
           disclosure_accepted: accessMode === 'local' ? true : disclosureAccepted,
-          extra_config: { llm_active: true },
+          extra_config: { ...existingExtra, ...(extraConfig ?? {}), llm_active: true },
         });
         upsertLocalProfile(saved);
         setFeedback({
@@ -398,7 +409,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         setIsSubmitting(false);
       }
     },
-    [client, upsertLocalProfile],
+    [client, profiles, upsertLocalProfile],
   );
 
   const refreshAvailableModels = useCallback(

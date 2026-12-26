@@ -86,6 +86,12 @@ class EphemeralAudioStore:
         self._clips.move_to_end(audio_id)
         return clip
 
+    def delete(self, audio_id: str) -> None:
+        """Remove a single audio clip by ID immediately if present."""
+        removed = self._clips.pop(audio_id, None)
+        if removed is not None:
+            self._total_bytes = max(0, self._total_bytes - len(removed.data))
+
     def clear(self) -> None:
         """Zero/drop all stored ephemeral audio clips immediately."""
         self._clips.clear()

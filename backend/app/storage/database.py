@@ -13,12 +13,23 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 
 from app.core.config import settings
+from app.storage.migrations import run_migrations
 
 logger = logging.getLogger("project_aic.storage")
+
+
+async def ensure_db_migrated(db_mgr: Any, conn: aiosqlite.Connection) -> None:
+    """Run migrations once per file-backed DatabaseManager, with fallback for test doubles."""
+    ensure_fn = getattr(db_mgr, "ensure_migrated", None)
+    if callable(ensure_fn):
+        await ensure_fn(conn)
+    else:
+        await run_migrations(conn)
 
 
 class DatabaseManager:
@@ -36,6 +47,40 @@ class DatabaseManager:
             # Ensure runtime storage directory exists
             path.parent.mkdir(parents=True, exist_ok=True)
             self._resolved_path = str(path)
+        self._migrated_file_identity: tuple[str, int, int, int] | None = None
+
+    async def ensure_migrated(self, conn: aiosqlite.Connection) -> int:
+        """Run schema migrations once per file identity; always migrate `:memory:`."""
+        if self._is_memory:
+            return await run_migrations(conn)
+        path = Path(self._resolved_path)
+        try:
+            st = path.stat()
+            identity = (
+                self._resolved_path,
+                st.st_dev,
+                st.st_ino,
+                int(getattr(st, "st_birthtime_ns", 0)),
+            )
+            if st.st_size > 0 and self._migrated_file_identity == identity:
+                return 0
+        except OSError:
+            pass
+        applied = await run_migrations(conn)
+        try:
+            st_after = path.stat()
+            if st_after.st_size > 0:
+                self._migrated_file_identity = (
+                    self._resolved_path,
+                    st_after.st_dev,
+                    st_after.st_ino,
+                    int(getattr(st_after, "st_birthtime_ns", 0)),
+                )
+            else:
+                self._migrated_file_identity = None
+        except OSError:
+            self._migrated_file_identity = None
+        return applied
 
     @property
     def db_path(self) -> str:

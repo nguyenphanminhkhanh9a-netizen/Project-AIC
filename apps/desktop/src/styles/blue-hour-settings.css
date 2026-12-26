@@ -880,6 +880,44 @@
   color: var(--text-primary);
 }
 
+.bh-segmented-track {
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.03);
+  flex-wrap: nowrap;
+}
+
+.bh-segmented-track .bh-segmented-btn {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.bh-segmented-track .bh-segmented-btn.active {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(236, 239, 244, 0.24);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.bh-brain-model-select {
+  width: 272px;
+  max-width: 100%;
+}
+
+.bh-brain-model-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 2px 0 14px;
+  border-bottom: 1px solid var(--bh-line-soft);
+}
+
 /* ── Collapsible Advanced Sections (Kieu N2 Pill + 1.5px Left Guide) ───── */
 .bh-advanced-details {
   border: 0;

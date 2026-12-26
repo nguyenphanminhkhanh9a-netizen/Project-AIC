@@ -175,6 +175,7 @@ export function App() {
     dialogueJa,
     dialogueVi,
     isThinking,
+    thinkingLane,
     isSpeakingAudio,
     isMuted,
     lastTurnLatency,
@@ -807,6 +808,7 @@ export function App() {
             lastUserMessage={lastUserMessage}
             isSpeakingAudio={isSpeakingAudio}
             isThinking={isThinking}
+            thinkingLane={thinkingLane}
             handsFreeEnabled={handsFreeEnabled}
             isSystemMicMuted={handsFreeEnabled && (audioOutput.isOsMicMuted || isTrackMuted)}
             voiceState={voiceState}
@@ -1073,6 +1075,7 @@ export function App() {
             spriteUrl={spriteUrl}
             dialogueVi={dialogueVi}
             isThinking={isThinking}
+            thinkingLane={thinkingLane}
             isSpeakingAudio={isSpeakingAudio}
             isMuted={isMuted}
             voiceState={voiceState}

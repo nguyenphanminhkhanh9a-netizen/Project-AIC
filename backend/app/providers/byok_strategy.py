@@ -23,10 +23,11 @@ from app.providers.gemini import validate_provider_base_url
 from app.providers.gemini_llm import GeminiLLMProvider, LLMProviderError
 from app.providers.gemini_stt import GeminiSTTProvider, STTProviderError
 from app.providers.groq_stt import DEFAULT_GROQ_STT_MODEL, GroqWhisperSTTProvider
+from app.providers.llm_routing import resolve_llm_execution_plan
 from app.providers.openai_compatible_llm import OpenAICompatibleLLMProvider
+from app.providers.streaming_turn_parser import active_first_clause_callback
 from app.providers.stt_noise_filter import resolve_stt_language
-from app.storage.database import DatabaseManager
-from app.storage.migrations import run_migrations
+from app.storage.database import DatabaseManager, ensure_db_migrated
 from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
 
 BYOK_LLM_PROVIDERS: frozenset[str] = frozenset({"gemini", "groq", "openrouter"})
@@ -79,7 +80,7 @@ class ByokDirectStrategy:
 
     async def _load_active_profile(self, capability: AICapability) -> ProviderProfileRecord | None:
         async with self._db_manager.get_connection() as conn:
-            await run_migrations(conn)
+            await ensure_db_migrated(self._db_manager, conn)
             repo = ProviderProfileRepository(conn)
             profiles = await repo.list_by_capability(capability.value)
             if not profiles:
@@ -132,7 +133,7 @@ class ByokDirectStrategy:
 
     async def _find_groq_llm_credential_ref(self) -> str | None:
         async with self._db_manager.get_connection() as conn:
-            await run_migrations(conn)
+            await ensure_db_migrated(self._db_manager, conn)
             repo = ProviderProfileRepository(conn)
             profiles = await repo.list_by_capability(AICapability.LLM.value)
             for item in profiles:
@@ -298,29 +299,95 @@ class ByokDirectStrategy:
         raw_sys = request.payload.get("system_instruction")
         system_instruction = str(raw_sys) if isinstance(raw_sys, str) else None
 
+        plan = resolve_llm_execution_plan(
+            provider=profile.provider,
+            model_id=profile.model_id,
+            extra_config=profile.extra_config_json,
+            prompt=prompt,
+            context=context,
+        )
+        effective_model_id = plan.effective_model_id
+        first_clause_cb = active_first_clause_callback.get()
+
         try:
             if profile.provider == "gemini":
-                adapter: GeminiLLMProvider | OpenAICompatibleLLMProvider = GeminiLLMProvider(
-                    api_key=secret,
-                    model_id=profile.model_id,
-                    base_url=safe_base_url,
-                    client=self._http_client if self._transport is None else None,
-                    transport=self._transport,
-                )
+                try:
+                    gemini_adapter = GeminiLLMProvider(
+                        api_key=secret,
+                        model_id=effective_model_id,
+                        base_url=safe_base_url,
+                        client=self._http_client if self._transport is None else None,
+                        transport=self._transport,
+                    )
+                    turn = await gemini_adapter.generate_turn(
+                        prompt=prompt,
+                        context=context,
+                        system_instruction=system_instruction,
+                        on_first_clause=first_clause_cb,
+                        thinking_budget=plan.thinking_budget,
+                    )
+                except LLMProviderError as exc:
+                    if (
+                        exc.error_code == "model_not_found"
+                        and effective_model_id != profile.model_id
+                    ):
+                        effective_model_id = profile.model_id
+                        fallback_gemini = GeminiLLMProvider(
+                            api_key=secret,
+                            model_id=effective_model_id,
+                            base_url=safe_base_url,
+                            client=self._http_client if self._transport is None else None,
+                            transport=self._transport,
+                        )
+                        turn = await fallback_gemini.generate_turn(
+                            prompt=prompt,
+                            context=context,
+                            system_instruction=system_instruction,
+                            on_first_clause=None,
+                            thinking_budget=plan.thinking_budget,
+                        )
+                    else:
+                        raise
             else:
-                adapter = OpenAICompatibleLLMProvider(
-                    provider_id=profile.provider,
-                    api_key=secret,
-                    model_id=profile.model_id,
-                    base_url=safe_base_url,
-                    client=self._http_client if self._transport is None else None,
-                    transport=self._transport,
-                )
-            turn = await adapter.generate_turn(
-                prompt=prompt,
-                context=context,
-                system_instruction=system_instruction,
-            )
+                try:
+                    oai_adapter = OpenAICompatibleLLMProvider(
+                        provider_id=profile.provider,
+                        api_key=secret,
+                        model_id=effective_model_id,
+                        base_url=safe_base_url,
+                        client=self._http_client if self._transport is None else None,
+                        transport=self._transport,
+                    )
+                    turn = await oai_adapter.generate_turn(
+                        prompt=prompt,
+                        context=context,
+                        system_instruction=system_instruction,
+                        on_first_clause=first_clause_cb,
+                        reasoning_effort_override=plan.reasoning_effort_override,
+                    )
+                except LLMProviderError as exc:
+                    if (
+                        exc.error_code == "model_not_found"
+                        and effective_model_id != profile.model_id
+                    ):
+                        effective_model_id = profile.model_id
+                        fallback_oai = OpenAICompatibleLLMProvider(
+                            provider_id=profile.provider,
+                            api_key=secret,
+                            model_id=effective_model_id,
+                            base_url=safe_base_url,
+                            client=self._http_client if self._transport is None else None,
+                            transport=self._transport,
+                        )
+                        turn = await fallback_oai.generate_turn(
+                            prompt=prompt,
+                            context=context,
+                            system_instruction=system_instruction,
+                            on_first_clause=None,
+                            reasoning_effort_override=plan.reasoning_effort_override,
+                        )
+                    else:
+                        raise
         except LLMProviderError as exc:
             return self._error_result(request.capability, exc.error_code, exc.message)
         finally:
@@ -332,7 +399,8 @@ class ByokDirectStrategy:
             data={
                 "assistant_turn": turn.model_dump(mode="json"),
                 "provider": profile.provider,
-                "model_id": profile.model_id,
+                "model_id": effective_model_id,
+                "llm_lane": plan.lane,
             },
             route_used=AIAccessMode.BYOK_DIRECT,
         )
