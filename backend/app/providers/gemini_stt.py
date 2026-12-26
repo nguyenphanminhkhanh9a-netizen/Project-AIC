@@ -276,16 +276,27 @@ class GeminiSTTProvider:
                     if "thinking" in body_text or "thinkinglevel" in body_text:
                         request_body["generationConfig"].pop("thinkingConfig", None)
                         thinking_fallback_used = True
-                        response = await client.post(
-                            target_url,
-                            headers={
-                                "x-goog-api-key": self._api_key,
-                                "Content-Type": "application/json",
-                                "Accept": "application/json",
-                            },
-                            json=request_body,
-                            timeout=httpx.Timeout(self._timeout_seconds),
-                        )
+                        try:
+                            response = await client.post(
+                                target_url,
+                                headers={
+                                    "x-goog-api-key": self._api_key,
+                                    "Content-Type": "application/json",
+                                    "Accept": "application/json",
+                                },
+                                json=request_body,
+                                timeout=httpx.Timeout(self._timeout_seconds),
+                            )
+                        except httpx.TimeoutException:
+                            return None, STTProviderError(
+                                "network_error",
+                                "Kết nối STT tới Google Gemini API bị quá thời gian chờ (timeout).",
+                            )
+                        except httpx.RequestError:
+                            return None, STTProviderError(
+                                "network_error",
+                                "Không thể kết nối mạng tới Google Gemini STT.",
+                            )
                 if (
                     response.status_code in _TRANSIENT_HTTP_STATUSES
                     and attempt < self._max_retries

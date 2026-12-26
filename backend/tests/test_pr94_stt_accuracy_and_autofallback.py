@@ -153,6 +153,26 @@ async def test_gemini_stt_thinking_minimal_and_400_fallback() -> None:
         await p404.transcribe(wav, language="vi", mime_type="audio/wav", duration_ms=1000)
     assert exc_info.value.error_code == "model_not_found"
 
+    # Timeout during HTTP 400 thinkingConfig fallback maps cleanly to STTProviderError("network_error")
+    fb_calls = 0
+
+    def handler_fb_timeout(_request: httpx.Request) -> httpx.Response:
+        nonlocal fb_calls
+        fb_calls += 1
+        if fb_calls == 1:
+            return httpx.Response(400, json={"error": {"message": "Unknown field thinkingLevel"}})
+        raise httpx.ReadTimeout("fallback timeout")
+
+    p_fb_timeout = GeminiSTTProvider(
+        api_key="AIzaFakeTest",
+        model_id=DEFAULT_GEMINI_STT_MODEL,
+        transport=httpx.MockTransport(handler_fb_timeout),
+    )
+    with pytest.raises(STTProviderError) as fb_exc:
+        await p_fb_timeout.transcribe(wav, language=None, mime_type="audio/wav", duration_ms=1000)
+    assert fb_exc.value.error_code == "network_error"
+    assert fb_calls == 2
+
 
 # ---------------------------------------------------------------------------
 # 2. ByokDirectStrategy: 404 recovery, shared Gemini key, 429/timeout failover
