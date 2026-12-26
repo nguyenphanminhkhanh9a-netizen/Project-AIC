@@ -313,13 +313,21 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
     await waitFor(
       () => {
         expect(wsInstances.length).toBeGreaterThan(0);
-        expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+        expect(screen.getByRole('button', { name: /Micro tự động: TẮT/i })).toBeTruthy();
       },
       { timeout: 4000 },
     );
     expect(screen.queryByText(/rảnh tay/i)).toBeNull();
 
-    // User can manually turn Micro tự động OFF and it stays OFF (auto-start only runs once)
+    // User manually enables Micro tự động
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Micro tự động: TẮT/i }));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+    });
+
+    // User can manually turn Micro tự động OFF and it stays OFF
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Micro tự động: BẬT/i }));
     });
@@ -520,10 +528,16 @@ describe('VoiceActivityDetector & Hands-Free Voice Pipeline (M2 Task 2.1)', () =
     await waitFor(
       () => {
         expect(wsInstances.length).toBeGreaterThan(0);
-        expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+        expect(screen.getByRole('button', { name: /Micro tự động: TẮT/i })).toBeTruthy();
       },
       { timeout: 4000 },
     );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Micro tự động: TẮT/i }));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+    });
 
     // First utterance -> enters transcribing (pending fetch)
     currentRms = 0.1;

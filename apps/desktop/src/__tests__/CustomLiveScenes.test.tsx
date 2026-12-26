@@ -6,7 +6,9 @@ import { BlueHourRightPanel } from '../components/BlueHourRightPanel';
 import { CharactersPanel } from '../components/CharactersPanel';
 import { CompanionStage } from '../components/CompanionStage';
 import { FloatingLeftDock } from '../components/FloatingLeftDock';
-import { ACTIVE_CUSTOM_SCENE_KEY, useCustomScenes } from '../hooks/useCustomScenes';
+import { ACTIVE_CUSTOM_SCENE_KEY, ACTIVE_SCENE_PRESET_KEY, useCustomScenes } from '../hooks/useCustomScenes';
+import { useSidecarSession } from '../hooks/useSidecarSession';
+import * as tauriBridge from '../lib/tauriBridge';
 import type { CharacterSummary, CustomSceneEntry, SidecarConnectionInfo } from '../lib/types';
 
 const MOCK_CONNECTION: SidecarConnectionInfo = {
@@ -444,5 +446,242 @@ describe('PR #87 Custom Static & Live Scenes', () => {
     expect(within(section).queryByRole('button', { name: 'Xoá hình nền Đêm mưa cao tầng' })).toBeNull();
     expect(within(section).getByRole('button', { name: 'Cảnh người dùng' })).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: 'Xoá hình nền Cảnh người dùng' })).toBeInTheDocument();
+  });
+
+  it('hydrates scene preference from SQLite API and persists preset/custom changes via PUT', async () => {
+    const onHydratePresetScene = vi.fn();
+    const putCalls: Array<Record<string, unknown>> = [];
+
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-pref');
+    URL.revokeObjectURL = vi.fn();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/scenes') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify({ scenes: [VIDEO_SCENE] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/v1/scenes/preference') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          JSON.stringify({
+            preset_scene: 'cozy_study',
+            custom_scene_id: VIDEO_SCENE.scene_id,
+            live_motion_enabled: false,
+            has_saved_preference: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/v1/scenes/preference') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putCalls.push(body);
+        return new Response(
+          JSON.stringify({
+            preset_scene: body.preset_scene ?? 'cozy_study',
+            custom_scene_id: body.custom_scene_id ?? null,
+            live_motion_enabled: body.live_motion_enabled ?? false,
+            has_saved_preference: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(new Blob(['ok']), { status: 200 });
+    });
+
+    const { result } = renderHook(() => useCustomScenes(MOCK_CONNECTION, { onHydratePresetScene }));
+    await waitFor(() => {
+      expect(result.current.customScenes).toHaveLength(1);
+      expect(result.current.activeCustomSceneId).toBe(VIDEO_SCENE.scene_id);
+      expect(result.current.liveSceneMotionEnabled).toBe(false);
+    });
+    expect(onHydratePresetScene).toHaveBeenCalledWith('cozy_study');
+
+    act(() => {
+      result.current.persistPresetScene('sunset_warm');
+    });
+    await waitFor(() => {
+      expect(putCalls.some((p) => p.preset_scene === 'sunset_warm' && p.custom_scene_id === null)).toBe(true);
+    });
+
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  });
+
+  it('ignores visual.state default scene overwrite when envelope carries a turn_id', async () => {
+    window.localStorage.setItem(ACTIVE_SCENE_PRESET_KEY, 'sunset_warm');
+
+    class MockWebSocket {
+      static instances: MockWebSocket[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readyState = 1;
+      constructor(public url: string) {
+        MockWebSocket.instances.push(this);
+        queueMicrotask(() => this.onopen?.());
+      }
+      send(): void {}
+      close(): void {
+        this.readyState = 3;
+      }
+    }
+
+    vi.spyOn(tauriBridge, 'getSidecarStatus').mockResolvedValue({
+      state: 'ready',
+      host: '127.0.0.1',
+      port: 18765,
+      version: '0.5.0',
+    });
+    vi.spyOn(tauriBridge, 'getSidecarConnection').mockResolvedValue(MOCK_CONNECTION);
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-sprite');
+    URL.revokeObjectURL = vi.fn();
+
+    const fullChar = {
+      character_id: 'miku_nakano',
+      display_name: 'Nakano Miku',
+      schema_version: '1.0',
+      default_locale: 'ja-JP',
+      default_outfit: 'school_uniform',
+      description: 'Third sister',
+      default_asset_id: 'miku_core_idle_neutral',
+      asset_count: 1,
+      outfits: ['school_uniform'],
+      fallbacks: {
+        default_asset_id: 'miku_core_idle_neutral',
+        emotion_fallbacks: {},
+        state_fallbacks: {},
+      },
+      assets: [
+        {
+          asset_id: 'miku_core_idle_neutral',
+          path: 'assets/core/idle_neutral.webp',
+          format: 'webp',
+          state: 'idle',
+          emotion: 'neutral',
+          intensity: 0.5,
+          outfit: 'school_uniform',
+          pose: 'standing',
+          action: 'idle',
+          asset_type: 'sprite_full',
+          is_core: true,
+          status: 'ready',
+          tags: [],
+          priority: 100,
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/health')) {
+          return new Response(
+            JSON.stringify({ status: 'ok', version: '0.5.0', environment: 'test' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/api/v1/config') || url.endsWith('/api/v1/config/public')) {
+          return new Response(
+            JSON.stringify({
+              version: '0.5.0',
+              environment: 'test',
+              default_output_language: 'ja-JP',
+              default_subtitle_languages: ['vi-VN'],
+              ai_access_mode: 'byok_direct',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/api/v1/characters/active')) {
+          return new Response(
+            JSON.stringify({ character_id: 'miku_nakano', character: fullChar }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.endsWith('/api/v1/characters')) {
+          return new Response(
+            JSON.stringify({
+              total: 1,
+              active_character_id: 'miku_nakano',
+              characters: [fullChar],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (url.includes('/api/v1/conversations')) {
+          return new Response(JSON.stringify({ conversations: [], total: 0 }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(new Blob(['ok']), { status: 200 });
+      }),
+    );
+
+    const { result, unmount } = renderHook(() => useSidecarSession({ enableAudioPlayback: false }));
+    await waitFor(() => {
+      expect(result.current.activeScene).toBe('sunset_warm');
+      expect(MockWebSocket.instances.length).toBeGreaterThan(0);
+    });
+
+    const ws = MockWebSocket.instances[0];
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({
+          schema_version: '1.0',
+          type: 'visual.state',
+          conversation_id: 'conv-1',
+          turn_id: 'turn-123',
+          payload: {
+            character_id: 'miku_nakano',
+            state: 'idle',
+            emotion: 'happy',
+            scene: 'default',
+            effects: [],
+            transition_ms: 200,
+          },
+        }),
+      });
+    });
+
+    // Turn-scoped default scene from AI must NOT reset user's persisted sunset_warm
+    expect(result.current.activeScene).toBe('sunset_warm');
+
+    // Explicit non-turn visual.state (user command) CAN reset to default
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({
+          schema_version: '1.0',
+          type: 'visual.state',
+          conversation_id: 'conv-1',
+          turn_id: null,
+          payload: {
+            character_id: 'miku_nakano',
+            state: 'idle',
+            emotion: 'neutral',
+            scene: 'default',
+            effects: [],
+            transition_ms: 200,
+          },
+        }),
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.activeScene).toBe('default');
+    });
+
+    unmount();
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    vi.unstubAllGlobals();
   });
 });

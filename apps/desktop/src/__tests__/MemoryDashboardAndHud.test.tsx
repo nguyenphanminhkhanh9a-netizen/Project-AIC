@@ -555,8 +555,9 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
         within(memPanel).getByText(/Thích uống matcha latte ít đường vào buổi chiều/),
       ).toBeInTheDocument();
       expect(within(memPanel).getByText(/Đang ôn thi JLPT N2 trong năm nay/)).toBeInTheDocument();
-      expect(within(memPanel).getByText('18')).toBeInTheDocument();
-      expect(within(memPanel).getByText('trò chuyện')).toBeInTheDocument();
+      const turnsStat = within(memPanel).getByText('trò chuyện').closest('.mem-journey-stat');
+      expect(turnsStat).not.toBeNull();
+      expect(within(turnsStat as HTMLElement).getByText('18')).toBeInTheDocument();
     });
 
     // Ensure Bond Lv and legacy M2 static fallbacks are completely gone
@@ -812,7 +813,9 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
     await user.click(screen.getByRole('button', { name: 'Ký ức' }));
     const panel = await screen.findByLabelText('Ký ức & Hồ sơ Quan hệ');
     await waitFor(() => {
-      expect(within(panel).getByText('18')).toBeInTheDocument();
+      const turnsStat = within(panel).getByText('trò chuyện').closest('.mem-journey-stat');
+      expect(turnsStat).not.toBeNull();
+      expect(within(turnsStat as HTMLElement).getByText('18')).toBeInTheDocument();
     });
 
     const listCallsBeforeTurn = store.listCalls.length;
@@ -866,7 +869,9 @@ describe('Memory Dashboard & Live Relationship HUD (M4 Task 4.2)', () => {
 
     await waitFor(() => {
       expect(store.listCalls.length).toBeGreaterThan(listCallsBeforeTurn);
-      expect(within(panel).getByText('19')).toBeInTheDocument();
+      const turnsStat = within(panel).getByText('trò chuyện').closest('.mem-journey-stat');
+      expect(turnsStat).not.toBeNull();
+      expect(within(turnsStat as HTMLElement).getByText('19')).toBeInTheDocument();
       expect(within(panel).getByText('Thích đi dạo công viên cuối tuần')).toBeInTheDocument();
     });
   });
