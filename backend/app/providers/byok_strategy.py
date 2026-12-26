@@ -19,12 +19,20 @@ from app.domain.contracts import (
     AIExecutionResult,
 )
 from app.pipeline.security.ssrf_guard import SSRFSecurityError
-from app.providers.gemini import validate_provider_base_url
+from app.providers.gemini import DEFAULT_GEMINI_BASE_URL, validate_provider_base_url
 from app.providers.gemini_llm import GeminiLLMProvider, LLMProviderError
-from app.providers.gemini_stt import GeminiSTTProvider, STTProviderError
+from app.providers.gemini_stt import (
+    DEFAULT_GEMINI_STT_MODEL,
+    FALLBACK_GEMINI_STT_MODELS,
+    GeminiSTTProvider,
+    STTProviderError,
+)
 from app.providers.groq_stt import DEFAULT_GROQ_STT_MODEL, GroqWhisperSTTProvider
 from app.providers.llm_routing import resolve_llm_execution_plan
-from app.providers.openai_compatible_llm import OpenAICompatibleLLMProvider
+from app.providers.openai_compatible_llm import (
+    GROQ_DEFAULT_BASE_URL,
+    OpenAICompatibleLLMProvider,
+)
 from app.providers.streaming_turn_parser import active_first_clause_callback
 from app.providers.stt_noise_filter import resolve_stt_language
 from app.storage.database import DatabaseManager, ensure_db_migrated
@@ -131,15 +139,91 @@ class ByokDirectStrategy:
 
         return None, False
 
-    async def _find_groq_llm_credential_ref(self) -> str | None:
+    async def _find_shared_llm_credential_ref(self, provider: str) -> str | None:
+        share_flag = f"stt_shared_with_{provider}"
         async with self._db_manager.get_connection() as conn:
             await ensure_db_migrated(self._db_manager, conn)
             repo = ProviderProfileRepository(conn)
             profiles = await repo.list_by_capability(AICapability.LLM.value)
             for item in profiles:
-                if item.provider == "groq" and item.access_mode == AIAccessMode.BYOK_DIRECT.value:
-                    return item.credential_ref
+                if item.provider == provider and item.access_mode == AIAccessMode.BYOK_DIRECT.value:
+                    extra = item.extra_config_json or {}
+                    if extra.get(share_flag, True) is not False:
+                        return item.credential_ref
         return None
+
+    async def _load_fallback_stt_candidate(
+        self,
+        primary_provider: str,
+    ) -> tuple[str, str, str, str] | None:
+        """Return `(provider, model_id, base_url, secret)` for 1-hop failover if a 2nd key exists."""
+        target_provider = "groq" if primary_provider == "gemini" else "gemini"
+        share_flag = f"stt_shared_with_{target_provider}"
+        default_model = (
+            DEFAULT_GROQ_STT_MODEL if target_provider == "groq" else DEFAULT_GEMINI_STT_MODEL
+        )
+        default_base = (
+            GROQ_DEFAULT_BASE_URL if target_provider == "groq" else DEFAULT_GEMINI_BASE_URL
+        )
+
+        async with self._db_manager.get_connection() as conn:
+            await ensure_db_migrated(self._db_manager, conn)
+            repo = ProviderProfileRepository(conn)
+            all_profiles = await repo.list_all()
+
+        stt_profile: ProviderProfileRecord | None = None
+        llm_profile: ProviderProfileRecord | None = None
+        for item in all_profiles:
+            if (
+                item.provider == target_provider
+                and item.access_mode == AIAccessMode.BYOK_DIRECT.value
+            ):
+                if item.capability == AICapability.STT.value:
+                    stt_profile = item
+                elif item.capability == AICapability.LLM.value:
+                    llm_profile = item
+
+        # Respect explicit share-disable on either dedicated STT or LLM profile
+        if stt_profile is not None and (stt_profile.extra_config_json or {}).get(share_flag, True) is False:
+            return None
+        if llm_profile is not None and (llm_profile.extra_config_json or {}).get(share_flag, True) is False:
+            return None
+
+        secret = ""
+        base_url = default_base
+        model_id = default_model
+        if stt_profile is not None:
+            base_url = stt_profile.base_url or default_base
+            try:
+                candidate = self._credential_store.get(stt_profile.credential_ref)
+                if candidate and candidate.strip():
+                    secret = candidate.strip()
+            except CredentialVaultUnavailableError:
+                return None
+
+        if not secret and llm_profile is not None:
+            base_url = llm_profile.base_url or base_url
+            try:
+                candidate = self._credential_store.get(llm_profile.credential_ref)
+                if candidate and candidate.strip():
+                    secret = candidate.strip()
+            except CredentialVaultUnavailableError:
+                return None
+
+        if not secret:
+            return None
+
+        try:
+            safe_url = validate_provider_base_url(
+                base_url,
+                AIAccessMode.BYOK_DIRECT,
+                resolve_dns=self._resolve_dns,
+            )
+        except SSRFSecurityError:
+            secret = ""
+            return None
+
+        return target_provider, model_id, safe_url, secret
 
     async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
         """Execute an `AIExecutionRequest` using the configured BYOK profile & OS Vault secret."""
@@ -213,12 +297,15 @@ class ByokDirectStrategy:
             if (
                 (not secret or not secret.strip())
                 and request.capability == AICapability.STT
-                and profile.provider == "groq"
-                and (profile.extra_config_json or {}).get("stt_shared_with_groq", True) is not False
+                and profile.provider in ("groq", "gemini")
+                and (profile.extra_config_json or {}).get(
+                    f"stt_shared_with_{profile.provider}", True
+                )
+                is not False
             ):
-                groq_llm_ref = await self._find_groq_llm_credential_ref()
-                if groq_llm_ref:
-                    secret = self._credential_store.get(groq_llm_ref)
+                shared_llm_ref = await self._find_shared_llm_credential_ref(profile.provider)
+                if shared_llm_ref:
+                    secret = self._credential_store.get(shared_llm_ref)
                     shared_from_llm_profile = True
         except CredentialVaultUnavailableError as exc:
             return self._error_result(request.capability, exc.error_code, exc.detail)
@@ -233,61 +320,156 @@ class ByokDirectStrategy:
         if request.capability == AICapability.STT:
             raw_b64 = request.payload.get("audio_bytes_b64")
             mime_type = str(request.payload.get("mime_type", "audio/webm"))
-            language_hint = resolve_stt_language(
-                request.payload.get("language"),
-                profile.extra_config_json,
-            )
+            raw_req_lang = request.payload.get("language")
+            extra_stt = profile.extra_config_json or {}
+            if (
+                profile.provider == "gemini"
+                and (not isinstance(raw_req_lang, str) or not raw_req_lang.strip())
+                and "stt_language" not in extra_stt
+            ):
+                language_hint: str | None = None
+            else:
+                language_hint = resolve_stt_language(raw_req_lang, extra_stt)
             raw_duration = request.payload.get("duration_ms", 0)
             duration_ms = int(raw_duration) if isinstance(raw_duration, (int, float)) else 0
-            effective_model_id = (
-                DEFAULT_GROQ_STT_MODEL
-                if (
-                    profile.provider == "groq"
-                    and profile.capability == AICapability.LLM.value
-                )
-                else profile.model_id
-            )
+            if profile.provider == "groq" and profile.capability == AICapability.LLM.value:
+                effective_model_id = DEFAULT_GROQ_STT_MODEL
+            elif profile.provider == "gemini" and profile.capability == AICapability.LLM.value:
+                effective_model_id = DEFAULT_GEMINI_STT_MODEL
+            else:
+                effective_model_id = profile.model_id
             audio_bytes = b""
+            fallback_from: str | None = None
+            result_provider = profile.provider
+            shared_client = self._http_client if self._stt_transport is None else None
             try:
                 if not isinstance(raw_b64, str) or not raw_b64:
                     raise STTProviderError("empty_audio", "Dữ liệu âm thanh STT bị thiếu.")
                 audio_bytes = base64.b64decode(raw_b64)
-                if profile.provider == "groq":
-                    stt_adapter: GeminiSTTProvider | GroqWhisperSTTProvider = GroqWhisperSTTProvider(
-                        api_key=secret,
-                        model_id=effective_model_id,
-                        base_url=safe_base_url,
-                        client=self._http_client if self._stt_transport is None else None,
-                        transport=self._stt_transport,
+                try:
+                    if profile.provider == "groq":
+                        stt_adapter: GeminiSTTProvider | GroqWhisperSTTProvider = (
+                            GroqWhisperSTTProvider(
+                                api_key=secret,
+                                model_id=effective_model_id,
+                                base_url=safe_base_url,
+                                client=shared_client,
+                                transport=self._stt_transport,
+                            )
+                        )
+                    else:
+                        stt_adapter = GeminiSTTProvider(
+                            api_key=secret,
+                            model_id=effective_model_id,
+                            base_url=safe_base_url,
+                            client=shared_client,
+                            transport=self._stt_transport,
+                        )
+                    transcript = await stt_adapter.transcribe(
+                        audio_bytes,
+                        language=language_hint,
+                        mime_type=mime_type,
+                        duration_ms=duration_ms,
                     )
-                else:
-                    stt_adapter = GeminiSTTProvider(
-                        api_key=secret,
-                        model_id=effective_model_id,
-                        base_url=safe_base_url,
-                        transport=self._stt_transport,
-                    )
-                transcript = await stt_adapter.transcribe(
-                    audio_bytes,
-                    language=language_hint,
-                    mime_type=mime_type,
-                    duration_ms=duration_ms,
-                )
+                except STTProviderError as primary_exc:
+                    recovered_transcript = None
+                    # 1. Gemini 404 model recovery (legacy DB profiles like gemini-2.5-flash)
+                    if (
+                        profile.provider == "gemini"
+                        and primary_exc.error_code == "model_not_found"
+                    ):
+                        for fb_model in FALLBACK_GEMINI_STT_MODELS:
+                            if fb_model == effective_model_id:
+                                continue
+                            try:
+                                fb_gemini = GeminiSTTProvider(
+                                    api_key=secret,
+                                    model_id=fb_model,
+                                    base_url=safe_base_url,
+                                    client=shared_client,
+                                    transport=self._stt_transport,
+                                )
+                                recovered_transcript = await fb_gemini.transcribe(
+                                    audio_bytes,
+                                    language=language_hint,
+                                    mime_type=mime_type,
+                                    duration_ms=duration_ms,
+                                )
+                                effective_model_id = fb_model
+                                break
+                            except STTProviderError as fb_exc:
+                                if fb_exc.error_code == "invalid_api_key":
+                                    break
+                                continue
+
+                    # 2. 1-hop cross-provider auto-fallback if a 2nd key exists in Vault
+                    if (
+                        recovered_transcript is None
+                        and primary_exc.error_code
+                        in ("quota_exceeded", "network_error", "model_not_found")
+                    ):
+                        fb_candidate = await self._load_fallback_stt_candidate(profile.provider)
+                        if fb_candidate is not None:
+                            fb_prov, fb_model_id, fb_base_url, fb_secret = fb_candidate
+                            try:
+                                fb_adapter: GeminiSTTProvider | GroqWhisperSTTProvider = (
+                                    GroqWhisperSTTProvider(
+                                        api_key=fb_secret,
+                                        model_id=fb_model_id,
+                                        base_url=fb_base_url,
+                                        client=shared_client,
+                                        transport=self._stt_transport,
+                                    )
+                                    if fb_prov == "groq"
+                                    else GeminiSTTProvider(
+                                        api_key=fb_secret,
+                                        model_id=fb_model_id,
+                                        base_url=fb_base_url,
+                                        client=shared_client,
+                                        transport=self._stt_transport,
+                                    )
+                                )
+                                fb_lang_hint = (
+                                    resolve_stt_language(raw_req_lang, None)
+                                    if fb_prov == "groq" and language_hint is None and raw_req_lang
+                                    else language_hint
+                                )
+                                recovered_transcript = await fb_adapter.transcribe(
+                                    audio_bytes,
+                                    language=fb_lang_hint,
+                                    mime_type=mime_type,
+                                    duration_ms=duration_ms,
+                                )
+                                fallback_from = profile.provider
+                                result_provider = fb_prov
+                                effective_model_id = fb_model_id
+                            except STTProviderError:
+                                recovered_transcript = None
+                            finally:
+                                fb_secret = ""
+
+                    if recovered_transcript is None:
+                        raise
+                    transcript = recovered_transcript
             except STTProviderError as exc:
                 return self._error_result(request.capability, exc.error_code, exc.message)
             finally:
                 secret = ""
                 audio_bytes = b""
 
+            result_data: dict[str, Any] = {
+                "transcript": transcript.model_dump(mode="json"),
+                "provider": result_provider,
+                "model_id": effective_model_id,
+                "shared_from_llm_profile": shared_from_llm_profile,
+            }
+            if fallback_from is not None:
+                result_data["fallback_from"] = fallback_from
+
             return AIExecutionResult(
                 capability=request.capability,
                 success=True,
-                data={
-                    "transcript": transcript.model_dump(mode="json"),
-                    "provider": profile.provider,
-                    "model_id": effective_model_id,
-                    "shared_from_llm_profile": shared_from_llm_profile,
-                },
+                data=result_data,
                 route_used=AIAccessMode.BYOK_DIRECT,
             )
 

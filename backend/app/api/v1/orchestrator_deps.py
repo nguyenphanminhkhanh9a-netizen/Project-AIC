@@ -20,6 +20,7 @@ from app.providers.byok_strategy import ByokDirectStrategy
 from app.providers.llm_routing import resolve_llm_execution_plan
 from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.silero_vad import SileroVadSpeechGate, get_default_silero_speech_gate
+from app.providers.stt_audio_enhancer import enhance_wav_for_stt
 from app.storage.database import DatabaseManager, db_manager, ensure_db_migrated
 from app.storage.repositories import ProviderProfileRepository
 from app.storage.songbook_store import SongbookStore
@@ -251,6 +252,7 @@ async def build_orchestrator_from_state(
         songbook_director=songbook_director,
         songbook_store=songbook_store,
         speech_gate=speech_gate,
+        audio_enhancer=enhance_wav_for_stt,
         lane_resolver=lambda prov, mid, extra, p_text, ctx: resolve_llm_execution_plan(
             provider=prov,
             model_id=mid,

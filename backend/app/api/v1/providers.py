@@ -648,6 +648,8 @@ async def upsert_provider_profile(
                     )
                 merged_extra[mkey] = raw_mid.strip()
             sanitized_extra = merged_extra
+        elif payload.capability == AICapability.STT:
+            sanitized_extra = {**existing_extra, **sanitized_extra}
         shared_stt_configured = False
         if (
             payload.capability == AICapability.STT
@@ -925,14 +927,22 @@ async def test_provider_profile(
         if (
             (not secret or not secret.strip())
             and capability == AICapability.STT
-            and record.provider == "groq"
-            and (record.extra_config_json or {}).get("stt_shared_with_groq") is True
+            and record.provider in ("groq", "gemini")
+            and (record.extra_config_json or {}).get(
+                f"stt_shared_with_{record.provider}", True
+            )
+            is not False
         ):
+            share_flag = f"stt_shared_with_{record.provider}"
             async with db.get_connection() as conn:
                 repo = ProviderProfileRepository(conn)
                 llm_profiles = await repo.list_by_capability(AICapability.LLM.value)
                 for item in llm_profiles:
-                    if item.provider == "groq" and item.access_mode == AIAccessMode.BYOK_DIRECT.value:
+                    if (
+                        item.provider == record.provider
+                        and item.access_mode == AIAccessMode.BYOK_DIRECT.value
+                        and (item.extra_config_json or {}).get(share_flag, True) is not False
+                    ):
                         secret = store.get(item.credential_ref)
                         if secret and secret.strip():
                             break

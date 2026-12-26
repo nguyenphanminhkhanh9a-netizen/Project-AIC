@@ -51,13 +51,23 @@ STTErrorCode = Literal[
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _TRANSIENT_HTTP_STATUSES = frozenset({500, 502, 503, 504})
 
+DEFAULT_GEMINI_STT_MODEL = "gemini-3.1-flash-lite-preview"
+FALLBACK_GEMINI_STT_MODELS: tuple[str, ...] = (
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3-flash-preview",
+)
+
 _STT_SYSTEM_INSTRUCTION = (
-    "You are an accurate multilingual Speech-to-Text transcriber for Vietnamese (vi-VN), "
-    "English (en-US), and Japanese (ja-JP). "
-    "Transcribe ONLY clear human speech verbatim in its original language. "
-    "Do NOT translate. "
-    "If the audio contains only silence, ambient noise, keyboard clicks, or breathing with no "
-    'meaningful speech, return {"text": "", "detected_language": "und", "confidence": 0.0}. '
+    "You are an accurate multilingual Speech-to-Text transcriber supporting Vietnamese (vi-VN), "
+    "English (en-US), Japanese (ja-JP), Korean (ko-KR), Chinese (zh-CN), French (fr-FR), "
+    "German (de-DE), Spanish (es-ES), Thai (th-TH), and any other spoken language, including "
+    "code-switching (e.g. Vietnamese mixed with English song titles or Japanese phrases). "
+    "Ignore background music, singing lyrics in background audio, and ambient noise. "
+    "Transcribe ONLY the clear foreground human speaker verbatim in the original spoken language(s). "
+    "Do NOT translate. Return the accurate primary BCP-47 tag in detected_language. "
+    "If the audio contains only silence, background music, ambient noise, keyboard clicks, or "
+    "breathing with no meaningful foreground speech, return "
+    '{"text": "", "detected_language": "und", "confidence": 0.0}. '
     "Return strictly valid JSON matching the schema."
 )
 
@@ -199,10 +209,11 @@ class GeminiSTTProvider:
         self,
         *,
         api_key: str,
-        model_id: str = "gemini-2.5-flash",
+        model_id: str = DEFAULT_GEMINI_STT_MODEL,
         base_url: str = DEFAULT_GEMINI_BASE_URL,
-        timeout_seconds: float = 30.0,
-        max_retries: int = 2,
+        timeout_seconds: float = 10.0,
+        max_retries: int = 1,
+        client: httpx.AsyncClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
@@ -212,7 +223,93 @@ class GeminiSTTProvider:
         self._base_url = base_url.strip().rstrip("/")
         self._timeout_seconds = timeout_seconds
         self._max_retries = max(0, max_retries)
+        self._client = client
         self._transport = transport
+
+    async def _post_with_retries(
+        self,
+        client: httpx.AsyncClient,
+        target_url: str,
+        request_body: dict[str, Any],
+    ) -> tuple[httpx.Response | None, STTProviderError | None]:
+        response: httpx.Response | None = None
+        last_error: STTProviderError | None = None
+        thinking_fallback_used = False
+
+        for attempt in range(self._max_retries + 1):
+            try:
+                response = await client.post(
+                    target_url,
+                    headers={
+                        "x-goog-api-key": self._api_key,
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    json=request_body,
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                )
+            except httpx.TimeoutException:
+                last_error = STTProviderError(
+                    "network_error",
+                    "Kết nối STT tới Google Gemini API bị quá thời gian chờ (timeout).",
+                )
+                # Do not retry slow >=10s timeouts so caller can fail over fast.
+                if self._timeout_seconds >= 10.0:
+                    break
+            except httpx.RequestError:
+                last_error = STTProviderError(
+                    "network_error",
+                    "Không thể kết nối mạng tới Google Gemini STT.",
+                )
+            else:
+                if (
+                    response.status_code == 400
+                    and not thinking_fallback_used
+                    and isinstance(request_body.get("generationConfig"), dict)
+                    and "thinkingConfig" in request_body["generationConfig"]
+                ):
+                    body_text = ""
+                    try:
+                        body_text = response.text.lower()
+                    except (UnicodeDecodeError, ValueError, RuntimeError):
+                        body_text = ""
+                    if "thinking" in body_text or "thinkinglevel" in body_text:
+                        request_body["generationConfig"].pop("thinkingConfig", None)
+                        thinking_fallback_used = True
+                        try:
+                            response = await client.post(
+                                target_url,
+                                headers={
+                                    "x-goog-api-key": self._api_key,
+                                    "Content-Type": "application/json",
+                                    "Accept": "application/json",
+                                },
+                                json=request_body,
+                                timeout=httpx.Timeout(self._timeout_seconds),
+                            )
+                        except httpx.TimeoutException:
+                            return None, STTProviderError(
+                                "network_error",
+                                "Kết nối STT tới Google Gemini API bị quá thời gian chờ (timeout).",
+                            )
+                        except httpx.RequestError:
+                            return None, STTProviderError(
+                                "network_error",
+                                "Không thể kết nối mạng tới Google Gemini STT.",
+                            )
+                if (
+                    response.status_code in _TRANSIENT_HTTP_STATUSES
+                    and attempt < self._max_retries
+                ):
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                    continue
+                last_error = None
+                break
+
+            if attempt < self._max_retries:
+                await asyncio.sleep(0.05 * (attempt + 1))
+
+        return response, last_error
 
     async def transcribe(
         self,
@@ -242,8 +339,28 @@ class GeminiSTTProvider:
         hint = (
             f"Preferred language hint: {language.strip()}."
             if isinstance(language, str) and language.strip()
-            else "Auto-detect between Vietnamese (vi-VN), English (en-US), and Japanese (ja-JP)."
+            else (
+                "Auto-detect the foreground speaker's language (including code-switching across "
+                "Vietnamese, English, Japanese, Korean, Chinese, or any other language) and "
+                "return its BCP-47 tag."
+            )
         )
+
+        generation_config: dict[str, Any] = {
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "text": {"type": "STRING"},
+                    "detected_language": {"type": "STRING"},
+                    "confidence": {"type": "NUMBER"},
+                },
+                "required": ["text", "detected_language", "confidence"],
+            },
+            "temperature": 0.0,
+        }
+        if self._model_id.startswith("gemini-3"):
+            generation_config["thinkingConfig"] = {"thinkingLevel": "minimal"}
 
         target_url = f"{self._base_url}/v1beta/models/{self._model_id}:generateContent"
         request_body: dict[str, Any] = {
@@ -269,63 +386,30 @@ class GeminiSTTProvider:
                     ],
                 }
             ],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "responseSchema": {
-                    "type": "OBJECT",
-                    "properties": {
-                        "text": {"type": "STRING"},
-                        "detected_language": {"type": "STRING"},
-                        "confidence": {"type": "NUMBER"},
-                    },
-                    "required": ["text", "detected_language", "confidence"],
-                },
-                "temperature": 0.0,
-            },
+            "generationConfig": generation_config,
         }
 
         response: httpx.Response | None = None
         last_error: STTProviderError | None = None
 
         try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(self._timeout_seconds),
-                follow_redirects=False,
-                transport=self._transport,
-            ) as client:
-                for attempt in range(self._max_retries + 1):
-                    try:
-                        response = await client.post(
-                            target_url,
-                            headers={
-                                "x-goog-api-key": self._api_key,
-                                "Content-Type": "application/json",
-                                "Accept": "application/json",
-                            },
-                            json=request_body,
-                        )
-                    except httpx.TimeoutException:
-                        last_error = STTProviderError(
-                            "network_error",
-                            "Kết nối STT tới Google Gemini API bị quá thời gian chờ (timeout).",
-                        )
-                    except httpx.RequestError:
-                        last_error = STTProviderError(
-                            "network_error",
-                            "Không thể kết nối mạng tới Google Gemini STT.",
-                        )
-                    else:
-                        if (
-                            response.status_code in _TRANSIENT_HTTP_STATUSES
-                            and attempt < self._max_retries
-                        ):
-                            await asyncio.sleep(0.05 * (attempt + 1))
-                            continue
-                        last_error = None
-                        break
-
-                    if attempt < self._max_retries:
-                        await asyncio.sleep(0.05 * (attempt + 1))
+            if self._client is not None:
+                response, last_error = await self._post_with_retries(
+                    self._client,
+                    target_url,
+                    request_body,
+                )
+            else:
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                    follow_redirects=False,
+                    transport=self._transport,
+                ) as temp_client:
+                    response, last_error = await self._post_with_retries(
+                        temp_client,
+                        target_url,
+                        request_body,
+                    )
         finally:
             b64_audio = ""
             request_body.clear()
