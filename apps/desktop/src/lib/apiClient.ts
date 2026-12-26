@@ -51,6 +51,8 @@ import type {
   UpdateProactiveSettingsRequest,
   UpdateReminderRequest,
   UpsertProviderProfileRequest,
+  UserAddressingProfile,
+  UserAddressingUpdateRequest,
   VnRigManifestPublic,
   VoiceTurnResponse,
 } from './types';
@@ -1328,5 +1330,33 @@ export class SidecarApiClient {
       throw await this.buildApiError(res, 'Không thể lưu cấu hình hình nền');
     }
     return (await res.json()) as ScenePreferenceResponse;
+  }
+
+  async getUserAddressing(): Promise<UserAddressingProfile> {
+    const res = await fetch(`${this.baseUrl}/api/v1/profile/addressing`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể đọc cách xưng hô');
+    }
+    return (await res.json()) as UserAddressingProfile;
+  }
+
+  async updateUserAddressing(
+    patch: UserAddressingUpdateRequest,
+  ): Promise<UserAddressingProfile> {
+    const res = await fetch(`${this.baseUrl}/api/v1/profile/addressing`, {
+      method: 'PUT',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể lưu cách xưng hô');
+    }
+    return (await res.json()) as UserAddressingProfile;
   }
 }

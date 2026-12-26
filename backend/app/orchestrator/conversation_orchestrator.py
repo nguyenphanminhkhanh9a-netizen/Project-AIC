@@ -31,6 +31,7 @@ from app.core.streaming_context import (
     LlmLaneResolver,
     active_first_clause_callback,
 )
+from app.domain.addressing import UserAddressingProfile, get_user_addressing_profile
 from app.domain.asset_resolver import CharacterAssetResolver
 from app.domain.contracts import (
     MAX_STT_AUDIO_BYTES,
@@ -45,6 +46,11 @@ from app.domain.contracts import (
 from app.domain.events import EventEnvelope, EventType
 from app.domain.songbook import SongbookSettings, SongEntry
 from app.memory.service import MemoryService
+from app.orchestrator.action_registry import (
+    ActionExecutionContext,
+    ActionExecutionSummary,
+    AppActionRegistry,
+)
 from app.orchestrator.prompt_composer import PromptComposer, apply_tts_pronunciation_map
 from app.orchestrator.sentence_splitter import split_japanese_sentences
 from app.orchestrator.songbook_director import (
@@ -56,6 +62,7 @@ from app.orchestrator.visual_engine import (
     EmotionVisualEngine,
     detect_explicit_pose_change_request,
 )
+from app.proactive.service import ProactiveService
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager, ensure_db_migrated
@@ -67,9 +74,11 @@ from app.storage.repositories import (
     MemoryRecord,
     MessageRecord,
     MessageRepository,
+    ProactiveRuleRepository,
     ProviderProfileRecord,
     ProviderProfileRepository,
 )
+from app.storage.scene_store import CustomSceneEntry, SceneStore
 from app.storage.songbook_store import SongbookStore
 from app.storage.vn_pack_loader import get_vn_outfit_pref, try_load_character_vn_rig
 
@@ -176,6 +185,9 @@ class ConversationOrchestrator:
         lane_resolver: LlmLaneResolver | None = None,
         recent_assistant_utterances: dict[str, tuple[str, float]] | None = None,
         self_echo_checker: Callable[[str, str | None, str | None], bool] | None = None,
+        scene_store: SceneStore | None = None,
+        proactive_service: ProactiveService | None = None,
+        action_registry: AppActionRegistry | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -209,6 +221,11 @@ class ConversationOrchestrator:
             recent_assistant_utterances if recent_assistant_utterances is not None else {}
         )
         self._self_echo_checker = self_echo_checker
+        self._scene_store = scene_store
+        self._proactive_service = proactive_service
+        self._action_registry = (
+            action_registry if action_registry is not None else AppActionRegistry()
+        )
 
     def _record_recent_assistant_utterance(self, conversation_id: str, text: str) -> None:
         clean = text.strip()
@@ -440,12 +457,51 @@ class ConversationOrchestrator:
                     pref_outfit = preferred_outfit
             return rig, pref_outfit
 
-        active_memories, (songs, songbook_settings, pre_music_ctx), (vn_rig, selected_vn_outfit) = (
-            await asyncio.gather(
-                _load_memories_safe(),
-                _load_songbook_safe(),
-                _preload_vn_rig_safe(),
-            )
+        async def _load_addressing_safe() -> UserAddressingProfile:
+            try:
+                async with self._db_manager.get_connection() as addr_conn:
+                    return await get_user_addressing_profile(addr_conn)
+            except Exception as exc:  # noqa: BLE001 - addressing load must never block chat
+                logger.warning(
+                    "Non-fatal addressing load failure (%s)",
+                    type(exc).__name__,
+                )
+                return UserAddressingProfile()
+
+        async def _load_custom_scenes_safe() -> list[CustomSceneEntry]:
+            if self._scene_store is None:
+                return []
+            try:
+                return await asyncio.to_thread(self._scene_store.list_scenes)
+            except Exception as exc:  # noqa: BLE001 - scene list load must never block chat
+                logger.warning(
+                    "Non-fatal custom scenes load failure (%s)",
+                    type(exc).__name__,
+                )
+                return []
+
+        async def _load_proactive_tz_safe() -> str:
+            try:
+                async with self._db_manager.get_connection() as tz_conn:
+                    rule = await ProactiveRuleRepository(tz_conn).get(character_id)
+                return rule.timezone if rule is not None and rule.timezone else "Asia/Ho_Chi_Minh"
+            except Exception:  # noqa: BLE001 - fallback to default Vietnam timezone
+                return "Asia/Ho_Chi_Minh"
+
+        (
+            active_memories,
+            (songs, songbook_settings, pre_music_ctx),
+            (vn_rig, selected_vn_outfit),
+            addressing_profile,
+            custom_scenes,
+            proactive_tz,
+        ) = await asyncio.gather(
+            _load_memories_safe(),
+            _load_songbook_safe(),
+            _preload_vn_rig_safe(),
+            _load_addressing_safe(),
+            _load_custom_scenes_safe(),
+            _load_proactive_tz_safe(),
         )
 
         active_tts_profile: ProviderProfileRecord | None = next(
@@ -481,10 +537,17 @@ class ConversationOrchestrator:
                 ),
             )
 
+        action_directives = self._action_registry.build_prompt_directives(
+            custom_scenes=custom_scenes,
+            vn_rig=vn_rig,
+            timezone_name=proactive_tz,
+        )
         system_instruction = self._prompt_composer.build_system_instruction(
             persona,
             memories=active_memories,
             extra_directives=pre_music_ctx.extra_directives,
+            addressing=addressing_profile,
+            action_directives=action_directives,
         )
 
         await self._session_hub.broadcast(
@@ -707,6 +770,7 @@ class ConversationOrchestrator:
 
             turn = AssistantTurn.model_validate(raw_turn)
             turn.turn_id = resolved_turn_id
+            self._action_registry.bridge_music_action_from_actions(turn)
             self._record_recent_assistant_utterance(conversation_id, turn.text)
             tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
 
@@ -728,6 +792,30 @@ class ConversationOrchestrator:
                     type(exc).__name__,
                 )
 
+            action_summary = ActionExecutionSummary(
+                updated_vn_rig=vn_rig,
+                updated_selected_vn_outfit=selected_vn_outfit,
+            )
+            if turn.actions:
+                action_summary = await self._action_registry.execute_actions(
+                    turn.actions,
+                    ActionExecutionContext(
+                        db_manager=self._db_manager,
+                        character_id=character_id,
+                        conversation_id=conversation_id,
+                        turn_id=resolved_turn_id,
+                        scene_store=self._scene_store,
+                        songbook_store=self._songbook_store,
+                        proactive_service=self._proactive_service,
+                        vn_rig=vn_rig,
+                        selected_vn_outfit=selected_vn_outfit,
+                        timezone_name=proactive_tz,
+                    ),
+                )
+                if action_summary.outfit_overridden:
+                    vn_rig = action_summary.updated_vn_rig
+                    selected_vn_outfit = action_summary.updated_selected_vn_outfit
+
             if turn_plan.stop_music and not pre_music_ctx.fast_stop_music:
                 await self._session_hub.broadcast(
                     conversation_id,
@@ -744,11 +832,12 @@ class ConversationOrchestrator:
             rotation_key = (character_id, normalized_emotion)
             vn_session_state = self._vn_visual_state.setdefault(character_id, {})
             force_pose_change = detect_explicit_pose_change_request(clean_text)
+            resolved_scene = action_summary.resolved_scene_override or turn.scene
             visual_state = visual_engine.resolve_visual_state(
                 character_id=character_id,
                 emotion=turn.emotion.label,
                 intensity=turn.emotion.intensity,
-                scene=turn.scene,
+                scene=resolved_scene,
                 outfit=selected_vn_outfit,
                 animation=turn.animation or "speaking",
                 requested_effects=turn.effects,
@@ -1113,6 +1202,17 @@ class ConversationOrchestrator:
                         "emotion": turn_plan.emotion,
                         "turn_id": resolved_turn_id,
                     },
+                ),
+            )
+
+        for action_event in action_summary.emitted_events:
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.APP_ACTION,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload=action_event,
                 ),
             )
 

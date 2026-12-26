@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { UseAppUpdaterResult } from '../hooks/useAppUpdater';
 import type { UseAudioOutputRouteResult } from '../hooks/useAudioOutputRoute';
 import type { UseProactiveResult } from '../hooks/useProactive';
+import type { UseUserAddressingResult } from '../hooks/useUserAddressing';
+import { buildGreetingPreview } from '../lib/greetings';
+import { ADDRESSING_QUICK_PRESETS } from './AddressingSetupModal';
 import {
   isSttLanguageOption,
   type LlmBrainProvider,
@@ -42,7 +45,13 @@ import {
 } from './Icons';
 import { ProactivePanel } from './ProactivePanel';
 
-export type SettingsSubTabId = 'brain' | 'voice' | 'sticker' | 'proactive' | 'updates';
+export type SettingsSubTabId =
+  | 'brain'
+  | 'addressing'
+  | 'voice'
+  | 'sticker'
+  | 'proactive'
+  | 'updates';
 
 interface ProviderSettingsPanelProps {
   profiles: ProviderProfilePublic[];
@@ -112,6 +121,7 @@ interface ProviderSettingsPanelProps {
   proactive?: UseProactiveResult;
   appUpdater?: UseAppUpdaterResult;
   audioOutput?: UseAudioOutputRouteResult;
+  userAddressing?: UseUserAddressingResult;
   initialTab?: SettingsSubTabId;
   tabNavNonce?: number;
   onBackToStage: () => void;
@@ -366,6 +376,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   proactive,
   appUpdater,
   audioOutput,
+  userAddressing,
   initialTab = 'brain',
   tabNavNonce = 0,
   onBackToStage,
@@ -377,6 +388,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       id: 'brain',
       label: `Cách ${shortName} suy nghĩ`,
       subtitle: 'Qua mạng · Chạy trên máy',
+    },
+    {
+      id: 'addressing',
+      label: 'Cách xưng hô',
+      subtitle: 'Tên gọi · Đại từ',
     },
     {
       id: 'voice',
@@ -401,6 +417,25 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   ];
 
   const [activeSubTab, setActiveSubTab] = useState<SettingsSubTabId>(initialTab);
+  const [addrUserName, setAddrUserName] = useState(userAddressing?.profile.user_name ?? '');
+  const [addrUserPronoun, setAddrUserPronoun] = useState(
+    userAddressing?.profile.user_pronoun ?? 'cậu',
+  );
+  const [addrAssistantPronoun, setAddrAssistantPronoun] = useState(
+    userAddressing?.profile.assistant_pronoun ?? 'mình',
+  );
+
+  useEffect(() => {
+    if (!userAddressing) return;
+    setAddrUserName(userAddressing.profile.user_name);
+    setAddrUserPronoun(userAddressing.profile.user_pronoun);
+    setAddrAssistantPronoun(userAddressing.profile.assistant_pronoun);
+  }, [
+    userAddressing?.profile.user_name,
+    userAddressing?.profile.user_pronoun,
+    userAddressing?.profile.assistant_pronoun,
+    userAddressing,
+  ]);
   const [dismissedFeedback, setDismissedFeedback] = useState<ProviderFeedback | null>(null);
   const activeFeedback = feedback && feedback !== dismissedFeedback ? feedback : null;
 
@@ -1393,6 +1428,159 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 </div>
               </details>
             </>
+          )}
+
+          {activeSubTab === 'addressing' && (
+            <div className="settings-section" aria-label="Cách xưng hô">
+              <h3 className="bh-section-heading">
+                <span className="bh-section-heading-text">Cách {shortName} gọi bạn</span>
+                <span className="bh-section-heading-line" aria-hidden="true" />
+              </h3>
+
+              <div className="bh-setting-row">
+                <div className="bh-setting-row-copy">
+                  <span className="bh-setting-row-title">Gợi ý nhanh</span>
+                  <span className="bh-setting-row-sub">
+                    Chọn nhanh rồi sửa tay bên dưới nếu muốn
+                  </span>
+                </div>
+                <div className="bh-segmented-group" role="group" aria-label="Gợi ý nhanh">
+                  {ADDRESSING_QUICK_PRESETS.map((preset) => {
+                    const active =
+                      addrUserPronoun.trim().toLowerCase() === preset.userPronoun &&
+                      addrAssistantPronoun.trim().toLowerCase() === preset.assistantPronoun;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={active}
+                        className={`bh-segmented-btn ${active ? 'active' : ''}`}
+                        onClick={() => {
+                          setAddrUserPronoun(preset.userPronoun);
+                          setAddrAssistantPronoun(preset.assistantPronoun);
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="bh-setting-row">
+                <div className="bh-setting-row-copy">
+                  <span className="bh-setting-row-title">Tên của bạn (tùy chọn)</span>
+                  <span className="bh-setting-row-sub">
+                    Để trống nếu chỉ muốn gọi bằng đại từ
+                  </span>
+                </div>
+                <div className="bh-setting-row-control">
+                  <input
+                    type="text"
+                    className="settings-input bh-inline-select--stt"
+                    aria-label="Tên của bạn (tùy chọn)"
+                    placeholder="Ví dụ: Khánh"
+                    maxLength={40}
+                    value={addrUserName}
+                    onChange={(e) => setAddrUserName(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="bh-setting-row">
+                <div className="bh-setting-row-copy">
+                  <span className="bh-setting-row-title">Nhân vật gọi bạn là</span>
+                  <span className="bh-setting-row-sub">
+                    Ví dụ: anh, cậu, bạn, chị…
+                  </span>
+                </div>
+                <div className="bh-setting-row-control">
+                  <input
+                    type="text"
+                    className="settings-input bh-inline-select--stt"
+                    aria-label="Nhân vật gọi bạn là"
+                    placeholder="Ví dụ: anh, cậu, bạn…"
+                    maxLength={24}
+                    value={addrUserPronoun}
+                    onChange={(e) => setAddrUserPronoun(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="bh-setting-row">
+                <div className="bh-setting-row-copy">
+                  <span className="bh-setting-row-title">Nhân vật tự xưng là</span>
+                  <span className="bh-setting-row-sub">
+                    Ví dụ: em, mình, tớ…
+                  </span>
+                </div>
+                <div className="bh-setting-row-control">
+                  <input
+                    type="text"
+                    className="settings-input bh-inline-select--stt"
+                    aria-label="Nhân vật tự xưng là"
+                    placeholder="Ví dụ: em, mình, tớ…"
+                    maxLength={24}
+                    value={addrAssistantPronoun}
+                    onChange={(e) => setAddrAssistantPronoun(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="bh-setting-row" aria-label="Xem trước câu chào">
+                <div className="bh-setting-row-copy">
+                  <span className="bh-setting-row-title">Xem trước câu chào</span>
+                  <span className="bh-setting-row-sub">
+                    {
+                      buildGreetingPreview({
+                        user_name: addrUserName.trim(),
+                        user_pronoun: addrUserPronoun.trim() || 'cậu',
+                        assistant_pronoun: addrAssistantPronoun.trim() || 'mình',
+                        ja_honorific: userAddressing?.profile.ja_honorific ?? 'auto',
+                        has_configured: true,
+                      }).vi
+                    }
+                  </span>
+                </div>
+              </div>
+
+              {userAddressing?.feedback && (
+                <div
+                  className={
+                    userAddressing.feedback.kind === 'error'
+                      ? 'soul-setup-modal-error'
+                      : 'bh-row-status is-ready'
+                  }
+                  role="status"
+                >
+                  {userAddressing.feedback.message}
+                </div>
+              )}
+
+              <div className="settings-actions-row">
+                <button
+                  type="button"
+                  className="settings-primary-btn"
+                  disabled={
+                    !userAddressing ||
+                    userAddressing.isSaving ||
+                    addrUserPronoun.trim().length === 0 ||
+                    addrAssistantPronoun.trim().length === 0
+                  }
+                  onClick={() => {
+                    if (!userAddressing) return;
+                    void userAddressing.saveAddressing({
+                      user_name: addrUserName.trim(),
+                      user_pronoun: addrUserPronoun.trim(),
+                      assistant_pronoun: addrAssistantPronoun.trim(),
+                      has_configured: true,
+                    });
+                  }}
+                >
+                  {userAddressing?.isSaving ? 'Đang lưu…' : 'Lưu cách xưng hô'}
+                </button>
+              </div>
+            </div>
           )}
 
           {activeSubTab === 'voice' && (

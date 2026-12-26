@@ -1,0 +1,220 @@
+"""Unified AppAction contract and fail-closed parser (PR #97)."""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from app.domain.addressing import sanitize_addressing_text
+
+AppActionType = Literal[
+    "scene.switch",
+    "outfit.switch",
+    "music.play",
+    "music.stop",
+    "music.volume",
+    "profile.update_addressing",
+    "reminder.create",
+]
+
+ALLOWED_APP_ACTION_TYPES: frozenset[str] = frozenset(
+    {
+        "scene.switch",
+        "outfit.switch",
+        "music.play",
+        "music.stop",
+        "music.volume",
+        "profile.update_addressing",
+        "reminder.create",
+    }
+)
+
+_SETTER_ACTION_TYPES: frozenset[str] = frozenset(
+    {
+        "scene.switch",
+        "outfit.switch",
+        "music.volume",
+        "profile.update_addressing",
+    }
+)
+
+_SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+_CONTROL_STRIP_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+class AppAction(BaseModel):
+    """Structured unified app action emitted optionally by the LLM."""
+
+    type: AppActionType
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+def _merge_action_params(item: dict[str, Any]) -> dict[str, Any]:
+    """Accept both nested `params` dicts and flat Gemini `responseSchema` payloads."""
+    merged: dict[str, Any] = {}
+    for key, val in item.items():
+        if key in ("type", "params") or val is None:
+            continue
+        merged[key] = val
+    raw_params = item.get("params")
+    if isinstance(raw_params, dict):
+        for key, val in raw_params.items():
+            if val is not None:
+                merged[key] = val
+    return merged
+
+
+def _validate_single_action(item: Any) -> AppAction | None:
+    if not isinstance(item, dict):
+        return None
+    raw_type = item.get("type")
+    if not isinstance(raw_type, str):
+        return None
+    action_type = raw_type.strip()
+    if action_type not in ALLOWED_APP_ACTION_TYPES:
+        return None
+
+    params = _merge_action_params(item)
+
+    if action_type == "scene.switch":
+        raw_scene = params.get("scene_id")
+        if not isinstance(raw_scene, str):
+            return None
+        scene_id = raw_scene.strip()
+        if not _SAFE_ID_RE.match(scene_id):
+            return None
+        return AppAction(type="scene.switch", params={"scene_id": scene_id})
+
+    if action_type == "outfit.switch":
+        raw_outfit = params.get("outfit_id")
+        if not isinstance(raw_outfit, str):
+            return None
+        outfit_id = raw_outfit.strip()
+        if not _SAFE_ID_RE.match(outfit_id):
+            return None
+        return AppAction(type="outfit.switch", params={"outfit_id": outfit_id})
+
+    if action_type == "music.play":
+        raw_song = params.get("song_id")
+        if not isinstance(raw_song, str):
+            return None
+        song_id = raw_song.strip()
+        if not song_id or len(song_id) > 128:
+            return None
+        raw_trigger = params.get("trigger")
+        trigger = (
+            "comfort_accepted"
+            if isinstance(raw_trigger, str) and raw_trigger.strip() == "comfort_accepted"
+            else "user_request"
+        )
+        return AppAction(
+            type="music.play",
+            params={"song_id": song_id, "trigger": trigger},
+        )
+
+    if action_type == "music.stop":
+        return AppAction(type="music.stop", params={})
+
+    if action_type == "music.volume":
+        raw_vol = params.get("volume")
+        if isinstance(raw_vol, bool) or not isinstance(raw_vol, (int, float)):
+            return None
+        vol = float(raw_vol)
+        if not math.isfinite(vol) or vol < 0.0:
+            return None
+        if 1.0 < vol <= 100.0:
+            vol = vol / 100.0
+        if vol > 1.0:
+            return None
+        return AppAction(type="music.volume", params={"volume": round(vol, 4)})
+
+    if action_type == "profile.update_addressing":
+        clean_params: dict[str, Any] = {}
+        try:
+            if "user_name" in params and isinstance(params["user_name"], str):
+                name_val = sanitize_addressing_text(params["user_name"], max_len=40)
+                if name_val:
+                    clean_params["user_name"] = name_val
+            if "user_pronoun" in params and isinstance(params["user_pronoun"], str):
+                up_val = sanitize_addressing_text(params["user_pronoun"], max_len=24)
+                if up_val:
+                    clean_params["user_pronoun"] = up_val
+            if "assistant_pronoun" in params and isinstance(params["assistant_pronoun"], str):
+                ap_val = sanitize_addressing_text(params["assistant_pronoun"], max_len=24)
+                if ap_val:
+                    clean_params["assistant_pronoun"] = ap_val
+        except ValueError:
+            return None
+        if not clean_params:
+            return None
+        return AppAction(type="profile.update_addressing", params=clean_params)
+
+    if action_type == "reminder.create":
+        raw_title = params.get("title")
+        if not isinstance(raw_title, str):
+            return None
+        title = _CONTROL_STRIP_RE.sub(" ", raw_title).strip()
+        if not title or len(title) > 160:
+            return None
+
+        clean_reminder: dict[str, Any] = {"title": title}
+        has_time = False
+
+        raw_delay = params.get("delay_minutes")
+        if not isinstance(raw_delay, bool) and isinstance(raw_delay, (int, float)):
+            delay_int = int(raw_delay)
+            if 1 <= delay_int <= 10080 and float(delay_int) == float(raw_delay):
+                clean_reminder["delay_minutes"] = delay_int
+                has_time = True
+
+        raw_due_at = params.get("due_at")
+        if isinstance(raw_due_at, str):
+            due_str = raw_due_at.strip()
+            if due_str and len(due_str) <= 64:
+                clean_reminder["due_at"] = due_str
+                has_time = True
+
+        if not has_time:
+            return None
+
+        raw_repeat = params.get("repeat_rule")
+        clean_reminder["repeat_rule"] = (
+            "daily"
+            if isinstance(raw_repeat, str) and raw_repeat.strip().lower() == "daily"
+            else "none"
+        )
+        return AppAction(type="reminder.create", params=clean_reminder)
+
+    return None
+
+
+def parse_app_actions(raw: Any, *, max_actions: int = 3) -> list[AppAction]:
+    """Fail-closed parser accepting `None`, a dict, or a list of dicts."""
+    if raw is None or max_actions <= 0:
+        return []
+    candidates: list[Any]
+    if isinstance(raw, dict):
+        candidates = [raw]
+    elif isinstance(raw, list):
+        candidates = raw
+    else:
+        return []
+
+    validated: list[AppAction] = []
+    for item in candidates:
+        action = _validate_single_action(item)
+        if action is None:
+            continue
+        if action.type in _SETTER_ACTION_TYPES:
+            # Replace any earlier setter of the same type so the last one wins
+            validated = [a for a in validated if a.type != action.type]
+            validated.append(action)
+        else:
+            if any(a.type == action.type for a in validated):
+                continue
+            validated.append(action)
+
+    return validated[:max_actions]

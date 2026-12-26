@@ -988,3 +988,54 @@ export interface ScenePreferenceUpdateRequest {
   custom_scene_id?: string | null;
   live_motion_enabled?: boolean | null;
 }
+
+export type JaHonorific = 'auto' | 'none' | 'san' | 'kun' | 'chan';
+
+export interface UserAddressingProfile {
+  user_name: string;
+  user_pronoun: string;
+  assistant_pronoun: string;
+  ja_honorific: JaHonorific;
+  has_configured: boolean;
+}
+
+export interface UserAddressingUpdateRequest {
+  user_name?: string | null;
+  user_pronoun?: string | null;
+  assistant_pronoun?: string | null;
+  ja_honorific?: JaHonorific | null;
+  has_configured?: boolean | null;
+}
+
+export type AppActionEventPayload =
+  | {
+      action: 'scene.switch';
+      preset_scene: ScenePresetId;
+      custom_scene_id: string | null;
+      label: string;
+    }
+  | {
+      action: 'outfit.switch';
+      character_id: string;
+      outfit_id: string | null;
+      schedule_enabled: boolean;
+      label: string;
+    }
+  | {
+      action: 'music.volume';
+      character_id: string;
+      volume: number;
+    }
+  | {
+      action: 'profile.update_addressing';
+      profile: UserAddressingProfile;
+    }
+  | {
+      action: 'reminder.create';
+      reminder: {
+        id: string;
+        title: string;
+        due_at: string;
+        repeat_rule: string;
+      };
+    };

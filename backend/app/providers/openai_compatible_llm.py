@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 
+from app.domain.actions import AppAction, parse_app_actions
 from app.domain.contracts import (
     DEFAULT_OUTPUT_LANGUAGE,
     AssistantTurn,
@@ -313,6 +314,7 @@ def parse_openai_compatible_json(raw_text: str) -> dict[str, Any]:
     emotion = _normalize_emotion(parsed.get("emotion"))
     intensity = _normalize_intensity(parsed.get("intensity"))
     music_action = parse_music_action(parsed.get("music_action"))
+    actions = parse_app_actions(parsed.get("actions"))
 
     return {
         "reply_ja": reply_ja,
@@ -320,6 +322,7 @@ def parse_openai_compatible_json(raw_text: str) -> dict[str, Any]:
         "emotion": emotion,
         "intensity": intensity,
         "music_action": music_action,
+        "actions": actions,
     }
 
 
@@ -376,6 +379,39 @@ def _recover_partial_music_action(cleaned: str) -> MusicAction | None:
     return parse_music_action(raw_obj)
 
 
+def _recover_partial_actions(cleaned: str) -> list[AppAction]:
+    key_match = re.search(r'"actions"\s*:\s*\[', cleaned)
+    if key_match is None:
+        return []
+    start_idx = key_match.end() - 1
+    depth = 0
+    in_str = False
+    escaped = False
+    for idx in range(start_idx, len(cleaned)):
+        ch = cleaned[idx]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                try:
+                    raw_list = json.loads(cleaned[start_idx : idx + 1])
+                except json.JSONDecodeError:
+                    return []
+                return parse_app_actions(raw_list)
+    return []
+
+
 def _recover_partial_or_plain_turn(
     raw_content: str,
     finish_reason: str | None = None,
@@ -412,6 +448,7 @@ def _recover_partial_or_plain_turn(
             "emotion": emotion,
             "intensity": intensity,
             "music_action": _recover_partial_music_action(cleaned),
+            "actions": _recover_partial_actions(cleaned),
         }
 
     if cleaned.startswith("["):
@@ -425,6 +462,7 @@ def _recover_partial_or_plain_turn(
             "emotion": "neutral",
             "intensity": 0.55,
             "music_action": None,
+            "actions": [],
         }
 
     return None
@@ -462,6 +500,7 @@ def _build_openai_messages(
         '"reply_ja" (Japanese speech), '
         '"subtitle_vi" (natural Vietnamese subtitle), '
         'optional "music_action" (null, or {"type":"play","song_id":"<exact id from Local Music Box>","trigger":"user_request"|"comfort_accepted"}, or {"type":"stop"}). '
+        'optional "actions" (array of up to 3 objects {"type":"...","params":{...}} from [App Actions Registry], or []). '
         "Do not output any extra text outside JSON."
     )
     if system_instruction and system_instruction.strip():
@@ -540,6 +579,7 @@ def _parse_chat_completion_payload(payload: Any) -> AssistantTurn:
         effects=[],
         tts=TTSConfig(enabled=False),
         music_action=normalized.get("music_action"),
+        actions=normalized.get("actions") or [],
     )
 
 

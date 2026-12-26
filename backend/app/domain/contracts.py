@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.domain.actions import AppAction
 from app.domain.songbook import MusicAction
 
 # Common default constants
@@ -136,6 +137,10 @@ class AssistantTurn(BaseModel):
     music_action: MusicAction | None = Field(
         default=None,
         description="Optional structured companion music playback action",
+    )
+    actions: list[AppAction] = Field(
+        default_factory=list,
+        description="Optional validated unified app actions emitted by the LLM",
     )
 
     @field_validator("output_language")
