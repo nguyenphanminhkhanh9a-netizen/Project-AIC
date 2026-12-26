@@ -66,6 +66,10 @@ describe('PR #94 STT Auto-Save, 10 Languages & Active Sibling Sync', () => {
     expect(screen.queryByText(/Lắng nghe bạn/i)).toBeNull();
 
     // Parent -> Child -> Detail DOM order
+    const childrenTree = screen.getByTestId('stt-mode-children');
+    expect(childrenTree).toContainElement(engineSelect);
+    expect(childrenTree).toContainElement(langSelect);
+    expect(childrenTree).not.toContainElement(modeRow);
     expect(modeRow.compareDocumentPosition(engineSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(engineSelect.compareDocumentPosition(langSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
