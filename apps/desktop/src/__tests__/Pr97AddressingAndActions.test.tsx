@@ -201,15 +201,38 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
     expect(result.current.profile.user_pronoun).toBe('anh');
   });
 
-  it('renders Cách Miku gọi bạn inside brain tab below Nâng cao without presets/preview and shows toast feedback', async () => {
+  it('renders Cách Miku gọi bạn above Nâng cao with blur/Enter auto-save, no Save button, and Advanced apply button', async () => {
     const user = userEvent.setup();
     const saveAddressing = vi.fn(async () => true);
+    const onSaveAndTest = vi.fn(async () => true);
 
     render(
       <ProviderSettingsPanel
-        profiles={[]}
-        accessModes={[]}
-        supportedModels={{}}
+        profiles={[
+          {
+            profile_id: 'llm_gemini_default',
+            capability: 'llm',
+            provider: 'gemini',
+            model_id: 'gemini-2.5-flash',
+            access_mode: 'byok_direct',
+            base_url: 'https://generativelanguage.googleapis.com',
+            status: 'configured',
+            has_credential: true,
+            disclosure_accepted: true,
+            extra_config: { llm_active: true },
+            created_at: '2026-12-26T00:00:00Z',
+            updated_at: '2026-12-26T00:00:00Z',
+          },
+        ]}
+        accessModes={[
+          {
+            mode: 'byok_direct',
+            label: 'BYOK Direct',
+            status: 'available',
+            description: 'BYOK',
+          },
+        ]}
+        supportedModels={{ gemini: ['gemini-2.5-flash'] }}
         config={null}
         vaultAvailable={true}
         vaultError={null}
@@ -234,7 +257,7 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
           applyRemoteProfile: vi.fn(),
           clearFeedback: vi.fn(),
         }}
-        onSaveAndTest={vi.fn(async () => true)}
+        onSaveAndTest={onSaveAndTest}
         onDeleteCredential={vi.fn(async () => true)}
         onBackToStage={vi.fn()}
       />,
@@ -244,14 +267,15 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
     expect(screen.getAllByRole('tab')).toHaveLength(5);
     expect(screen.queryByRole('tab', { name: /^Cách xưng hô/i })).toBeNull();
 
-    // Addressing section sits inside brain tab BELOW Cài đặt nâng cao
+    // Addressing section sits inside brain tab ABOVE Cài đặt nâng cao
     const advDetails = screen.getByLabelText('Cài đặt nâng cao');
     const addrSection = screen.getByLabelText('Cách xưng hô');
     expect(
-      advDetails.compareDocumentPosition(addrSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+      addrSection.compareDocumentPosition(advDetails) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
-    // Quick presets & greeting preview removed from Settings section
+    // No Save button, quick presets, or greeting preview inside addressing section
+    expect(screen.queryByRole('button', { name: 'Lưu cách xưng hô' })).toBeNull();
     expect(screen.queryByText('Gợi ý nhanh')).toBeNull();
     expect(screen.queryByText('Xem trước câu chào')).toBeNull();
 
@@ -260,19 +284,47 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
     expect(toast.textContent).toContain('Đã lưu cách xưng hô.');
     expect(addrSection.contains(toast)).toBe(false);
 
+    // Focusing and blurring without changes must NOT call saveAddressing
     const nameInput = screen.getByLabelText('Tên của bạn (tùy chọn)') as HTMLInputElement;
+    const pronounInput = screen.getByLabelText('Nhân vật gọi bạn là') as HTMLInputElement;
     expect(nameInput.value).toBe('Minh');
+    await user.click(nameInput);
+    await user.tab();
+    expect(saveAddressing).not.toHaveBeenCalled();
+
+    // Editing name and pressing Enter auto-saves once via blur
     await user.clear(nameInput);
     await user.type(nameInput, 'Khánh');
-    await user.click(screen.getByRole('button', { name: 'Lưu cách xưng hô' }));
+    await user.keyboard('{Enter}');
 
     await waitFor(() => {
+      expect(saveAddressing).toHaveBeenCalledTimes(1);
       expect(saveAddressing).toHaveBeenCalledWith({
         user_name: 'Khánh',
         user_pronoun: 'anh',
         assistant_pronoun: 'em',
         has_configured: true,
       });
+    });
+
+    // Clearing required pronoun and blurring restores previous value and does NOT save empty
+    await user.clear(pronounInput);
+    await user.tab();
+    expect(pronounInput.value).toBe('anh');
+    expect(saveAddressing).toHaveBeenCalledTimes(1);
+
+    // Advanced apply button submits updated baseUrl
+    const baseUrlInput = screen.getByLabelText('Địa chỉ máy chủ (Base URL)') as HTMLInputElement;
+    await user.clear(baseUrlInput);
+    await user.type(baseUrlInput, 'https://custom-proxy.example.com');
+    await user.click(screen.getByRole('button', { name: 'Áp dụng và thử kết nối' }));
+
+    await waitFor(() => {
+      expect(onSaveAndTest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          baseUrl: 'https://custom-proxy.example.com',
+        }),
+      );
     });
   });
 
@@ -365,6 +417,32 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
     );
 
     expect(nameInput.value).toBe('Khánh');
+    expect(pronounInput.value).toBe('chú');
+
+    // Cross-field safety: while focused on pronounInput, profile update from name save completion
+    // must NOT overwrite the in-progress text in pronounInput
+    rerender(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={[]}
+        supportedModels={{}}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        initialTab="brain"
+        userAddressing={{
+          ...makeAddressing(),
+          profile: { ...baseProfile, user_name: 'Khánh M.' },
+        }}
+        onSaveAndTest={vi.fn(async () => true)}
+        onDeleteCredential={vi.fn(async () => true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+    expect(nameInput.value).toBe('Khánh M.');
     expect(pronounInput.value).toBe('chú');
   });
 
