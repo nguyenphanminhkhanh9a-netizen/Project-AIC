@@ -154,6 +154,28 @@ def _is_meaningless_short_repetition(normalized: str) -> bool:
     return best_run >= 3 and len(best_token) <= 4 and (best_run / len(tokens)) >= 0.75
 
 
+_PROMPT_TRAILING_PUNCT_CHARS = " \t\r\n.,。，、:：;；!?…—–-"
+
+
+def _strip_prompt_echo_prefix(text: str, raw_prompt: str) -> str:
+    """Strip 1+ consecutive leading echoes of a full context prompt (case-insensitive)."""
+    core = raw_prompt.strip().rstrip(_PROMPT_TRAILING_PUNCT_CHARS)
+    if not core:
+        return text.strip()
+    core_pattern = re.escape(core)
+    trailing_re = re.compile(
+        rf"^\s*{core_pattern}(?:[\s.,。，、:：;；!?…—–-]+|$)",
+        re.IGNORECASE,
+    )
+    remaining = text.strip()
+    while remaining:
+        match = trailing_re.match(remaining)
+        if match is None:
+            break
+        remaining = remaining[match.end() :].strip()
+    return remaining
+
+
 def filter_whisper_transcript(
     raw_text: str,
     *,
@@ -164,12 +186,10 @@ def filter_whisper_transcript(
     """Filter Whisper acoustic noise, YouTube caption hallucinations, and prompt echoes."""
     no_speech_probs: list[float] = []
     avg_logprobs: list[float] = []
-    norm_prompt = (
-        _normalize_for_hallucination_check(prompt_hint)
-        if isinstance(prompt_hint, str) and prompt_hint.strip()
-        else ""
-    )
+    raw_prompt = prompt_hint.strip() if isinstance(prompt_hint, str) else ""
+    norm_prompt = _normalize_for_hallucination_check(raw_prompt) if raw_prompt else ""
     auto_prompt_norm = _normalize_for_hallucination_check(_STT_AUTO_CONTEXT_PROMPT)
+    strip_prompt_prefix = bool(raw_prompt and norm_prompt and norm_prompt != auto_prompt_norm)
 
     dict_segments = [seg for seg in segments if isinstance(seg, dict)] if segments else []
     if dict_segments:
@@ -178,6 +198,10 @@ def filter_whisper_transcript(
             seg_text = seg.get("text")
             if not isinstance(seg_text, str) or not seg_text.strip():
                 continue
+            if strip_prompt_prefix:
+                seg_text = _strip_prompt_echo_prefix(seg_text, raw_prompt)
+                if not seg_text:
+                    continue
 
             seg_normalized = _normalize_for_hallucination_check(seg_text)
             if not seg_normalized:
@@ -216,6 +240,8 @@ def filter_whisper_transcript(
         candidate_text = " ".join(kept_texts).strip()
     else:
         candidate_text = raw_text.strip() if isinstance(raw_text, str) else ""
+        if candidate_text and strip_prompt_prefix:
+            candidate_text = _strip_prompt_echo_prefix(candidate_text, raw_prompt)
 
     if not candidate_text:
         return ""

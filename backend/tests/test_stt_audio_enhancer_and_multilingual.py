@@ -420,3 +420,104 @@ def test_upsert_stt_profile_merges_existing_extra_config(
         assert merged["stt_language"] == "ko"
         assert merged["device"] == "cuda"
         assert merged["custom_flag"] == "keep_me"
+
+
+# ---------------------------------------------------------------------------
+# 4. Round 1 review fixes: truncated WAV, fail-safe enhancer, repeated prompt echo
+# ---------------------------------------------------------------------------
+
+
+def test_enhance_wav_bypasses_truncated_odd_bytes_and_excess_channels() -> None:
+    sr = 16000
+    # 16-bit WAV truncated by 1 byte
+    wav16 = _encode_pcm16_wav(np.ones(1024, dtype=np.float64) * 0.05, sr)
+    wav16_trunc = wav16[:-1]
+    assert enhance_wav_for_stt(wav16_trunc, "audio/wav") == wav16_trunc
+
+    # 24-bit WAV truncated by 1 byte
+    buf24 = io.BytesIO()
+    with wave.open(buf24, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(3)
+        wf.setframerate(sr)
+        wf.writeframes(b"\x01\x02\x03" * 1024)
+    wav24_trunc = buf24.getvalue()[:-1]
+    assert enhance_wav_for_stt(wav24_trunc, "audio/wav") == wav24_trunc
+
+    # 32-bit WAV truncated by 2 bytes
+    buf32 = io.BytesIO()
+    with wave.open(buf32, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(4)
+        wf.setframerate(sr)
+        wf.writeframes(np.zeros(1024, dtype="<i4").tobytes())
+    wav32_trunc = buf32.getvalue()[:-2]
+    assert enhance_wav_for_stt(wav32_trunc, "audio/wav") == wav32_trunc
+
+    # > 8 channels WAV bypasses safely
+    buf9ch = io.BytesIO()
+    with wave.open(buf9ch, "wb") as wf:
+        wf.setnchannels(9)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(np.zeros(1024 * 9, dtype="<i2").tobytes())
+    wav9ch = buf9ch.getvalue()
+    assert enhance_wav_for_stt(wav9ch, "audio/wav") == wav9ch
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_enhancer_failure_falls_back_to_original_audio(
+    tmp_path: Path,
+) -> None:
+    db = DatabaseManager(str(tmp_path / "orch_failsafe.db"))
+    strategy = _FakeSttLlmStrategy(detected_language="vi-VN")
+    router = AIAccessRouter()
+    router.register_strategy(strategy)
+    router.set_route(AICapability.STT, AIAccessMode.BYOK_DIRECT)
+    router.set_route(AICapability.LLM, AIAccessMode.BYOK_DIRECT)
+
+    def _boom(_audio: bytes, _mime: str) -> bytes:
+        raise RuntimeError("boom")
+
+    orch = ConversationOrchestrator(
+        db_manager=db,
+        ai_router=router,
+        session_hub=SessionHub(),
+        audio_store=EphemeralAudioStore(),
+        characters_dir=CHARACTERS_DIR,
+        audio_enhancer=_boom,
+    )
+
+    raw_wav = _encode_pcm16_wav(np.ones(1024, dtype=np.float64) * 0.05)
+    outcome = await orch.handle_user_audio("conv-failsafe", raw_wav, mime_type="audio/wav", duration_ms=500)
+
+    assert not outcome.ignored_empty
+    assert strategy.captured_audio == [raw_wav]
+
+
+def test_filter_whisper_transcript_strips_repeated_and_prefix_prompt_echo() -> None:
+    vi_prompt = build_stt_context_prompt("vi")
+    assert filter_whisper_transcript(f"{vi_prompt} {vi_prompt}", prompt_hint=vi_prompt) == ""
+    assert (
+        filter_whisper_transcript(
+            f"{vi_prompt} Thời tiết hôm nay thế nào",
+            prompt_hint=vi_prompt,
+        )
+        == "Thời tiết hôm nay thế nào"
+    )
+    assert (
+        filter_whisper_transcript(
+            "",
+            segments=[{"text": f"{vi_prompt} Thời tiết hôm nay thế nào"}],
+            prompt_hint=vi_prompt,
+        )
+        == "Thời tiết hôm nay thế nào"
+    )
+    # Auto-mode prompt ("Nakano Miku.") must NEVER strip the character's name prefix
+    assert (
+        filter_whisper_transcript(
+            "Nakano Miku ơi, bật nhạc đi",
+            prompt_hint="Nakano Miku.",
+        )
+        == "Nakano Miku ơi, bật nhạc đi"
+    )

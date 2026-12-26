@@ -49,6 +49,9 @@ def _normalize_mime(raw_mime: str | None) -> str:
 
 
 def _decode_pcm_to_mono_float64(raw_frames: bytes, sampwidth: int, n_channels: int) -> np.ndarray | None:
+    frame_bytes = sampwidth * n_channels
+    if frame_bytes <= 0 or not raw_frames or len(raw_frames) % frame_bytes != 0:
+        return None
     if sampwidth == 1:
         data = (np.frombuffer(raw_frames, dtype=np.uint8).astype(np.float64) - 128.0) / 128.0
     elif sampwidth == 2:
@@ -89,6 +92,7 @@ def enhance_wav_for_stt(audio_bytes: bytes, mime_type: str = "audio/wav") -> byt
             if (
                 comptype != "NONE"
                 or n_channels < 1
+                or n_channels > 8
                 or sampwidth not in (1, 2, 3, 4)
                 or sample_rate < _MIN_SAMPLE_RATE
                 or sample_rate > _MAX_SAMPLE_RATE
@@ -97,6 +101,9 @@ def enhance_wav_for_stt(audio_bytes: bytes, mime_type: str = "audio/wav") -> byt
             ):
                 return audio_bytes
             raw_frames = wf.readframes(n_frames)
+            expected_bytes = n_frames * n_channels * sampwidth
+            if len(raw_frames) != expected_bytes:
+                return audio_bytes
     except (wave.Error, EOFError, OSError, ValueError):
         return audio_bytes
 

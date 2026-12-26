@@ -1224,11 +1224,19 @@ class ConversationOrchestrator:
                 mime_type = "audio/wav"
 
         if self._audio_enhancer is not None:
-            audio_bytes = await asyncio.to_thread(
-                self._audio_enhancer,
-                audio_bytes,
-                mime_type,
-            )
+            try:
+                audio_bytes = await asyncio.to_thread(
+                    self._audio_enhancer,
+                    audio_bytes,
+                    mime_type,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - speech enhancer failure must never break voice turn
+                logger.warning(
+                    "STT audio enhancer failed (%s); forwarding original audio.",
+                    type(exc).__name__,
+                )
 
         encoded_b64 = base64.b64encode(audio_bytes).decode("ascii")
         stt_request = AIExecutionRequest(
