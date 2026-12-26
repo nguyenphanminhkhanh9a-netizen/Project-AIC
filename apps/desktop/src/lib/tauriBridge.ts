@@ -5,6 +5,8 @@ import type {
   AudioInputMuteInfo,
   AudioOutputRouteInfo,
   AudioVoicePreferences,
+  NativeVoiceFramePayload,
+  NativeVoiceStatus,
   OverlayGeometry,
   OverlayState,
   SidecarConnectionInfo,
@@ -323,4 +325,58 @@ export async function setAudioPreferences(
     return { ...preferences };
   }
   return invoke<AudioVoicePreferences>('set_audio_preferences', { preferences });
+}
+
+export const DEFAULT_NATIVE_VOICE_STATUS: NativeVoiceStatus = {
+  supported: false,
+  running: false,
+  aecEnabled: false,
+  loopbackActive: false,
+  sampleRate: 16000,
+  frameSamples: 512,
+  captureDeviceName: null,
+  errorMessage: null,
+};
+
+export async function startNativeVoiceCapture(
+  aecEnabled: boolean,
+): Promise<NativeVoiceStatus> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_NATIVE_VOICE_STATUS };
+  }
+  return invoke<NativeVoiceStatus>('start_native_voice_capture', { aecEnabled });
+}
+
+export async function stopNativeVoiceCapture(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('stop_native_voice_capture');
+}
+
+export async function setNativeVoiceAecEnabled(
+  enabled: boolean,
+): Promise<NativeVoiceStatus> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_NATIVE_VOICE_STATUS, aecEnabled: enabled };
+  }
+  return invoke<NativeVoiceStatus>('set_native_voice_aec_enabled', { enabled });
+}
+
+export async function getNativeVoiceStatus(): Promise<NativeVoiceStatus> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_NATIVE_VOICE_STATUS };
+  }
+  return invoke<NativeVoiceStatus>('get_native_voice_status');
+}
+
+export async function listenNativeVoiceFrame(
+  handler: (frame: NativeVoiceFramePayload) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<NativeVoiceFramePayload>('native-voice-frame', (event) => {
+    handler(event.payload);
+  });
 }

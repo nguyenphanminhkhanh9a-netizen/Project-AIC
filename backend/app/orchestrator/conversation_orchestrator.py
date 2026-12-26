@@ -174,6 +174,8 @@ class ConversationOrchestrator:
         speech_gate: SpeechGate | None = None,
         audio_enhancer: Callable[[bytes, str], bytes] | None = None,
         lane_resolver: LlmLaneResolver | None = None,
+        recent_assistant_utterances: dict[str, tuple[str, float]] | None = None,
+        self_echo_checker: Callable[[str, str | None, str | None], bool] | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -203,6 +205,22 @@ class ConversationOrchestrator:
         self._speech_gate = speech_gate
         self._audio_enhancer = audio_enhancer
         self._lane_resolver = lane_resolver
+        self._recent_assistant_utterances: dict[str, tuple[str, float]] = (
+            recent_assistant_utterances if recent_assistant_utterances is not None else {}
+        )
+        self._self_echo_checker = self_echo_checker
+
+    def _record_recent_assistant_utterance(self, conversation_id: str, text: str) -> None:
+        clean = text.strip()
+        if not clean:
+            return
+        self._recent_assistant_utterances[conversation_id] = (clean, time.monotonic())
+        while len(self._recent_assistant_utterances) > 64:
+            oldest_key = min(
+                self._recent_assistant_utterances,
+                key=lambda k: self._recent_assistant_utterances[k][1],
+            )
+            self._recent_assistant_utterances.pop(oldest_key, None)
 
     async def _process_turn_memory_nonfatal(
         self,
@@ -689,6 +707,7 @@ class ConversationOrchestrator:
 
             turn = AssistantTurn.model_validate(raw_turn)
             turn.turn_id = resolved_turn_id
+            self._record_recent_assistant_utterance(conversation_id, turn.text)
             tts_voice = str(extra_tts.get("voice_profile_id", turn.tts.voice_profile_id))
 
             turn_plan = SongbookTurnPlan(volume=songbook_settings.music_volume, emotion=turn.emotion.label)
@@ -1051,6 +1070,7 @@ class ConversationOrchestrator:
 
             tts_latency_ms = max(0, int((time.monotonic() - tts_start) * 1000))
             if emitted_chunks > 0 and audio_id is not None:
+                self._record_recent_assistant_utterance(conversation_id, turn.text)
                 await self._session_hub.broadcast(
                     conversation_id,
                     EventEnvelope.create(
@@ -1153,6 +1173,7 @@ class ConversationOrchestrator:
         language: str | None = None,
         duration_ms: int = 0,
         turn_id: str | None = None,
+        vad_preverified: bool = False,
     ) -> VoiceTurnOutcome:
         """Process one voice turn in RAM: STT -> ignore empty noise or run `handle_user_text`."""
         self._resolve_pack_dir(character_id)
@@ -1198,7 +1219,7 @@ class ConversationOrchestrator:
                 f"Thời lượng đoạn nói vượt quá giới hạn tối đa {MAX_STT_DURATION_MS // 1000} giây.",
             )
 
-        if self._speech_gate is not None:
+        if self._speech_gate is not None and not vad_preverified:
             vad_decision = await asyncio.to_thread(
                 self._speech_gate.evaluate_wav_speech,
                 audio_bytes,
@@ -1308,6 +1329,32 @@ class ConversationOrchestrator:
                 conversation_id=conversation_id,
                 turn_id=resolved_turn_id,
                 transcript=transcript,
+                ignored_empty=True,
+                turn_outcome=None,
+                stt_latency_ms=stt_latency_ms,
+            )
+
+        recent = self._recent_assistant_utterances.get(conversation_id)
+        if (
+            self._self_echo_checker is not None
+            and recent is not None
+            and (time.monotonic() - recent[1]) <= 20.0
+            and self._self_echo_checker(
+                transcript.text,
+                transcript.detected_language,
+                recent[0],
+            )
+        ):
+            return VoiceTurnOutcome(
+                conversation_id=conversation_id,
+                turn_id=resolved_turn_id,
+                transcript=TranscriptResult(
+                    text="",
+                    detected_language="und",
+                    language_confidence=0.0,
+                    provider="self_echo_guard",
+                    duration_ms=duration_ms,
+                ),
                 ignored_empty=True,
                 turn_outcome=None,
                 stt_latency_ms=stt_latency_ms,

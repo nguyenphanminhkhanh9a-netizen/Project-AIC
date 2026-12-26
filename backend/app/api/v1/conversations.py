@@ -552,6 +552,7 @@ async def submit_voice_turn(
     character_id: Annotated[str, Form()] = "miku_nakano",
     language: Annotated[str | None, Form()] = None,
     duration_ms: Annotated[int, Form()] = 0,
+    vad_preverified: Annotated[bool, Form()] = False,
     _token: str = Depends(verify_session_token),
 ) -> SubmitVoiceTurnResponse:
     """Process a hands-free voice utterance strictly in RAM without persisting raw audio."""
@@ -593,6 +594,7 @@ async def submit_voice_turn(
                 language=language,
                 duration_ms=duration_ms,
                 turn_id=turn_id,
+                vad_preverified=vad_preverified,
             )
         )
         hub.register_turn_task(conversation_id, task, turn_id=turn_id)

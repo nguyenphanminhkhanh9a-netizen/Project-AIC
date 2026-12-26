@@ -12,6 +12,7 @@ from app.api.v1.proactive import router as proactive_router
 from app.api.v1.providers import router as providers_router
 from app.api.v1.scenes import router as scenes_router
 from app.api.v1.songs import router as songs_router
+from app.api.v1.voice_stream import router as voice_stream_router
 from app.api.v1.ws import router as ws_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
@@ -26,3 +27,4 @@ api_v1_router.include_router(providers_router, prefix="/providers", tags=["provi
 api_v1_router.include_router(scenes_router, prefix="/scenes", tags=["scenes"])
 api_v1_router.include_router(audio_router, prefix="/audio", tags=["audio"])
 api_v1_router.include_router(ws_router, prefix="/ws", tags=["websocket"])
+api_v1_router.include_router(voice_stream_router, prefix="/ws", tags=["websocket"])

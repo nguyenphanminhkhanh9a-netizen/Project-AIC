@@ -8,7 +8,8 @@ import {
   type EffectiveAudioOutputRoute,
   SmartBargeInDetector,
 } from '../lib/smartBargeIn';
-import type { VoicePipelineState } from '../lib/types';
+import * as tauriBridge from '../lib/tauriBridge';
+import type { SidecarConnectionInfo, VoicePipelineState } from '../lib/types';
 import {
   computeRms,
   computeSpectralFeatures,
@@ -25,6 +26,34 @@ const TRACK_RESTART_DEBOUNCE_MS = 350;
 const TRACK_RESTART_WINDOW_MS = 10_000;
 const TRACK_MAX_RESTARTS_PER_WINDOW = 2;
 const TRACK_STABILITY_RESET_MS = 5_000;
+const VOICE_STREAM_AUTH_TIMEOUT_MS = 3_000;
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const binary = window.atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function canUseNativeVoiceBridge(
+  conn: SidecarConnectionInfo | null | undefined,
+): conn is SidecarConnectionInfo {
+  if (conn == null) {
+    return false;
+  }
+  try {
+    return (
+      typeof tauriBridge.isTauriRuntime === 'function' &&
+      tauriBridge.isTauriRuntime() &&
+      typeof tauriBridge.startNativeVoiceCapture === 'function' &&
+      typeof tauriBridge.listenNativeVoiceFrame === 'function'
+    );
+  } catch {
+    return false;
+  }
+}
 
 export interface UseHandsFreeVoiceOptions {
   isSpeakingAudio: boolean;
@@ -38,8 +67,13 @@ export interface UseHandsFreeVoiceOptions {
   bargeInThresholdMultiplier?: number;
   echoGuardReleaseMs?: number;
   vadConfig?: VadConfig;
+  sidecarConnection?: SidecarConnectionInfo | null;
   onBargeIn: () => void;
-  onUtteranceReady: (audioBlob: Blob, durationMs: number) => Promise<void>;
+  onUtteranceReady: (
+    audioBlob: Blob,
+    durationMs: number,
+    options?: { vadPreverified?: boolean },
+  ) => Promise<void>;
   onUserSpeechActiveChange?: (active: boolean) => void;
   onTtsSoftDuckChange?: (ducked: boolean) => void;
 }
@@ -120,6 +154,7 @@ export function useHandsFreeVoice(
     bargeInThresholdMultiplier = 2.2,
     echoGuardReleaseMs = 250,
     vadConfig,
+    sidecarConnection = null,
     onBargeIn,
     onUtteranceReady,
     onUserSpeechActiveChange,
@@ -183,6 +218,11 @@ export function useHandsFreeVoice(
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
   const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
   const silentGainRef = useRef<GainNode | null>(null);
+  const nativeModeActiveRef = useRef(false);
+  const nativeUnlistenRef = useRef<(() => void) | null>(null);
+  const voiceStreamWsRef = useRef<WebSocket | null>(null);
+  const sidecarConnectionRef = useRef<SidecarConnectionInfo | null>(sidecarConnection);
+  sidecarConnectionRef.current = sidecarConnection;
   const pcmModeActiveRef = useRef(false);
   const pcmCapturingRef = useRef(false);
   const pcmSampleRateRef = useRef(PCM_TARGET_SAMPLE_RATE);
@@ -221,34 +261,39 @@ export function useHandsFreeVoice(
     onTtsSoftDuckChangeRef.current?.(ducked);
   }, []);
 
-  const dispatchAudioBlob = useCallback((audioBlob: Blob, durationMs: number) => {
-    if (!enabledRef.current || audioBlob.size === 0) {
-      if (enabledRef.current) {
-        setVoiceState('listening');
-      }
-      return;
-    }
-
-    const utteranceSeq = ++utteranceSeqRef.current;
-    isTranscribingRef.current = true;
-    setVoiceState('transcribing');
-    void onUtteranceReadyRef
-      .current(audioBlob, durationMs)
-      .catch(() => {
-        // Errors are surfaced via useSidecarSession
-      })
-      .finally(() => {
-        if (utteranceSeq !== utteranceSeqRef.current) {
-          return;
-        }
-        isTranscribingRef.current = false;
+  const dispatchAudioBlob = useCallback(
+    (audioBlob: Blob, durationMs: number, vadPreverified = false) => {
+      if (!enabledRef.current || audioBlob.size === 0) {
         if (enabledRef.current) {
-          setVoiceState((prev) =>
-            prev === 'error' || prev === 'hearing_speech' ? prev : 'listening',
-          );
+          setVoiceState('listening');
         }
-      });
-  }, []);
+        return;
+      }
+
+      const utteranceSeq = ++utteranceSeqRef.current;
+      isTranscribingRef.current = true;
+      setVoiceState('transcribing');
+      const callPromise = vadPreverified
+        ? onUtteranceReadyRef.current(audioBlob, durationMs, { vadPreverified: true })
+        : onUtteranceReadyRef.current(audioBlob, durationMs);
+      void callPromise
+        .catch(() => {
+          // Errors are surfaced via useSidecarSession
+        })
+        .finally(() => {
+          if (utteranceSeq !== utteranceSeqRef.current) {
+            return;
+          }
+          isTranscribingRef.current = false;
+          if (enabledRef.current) {
+            setVoiceState((prev) =>
+              prev === 'error' || prev === 'hearing_speech' ? prev : 'listening',
+            );
+          }
+        });
+    },
+    [],
+  );
 
   const cleanupResources = useCallback(() => {
     setupSeqRef.current += 1;
@@ -268,6 +313,38 @@ export function useHandsFreeVoice(
     if (trackStabilityTimerRef.current !== null) {
       window.clearTimeout(trackStabilityTimerRef.current);
       trackStabilityTimerRef.current = null;
+    }
+
+    if (nativeUnlistenRef.current) {
+      try {
+        nativeUnlistenRef.current();
+      } catch {
+        // Ignore unlisten teardown errors
+      }
+      nativeUnlistenRef.current = null;
+    }
+    if (voiceStreamWsRef.current) {
+      const ws = voiceStreamWsRef.current;
+      voiceStreamWsRef.current = null;
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      try {
+        ws.close();
+      } catch {
+        // Ignore socket close errors during teardown
+      }
+    }
+    if (nativeModeActiveRef.current) {
+      nativeModeActiveRef.current = false;
+      try {
+        if (typeof tauriBridge.stopNativeVoiceCapture === 'function') {
+          void tauriBridge.stopNativeVoiceCapture().catch(() => {});
+        }
+      } catch {
+        // Ignore missing optional mock export
+      }
     }
 
     if (pollTimerRef.current !== null) {
@@ -453,10 +530,323 @@ export function useHandsFreeVoice(
     [dispatchAudioBlob],
   );
 
+  const sendVoiceStreamConfig = useCallback((ws: WebSocket | null) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    try {
+      ws.send(
+        JSON.stringify({
+          type: 'config',
+          is_speaking_audio: isSpeakingAudioRef.current,
+          is_music_playing: isMusicPlayingRef.current,
+          effective_output_route: effectiveOutputRouteRef.current,
+          smart_barge_in_enabled: smartBargeInEnabledRef.current,
+        }),
+      );
+    } catch {
+      // Ignore transient WS send errors
+    }
+  }, []);
+
+  const tryStartNativeVoiceMode = useCallback(
+    async (mySetupSeq: number): Promise<boolean> => {
+      const conn = sidecarConnectionRef.current;
+      if (!canUseNativeVoiceBridge(conn) || typeof WebSocket === 'undefined') {
+        return false;
+      }
+
+      const wsUrl = `ws://${conn.host}:${conn.port}/api/v1/ws/voice-stream`;
+      let localWs: WebSocket | null = null;
+      let localUnlisten: (() => void) | null = null;
+      let captureStarted = false;
+
+      const teardownAttempt = () => {
+        if (localUnlisten) {
+          try {
+            localUnlisten();
+          } catch {
+            // Ignore unlisten error
+          }
+          localUnlisten = null;
+        }
+        if (localWs) {
+          localWs.onopen = null;
+          localWs.onmessage = null;
+          localWs.onerror = null;
+          localWs.onclose = null;
+          try {
+            localWs.close();
+          } catch {
+            // Ignore close error
+          }
+          localWs = null;
+        }
+        if (captureStarted && typeof tauriBridge.stopNativeVoiceCapture === 'function') {
+          captureStarted = false;
+          void tauriBridge.stopNativeVoiceCapture().catch(() => {});
+        }
+      };
+
+      try {
+        const ws = await new Promise<WebSocket>((resolve, reject) => {
+          const socket = new WebSocket(wsUrl);
+          localWs = socket;
+          let settled = false;
+          const timer = window.setTimeout(() => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            reject(new Error('Voice stream auth timeout'));
+          }, VOICE_STREAM_AUTH_TIMEOUT_MS);
+
+          const fail = (err: unknown) => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            window.clearTimeout(timer);
+            reject(err instanceof Error ? err : new Error('Voice stream connection failed'));
+          };
+
+          socket.onopen = () => {
+            try {
+              socket.send(JSON.stringify({ type: 'auth', token: conn.sessionToken }));
+            } catch (err) {
+              fail(err);
+            }
+          };
+
+          socket.onmessage = (event: MessageEvent<unknown>) => {
+            if (settled || typeof event.data !== 'string') {
+              return;
+            }
+            try {
+              const parsed = JSON.parse(event.data) as { type?: string };
+              if (parsed.type === 'voice_stream.ready') {
+                settled = true;
+                window.clearTimeout(timer);
+                resolve(socket);
+              }
+            } catch {
+              // Ignore malformed pre-ready frame
+            }
+          };
+
+          socket.onerror = () => fail(new Error('Voice stream WebSocket error'));
+          socket.onclose = () => fail(new Error('Voice stream WebSocket closed before ready'));
+        });
+
+        if (mySetupSeq !== setupSeqRef.current) {
+          teardownAttempt();
+          return false;
+        }
+
+        voiceStreamWsRef.current = ws;
+        sendVoiceStreamConfig(ws);
+
+        ws.onmessage = (event: MessageEvent<unknown>) => {
+          if (!enabledRef.current || voiceStreamWsRef.current !== ws) {
+            return;
+          }
+          if (typeof event.data !== 'string') {
+            return;
+          }
+          let msg: {
+            type?: string;
+            wav_b64?: string;
+            duration_ms?: number;
+          };
+          try {
+            msg = JSON.parse(event.data) as typeof msg;
+          } catch {
+            return;
+          }
+
+          switch (msg.type) {
+            case 'soft_duck_start':
+              setTtsSoftDucked(true);
+              break;
+            case 'soft_duck_cancel':
+              setTtsSoftDucked(false);
+              break;
+            case 'hard_barge_in':
+              setTtsSoftDucked(false);
+              // Duck speaker music BEFORE cancelling TTS to prevent 28% -> 100% -> 18% pop.
+              setUserSpeechActive(true);
+              onBargeInRef.current();
+              utteranceSeqRef.current += 1;
+              isTranscribingRef.current = false;
+              setVoiceState('hearing_speech');
+              break;
+            case 'speech_start':
+              utteranceSeqRef.current += 1;
+              isTranscribingRef.current = false;
+              setUserSpeechActive(true);
+              setVoiceState('hearing_speech');
+              break;
+            case 'speech_discarded':
+              setUserSpeechActive(false);
+              setVoiceState('listening');
+              break;
+            case 'utterance_ready': {
+              setUserSpeechActive(false);
+              if (typeof msg.wav_b64 === 'string' && msg.wav_b64.length > 0) {
+                const wavBytes = decodeBase64ToBytes(msg.wav_b64);
+                const copy = new Uint8Array(wavBytes.byteLength);
+                copy.set(wavBytes);
+                const wavBlob = new Blob([copy.buffer], { type: 'audio/wav' });
+                dispatchAudioBlob(
+                  wavBlob,
+                  typeof msg.duration_ms === 'number' ? msg.duration_ms : 0,
+                  true,
+                );
+              } else {
+                setVoiceState('listening');
+              }
+              break;
+            }
+            default:
+              break;
+          }
+        };
+
+        ws.onclose = () => {
+          if (voiceStreamWsRef.current !== ws) {
+            return;
+          }
+          voiceStreamWsRef.current = null;
+          if (!enabledRef.current) {
+            return;
+          }
+          setUserSpeechActive(false);
+          setTtsSoftDucked(false);
+          const nowTs = Date.now();
+          trackRestartTimestampsRef.current = trackRestartTimestampsRef.current.filter(
+            (ts) => nowTs - ts < TRACK_RESTART_WINDOW_MS,
+          );
+          if (trackRestartTimestampsRef.current.length >= TRACK_MAX_RESTARTS_PER_WINDOW) {
+            enabledRef.current = false;
+            setHandsFreeEnabled(false);
+            cleanupResources();
+            setVoiceError(
+              'Kết nối thu âm native bị ngắt liên tục. Vui lòng kiểm tra thiết bị và bật lại micro.',
+            );
+            setVoiceState('error');
+            return;
+          }
+          trackRestartTimestampsRef.current.push(nowTs);
+          if (trackRestartTimerRef.current !== null) {
+            window.clearTimeout(trackRestartTimerRef.current);
+          }
+          trackRestartTimerRef.current = window.setTimeout(() => {
+            trackRestartTimerRef.current = null;
+            if (enabledRef.current) {
+              void enableHandsFreeRef.current?.({ silentOnError: false });
+            }
+          }, TRACK_RESTART_DEBOUNCE_MS);
+        };
+
+        const unlisten = await tauriBridge.listenNativeVoiceFrame((frame) => {
+          if (!enabledRef.current || voiceStreamWsRef.current !== ws) {
+            return;
+          }
+          setMicLevel(Math.min(1, Math.max(0, frame.rms) * 6));
+          const buffered = typeof ws.bufferedAmount === 'number' ? ws.bufferedAmount : 0;
+          if (ws.readyState === WebSocket.OPEN && buffered < 65_536 && frame.pcm16B64) {
+            try {
+              ws.send(decodeBase64ToBytes(frame.pcm16B64));
+            } catch {
+              // Ignore transient frame encode/send errors
+            }
+          }
+        });
+        localUnlisten = unlisten;
+
+        if (mySetupSeq !== setupSeqRef.current) {
+          teardownAttempt();
+          return false;
+        }
+        nativeUnlistenRef.current = unlisten;
+
+        const aecEnabled = effectiveOutputRouteRef.current !== 'headphone';
+        const status = await tauriBridge.startNativeVoiceCapture(aecEnabled);
+        if (!status.supported) {
+          nativeUnlistenRef.current = null;
+          voiceStreamWsRef.current = null;
+          teardownAttempt();
+          return false;
+        }
+        captureStarted = true;
+
+        if (mySetupSeq !== setupSeqRef.current) {
+          nativeUnlistenRef.current = null;
+          voiceStreamWsRef.current = null;
+          teardownAttempt();
+          return false;
+        }
+
+        nativeModeActiveRef.current = true;
+        enabledRef.current = true;
+        const latestAecEnabled = effectiveOutputRouteRef.current !== 'headphone';
+        if (latestAecEnabled !== aecEnabled) {
+          try {
+            if (typeof tauriBridge.setNativeVoiceAecEnabled === 'function') {
+              void tauriBridge.setNativeVoiceAecEnabled(latestAecEnabled).catch(() => {});
+            }
+          } catch {
+            // Ignore missing optional mock export
+          }
+        }
+        sendVoiceStreamConfig(ws);
+        setHandsFreeEnabled(true);
+        setIsTrackMuted(false);
+        setVoiceState('listening');
+        if (trackStabilityTimerRef.current !== null) {
+          window.clearTimeout(trackStabilityTimerRef.current);
+        }
+        trackStabilityTimerRef.current = window.setTimeout(() => {
+          trackStabilityTimerRef.current = null;
+          if (enabledRef.current && nativeModeActiveRef.current) {
+            trackRestartTimestampsRef.current = [];
+          }
+        }, TRACK_STABILITY_RESET_MS);
+        return true;
+      } catch {
+        if (voiceStreamWsRef.current === localWs) {
+          voiceStreamWsRef.current = null;
+        }
+        if (nativeUnlistenRef.current === localUnlisten) {
+          nativeUnlistenRef.current = null;
+        }
+        teardownAttempt();
+        return false;
+      }
+    },
+    [
+      cleanupResources,
+      dispatchAudioBlob,
+      sendVoiceStreamConfig,
+      setTtsSoftDucked,
+      setUserSpeechActive,
+    ],
+  );
+
   const enableHandsFree = useCallback(
     async (opts?: { silentOnError?: boolean }) => {
       const silentOnError = opts?.silentOnError ?? false;
       setVoiceError(null);
+      cleanupResources();
+      const mySetupSeq = ++setupSeqRef.current;
+
+      if (canUseNativeVoiceBridge(sidecarConnectionRef.current)) {
+        const startedNative = await tryStartNativeVoiceMode(mySetupSeq);
+        if (startedNative || mySetupSeq !== setupSeqRef.current) {
+          return;
+        }
+      }
+
       if (
         typeof navigator === 'undefined' ||
         !navigator.mediaDevices ||
@@ -472,8 +862,6 @@ export function useHandsFreeVoice(
         return;
       }
 
-      cleanupResources();
-      const mySetupSeq = ++setupSeqRef.current;
       let localStream: MediaStream | null = null;
       let localAudioCtx: AudioContext | null = null;
 
@@ -947,10 +1335,39 @@ export function useHandsFreeVoice(
       setUserSpeechActive,
       startRecorderSegment,
       stopRecorderSegment,
+      tryStartNativeVoiceMode,
       vadConfig,
     ],
   );
   enableHandsFreeRef.current = enableHandsFree;
+
+  useEffect(() => {
+    if (!nativeModeActiveRef.current) {
+      return;
+    }
+    sendVoiceStreamConfig(voiceStreamWsRef.current);
+  }, [
+    isSpeakingAudio,
+    isMusicPlaying,
+    effectiveOutputRoute,
+    smartBargeInEnabled,
+    sendVoiceStreamConfig,
+  ]);
+
+  useEffect(() => {
+    if (!nativeModeActiveRef.current) {
+      return;
+    }
+    try {
+      if (typeof tauriBridge.setNativeVoiceAecEnabled === 'function') {
+        void tauriBridge
+          .setNativeVoiceAecEnabled(effectiveOutputRoute !== 'headphone')
+          .catch(() => {});
+      }
+    } catch {
+      // Ignore missing optional mock export
+    }
+  }, [effectiveOutputRoute]);
 
   useEffect(() => {
     if (!autoStart || !autoStartReady || hasAutoStartedRef.current) {

@@ -21,6 +21,7 @@ from app.providers.llm_routing import resolve_llm_execution_plan
 from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.silero_vad import SileroVadSpeechGate, get_default_silero_speech_gate
 from app.providers.stt_audio_enhancer import enhance_wav_for_stt
+from app.providers.stt_noise_filter import is_likely_assistant_self_echo
 from app.storage.database import DatabaseManager, db_manager, ensure_db_migrated
 from app.storage.repositories import ProviderProfileRepository
 from app.storage.songbook_store import SongbookStore
@@ -240,6 +241,11 @@ async def build_orchestrator_from_state(
     songbook_store = get_songbook_store_from_state(state)
     speech_gate = get_speech_gate_from_state(state)
 
+    recent_assistant_utterances = getattr(state, "recent_assistant_utterances", None)
+    if not isinstance(recent_assistant_utterances, dict):
+        recent_assistant_utterances = {}
+        state.recent_assistant_utterances = recent_assistant_utterances
+
     return ConversationOrchestrator(
         db_manager=resolved_db,
         ai_router=ai_router,
@@ -253,6 +259,8 @@ async def build_orchestrator_from_state(
         songbook_store=songbook_store,
         speech_gate=speech_gate,
         audio_enhancer=enhance_wav_for_stt,
+        recent_assistant_utterances=recent_assistant_utterances,
+        self_echo_checker=is_likely_assistant_self_echo,
         lane_resolver=lambda prov, mid, extra, p_text, ctx: resolve_llm_execution_plan(
             provider=prov,
             model_id=mid,

@@ -332,7 +332,13 @@ class ByokDirectStrategy:
                 language_hint = resolve_stt_language(raw_req_lang, extra_stt)
             raw_duration = request.payload.get("duration_ms", 0)
             duration_ms = int(raw_duration) if isinstance(raw_duration, (int, float)) else 0
-            if profile.provider == "groq" and profile.capability == AICapability.LLM.value:
+            if profile.provider == "groq" and (
+                profile.capability == AICapability.LLM.value
+                or (
+                    profile.profile_id == "stt_groq_default"
+                    and profile.model_id == "whisper-large-v3-turbo"
+                )
+            ):
                 effective_model_id = DEFAULT_GROQ_STT_MODEL
             elif profile.provider == "gemini" and profile.capability == AICapability.LLM.value:
                 effective_model_id = DEFAULT_GEMINI_STT_MODEL
