@@ -160,10 +160,17 @@ describe('PR #94 STT Auto-Save, 10 Languages & Active Sibling Sync', () => {
     expect(upsertCalls.length).toBe(1);
     expect(upsertCalls[0].model_id).toBe('gemini-3.1-flash-lite-preview');
 
+    await act(async () => {
+      await result.current.saveSttGroq('auto', { background: true });
+    });
+
+    expect(upsertCalls.length).toBe(2);
+    expect(upsertCalls[1].model_id).toBe('whisper-large-v3');
+
     const groqSibling = result.current.profiles.find((p) => p.profile_id === 'stt_groq_default');
     const geminiSaved = result.current.profiles.find((p) => p.profile_id === 'stt_gemini_default');
-    expect((groqSibling?.extra_config as { stt_active?: boolean } | undefined)?.stt_active).toBe(false);
-    expect((geminiSaved?.extra_config as { stt_active?: boolean } | undefined)?.stt_active).toBe(true);
+    expect((groqSibling?.extra_config as { stt_active?: boolean } | undefined)?.stt_active).toBe(true);
+    expect((geminiSaved?.extra_config as { stt_active?: boolean } | undefined)?.stt_active).toBe(false);
   });
 
   it('serializes concurrent saveSttByok calls FIFO and ignores stale responses', async () => {

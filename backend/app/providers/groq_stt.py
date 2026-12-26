@@ -1,7 +1,7 @@
 """Groq Whisper STT provider adapter implementing `STTProvider` (M2/M6 Fast Brain).
 
 Calls `POST {base_url}/audio/transcriptions` using `multipart/form-data` with
-`whisper-large-v3-turbo` in RAM only (zero disk writes, buffer cleared in `finally`).
+`whisper-large-v3` in RAM only (zero disk writes, buffer cleared in `finally`).
 """
 
 from __future__ import annotations
@@ -20,10 +20,10 @@ from app.providers.gemini_stt import STTProviderError, normalize_audio_mime_type
 from app.providers.openai_compatible_llm import GROQ_DEFAULT_BASE_URL, redact_secret
 from app.providers.stt_noise_filter import build_stt_context_prompt, filter_whisper_transcript
 
-DEFAULT_GROQ_STT_MODEL = "whisper-large-v3-turbo"
+DEFAULT_GROQ_STT_MODEL = "whisper-large-v3"
 SUPPORTED_GROQ_STT_MODELS: tuple[str, ...] = (
-    "whisper-large-v3-turbo",
     "whisper-large-v3",
+    "whisper-large-v3-turbo",
 )
 
 _TRANSIENT_HTTP_STATUSES = frozenset({500, 502, 503, 504})

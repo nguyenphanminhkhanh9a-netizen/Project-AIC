@@ -55,6 +55,8 @@ _UNCONDITIONAL_HALLUCINATION_PHRASES: tuple[str, ...] = (
     "subtítulos realizados",
     "ขอบคุณที่รับชม",
     "ฝากกดไลค์กดแชร์",
+    "terima kasih telah menonton",
+    "terima kasih sudah menonton",
 )
 
 _STT_CONTEXT_PROMPTS: dict[str, str] = {
@@ -116,6 +118,8 @@ _LOW_CONFIDENCE_FILLERS: frozenset[str] = frozenset(
         "um",
         "uh",
         "hmm",
+        "terima kasih",
+        "terima kasih banyak",
     }
 )
 

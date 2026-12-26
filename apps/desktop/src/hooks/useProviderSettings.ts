@@ -753,7 +753,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
             profile_id: 'stt_groq_default',
             capability: 'stt',
             provider: 'groq',
-            model_id: 'whisper-large-v3-turbo',
+            model_id: 'whisper-large-v3',
             access_mode: 'byok_direct',
             base_url: 'https://api.groq.com/openai/v1',
             disclosure_accepted: true,

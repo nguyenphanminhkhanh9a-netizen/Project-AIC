@@ -16,7 +16,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.core.audio_store import EphemeralAudioStore
 from app.core.config import settings
-from app.core.credential_store import InMemoryCredentialStore
+from app.core.credential_store import InMemoryCredentialStore, build_byok_credential_ref
 from app.core.session_hub import SessionHub
 from app.domain.contracts import (
     AIAccessMode,
@@ -27,7 +27,9 @@ from app.domain.contracts import (
 )
 from app.main import create_app
 from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
-from app.providers.groq_stt import GroqWhisperSTTProvider
+from app.providers.byok_strategy import ByokDirectStrategy
+from app.providers.groq_stt import DEFAULT_GROQ_STT_MODEL, GroqWhisperSTTProvider
+from app.providers.openai_compatible_llm import GROQ_DEFAULT_BASE_URL
 from app.providers.silero_vad import (
     SILERO_SAMPLE_RATE,
     SILERO_VAD_MODEL_PATH,
@@ -39,9 +41,12 @@ from app.providers.silero_vad import (
 )
 from app.providers.stt_noise_filter import (
     filter_gemini_transcript,
+    filter_whisper_transcript,
     is_likely_assistant_self_echo,
 )
 from app.storage.database import DatabaseManager
+from app.storage.migrations import run_migrations
+from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepository
 
 CHARACTERS_DIR = Path(__file__).resolve().parents[1] / "app" / "resources" / "characters"
 
@@ -546,3 +551,59 @@ async def test_orchestrator_self_echo_guard_and_vad_preverified_skip(tmp_path: P
         vad_preverified=False,
     )
     assert gate.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_byok_groq_auto_upgrades_legacy_turbo_model_and_filters_indonesian_hallucinations(
+    tmp_path: Path,
+) -> None:
+    assert DEFAULT_GROQ_STT_MODEL == "whisper-large-v3"
+    assert filter_whisper_transcript("Terima kasih.", duration_ms=1000) == ""
+    assert filter_whisper_transcript("Terima kasih telah menonton.", duration_ms=1000) == ""
+
+    db = DatabaseManager(str(tmp_path / "groq_upgrade.db"))
+    store = InMemoryCredentialStore()
+    groq_ref = build_byok_credential_ref("groq", "stt_groq_default")
+    store.set(groq_ref, "gsk_fake_upgrade_key")
+
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        await ProviderProfileRepository(conn).upsert(
+            ProviderProfileRecord(
+                profile_id="stt_groq_default",
+                capability="stt",
+                provider="groq",
+                model_id="whisper-large-v3-turbo",
+                access_mode="byok_direct",
+                credential_ref=groq_ref,
+                base_url=GROQ_DEFAULT_BASE_URL,
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={"stt_active": True, "stt_language": "auto"},
+            )
+        )
+
+    captured_body: dict[str, bytes] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_body["raw"] = request.content
+        return httpx.Response(200, json={"text": "tắt nhạc đi", "language": "vietnamese"})
+
+    strategy = ByokDirectStrategy(
+        db_manager=db,
+        credential_store=store,
+        stt_transport=httpx.MockTransport(handler),
+        resolve_dns=False,
+    )
+    wav_b64 = base64.b64encode(_pcm16_frame_bytes(300)).decode("ascii")
+    res = await strategy.execute(
+        AIExecutionRequest(
+            capability=AICapability.STT,
+            action="transcribe",
+            payload={"audio_bytes_b64": wav_b64, "mime_type": "audio/wav", "duration_ms": 1000},
+        )
+    )
+    assert res.success is True
+    assert res.data["model_id"] == "whisper-large-v3"
+    assert b"whisper-large-v3\r\n" in captured_body["raw"]
+    assert b"whisper-large-v3-turbo" not in captured_body["raw"]
