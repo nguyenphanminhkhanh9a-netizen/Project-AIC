@@ -67,6 +67,7 @@ export interface UseCustomScenesResult {
   liveSceneMotionEnabled: boolean;
   isUploading: boolean;
   selectCustomScene: (sceneId: string | null) => void;
+  syncCustomSceneFromServer: (sceneId: string | null) => void;
   persistPresetScene: (preset: ScenePresetId) => void;
   uploadScene: (file: File, title?: string) => Promise<CustomSceneEntry>;
   deleteScene: (sceneId: string) => Promise<void>;
@@ -421,6 +422,7 @@ export function useCustomScenes(
     liveSceneMotionEnabled,
     isUploading,
     selectCustomScene,
+    syncCustomSceneFromServer: applyLocalCustomScene,
     persistPresetScene,
     uploadScene,
     deleteScene,

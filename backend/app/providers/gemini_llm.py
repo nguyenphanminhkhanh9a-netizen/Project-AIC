@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 import httpx
 
+from app.domain.actions import ALLOWED_APP_ACTION_TYPES, parse_app_actions
 from app.domain.contracts import (
     DEFAULT_OUTPUT_LANGUAGE,
     AssistantTurn,
@@ -155,6 +156,7 @@ def _parse_gemini_response_json(payload: Any) -> AssistantTurn:
     emotion_label = _normalize_emotion(parsed.get("emotion"))
     intensity = _normalize_intensity(parsed.get("intensity"))
     music_action = parse_music_action(parsed.get("music_action"))
+    actions = parse_app_actions(parsed.get("actions"))
 
     return AssistantTurn(
         text=reply_ja.strip(),
@@ -166,6 +168,7 @@ def _parse_gemini_response_json(payload: Any) -> AssistantTurn:
         effects=[],
         tts=TTSConfig(enabled=False),
         music_action=music_action,
+        actions=actions,
     )
 
 
@@ -440,6 +443,40 @@ class GeminiLLMProvider:
                         },
                         "required": ["type"],
                     },
+                    "actions": {
+                        "type": "ARRAY",
+                        "nullable": True,
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "type": {
+                                    "type": "STRING",
+                                    "enum": sorted(ALLOWED_APP_ACTION_TYPES),
+                                },
+                                "scene_id": {"type": "STRING", "nullable": True},
+                                "outfit_id": {"type": "STRING", "nullable": True},
+                                "song_id": {"type": "STRING", "nullable": True},
+                                "trigger": {
+                                    "type": "STRING",
+                                    "enum": ["user_request", "comfort_accepted"],
+                                    "nullable": True,
+                                },
+                                "volume": {"type": "NUMBER", "nullable": True},
+                                "user_name": {"type": "STRING", "nullable": True},
+                                "user_pronoun": {"type": "STRING", "nullable": True},
+                                "assistant_pronoun": {"type": "STRING", "nullable": True},
+                                "title": {"type": "STRING", "nullable": True},
+                                "due_at": {"type": "STRING", "nullable": True},
+                                "delay_minutes": {"type": "INTEGER", "nullable": True},
+                                "repeat_rule": {
+                                    "type": "STRING",
+                                    "enum": ["none", "daily"],
+                                    "nullable": True,
+                                },
+                            },
+                            "required": ["type"],
+                        },
+                    },
                 },
                 "propertyOrdering": [
                     "emotion",
@@ -447,6 +484,7 @@ class GeminiLLMProvider:
                     "reply_ja",
                     "subtitle_vi",
                     "music_action",
+                    "actions",
                 ],
                 "required": ["reply_ja", "subtitle_vi", "emotion", "intensity"],
             },

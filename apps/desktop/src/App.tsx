@@ -13,6 +13,7 @@ import { MemoryPanel } from './components/MemoryPanel';
 import { MessengerChatPanel } from './components/MessengerChatPanel';
 import { ProviderSettingsPanel, type SettingsSubTabId } from './components/ProviderSettingsPanel';
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
+import { AddressingSetupModal } from './components/AddressingSetupModal';
 import { SoulEngineSetupModal } from './components/SoulEngineSetupModal';
 import { StageSubtitleStrip } from './components/StageSubtitleStrip';
 import { StartupBootCurtain } from './components/StartupBootCurtain';
@@ -25,6 +26,8 @@ import { useMemories } from './hooks/useMemories';
 import { useProactive } from './hooks/useProactive';
 import { useProviderSettings } from './hooks/useProviderSettings';
 import { useSidecarSession } from './hooks/useSidecarSession';
+import { useUserAddressing } from './hooks/useUserAddressing';
+import { pickDynamicGreeting } from './lib/greetings';
 import {
   BOOT_VARIANT_STORAGE_KEY,
   getBootVariantByIndex,
@@ -40,7 +43,7 @@ import {
   setOverlayClickThrough,
   toggleOverlay,
 } from './lib/tauriBridge';
-import type { DockTabId, OverlayState } from './lib/types';
+import type { AppActionEventPayload, DockTabId, OverlayState } from './lib/types';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<DockTabId>('stage');
@@ -195,7 +198,9 @@ export function App() {
     selectEmotion,
     selectScene,
     hydrateActiveScene,
+    applyDynamicGreeting,
     previewAsset,
+    refreshCharacters,
     switchCharacter,
     loadAssetThumbnail,
     loadVnAssetBlob,
@@ -229,8 +234,21 @@ export function App() {
     clearSoulEngineDegraded,
     retryConnect,
     broadcastStageSync,
-  } = useSidecarSession({ enableAudioPlayback: true });
+  } = useSidecarSession({
+    enableAudioPlayback: true,
+    onAppAction: (payload: AppActionEventPayload) => {
+      appActionHandlerRef.current(payload);
+    },
+    getDynamicGreeting: (charId: string) => dynamicGreetingGetterRef.current(charId),
+  });
 
+  const appActionHandlerRef = useRef<(payload: AppActionEventPayload) => void>(() => {});
+  const dynamicGreetingGetterRef = useRef<
+    (charId: string) => ReturnType<typeof pickDynamicGreeting> | null
+  >(() => null);
+  const lastAppliedGreetingSigRef = useRef<string | null>(null);
+
+  const userAddressing = useUserAddressing(connection);
   const appUpdater = useAppUpdater();
   const audioOutput = useAudioOutputRoute();
   const customSceneState = useCustomScenes(connection, {
@@ -298,6 +316,62 @@ export function App() {
   const { refresh: refreshMemories } = memoryState;
   const proactiveState = useProactive(connection, currentCharacterId);
   const { refresh: refreshProactive } = proactiveState;
+
+  dynamicGreetingGetterRef.current = (charId: string) => {
+    if (!userAddressing.hasLoadedFromBackend) {
+      return null;
+    }
+    return pickDynamicGreeting(userAddressing.profile, { characterId: charId });
+  };
+
+  appActionHandlerRef.current = (payload: AppActionEventPayload) => {
+    if (payload.action === 'scene.switch') {
+      hydrateActiveScene(payload.preset_scene);
+      customSceneState.syncCustomSceneFromServer(payload.custom_scene_id ?? null);
+      notifyPlaceholder('Đã đổi khung cảnh');
+      return;
+    }
+    if (payload.action === 'outfit.switch') {
+      void refreshCharacters();
+      notifyPlaceholder('Đã đổi trang phục');
+      return;
+    }
+    if (payload.action === 'music.volume') {
+      setMusicVolume(payload.volume);
+      notifyPlaceholder('Đã chỉnh âm lượng nhạc');
+      return;
+    }
+    if (payload.action === 'profile.update_addressing') {
+      userAddressing.applyRemoteProfile(payload.profile);
+      notifyPlaceholder('Đã đổi cách xưng hô');
+      return;
+    }
+    if (payload.action === 'reminder.create') {
+      void refreshProactive();
+      notifyPlaceholder('Đã tạo nhắc nhở');
+    }
+  };
+
+  useEffect(() => {
+    if (isLoading || !userAddressing.hasLoadedFromBackend) {
+      return;
+    }
+    const sig = `${currentCharacterId}|${userAddressing.profile.user_name}|${userAddressing.profile.user_pronoun}|${userAddressing.profile.assistant_pronoun}`;
+    if (lastAppliedGreetingSigRef.current === sig) {
+      return;
+    }
+    lastAppliedGreetingSigRef.current = sig;
+    const g = pickDynamicGreeting(userAddressing.profile, {
+      characterId: currentCharacterId,
+    });
+    applyDynamicGreeting(g);
+  }, [
+    applyDynamicGreeting,
+    currentCharacterId,
+    isLoading,
+    userAddressing.hasLoadedFromBackend,
+    userAddressing.profile,
+  ]);
 
   const handleStageVisualReady = useCallback((key: string) => {
     setReadyVisualKey(key);
@@ -757,6 +831,19 @@ export function App() {
         />
       )}
 
+      {dataHydrated && !showSoulSetupModal && userAddressing.needsFirstRunSetup && (
+        <AddressingSetupModal
+          shortName={characterName === 'Nakano Miku' ? 'Miku' : characterName.split(' ')[0] || characterName}
+          profile={userAddressing.profile}
+          isSaving={userAddressing.isSaving}
+          errorMessage={
+            userAddressing.feedback?.kind === 'error' ? userAddressing.feedback.message : null
+          }
+          onSave={userAddressing.saveAddressing}
+          onDismiss={userAddressing.dismissFirstRunSetup}
+        />
+      )}
+
       <main
         className={`stage-workspace ${
           activeTab === 'stage'
@@ -975,6 +1062,7 @@ export function App() {
             proactive={proactiveState}
             appUpdater={appUpdater}
             audioOutput={audioOutput}
+            userAddressing={userAddressing}
             initialTab={settingsInitialTab}
             tabNavNonce={settingsTabNavNonce}
             onBackToStage={() => {

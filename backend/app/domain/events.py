@@ -42,6 +42,7 @@ class EventType(str, Enum):
     PROACTIVE_MESSAGE = "proactive.message"
     MUSIC_PLAY = "music.play"
     MUSIC_STOP = "music.stop"
+    APP_ACTION = "app.action"
     ERROR = "error"
 
 

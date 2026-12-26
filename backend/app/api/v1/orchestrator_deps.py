@@ -24,6 +24,7 @@ from app.providers.stt_audio_enhancer import enhance_wav_for_stt
 from app.providers.stt_noise_filter import is_likely_assistant_self_echo
 from app.storage.database import DatabaseManager, db_manager, ensure_db_migrated
 from app.storage.repositories import ProviderProfileRepository
+from app.storage.scene_store import SceneStore
 from app.storage.songbook_store import SongbookStore
 
 
@@ -240,6 +241,15 @@ async def build_orchestrator_from_state(
     songbook_director = get_songbook_director_from_state(state)
     songbook_store = get_songbook_store_from_state(state)
     speech_gate = get_speech_gate_from_state(state)
+    proactive_service = get_proactive_service_from_state(state, resolved_db=resolved_db)
+    scene_store = getattr(state, "scene_store", None)
+    if not isinstance(scene_store, SceneStore):
+        scene_store = SceneStore()
+        state.scene_store = scene_store
+    session_initial_outfits = getattr(state, "session_initial_outfits", None)
+    if not isinstance(session_initial_outfits, dict):
+        session_initial_outfits = {}
+        state.session_initial_outfits = session_initial_outfits
 
     recent_assistant_utterances = getattr(state, "recent_assistant_utterances", None)
     if not isinstance(recent_assistant_utterances, dict):
@@ -258,6 +268,9 @@ async def build_orchestrator_from_state(
         songbook_director=songbook_director,
         songbook_store=songbook_store,
         speech_gate=speech_gate,
+        scene_store=scene_store,
+        proactive_service=proactive_service,
+        session_initial_outfits=session_initial_outfits,
         audio_enhancer=enhance_wav_for_stt,
         recent_assistant_utterances=recent_assistant_utterances,
         self_echo_checker=is_likely_assistant_self_echo,

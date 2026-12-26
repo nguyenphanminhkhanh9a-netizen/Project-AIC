@@ -17,6 +17,7 @@ import {
 import type {
   ActiveMusicState,
   ActiveProactiveNotice,
+  AppActionEventPayload,
   CharacterAssetSummary,
   CharacterSummary,
   ConversationSummary,
@@ -497,8 +498,16 @@ function mapStoredMessageToHistoryEntry(
   };
 }
 
+export interface DynamicGreetingPayload {
+  emotion: EmotionKey;
+  ja: string;
+  vi: string;
+}
+
 export interface UseSidecarSessionOptions {
   enableAudioPlayback?: boolean;
+  onAppAction?: (payload: AppActionEventPayload) => void;
+  getDynamicGreeting?: (characterId: string) => DynamicGreetingPayload | null;
 }
 
 export interface ToastNoticePayload {
@@ -572,6 +581,7 @@ export interface UseSidecarSessionResult {
   selectEmotion: (emotion: EmotionKey) => void;
   selectScene: (scene: ScenePresetId) => void;
   hydrateActiveScene: (scene: ScenePresetId) => void;
+  applyDynamicGreeting: (greeting: DynamicGreetingPayload, options?: { force?: boolean }) => void;
   previewAsset: (asset: CharacterAssetSummary) => void;
   refreshCharacters: () => Promise<void>;
   switchCharacter: (characterId: string) => Promise<void>;
@@ -622,6 +632,10 @@ export function useSidecarSession(
   options: UseSidecarSessionOptions = {},
 ): UseSidecarSessionResult {
   const enableAudioPlayback = options.enableAudioPlayback ?? false;
+  const onAppActionRef = useRef(options.onAppAction);
+  onAppActionRef.current = options.onAppAction;
+  const getDynamicGreetingRef = useRef(options.getDynamicGreeting);
+  getDynamicGreetingRef.current = options.getDynamicGreeting;
   const [connection, setConnection] = useState<SidecarConnectionInfo | null>(null);
   const [conversationId, setConversationId] = useState<string>(DEFAULT_CONVERSATION_ID);
   const [sidecarStatus, setSidecarStatus] = useState<SidecarStatus>({
@@ -759,16 +773,32 @@ export function useSidecarSession(
         return;
       }
       if (fallbackEmotion) {
-        setActiveEmotion(fallbackEmotion);
-        setActiveAssetId(
-          resolvePreferredAssetId(
-            targetPack,
-            fallbackEmotion,
-            targetPack?.default_asset_id ?? null,
-          ),
+        const dyn = getDynamicGreetingRef.current?.(
+          targetPack?.character_id ?? activeCharacterIdRef.current,
         );
-        setDialogueJa(MOOD_PRESETS[fallbackEmotion].dialogueJa);
-        setDialogueVi(MOOD_PRESETS[fallbackEmotion].dialogueVi);
+        if (dyn) {
+          setActiveEmotion(dyn.emotion);
+          setActiveAssetId(
+            resolvePreferredAssetId(
+              targetPack,
+              dyn.emotion,
+              targetPack?.default_asset_id ?? null,
+            ),
+          );
+          setDialogueJa(dyn.ja);
+          setDialogueVi(dyn.vi);
+        } else {
+          setActiveEmotion(fallbackEmotion);
+          setActiveAssetId(
+            resolvePreferredAssetId(
+              targetPack,
+              fallbackEmotion,
+              targetPack?.default_asset_id ?? null,
+            ),
+          );
+          setDialogueJa(MOOD_PRESETS[fallbackEmotion].dialogueJa);
+          setDialogueVi(MOOD_PRESETS[fallbackEmotion].dialogueVi);
+        }
       }
     },
     [],
@@ -797,6 +827,7 @@ export function useSidecarSession(
   const activeEmotionRef = useRef<EmotionKey>('shy');
   const conversationIdRef = useRef<string>(DEFAULT_CONVERSATION_ID);
   const historyLengthRef = useRef<number>(0);
+  const historyRef = useRef<DialogueHistoryEntry[]>([]);
   const characterRef = useRef<CharacterSummary | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
   const allocatedBlobUrlsRef = useRef<Set<string>>(new Set());
@@ -830,6 +861,7 @@ export function useSidecarSession(
   activeEmotionRef.current = activeEmotion;
   conversationIdRef.current = conversationId;
   historyLengthRef.current = history.length;
+  historyRef.current = history;
   characterRef.current = character;
   activeVnStateRef.current = activeVnState;
   enableAudioPlaybackRef.current = enableAudioPlayback;
@@ -1641,6 +1673,9 @@ export function useSidecarSession(
         onMusicStop: () => {
           stopMusic(260);
         },
+        onAppAction: (payload) => {
+          onAppActionRef.current?.(payload);
+        },
         onErrorEvent: (code, message, nonFatal) => {
           if (nonFatal || code === 'tts_unavailable') {
             notifyPlaceholder(`Giọng nói: ${message}`);
@@ -1742,18 +1777,22 @@ export function useSidecarSession(
       );
 
       if (startFreshSession) {
+        const dyn = getDynamicGreetingRef.current?.(resolvedCharId);
+        const startEmotion = dyn ? dyn.emotion : 'neutral';
+        const startJa = dyn ? dyn.ja : MOOD_PRESETS.neutral.dialogueJa;
+        const startVi = dyn ? dyn.vi : MOOD_PRESETS.neutral.dialogueVi;
         const preferredAssetId = resolvePreferredAssetId(
           primaryCharacter,
-          'neutral',
+          startEmotion,
           primaryCharacter?.default_asset_id ?? null,
         );
         setHistory([]);
-        setActiveEmotion('neutral');
-        activeEmotionRef.current = 'neutral';
+        setActiveEmotion(startEmotion);
+        activeEmotionRef.current = startEmotion;
         setActiveEffects([]);
         setActiveAssetId(preferredAssetId);
-        setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
-        setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+        setDialogueJa(startJa);
+        setDialogueVi(startVi);
         setSubtitleRevision((r) => r + 1);
 
         const [journalRes, songRes, rig] = await Promise.all([
@@ -1824,9 +1863,9 @@ export function useSidecarSession(
         void emitStageStateSync({
           conversationId: effectiveConversationId,
           characterId: resolvedCharId,
-          emotion: 'neutral',
+          emotion: startEmotion,
           assetId: preferredAssetId,
-          dialogueVi: MOOD_PRESETS.neutral.dialogueVi,
+          dialogueVi: startVi,
           transitionMs: 250,
           subtitleRevision: 1,
           updatedAt: Date.now(),
@@ -1864,17 +1903,19 @@ export function useSidecarSession(
           setHistory(mapped);
           restoreVisualFromMessages(messagesRes.messages, primaryCharacter);
         } else if (resolvedCharId !== 'miku_nakano') {
-          setActiveEmotion('neutral');
+          const dyn = getDynamicGreetingRef.current?.(resolvedCharId);
+          const fallbackEmotion = dyn ? dyn.emotion : 'neutral';
+          setActiveEmotion(fallbackEmotion);
           setActiveEffects([]);
           setActiveAssetId(
             resolvePreferredAssetId(
               primaryCharacter,
-              'neutral',
+              fallbackEmotion,
               primaryCharacter?.default_asset_id ?? null,
             ),
           );
-          setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
-          setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+          setDialogueJa(dyn ? dyn.ja : MOOD_PRESETS.neutral.dialogueJa);
+          setDialogueVi(dyn ? dyn.vi : MOOD_PRESETS.neutral.dialogueVi);
           setHistory([]);
         }
 
@@ -2105,17 +2146,32 @@ export function useSidecarSession(
       }
       conversationIdRef.current = nextConvId;
       setConversationId(nextConvId);
-      setActiveEmotion('neutral');
-      setActiveEffects([]);
-      setActiveAssetId(
-        resolvePreferredAssetId(
-          targetPack ?? null,
-          'neutral',
-          targetPack?.default_asset_id ?? null,
-        ),
-      );
-      setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
-      setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+      const dyn = getDynamicGreetingRef.current?.(characterId);
+      if (dyn) {
+        setActiveEmotion(dyn.emotion);
+        setActiveEffects([]);
+        setActiveAssetId(
+          resolvePreferredAssetId(
+            targetPack ?? null,
+            dyn.emotion,
+            targetPack?.default_asset_id ?? null,
+          ),
+        );
+        setDialogueJa(dyn.ja);
+        setDialogueVi(dyn.vi);
+      } else {
+        setActiveEmotion('neutral');
+        setActiveEffects([]);
+        setActiveAssetId(
+          resolvePreferredAssetId(
+            targetPack ?? null,
+            'neutral',
+            targetPack?.default_asset_id ?? null,
+          ),
+        );
+        setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
+        setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+      }
       setSubtitleRevision((r) => r + 1);
       setHistory([]);
       setJournalEntries([]);
@@ -2253,6 +2309,37 @@ export function useSidecarSession(
       } catch {
         return null;
       }
+    },
+    [],
+  );
+
+  const applyDynamicGreeting = useCallback(
+    (greeting: DynamicGreetingPayload, opts?: { force?: boolean }) => {
+      const shouldForce = Boolean(opts?.force);
+      const currentHistory = historyRef.current;
+      const onlyInit =
+        currentHistory.length === 0 ||
+        (currentHistory.length === 1 && currentHistory[0].id === 'init-1');
+      if (!shouldForce && !onlyInit) {
+        return;
+      }
+      setHistory((prev) => {
+        if (prev.length === 1 && prev[0].id === 'init-1') {
+          return [
+            {
+              ...prev[0],
+              textJa: greeting.ja,
+              textVi: greeting.vi,
+              emotionLabel: MOOD_PRESETS[greeting.emotion].labelVi,
+            },
+          ];
+        }
+        return prev;
+      });
+      setActiveEmotion(greeting.emotion);
+      setDialogueJa(greeting.ja);
+      setDialogueVi(greeting.vi);
+      setSubtitleRevision((r) => r + 1);
     },
     [],
   );
@@ -2563,10 +2650,21 @@ export function useSidecarSession(
 
     conversationIdRef.current = nextConvId;
     setConversationId(nextConvId);
-    setActiveEmotion('shy');
-    setActiveAssetId(null);
-    setDialogueJa(MOOD_PRESETS.shy.dialogueJa);
-    setDialogueVi(MOOD_PRESETS.shy.dialogueVi);
+    const dynamicGreeting = getDynamicGreetingRef.current?.(
+      character?.character_id ?? activeCharacterIdRef.current,
+    );
+    if (dynamicGreeting) {
+      setActiveEmotion(dynamicGreeting.emotion);
+      setActiveAssetId(null);
+      setDialogueJa(dynamicGreeting.ja);
+      setDialogueVi(dynamicGreeting.vi);
+      setSubtitleRevision((r) => r + 1);
+    } else {
+      setActiveEmotion('shy');
+      setActiveAssetId(null);
+      setDialogueJa(MOOD_PRESETS.shy.dialogueJa);
+      setDialogueVi(MOOD_PRESETS.shy.dialogueVi);
+    }
     setIsThinking(false);
     setThinkingLane(null);
     setMissingKeyError(null);
@@ -2681,9 +2779,13 @@ export function useSidecarSession(
         setLastTurnLatency(null);
 
         const nextConvId = crypto.randomUUID();
+        const dyn = getDynamicGreetingRef.current?.(activeCharId);
+        const nextEmotion = dyn ? dyn.emotion : 'neutral';
+        const nextJa = dyn ? dyn.ja : MOOD_PRESETS.neutral.dialogueJa;
+        const nextVi = dyn ? dyn.vi : MOOD_PRESETS.neutral.dialogueVi;
         const nextAssetId = resolvePreferredAssetId(
           characterRef.current,
-          'neutral',
+          nextEmotion,
           characterRef.current?.default_asset_id ?? null,
         );
         const nextRevision = subtitleRevision + 1;
@@ -2691,12 +2793,12 @@ export function useSidecarSession(
         conversationIdRef.current = nextConvId;
         setConversationId(nextConvId);
         setHistory([]);
-        activeEmotionRef.current = 'neutral';
-        setActiveEmotion('neutral');
+        activeEmotionRef.current = nextEmotion;
+        setActiveEmotion(nextEmotion);
         setActiveEffects([]);
         setActiveAssetId(nextAssetId);
-        setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
-        setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+        setDialogueJa(nextJa);
+        setDialogueVi(nextVi);
         setSubtitleRevision(nextRevision);
 
         if (connectionRef.current) {
@@ -2705,9 +2807,9 @@ export function useSidecarSession(
         void emitStageStateSync({
           characterId: activeCharId,
           conversationId: nextConvId,
-          emotion: 'neutral',
+          emotion: nextEmotion,
           assetId: nextAssetId,
-          dialogueVi: MOOD_PRESETS.neutral.dialogueVi,
+          dialogueVi: nextVi,
           subtitleRevision: nextRevision,
           transitionMs,
           updatedAt: Date.now(),
@@ -3148,6 +3250,7 @@ export function useSidecarSession(
     selectEmotion,
     selectScene,
     hydrateActiveScene,
+    applyDynamicGreeting,
     previewAsset,
     refreshCharacters,
     switchCharacter,

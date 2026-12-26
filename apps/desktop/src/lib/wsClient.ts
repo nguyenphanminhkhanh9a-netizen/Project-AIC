@@ -1,4 +1,5 @@
 import type {
+  AppActionEventPayload,
   AssistantResponsePayload,
   AssistantThinkingPayload,
   EventEnvelope,
@@ -24,6 +25,7 @@ export interface SessionWsCallbacks {
   onProactiveMessage?: (payload: ProactiveMessagePayload, envelope: EventEnvelope) => void;
   onMusicPlay?: (payload: MusicPlayPayload, envelope: EventEnvelope) => void;
   onMusicStop?: (payload: MusicStopPayload, envelope: EventEnvelope) => void;
+  onAppAction?: (payload: AppActionEventPayload, envelope: EventEnvelope) => void;
   onTtsAudioChunk?: (payload: TtsAudioChunkPayload, envelope: EventEnvelope) => void;
   onTtsAudioCompleted?: (payload: TtsAudioCompletedPayload, envelope: EventEnvelope) => void;
   onTurnCompleted?: (payload: TurnCompletedPayload, envelope: EventEnvelope) => void;
@@ -180,6 +182,12 @@ export class SidecarWsClient {
         case 'music.stop':
           this.callbacks.onMusicStop?.(
             envelope.payload as unknown as MusicStopPayload,
+            envelope,
+          );
+          break;
+        case 'app.action':
+          this.callbacks.onAppAction?.(
+            envelope.payload as unknown as AppActionEventPayload,
             envelope,
           );
           break;
