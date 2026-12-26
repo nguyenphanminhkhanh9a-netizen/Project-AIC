@@ -547,14 +547,20 @@ class SileroStreamingVad:
         self._reset_barge_counters()
         self._release_guard_frames = 0
 
-    def _enter_speech_with_preroll(self, current_chunk: np.ndarray, prob: float) -> None:
+    def _enter_speech_with_preroll(
+        self,
+        current_chunk: np.ndarray,
+        prob: float,
+        *,
+        initial_voiced_frames: int = 1,
+    ) -> None:
         self._in_speech = True
         self._captured_frames = list(self._pre_roll)
         if not self._captured_frames or self._captured_frames[-1] is not current_chunk:
             self._captured_frames.append(current_chunk.copy())
         self._pre_roll.clear()
         self._start_hits = 0
-        self._voiced_frames = 1
+        self._voiced_frames = max(1, int(initial_voiced_frames))
         self._silence_frames = 0
         self._max_prob = prob
 
@@ -640,9 +646,10 @@ class SileroStreamingVad:
                 self._hard_barge_hits = 0
 
             if self._hard_barge_hits >= required_hard_frames:
+                confirmed = self._hard_barge_hits
                 self._reset_barge_counters()
                 self._release_guard_frames = 0
-                self._enter_speech_with_preroll(chunk, prob)
+                self._enter_speech_with_preroll(chunk, prob, initial_voiced_frames=confirmed)
                 return VoiceStreamEvent(kind="hard_barge_in", prob=prob, rms=rms)
 
             if not self._soft_ducked:
@@ -680,7 +687,8 @@ class SileroStreamingVad:
         if prob >= start_prob:
             self._start_hits += 1
             if self._start_hits >= self.START_CONFIRM_FRAMES:
-                self._enter_speech_with_preroll(chunk, prob)
+                confirmed = self._start_hits
+                self._enter_speech_with_preroll(chunk, prob, initial_voiced_frames=confirmed)
                 return VoiceStreamEvent(kind="speech_start", prob=prob, rms=rms)
         else:
             self._start_hits = 0

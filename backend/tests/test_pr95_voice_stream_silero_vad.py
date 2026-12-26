@@ -182,6 +182,48 @@ def test_streaming_vad_smart_barge_in_soft_duck_cancel_and_hard_barge_in() -> No
     assert ready_ev is not None and ready_ev.wav_bytes is not None
 
 
+def test_streaming_vad_short_hard_barge_in_command_emits_utterance_ready() -> None:
+    # Speaker mode: 6 frames trigger hard_barge_in + only 2 short spoken frames (~256 ms command)
+    probs = [0.05] * 10 + [0.65] * 6 + [0.70] * 2 + [0.05] * 22
+    vad = SileroStreamingVad(
+        _SequenceSpeechGate(probs),  # type: ignore[arg-type]
+        config=VoiceStreamConfig(
+            is_speaking_audio=True,
+            effective_output_route="speaker",
+            smart_barge_in_enabled=True,
+        ),
+    )
+    emitted: list[str] = []
+    ready_ev = None
+    for _ in range(len(probs)):
+        ev = vad.process_frame(_tone_frame())
+        if ev.kind != "none":
+            emitted.append(ev.kind)
+        if ev.kind == "hard_barge_in":
+            vad.update_config(is_speaking_audio=False)
+        if ev.kind == "utterance_ready":
+            ready_ev = ev
+
+    assert "hard_barge_in" in emitted
+    assert "utterance_ready" in emitted
+    assert "speech_discarded" not in emitted
+    assert ready_ev is not None and ready_ev.wav_bytes is not None
+
+
+def test_voice_stream_ws_ignores_oversized_post_auth_text_frame(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_app = _make_isolated_app(tmp_path, monkeypatch, _SequenceSpeechGate([]))
+    oversized = "x" * (settings.max_ws_message_bytes + 64)
+    with TestClient(test_app) as client, client.websocket_connect("/api/v1/ws/voice-stream") as ws:
+        ws.send_json({"type": "auth", "token": "pr95-secret-token"})
+        assert ws.receive_json()["type"] == "voice_stream.ready"
+        ws.send_text(oversized)
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+
+
 def test_streaming_vad_disabled_barge_in_blocks_tts_and_post_release_tail() -> None:
     probs = [0.90] * 3 + [0.90] * 7 + [0.90, 0.90]
     vad = SileroStreamingVad(

@@ -9,6 +9,7 @@ pub const NATIVE_VOICE_SAMPLE_RATE: u32 = 16_000;
 pub const NATIVE_VOICE_APM_FRAME_SAMPLES: usize = 160; // 10 ms @ 16 kHz
 pub const NATIVE_VOICE_EMIT_FRAME_SAMPLES: usize = 512; // 32 ms @ 16 kHz (Silero VAD v5)
 pub const NATIVE_VOICE_MAX_RENDER_FIFO_SAMPLES: usize = 1_280; // 80 ms drift cap
+pub const NATIVE_VOICE_MAX_MIC_FIFO_SAMPLES: usize = 8_000; // 500 ms post-sleep cap
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -326,7 +327,10 @@ pub fn build_sonora_apm(aec_enabled: bool) -> AudioProcessing {
             gain_controller2,
             ..Default::default()
         };
+        let stream_cfg = make_stream_config_16k_mono();
         AudioProcessing::builder()
+            .capture_config(stream_cfg)
+            .render_config(stream_cfg)
             .config(config)
             .echo_canceller3_config(aec3_cfg)
             .build()
@@ -341,7 +345,12 @@ pub fn build_sonora_apm(aec_enabled: bool) -> AudioProcessing {
             gain_controller2,
             ..Default::default()
         };
-        AudioProcessing::builder().config(config).build()
+        let stream_cfg = make_stream_config_16k_mono();
+        AudioProcessing::builder()
+            .capture_config(stream_cfg)
+            .render_config(stream_cfg)
+            .config(config)
+            .build()
     }
 }
 
@@ -371,7 +380,7 @@ mod windows_impl {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread::{self, JoinHandle};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tauri::{AppHandle, Emitter};
     use windows::core::GUID;
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
@@ -397,6 +406,7 @@ mod windows_impl {
     const BUFFER_DURATION_100NS: i64 = 1_000_000; // 100 ms shared buffer
     const LOOP_IDLE_SLEEP_MS: u64 = 5;
     const REOPEN_RETRY_MS: u64 = 250;
+    const LOOPBACK_REOPEN_RETRY_MS: u64 = 1_000;
     const REOPEN_SLICE_MS: u64 = 25;
 
     struct ComGuard {
@@ -742,7 +752,7 @@ mod windows_impl {
         };
 
         let mut apm = build_sonora_apm(active_aec);
-        let _stream_cfg = make_stream_config_16k_mono();
+        let mut last_loopback_retry = Instant::now();
 
         let initial_snapshot = {
             let mut guard = status.lock().unwrap_or_else(|e| e.into_inner());
@@ -773,6 +783,7 @@ mod windows_impl {
                 apm = build_sonora_apm(active_aec);
                 ren_fifo.clear();
                 loopback = if active_aec {
+                    last_loopback_retry = Instant::now();
                     open_loopback_session(&enumerator).ok()
                 } else {
                     None
@@ -828,6 +839,10 @@ mod windows_impl {
                 continue;
             }
 
+            while mic_fifo.len() > NATIVE_VOICE_MAX_MIC_FIFO_SAMPLES {
+                let _ = mic_fifo.pop_front();
+            }
+
             if active_aec {
                 if let Some(lb) = loopback.as_mut() {
                     match drain_session(lb, &mut ren_fifo) {
@@ -835,6 +850,7 @@ mod windows_impl {
                         DrainResult::DeviceInvalidated | DrainResult::Error => {
                             drop(loopback.take());
                             ren_fifo.clear();
+                            last_loopback_retry = Instant::now();
                             update_status(&status, |s| {
                                 s.loopback_active = false;
                             });
@@ -842,6 +858,18 @@ mod windows_impl {
                     }
                     while ren_fifo.len() > NATIVE_VOICE_MAX_RENDER_FIFO_SAMPLES {
                         let _ = ren_fifo.pop_front();
+                    }
+                } else if last_loopback_retry.elapsed()
+                    >= Duration::from_millis(LOOPBACK_REOPEN_RETRY_MS)
+                {
+                    last_loopback_retry = Instant::now();
+                    if let Ok(new_lb) = open_loopback_session(&enumerator) {
+                        loopback = Some(new_lb);
+                        ren_fifo.clear();
+                        apm = build_sonora_apm(true);
+                        update_status(&status, |s| {
+                            s.loopback_active = true;
+                        });
                     }
                 }
             }
@@ -1062,8 +1090,8 @@ pub use fallback_impl::NativeVoiceManager;
 mod tests {
     use super::{
         build_sonora_apm, compute_rms, decode_wasapi_samples_to_mono, encode_base64,
-        make_stream_config_16k_mono, StreamingMonoResampler, WasapiSampleFormat,
-        NATIVE_VOICE_APM_FRAME_SAMPLES, NATIVE_VOICE_SAMPLE_RATE,
+        StreamingMonoResampler, WasapiSampleFormat, NATIVE_VOICE_APM_FRAME_SAMPLES,
+        NATIVE_VOICE_SAMPLE_RATE,
     };
 
     #[test]
@@ -1169,7 +1197,6 @@ mod tests {
 
     #[test]
     fn sonora_apm_speaker_and_headphone_run_cleanly_and_suppress_echo() {
-        let _cfg = make_stream_config_16k_mono();
         let mut aec_apm = build_sonora_apm(true);
         let mut clean_apm = build_sonora_apm(false);
         let mut ren_scratch = [0.0f32; NATIVE_VOICE_APM_FRAME_SAMPLES];

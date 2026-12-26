@@ -740,7 +740,8 @@ export function useHandsFreeVoice(
             return;
           }
           setMicLevel(Math.min(1, Math.max(0, frame.rms) * 6));
-          if (ws.readyState === WebSocket.OPEN && frame.pcm16B64) {
+          const buffered = typeof ws.bufferedAmount === 'number' ? ws.bufferedAmount : 0;
+          if (ws.readyState === WebSocket.OPEN && buffered < 65_536 && frame.pcm16B64) {
             try {
               ws.send(decodeBase64ToBytes(frame.pcm16B64));
             } catch {
@@ -775,6 +776,17 @@ export function useHandsFreeVoice(
 
         nativeModeActiveRef.current = true;
         enabledRef.current = true;
+        const latestAecEnabled = effectiveOutputRouteRef.current !== 'headphone';
+        if (latestAecEnabled !== aecEnabled) {
+          try {
+            if (typeof tauriBridge.setNativeVoiceAecEnabled === 'function') {
+              void tauriBridge.setNativeVoiceAecEnabled(latestAecEnabled).catch(() => {});
+            }
+          } catch {
+            // Ignore missing optional mock export
+          }
+        }
+        sendVoiceStreamConfig(ws);
         setHandsFreeEnabled(true);
         setIsTrackMuted(false);
         setVoiceState('listening');

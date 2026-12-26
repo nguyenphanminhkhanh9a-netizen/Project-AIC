@@ -146,6 +146,8 @@ async def voice_stream_websocket(websocket: WebSocket) -> None:
 
             text_data = message.get("text")
             if isinstance(text_data, str):
+                if len(text_data.encode("utf-8")) > app_config.settings.max_ws_message_bytes:
+                    continue
                 try:
                     payload = json.loads(text_data)
                 except (json.JSONDecodeError, ValueError):

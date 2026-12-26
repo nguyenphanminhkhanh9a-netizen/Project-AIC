@@ -26,6 +26,7 @@ class MockWebSocket {
 
   url: string;
   readyState = 0;
+  bufferedAmount = 0;
   sent: Array<string | Uint8Array> = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
@@ -352,5 +353,87 @@ describe('PR #95 Native WASAPI + sonora AEC3 + Live Silero VAD pipeline', () => 
     expect(onTtsSoftDuckChange).toHaveBeenLastCalledWith(false);
 
     unmount();
+  });
+
+  it('re-syncs AEC3 and WS config if effectiveOutputRoute flips while startNativeVoiceCapture is pending', async () => {
+    let resolveCapture!: (status: NativeVoiceStatus) => void;
+    mockBridge.startNativeVoiceCapture.mockImplementation(
+      () =>
+        new Promise<NativeVoiceStatus>((resolve) => {
+          resolveCapture = resolve;
+        }),
+    );
+
+    const { result, rerender } = renderHook(
+      (props: { route: 'speaker' | 'headphone' }) =>
+        useHandsFreeVoice({
+          isSpeakingAudio: false,
+          isThinking: false,
+          effectiveOutputRoute: props.route,
+          smartBargeInEnabled: true,
+          sidecarConnection: CONNECTION,
+          onBargeIn: vi.fn(),
+          onUtteranceReady: vi.fn(async () => {}),
+        }),
+      { initialProps: { route: 'speaker' as 'speaker' | 'headphone' } },
+    );
+
+    let enablePromise!: Promise<void>;
+    act(() => {
+      enablePromise = result.current.toggleHandsFree();
+    });
+
+    await waitFor(() => {
+      expect(mockBridge.startNativeVoiceCapture).toHaveBeenCalledWith(true);
+    });
+
+    rerender({ route: 'headphone' });
+
+    await act(async () => {
+      resolveCapture(RUNNING_STATUS);
+      await enablePromise;
+    });
+
+    expect(mockBridge.setNativeVoiceAecEnabled).toHaveBeenCalledWith(false);
+    const ws = MockWebSocket.instances[0];
+    const configMessages = ws.sent
+      .filter((item): item is string => typeof item === 'string')
+      .map((s) => JSON.parse(s) as { type?: string; effective_output_route?: string })
+      .filter((m) => m.type === 'config');
+    expect(configMessages.at(-1)?.effective_output_route).toBe('headphone');
+  });
+
+  it('drops native PCM16 frames when WebSocket bufferedAmount exceeds 64 KiB backpressure guard', async () => {
+    const { result } = renderHook(() =>
+      useHandsFreeVoice({
+        isSpeakingAudio: false,
+        isThinking: false,
+        effectiveOutputRoute: 'speaker',
+        smartBargeInEnabled: true,
+        sidecarConnection: CONNECTION,
+        onBargeIn: vi.fn(),
+        onUtteranceReady: vi.fn(async () => {}),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.toggleHandsFree();
+    });
+
+    const ws = MockWebSocket.instances[0];
+    ws.bufferedAmount = 100_000;
+    const sentBefore = ws.sent.length;
+
+    act(() => {
+      frameHandler?.({
+        seq: 2,
+        pcm16B64: window.btoa('EFGH'),
+        rms: 0.08,
+        aecActive: true,
+        loopbackActive: true,
+      });
+    });
+
+    expect(ws.sent.length).toBe(sentBefore);
   });
 });
