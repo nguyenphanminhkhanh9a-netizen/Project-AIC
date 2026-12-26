@@ -20,11 +20,22 @@ import {
 const PCM_PRE_ROLL_SECONDS = 0.4;
 const PCM_TARGET_SAMPLE_RATE = 16000;
 const PCM_MAX_CAPTURE_SECONDS = 60;
-const MUSIC_START_THRESHOLD_MULTIPLIER = 1.2;
+const MUSIC_START_THRESHOLD_MULTIPLIER = 1.08;
+const SPEAKER_BARGE_IN_BASE_START_CAP_WITH_MUSIC = 0.055;
 const TRACK_RESTART_DEBOUNCE_MS = 350;
 const TRACK_RESTART_WINDOW_MS = 10_000;
 const TRACK_MAX_RESTARTS_PER_WINDOW = 2;
 const TRACK_STABILITY_RESET_MS = 5_000;
+
+export function buildMicAudioConstraints(
+  route: EffectiveAudioOutputRoute,
+): MediaTrackConstraints {
+  return {
+    echoCancellation: route !== 'headphone',
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
+}
 
 export interface UseHandsFreeVoiceOptions {
   isSpeakingAudio: boolean;
@@ -41,6 +52,7 @@ export interface UseHandsFreeVoiceOptions {
   onBargeIn: () => void;
   onUtteranceReady: (audioBlob: Blob, durationMs: number) => Promise<void>;
   onUserSpeechActiveChange?: (active: boolean) => void;
+  onEarlySpeechCandidateChange?: (active: boolean) => void;
   onTtsSoftDuckChange?: (ducked: boolean) => void;
 }
 
@@ -123,6 +135,7 @@ export function useHandsFreeVoice(
     onBargeIn,
     onUtteranceReady,
     onUserSpeechActiveChange,
+    onEarlySpeechCandidateChange,
     onTtsSoftDuckChange,
   } = options;
 
@@ -148,10 +161,13 @@ export function useHandsFreeVoice(
   const isTranscribingRef = useRef(false);
   const utteranceSeqRef = useRef(0);
   const userSpeechActiveRef = useRef(false);
+  const earlySpeechCandidateRef = useRef(false);
+  const appliedMicRouteRef = useRef<EffectiveAudioOutputRoute | null>(null);
   const ttsSoftDuckedRef = useRef(false);
   const onBargeInRef = useRef(onBargeIn);
   const onUtteranceReadyRef = useRef(onUtteranceReady);
   const onUserSpeechActiveChangeRef = useRef(onUserSpeechActiveChange);
+  const onEarlySpeechCandidateChangeRef = useRef(onEarlySpeechCandidateChange);
   const onTtsSoftDuckChangeRef = useRef(onTtsSoftDuckChange);
 
   if (prevSpeakingAudioRef.current && !isSpeakingAudio) {
@@ -175,6 +191,7 @@ export function useHandsFreeVoice(
   onBargeInRef.current = onBargeIn;
   onUtteranceReadyRef.current = onUtteranceReady;
   onUserSpeechActiveChangeRef.current = onUserSpeechActiveChange;
+  onEarlySpeechCandidateChangeRef.current = onEarlySpeechCandidateChange;
   onTtsSoftDuckChangeRef.current = onTtsSoftDuckChange;
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -211,6 +228,14 @@ export function useHandsFreeVoice(
     }
     userSpeechActiveRef.current = active;
     onUserSpeechActiveChangeRef.current?.(active);
+  }, []);
+
+  const setEarlySpeechCandidate = useCallback((active: boolean) => {
+    if (earlySpeechCandidateRef.current === active) {
+      return;
+    }
+    earlySpeechCandidateRef.current = active;
+    onEarlySpeechCandidateChangeRef.current?.(active);
   }, []);
 
   const setTtsSoftDucked = useCallback((ducked: boolean) => {
@@ -254,7 +279,9 @@ export function useHandsFreeVoice(
     setupSeqRef.current += 1;
     smartBargeInRef.current.reset();
     bargeInSuppressReleaseRef.current = false;
+    appliedMicRouteRef.current = null;
     setTtsSoftDucked(false);
+    setEarlySpeechCandidate(false);
     setUserSpeechActive(false);
 
     if (wakeupDetachRef.current) {
@@ -350,7 +377,7 @@ export function useHandsFreeVoice(
     utteranceSeqRef.current += 1;
     setIsTrackMuted(false);
     setMicLevel(0);
-  }, [setTtsSoftDucked, setUserSpeechActive]);
+  }, [setEarlySpeechCandidate, setTtsSoftDucked, setUserSpeechActive]);
 
   const disableHandsFree = useCallback(() => {
     enabledRef.current = false;
@@ -491,19 +518,30 @@ export function useHandsFreeVoice(
       };
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
+        const initialRoute = effectiveOutputRouteRef.current;
+        const micConstraints = buildMicAudioConstraints(initialRoute);
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints });
+        } catch (firstErr) {
+          if (
+            firstErr &&
+            typeof firstErr === 'object' &&
+            'name' in firstErr &&
+            String((firstErr as { name: unknown }).name) === 'OverconstrainedError'
+          ) {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          } else {
+            throw firstErr;
+          }
+        }
         localStream = stream;
         if (mySetupSeq !== setupSeqRef.current) {
           releaseLocalIfDetached();
           return;
         }
         streamRef.current = stream;
+        appliedMicRouteRef.current = initialRoute;
 
         const AudioCtx =
           window.AudioContext ||
@@ -797,6 +835,7 @@ export function useHandsFreeVoice(
               (isSpeakingAudioRef.current || withinRelease)
             ) {
               setMicLevel(0);
+              setEarlySpeechCandidate(false);
               setUserSpeechActive(false);
               pcmRingBufferRef.current?.clear();
               stopRecorderSegment(true, 0);
@@ -805,6 +844,7 @@ export function useHandsFreeVoice(
               return;
             }
 
+            setEarlySpeechCandidate(false);
             const { rms, spectral } = readFrameMetrics();
             const step = vadRef.current.processFrame(rms, now, 1.0, spectral);
             if (step.transition === 'speech_end' || step.transition === 'max_duration_reached') {
@@ -822,17 +862,26 @@ export function useHandsFreeVoice(
           if (isSpeakingAudioRef.current) {
             if (smartBargeInEnabledRef.current) {
               const { rms, spectral } = readFrameMetrics();
+              const rawBaseStart = vadRef.current.getBaseStartThreshold();
+              const bargeInBaseStart =
+                isMusicPlayingRef.current && effectiveOutputRouteRef.current === 'speaker'
+                  ? Math.min(SPEAKER_BARGE_IN_BASE_START_CAP_WITH_MUSIC, rawBaseStart)
+                  : rawBaseStart;
               const bargeStep = smartBargeInRef.current.processFrame(
                 rms,
                 now,
-                vadRef.current.getBaseStartThreshold(),
+                bargeInBaseStart,
                 effectiveOutputRouteRef.current,
                 spectral,
               );
               if (bargeStep.transition === 'soft_duck_start') {
                 setTtsSoftDucked(true);
+                if (isMusicPlayingRef.current) {
+                  setEarlySpeechCandidate(true);
+                }
               } else if (bargeStep.transition === 'soft_duck_cancel') {
                 setTtsSoftDucked(false);
+                setEarlySpeechCandidate(false);
               } else if (bargeStep.transition === 'hard_barge_in') {
                 setTtsSoftDucked(false);
                 smartBargeInRef.current.reset();
@@ -840,8 +889,10 @@ export function useHandsFreeVoice(
                 lastSpeakingEndedMsRef.current = 0;
                 utteranceSeqRef.current += 1;
                 isTranscribingRef.current = false;
-                // Duck speaker music BEFORE cancelling TTS so music transitions 28% -> 18% without popping to 100%.
+                // Keep exact event order: soft_duck:false -> mic_active:true -> barge_in
+                // and clear earlySpeechCandidate AFTER userSpeechActive so music stays at 18%.
                 setUserSpeechActive(true);
+                setEarlySpeechCandidate(false);
                 onBargeInRef.current();
                 vadRef.current.forceSpeechStart(bargeStep.startedAtMs, now);
                 if (isMusicPlayingRef.current && effectiveOutputRouteRef.current === 'speaker') {
@@ -855,6 +906,7 @@ export function useHandsFreeVoice(
 
             smartBargeInRef.current.reset();
             setTtsSoftDucked(false);
+            setEarlySpeechCandidate(false);
             if (echoGuardEnabledRef.current) {
               setMicLevel(0);
               setUserSpeechActive(false);
@@ -873,6 +925,7 @@ export function useHandsFreeVoice(
               withinRelease
             ) {
               setMicLevel(0);
+              setEarlySpeechCandidate(false);
               setUserSpeechActive(false);
               pcmRingBufferRef.current?.clear();
               vadRef.current.reset();
@@ -900,7 +953,9 @@ export function useHandsFreeVoice(
           if (step.transition === 'speech_start') {
             utteranceSeqRef.current += 1;
             isTranscribingRef.current = false;
+            // Enable userSpeechActive BEFORE clearing earlySpeechCandidate so music stays at 18%.
             setUserSpeechActive(true);
+            setEarlySpeechCandidate(false);
             if (isMusicPlayingRef.current && effectiveOutputRouteRef.current === 'speaker') {
               vadRef.current.scaleNoiseFloor(0.35);
             }
@@ -916,12 +971,16 @@ export function useHandsFreeVoice(
             step.transition === 'speech_end' ||
             step.transition === 'max_duration_reached'
           ) {
+            setEarlySpeechCandidate(false);
             setUserSpeechActive(false);
             stopRecorderSegment(false, step.durationMs);
           } else if (step.transition === 'speech_discarded') {
+            setEarlySpeechCandidate(false);
             setUserSpeechActive(false);
             stopRecorderSegment(true, 0);
             setVoiceState('listening');
+          } else {
+            setEarlySpeechCandidate(isMusicPlayingRef.current && vadRef.current.isCandidatePending);
           }
         }, 50);
       } catch (err) {
@@ -943,6 +1002,7 @@ export function useHandsFreeVoice(
     },
     [
       cleanupResources,
+      setEarlySpeechCandidate,
       setTtsSoftDucked,
       setUserSpeechActive,
       startRecorderSegment,
@@ -951,6 +1011,29 @@ export function useHandsFreeVoice(
     ],
   );
   enableHandsFreeRef.current = enableHandsFree;
+
+  useEffect(() => {
+    if (
+      !handsFreeEnabled ||
+      !enabledRef.current ||
+      !streamRef.current ||
+      appliedMicRouteRef.current === effectiveOutputRoute
+    ) {
+      return;
+    }
+    const audioTrack =
+      (typeof streamRef.current.getAudioTracks === 'function'
+        ? streamRef.current.getAudioTracks()[0]
+        : streamRef.current.getTracks?.()[0]) ?? null;
+    appliedMicRouteRef.current = effectiveOutputRoute;
+    if (audioTrack && typeof audioTrack.applyConstraints === 'function') {
+      void Promise.resolve(
+        audioTrack.applyConstraints(buildMicAudioConstraints(effectiveOutputRoute)),
+      ).catch(() => {
+        // Non-fatal: keep existing stream if driver/WebView rejects dynamic constraints
+      });
+    }
+  }, [effectiveOutputRoute, handsFreeEnabled]);
 
   useEffect(() => {
     if (!autoStart || !autoStartReady || hasAutoStartedRef.current) {

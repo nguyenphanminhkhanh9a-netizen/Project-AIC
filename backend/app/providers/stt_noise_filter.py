@@ -38,7 +38,46 @@ _UNCONDITIONAL_HALLUCINATION_PHRASES: tuple[str, ...] = (
     "cảm ơn vì đã xem",
     "vietsub bởi",
     "phụ đề bởi",
+    "시청해 주셔서 감사합니다",
+    "구독과 좋아요",
+    "mbc 뉴스",
+    "感谢收看",
+    "请订阅",
+    "字幕由",
+    "谢谢观看",
+    "merci d'avoir regardé",
+    "abonnez-vous",
+    "sous-titres réalisés",
+    "vielen dank fürs zuschauen",
+    "untertitel von",
+    "gracias por ver",
+    "suscríbete al canal",
+    "subtítulos realizados",
+    "ขอบคุณที่รับชม",
+    "ฝากกดไลค์กดแชร์",
 )
+
+_STT_CONTEXT_PROMPTS: dict[str, str] = {
+    "vi": "Hội thoại riêng với Nakano Miku.",
+    "en": "Conversation with Nakano Miku.",
+    "ja": "中野三玖との会話。",
+    "ko": "나카노 미쿠와의 대화.",
+    "zh": "与中野三玖的对话。",
+    "fr": "Conversation avec Nakano Miku.",
+    "de": "Gespräch mit Nakano Miku.",
+    "es": "Conversación con Nakano Miku.",
+    "th": "บทสนทนากับ Nakano Miku",
+}
+_STT_AUTO_CONTEXT_PROMPT = "Nakano Miku."
+
+
+def build_stt_context_prompt(language_hint: str | None) -> str:
+    """Return concise neutral context prompt for Whisper without biasing auto-detect."""
+    if isinstance(language_hint, str) and language_hint.strip():
+        short = language_hint.strip().split("-", 1)[0].split("_", 1)[0].lower()
+        if short in _STT_CONTEXT_PROMPTS:
+            return _STT_CONTEXT_PROMPTS[short]
+    return _STT_AUTO_CONTEXT_PROMPT
 
 _JAPANESE_SINGLE_CHAR_NOISE: frozenset[str] = frozenset({"ん", "っ", "ー", "あ", "う", "え"})
 
@@ -120,10 +159,17 @@ def filter_whisper_transcript(
     *,
     segments: list[dict[str, Any]] | None = None,
     duration_ms: int = 0,
+    prompt_hint: str | None = None,
 ) -> str:
-    """Filter Whisper acoustic noise, YouTube caption hallucinations, and low-confidence fillers."""
+    """Filter Whisper acoustic noise, YouTube caption hallucinations, and prompt echoes."""
     no_speech_probs: list[float] = []
     avg_logprobs: list[float] = []
+    norm_prompt = (
+        _normalize_for_hallucination_check(prompt_hint)
+        if isinstance(prompt_hint, str) and prompt_hint.strip()
+        else ""
+    )
+    auto_prompt_norm = _normalize_for_hallucination_check(_STT_AUTO_CONTEXT_PROMPT)
 
     dict_segments = [seg for seg in segments if isinstance(seg, dict)] if segments else []
     if dict_segments:
@@ -139,6 +185,8 @@ def filter_whisper_transcript(
             if seg_normalized in _JAPANESE_SINGLE_CHAR_NOISE:
                 continue
             if any(phrase in seg_normalized for phrase in _UNCONDITIONAL_HALLUCINATION_PHRASES):
+                continue
+            if norm_prompt and norm_prompt != auto_prompt_norm and seg_normalized == norm_prompt:
                 continue
 
             no_speech_prob = _as_optional_float(seg.get("no_speech_prob"))
@@ -179,9 +227,20 @@ def filter_whisper_transcript(
         return ""
     if any(phrase in normalized for phrase in _UNCONDITIONAL_HALLUCINATION_PHRASES):
         return ""
+    if norm_prompt and norm_prompt != auto_prompt_norm and normalized == norm_prompt:
+        return ""
 
     mean_no_speech = sum(no_speech_probs) / len(no_speech_probs) if no_speech_probs else None
     mean_avg_logprob = sum(avg_logprobs) / len(avg_logprobs) if avg_logprobs else None
+
+    if norm_prompt == auto_prompt_norm and normalized == auto_prompt_norm:
+        if no_speech_probs or avg_logprobs:
+            if (mean_no_speech is not None and mean_no_speech >= 0.45) or (
+                mean_avg_logprob is not None and mean_avg_logprob <= -0.80
+            ):
+                return ""
+        elif 0 < duration_ms <= 1200:
+            return ""
 
     if normalized in _LOW_CONFIDENCE_FILLERS:
         if no_speech_probs or avg_logprobs:

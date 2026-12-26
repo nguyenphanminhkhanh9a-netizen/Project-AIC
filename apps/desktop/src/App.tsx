@@ -252,19 +252,35 @@ export function App() {
   );
   const shouldDuckMusicOnMicRef = useRef(audioOutput.shouldDuckMusicOnMic);
   const userSpeechActiveRef = useRef(false);
+  const earlySpeechCandidateRef = useRef(false);
   shouldDuckMusicOnMicRef.current = audioOutput.shouldDuckMusicOnMic;
+
+  const syncMusicMicDuck = useCallback(() => {
+    setMusicMicDucked(
+      (userSpeechActiveRef.current || earlySpeechCandidateRef.current) &&
+        shouldDuckMusicOnMicRef.current,
+    );
+  }, [setMusicMicDucked]);
 
   const handleUserSpeechActiveChange = useCallback(
     (active: boolean) => {
       userSpeechActiveRef.current = active;
-      setMusicMicDucked(active && shouldDuckMusicOnMicRef.current);
+      syncMusicMicDuck();
     },
-    [setMusicMicDucked],
+    [syncMusicMicDuck],
+  );
+
+  const handleEarlySpeechCandidateChange = useCallback(
+    (active: boolean) => {
+      earlySpeechCandidateRef.current = active;
+      syncMusicMicDuck();
+    },
+    [syncMusicMicDuck],
   );
 
   useEffect(() => {
-    setMusicMicDucked(userSpeechActiveRef.current && audioOutput.shouldDuckMusicOnMic);
-  }, [audioOutput.shouldDuckMusicOnMic, setMusicMicDucked]);
+    syncMusicMicDuck();
+  }, [audioOutput.shouldDuckMusicOnMic, syncMusicMicDuck]);
 
   const {
     handsFreeEnabled,
@@ -285,6 +301,7 @@ export function App() {
     onBargeIn: cancelActiveTurn,
     onUtteranceReady: submitVoiceTurn,
     onUserSpeechActiveChange: handleUserSpeechActiveChange,
+    onEarlySpeechCandidateChange: handleEarlySpeechCandidateChange,
     onTtsSoftDuckChange: setTtsSoftDucked,
   });
 

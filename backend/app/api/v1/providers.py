@@ -648,6 +648,8 @@ async def upsert_provider_profile(
                     )
                 merged_extra[mkey] = raw_mid.strip()
             sanitized_extra = merged_extra
+        elif payload.capability == AICapability.STT:
+            sanitized_extra = {**existing_extra, **sanitized_extra}
         shared_stt_configured = False
         if (
             payload.capability == AICapability.STT

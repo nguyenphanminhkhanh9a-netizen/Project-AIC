@@ -141,6 +141,10 @@ export class VoiceActivityDetector {
     return this.speaking;
   }
 
+  get isCandidatePending(): boolean {
+    return !this.speaking && this.confirmCount > 0;
+  }
+
   get currentNoiseFloor(): number {
     return this.noiseFloor;
   }

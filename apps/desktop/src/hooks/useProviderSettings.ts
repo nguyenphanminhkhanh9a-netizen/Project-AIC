@@ -14,7 +14,37 @@ import type {
 } from '../lib/types';
 
 export type LlmBrainProvider = 'gemini' | 'groq' | 'openrouter' | 'ollama';
-export type SttLanguageOption = 'vi' | 'auto' | 'en' | 'ja';
+export type SttLanguageOption =
+  | 'auto'
+  | 'vi'
+  | 'en'
+  | 'ja'
+  | 'ko'
+  | 'zh'
+  | 'fr'
+  | 'de'
+  | 'es'
+  | 'th';
+
+export const STT_LANGUAGE_OPTIONS: ReadonlyArray<{
+  value: SttLanguageOption;
+  label: string;
+}> = [
+  { value: 'auto', label: 'Tự động (đa ngôn ngữ)' },
+  { value: 'vi', label: 'Tiếng Việt' },
+  { value: 'en', label: 'Tiếng Anh' },
+  { value: 'ja', label: 'Tiếng Nhật' },
+  { value: 'ko', label: 'Tiếng Hàn' },
+  { value: 'zh', label: 'Tiếng Trung' },
+  { value: 'fr', label: 'Tiếng Pháp' },
+  { value: 'de', label: 'Tiếng Đức' },
+  { value: 'es', label: 'Tiếng Tây Ban Nha' },
+  { value: 'th', label: 'Tiếng Thái' },
+];
+
+export function isSttLanguageOption(raw: unknown): raw is SttLanguageOption {
+  return typeof raw === 'string' && STT_LANGUAGE_OPTIONS.some((opt) => opt.value === raw);
+}
 
 export interface ProviderFeedback {
   kind: 'success' | 'error' | 'info';
@@ -91,7 +121,7 @@ const DEFAULT_STT_ACCESS_MODES: AccessModeDescriptor[] = [
     label: 'BYOK Direct (Google Gemini Audio STT)',
     status: 'available',
     description:
-      'Dùng luôn API Key Google Gemini đã lưu để nhận diện Việt/Anh/Nhật (không cần GPU).',
+      'Dùng luôn API Key đã lưu để nhận diện đa ngôn ngữ (Việt, Anh, Nhật, Hàn, Trung…).',
   },
   {
     mode: 'local',

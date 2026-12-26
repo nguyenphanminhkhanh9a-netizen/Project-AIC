@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { UseAppUpdaterResult } from '../hooks/useAppUpdater';
 import type { UseAudioOutputRouteResult } from '../hooks/useAudioOutputRoute';
 import type { UseProactiveResult } from '../hooks/useProactive';
-import type {
-  LlmBrainProvider,
-  ProviderFeedback,
-  SaveAndTestParams,
-  SaveSttLocalParams,
-  SaveTtsOnnxParams,
-  SttLanguageOption,
+import {
+  isSttLanguageOption,
+  type LlmBrainProvider,
+  type ProviderFeedback,
+  type SaveAndTestParams,
+  type SaveSttLocalParams,
+  type SaveTtsOnnxParams,
+  STT_LANGUAGE_OPTIONS,
+  type SttLanguageOption,
 } from '../hooks/useProviderSettings';
 import type {
   AccessModeDescriptor,
@@ -441,7 +443,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     null;
 
   const parseSttLanguage = (raw: unknown): SttLanguageOption =>
-    raw === 'auto' || raw === 'en' || raw === 'ja' || raw === 'vi' ? raw : 'vi';
+    isSttLanguageOption(raw) ? raw : 'vi';
 
   const [sttMode, setSttMode] = useState<AIAccessMode>(
     activeSttProfile?.access_mode === 'local' ? 'local' : 'byok_direct',
@@ -473,7 +475,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       }
       const savedLang = (activeSttProfile.extra_config as { stt_language?: unknown } | undefined)
         ?.stt_language;
-      if (savedLang === 'vi' || savedLang === 'auto' || savedLang === 'en' || savedLang === 'ja') {
+      if (isSttLanguageOption(savedLang)) {
         setSttLanguage(savedLang);
       }
     }
@@ -2013,7 +2015,9 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       <div className="bh-setting-row">
                         <div className="bh-setting-row-copy">
                           <span className="bh-setting-row-title">Ngôn ngữ bạn nói</span>
-                          <span className="bh-setting-row-sub">Giúp {shortName} nghe không nhầm</span>
+                          <span className="bh-setting-row-sub">
+                            Chọn ngôn ngữ chính, hoặc để Tự động khi nói nhiều thứ tiếng
+                          </span>
                         </div>
                         <div className="bh-setting-row-control">
                           <select
@@ -2022,10 +2026,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                             value={sttLanguage}
                             onChange={(e) => setSttLanguage(e.target.value as SttLanguageOption)}
                           >
-                            <option value="vi">Tiếng Việt</option>
-                            <option value="ja">Tiếng Nhật</option>
-                            <option value="en">Tiếng Anh</option>
-                            <option value="auto">Tự động</option>
+                            {STT_LANGUAGE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
                           </select>
                         </div>
                       </div>

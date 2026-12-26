@@ -52,10 +52,12 @@ _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _TRANSIENT_HTTP_STATUSES = frozenset({500, 502, 503, 504})
 
 _STT_SYSTEM_INSTRUCTION = (
-    "You are an accurate multilingual Speech-to-Text transcriber for Vietnamese (vi-VN), "
-    "English (en-US), and Japanese (ja-JP). "
-    "Transcribe ONLY clear human speech verbatim in its original language. "
-    "Do NOT translate. "
+    "You are an accurate multilingual Speech-to-Text transcriber supporting Vietnamese (vi-VN), "
+    "English (en-US), Japanese (ja-JP), Korean (ko-KR), Chinese (zh-CN), French (fr-FR), "
+    "German (de-DE), Spanish (es-ES), Thai (th-TH), and any other spoken language, including "
+    "code-switching (e.g. Vietnamese mixed with English song titles or Japanese phrases). "
+    "Transcribe ONLY clear human speech verbatim in its original language(s). "
+    "Do NOT translate. Return the accurate primary BCP-47 tag in detected_language. "
     "If the audio contains only silence, ambient noise, keyboard clicks, or breathing with no "
     'meaningful speech, return {"text": "", "detected_language": "und", "confidence": 0.0}. '
     "Return strictly valid JSON matching the schema."
@@ -242,7 +244,10 @@ class GeminiSTTProvider:
         hint = (
             f"Preferred language hint: {language.strip()}."
             if isinstance(language, str) and language.strip()
-            else "Auto-detect between Vietnamese (vi-VN), English (en-US), and Japanese (ja-JP)."
+            else (
+                "Auto-detect the spoken language (including code-switching across Vietnamese, "
+                "English, Japanese, Korean, Chinese, or any other language) and return its BCP-47 tag."
+            )
         )
 
         target_url = f"{self._base_url}/v1beta/models/{self._model_id}:generateContent"

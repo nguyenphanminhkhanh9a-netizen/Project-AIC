@@ -75,10 +75,10 @@ export class SmartBargeInDetector {
     const isHeadphone = route === 'headphone';
     const entryThreshold = isHeadphone
       ? Math.min(0.12, Math.max(0.028, baseStartThreshold * 1.15))
-      : Math.min(0.18, Math.max(0.055, baseStartThreshold * 1.55 + 0.015));
+      : Math.min(0.135, Math.max(0.048, baseStartThreshold * 1.4 + 0.012));
     const sustainThreshold = isHeadphone
       ? Math.min(0.08, Math.max(0.018, baseStartThreshold * 1.0))
-      : Math.min(0.12, Math.max(0.032, baseStartThreshold * 1.15 + 0.008));
+      : Math.min(0.095, Math.max(0.028, baseStartThreshold * 1.1 + 0.006));
     const softDuckMs = isHeadphone ? HEADPHONE_SOFT_DUCK_MS : SPEAKER_SOFT_DUCK_MS;
     const hardBargeInMs = isHeadphone ? HEADPHONE_HARD_BARGE_IN_MS : SPEAKER_HARD_BARGE_IN_MS;
 

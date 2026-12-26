@@ -18,7 +18,7 @@ from app.domain.contracts import (
 )
 from app.providers.gemini_stt import STTProviderError, normalize_audio_mime_type
 from app.providers.openai_compatible_llm import GROQ_DEFAULT_BASE_URL, redact_secret
-from app.providers.stt_noise_filter import filter_whisper_transcript
+from app.providers.stt_noise_filter import build_stt_context_prompt, filter_whisper_transcript
 
 DEFAULT_GROQ_STT_MODEL = "whisper-large-v3-turbo"
 SUPPORTED_GROQ_STT_MODELS: tuple[str, ...] = (
@@ -44,6 +44,19 @@ _WHISPER_LANG_MAP: dict[str, str] = {
     "en": "en-US",
     "japanese": "ja-JP",
     "ja": "ja-JP",
+    "korean": "ko-KR",
+    "ko": "ko-KR",
+    "chinese": "zh-CN",
+    "mandarin": "zh-CN",
+    "zh": "zh-CN",
+    "french": "fr-FR",
+    "fr": "fr-FR",
+    "german": "de-DE",
+    "de": "de-DE",
+    "spanish": "es-ES",
+    "es": "es-ES",
+    "thai": "th-TH",
+    "th": "th-TH",
 }
 
 
@@ -166,10 +179,14 @@ class GroqWhisperSTTProvider:
             "response_format": "verbose_json",
             "temperature": "0",
         }
+        short_lang_hint: str | None = None
         if isinstance(language, str) and language.strip():
             short_lang = language.strip().split("-")[0].lower()
             if len(short_lang) == 2:
                 data_fields["language"] = short_lang
+                short_lang_hint = short_lang
+        prompt_hint = build_stt_context_prompt(short_lang_hint)
+        data_fields["prompt"] = prompt_hint
 
         local_buf = bytearray(audio_bytes)
         try:
@@ -243,6 +260,7 @@ class GroqWhisperSTTProvider:
             raw_text if isinstance(raw_text, str) else "",
             segments=segments,
             duration_ms=duration_ms,
+            prompt_hint=prompt_hint,
         )
         detected_lang = (
             _normalize_whisper_language(payload.get("language"), fallback=language)
