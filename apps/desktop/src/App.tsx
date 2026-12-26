@@ -282,6 +282,7 @@ export function App() {
     echoGuardEnabled: !audioOutput.preferences.smartBargeInEnabled,
     autoStart: true,
     autoStartReady: !isLoading && wsConnected,
+    sidecarConnection: connection,
     onBargeIn: cancelActiveTurn,
     onUtteranceReady: submitVoiceTurn,
     onUserSpeechActiveChange: handleUserSpeechActiveChange,

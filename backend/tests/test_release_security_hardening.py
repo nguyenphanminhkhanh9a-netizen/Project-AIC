@@ -182,12 +182,15 @@ class TestReleaseApiAndWebSocketAuth:
         ]
 
         assert len(http_contexts) == 67
-        assert len(ws_contexts) == 1
-        assert isinstance(ws_contexts[0].starlette_route, APIWebSocketRoute)
-        assert (
-            ws_contexts[0].starlette_route.path
-            == "/api/v1/ws/conversations/{conversation_id}"
-        )
+        assert len(ws_contexts) == 2
+        ws_paths: set[str] = set()
+        for ws_ctx in ws_contexts:
+            assert isinstance(ws_ctx.starlette_route, APIWebSocketRoute)
+            ws_paths.add(ws_ctx.starlette_route.path)
+        assert ws_paths == {
+            "/api/v1/ws/conversations/{conversation_id}",
+            "/api/v1/ws/voice-stream",
+        }
 
         discovered_pairs: set[tuple[str, str]] = set()
         for ctx in http_contexts:

@@ -934,6 +934,25 @@ export interface AudioVoicePreferences {
   musicDuckMode: MusicMicDuckModePref;
 }
 
+export interface NativeVoiceStatus {
+  supported: boolean;
+  running: boolean;
+  aecEnabled: boolean;
+  loopbackActive: boolean;
+  sampleRate: number;
+  frameSamples: number;
+  captureDeviceName: string | null;
+  errorMessage: string | null;
+}
+
+export interface NativeVoiceFramePayload {
+  seq: number;
+  pcm16B64: string;
+  rms: number;
+  aecActive: boolean;
+  loopbackActive: boolean;
+}
+
 export type CustomSceneKind = 'image' | 'video';
 
 export interface CustomSceneEntry {

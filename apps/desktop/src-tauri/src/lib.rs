@@ -1,4 +1,5 @@
 pub mod audio_device;
+pub mod native_voice;
 pub mod sidecar;
 pub mod updater;
 
@@ -7,6 +8,7 @@ use audio_device::{
     save_audio_prefs, AudioInputMuteInfo, AudioOutputRouteInfo, AudioRouteWatcher,
     AudioVoicePreferences,
 };
+use native_voice::{NativeVoiceManager, NativeVoiceStatus};
 use serde::{Deserialize, Serialize};
 use sidecar::{SidecarConnectionInfo, SidecarManager, SidecarStatus};
 use std::fs;
@@ -706,6 +708,51 @@ fn ensure_main_window(window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
+fn ensure_main_window_for(window: &WebviewWindow, action: &str) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err(format!("Chỉ Cửa sổ Chính mới được phép {}.", action));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn start_native_voice_capture(
+    app: AppHandle,
+    window: WebviewWindow,
+    manager: tauri::State<'_, Arc<NativeVoiceManager>>,
+    aec_enabled: bool,
+) -> Result<NativeVoiceStatus, String> {
+    ensure_main_window_for(&window, "bật thu âm micro native")?;
+    manager.start(app, aec_enabled)
+}
+
+#[tauri::command]
+fn stop_native_voice_capture(
+    window: WebviewWindow,
+    manager: tauri::State<'_, Arc<NativeVoiceManager>>,
+) -> Result<(), String> {
+    ensure_main_window_for(&window, "tắt thu âm micro native")?;
+    manager.stop();
+    Ok(())
+}
+
+#[tauri::command]
+fn set_native_voice_aec_enabled(
+    window: WebviewWindow,
+    manager: tauri::State<'_, Arc<NativeVoiceManager>>,
+    enabled: bool,
+) -> Result<NativeVoiceStatus, String> {
+    ensure_main_window_for(&window, "đổi chế độ khử vọng AEC3")?;
+    Ok(manager.set_aec_enabled(enabled))
+}
+
+#[tauri::command]
+fn get_native_voice_status(
+    manager: tauri::State<'_, Arc<NativeVoiceManager>>,
+) -> NativeVoiceStatus {
+    manager.get_status()
+}
+
 #[tauri::command]
 fn get_app_update_status(
     window: WebviewWindow,
@@ -802,6 +849,7 @@ pub fn run() {
     let sidecar_manager = Arc::new(SidecarManager::new());
     let updater_manager = Arc::new(AppUpdaterManager::new());
     let audio_route_watcher = Arc::new(AudioRouteWatcher::new());
+    let native_voice_manager = Arc::new(NativeVoiceManager::new());
     let audio_prefs_state = Arc::new(Mutex::new(AudioVoicePreferences::default()));
     let overlay_state = Arc::new(Mutex::new(OverlayState::default()));
     let overlay_drag_ctx = Arc::new(Mutex::new(OverlayDragContext::default()));
@@ -814,6 +862,7 @@ pub fn run() {
     let setup_overlay_state = Arc::clone(&overlay_state);
     let event_manager = Arc::clone(&sidecar_manager);
     let event_audio_watcher = Arc::clone(&audio_route_watcher);
+    let event_native_voice = Arc::clone(&native_voice_manager);
     let window_overlay_state = Arc::clone(&overlay_state);
     let window_app_exiting = Arc::clone(&app_exiting);
     let exit_app_flag = Arc::clone(&app_exiting);
@@ -823,6 +872,7 @@ pub fn run() {
         .manage(sidecar_manager)
         .manage(updater_manager)
         .manage(audio_route_watcher)
+        .manage(Arc::clone(&native_voice_manager))
         .manage(audio_prefs_state)
         .manage(Arc::clone(&app_exiting))
         .manage(overlay_state)
@@ -933,6 +983,9 @@ pub fn run() {
                         if let Some(watcher) = window.try_state::<Arc<AudioRouteWatcher>>() {
                             watcher.shutdown();
                         }
+                        if let Some(nv) = window.try_state::<Arc<NativeVoiceManager>>() {
+                            nv.shutdown();
+                        }
                         if let Some(manager) = window.try_state::<Arc<SidecarManager>>() {
                             manager.shutdown();
                         }
@@ -966,7 +1019,11 @@ pub fn run() {
             get_audio_output_route,
             get_audio_input_mute,
             get_audio_preferences,
-            set_audio_preferences
+            set_audio_preferences,
+            start_native_voice_capture,
+            stop_native_voice_capture,
+            set_native_voice_aec_enabled,
+            get_native_voice_status
         ])
         .build(tauri::generate_context!())
         .expect("error while building Project AIC desktop application");
@@ -974,6 +1031,7 @@ pub fn run() {
     app.run(move |_app_handle, event| {
         if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
             exit_app_flag.store(true, Ordering::SeqCst);
+            event_native_voice.shutdown();
             event_audio_watcher.shutdown();
             event_manager.shutdown();
         }
