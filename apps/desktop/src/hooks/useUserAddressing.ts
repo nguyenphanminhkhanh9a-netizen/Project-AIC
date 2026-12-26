@@ -169,15 +169,28 @@ export function useUserAddressing(
   const needsFirstRunSetup =
     hasLoadedFromBackend && !profile.has_configured && !dismissed;
 
-  return {
-    profile,
-    hasLoadedFromBackend,
-    isSaving,
-    feedback,
-    needsFirstRunSetup,
-    saveAddressing,
-    dismissFirstRunSetup,
-    applyRemoteProfile,
-    clearFeedback,
-  };
+  return useMemo(
+    () => ({
+      profile,
+      hasLoadedFromBackend,
+      isSaving,
+      feedback,
+      needsFirstRunSetup,
+      saveAddressing,
+      dismissFirstRunSetup,
+      applyRemoteProfile,
+      clearFeedback,
+    }),
+    [
+      profile,
+      hasLoadedFromBackend,
+      isSaving,
+      feedback,
+      needsFirstRunSetup,
+      saveAddressing,
+      dismissFirstRunSetup,
+      applyRemoteProfile,
+      clearFeedback,
+    ],
+  );
 }

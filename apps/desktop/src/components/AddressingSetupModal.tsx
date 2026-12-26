@@ -1,20 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { buildGreetingPreview } from '../lib/greetings';
+import { ADDRESSING_QUICK_PRESETS, buildGreetingPreview } from '../lib/greetings';
 import type { UserAddressingProfile, UserAddressingUpdateRequest } from '../lib/types';
-
-export interface AddressingPreset {
-  id: string;
-  label: string;
-  userPronoun: string;
-  assistantPronoun: string;
-}
-
-export const ADDRESSING_QUICK_PRESETS: readonly AddressingPreset[] = [
-  { id: 'cau-minh', label: 'Cậu – Mình', userPronoun: 'cậu', assistantPronoun: 'mình' },
-  { id: 'anh-em', label: 'Anh – Em', userPronoun: 'anh', assistantPronoun: 'em' },
-  { id: 'ban-minh', label: 'Bạn – Mình', userPronoun: 'bạn', assistantPronoun: 'mình' },
-  { id: 'chi-em', label: 'Chị – Em', userPronoun: 'chị', assistantPronoun: 'em' },
-];
 
 export interface AddressingSetupModalProps {
   shortName: string;

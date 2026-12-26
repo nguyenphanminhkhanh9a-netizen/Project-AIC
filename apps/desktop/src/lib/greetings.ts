@@ -2,6 +2,20 @@ import type { EmotionKey, UserAddressingProfile } from './types';
 
 export type GreetingTimeSlot = 'morning' | 'noon' | 'afternoon' | 'evening' | 'late_night';
 
+export interface AddressingPreset {
+  id: string;
+  label: string;
+  userPronoun: string;
+  assistantPronoun: string;
+}
+
+export const ADDRESSING_QUICK_PRESETS: readonly AddressingPreset[] = [
+  { id: 'cau-minh', label: 'Cậu – Mình', userPronoun: 'cậu', assistantPronoun: 'mình' },
+  { id: 'anh-em', label: 'Anh – Em', userPronoun: 'anh', assistantPronoun: 'em' },
+  { id: 'ban-minh', label: 'Bạn – Mình', userPronoun: 'bạn', assistantPronoun: 'mình' },
+  { id: 'chi-em', label: 'Chị – Em', userPronoun: 'chị', assistantPronoun: 'em' },
+];
+
 export interface DynamicGreeting {
   slot: GreetingTimeSlot;
   emotion: EmotionKey;

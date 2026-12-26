@@ -8,12 +8,18 @@ import {
   ADDRESSING_PROMPT_DISMISSED_KEY,
   useUserAddressing,
 } from '../hooks/useUserAddressing';
+import { useSidecarSession } from '../hooks/useSidecarSession';
 import {
   buildGreetingPreview,
   pickDynamicGreeting,
   resolveGreetingTimeSlot,
 } from '../lib/greetings';
-import type { SidecarConnectionInfo, UserAddressingProfile } from '../lib/types';
+import { SidecarWsClient } from '../lib/wsClient';
+import type {
+  AppActionEventPayload,
+  SidecarConnectionInfo,
+  UserAddressingProfile,
+} from '../lib/types';
 
 const MOCK_CONNECTION: SidecarConnectionInfo = {
   host: '127.0.0.1',
@@ -249,6 +255,143 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
         has_configured: true,
       });
     });
+  });
+
+  it('H1 regression: applyDynamicGreeting updates dialogueVi/dialogueJa/activeEmotion/history[0] synchronously without force', () => {
+    const { result, unmount } = renderHook(() =>
+      useSidecarSession({ enableAudioPlayback: false }),
+    );
+    expect(result.current.history[0]?.id).toBe('init-1');
+
+    act(() => {
+      result.current.applyDynamicGreeting({
+        emotion: 'happy',
+        ja: 'おはようございます。',
+        vi: 'Chào buổi sáng anh Khánh.',
+      });
+    });
+
+    expect(result.current.activeEmotion).toBe('happy');
+    expect(result.current.dialogueJa).toBe('おはようございます。');
+    expect(result.current.dialogueVi).toBe('Chào buổi sáng anh Khánh.');
+    expect(result.current.history[0]?.textVi).toBe('Chào buổi sáng anh Khánh.');
+    expect(result.current.history[0]?.textJa).toBe('おはようございます。');
+    unmount();
+  });
+
+  it('M1 regression: preserves in-progress typed text when parent passes a new userAddressing object reference', async () => {
+    const user = userEvent.setup();
+    const baseProfile: UserAddressingProfile = {
+      user_name: 'Minh',
+      user_pronoun: 'anh',
+      assistant_pronoun: 'em',
+      ja_honorific: 'auto',
+      has_configured: true,
+    };
+    const makeAddressing = () => ({
+      profile: { ...baseProfile },
+      hasLoadedFromBackend: true,
+      isSaving: false,
+      feedback: null,
+      needsFirstRunSetup: false,
+      saveAddressing: vi.fn(async () => true),
+      dismissFirstRunSetup: vi.fn(),
+      applyRemoteProfile: vi.fn(),
+      clearFeedback: vi.fn(),
+    });
+
+    const { rerender } = render(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={[]}
+        supportedModels={{}}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        initialTab="addressing"
+        userAddressing={makeAddressing()}
+        onSaveAndTest={vi.fn(async () => true)}
+        onDeleteCredential={vi.fn(async () => true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    const nameInput = screen.getByLabelText('Tên của bạn (tùy chọn)') as HTMLInputElement;
+    const pronounInput = screen.getByLabelText('Nhân vật gọi bạn là') as HTMLInputElement;
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Khánh');
+    await user.clear(pronounInput);
+    await user.type(pronounInput, 'chú');
+
+    rerender(
+      <ProviderSettingsPanel
+        profiles={[]}
+        accessModes={[]}
+        supportedModels={{}}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        initialTab="addressing"
+        userAddressing={makeAddressing()}
+        onSaveAndTest={vi.fn(async () => true)}
+        onDeleteCredential={vi.fn(async () => true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    expect(nameInput.value).toBe('Khánh');
+    expect(pronounInput.value).toBe('chú');
+  });
+
+  it('dispatches WebSocket app.action events to onAppAction callback', () => {
+    class MockWs {
+      static last: MockWs | null = null;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onclose: ((ev: { code: number }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        MockWs.last = this;
+      }
+      send(): void {}
+      close(): void {}
+    }
+
+    vi.stubGlobal('WebSocket', MockWs);
+    const onAppAction = vi.fn();
+    const client = new SidecarWsClient(MOCK_CONNECTION, 'conv-pr97', { onAppAction });
+    client.connect();
+
+    const payload: AppActionEventPayload = {
+      action: 'profile.update_addressing',
+      profile: {
+        user_name: 'Khánh',
+        user_pronoun: 'anh',
+        assistant_pronoun: 'em',
+        ja_honorific: 'auto',
+        has_configured: true,
+      },
+    };
+    const envelope = {
+      schema_version: '1.0',
+      event_id: 'ev-1',
+      timestamp: '2026-12-26T14:00:00Z',
+      conversation_id: 'conv-pr97',
+      turn_id: 'turn-1',
+      type: 'app.action',
+      payload,
+    };
+
+    MockWs.last?.onmessage?.({ data: JSON.stringify(envelope) });
+    expect(onAppAction).toHaveBeenCalledTimes(1);
+    expect(onAppAction).toHaveBeenCalledWith(payload, envelope);
+    client.disconnect();
   });
 });
 

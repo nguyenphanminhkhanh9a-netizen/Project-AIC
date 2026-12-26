@@ -3,8 +3,7 @@ import type { UseAppUpdaterResult } from '../hooks/useAppUpdater';
 import type { UseAudioOutputRouteResult } from '../hooks/useAudioOutputRoute';
 import type { UseProactiveResult } from '../hooks/useProactive';
 import type { UseUserAddressingResult } from '../hooks/useUserAddressing';
-import { buildGreetingPreview } from '../lib/greetings';
-import { ADDRESSING_QUICK_PRESETS } from './AddressingSetupModal';
+import { ADDRESSING_QUICK_PRESETS, buildGreetingPreview } from '../lib/greetings';
 import {
   isSttLanguageOption,
   type LlmBrainProvider,
@@ -425,17 +424,17 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     userAddressing?.profile.assistant_pronoun ?? 'mình',
   );
 
+  const hasUserAddressing = Boolean(userAddressing);
+  const syncedAddrName = userAddressing?.profile.user_name ?? '';
+  const syncedAddrUserPronoun = userAddressing?.profile.user_pronoun ?? 'cậu';
+  const syncedAddrAssistantPronoun = userAddressing?.profile.assistant_pronoun ?? 'mình';
+
   useEffect(() => {
-    if (!userAddressing) return;
-    setAddrUserName(userAddressing.profile.user_name);
-    setAddrUserPronoun(userAddressing.profile.user_pronoun);
-    setAddrAssistantPronoun(userAddressing.profile.assistant_pronoun);
-  }, [
-    userAddressing?.profile.user_name,
-    userAddressing?.profile.user_pronoun,
-    userAddressing?.profile.assistant_pronoun,
-    userAddressing,
-  ]);
+    if (!hasUserAddressing) return;
+    setAddrUserName(syncedAddrName);
+    setAddrUserPronoun(syncedAddrUserPronoun);
+    setAddrAssistantPronoun(syncedAddrAssistantPronoun);
+  }, [hasUserAddressing, syncedAddrName, syncedAddrUserPronoun, syncedAddrAssistantPronoun]);
   const [dismissedFeedback, setDismissedFeedback] = useState<ProviderFeedback | null>(null);
   const activeFeedback = feedback && feedback !== dismissedFeedback ? feedback : null;
 

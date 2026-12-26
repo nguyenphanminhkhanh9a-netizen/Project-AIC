@@ -19,7 +19,7 @@ from app.domain.contracts import AssistantTurn
 from app.domain.songbook import MusicAction, SongbookSettingsUpdate
 from app.memory.sensitivity_filter import SensitivityFilter
 from app.proactive.service import ProactiveService
-from app.storage.database import DatabaseManager
+from app.storage.database import DatabaseManager, ensure_db_migrated
 from app.storage.repositories import AppSettingRepository
 from app.storage.scene_store import (
     CustomSceneEntry,
@@ -223,6 +223,7 @@ class AppActionRegistry:
 
         if scene_id in _PRESET_SCENE_LABELS:
             async with ctx.db_manager.get_connection() as conn:
+                await ensure_db_migrated(ctx.db_manager, conn)
                 repo = AppSettingRepository(conn)
                 _cur_preset, _cur_custom, live_motion, _has = _parse_stored_scene_pref(
                     await repo.get(STAGE_SCENE_PREF_KEY)
@@ -254,6 +255,7 @@ class AppActionRegistry:
             return None
 
         async with ctx.db_manager.get_connection() as conn:
+            await ensure_db_migrated(ctx.db_manager, conn)
             repo = AppSettingRepository(conn)
             cur_preset, _cur_custom, live_motion, _has = _parse_stored_scene_pref(
                 await repo.get(STAGE_SCENE_PREF_KEY)
@@ -290,6 +292,7 @@ class AppActionRegistry:
 
         if outfit_id == "auto":
             async with ctx.db_manager.get_connection() as conn:
+                await ensure_db_migrated(ctx.db_manager, conn)
                 await set_vn_outfit_pref(conn, ctx.character_id, None, True)
             summary.updated_vn_rig = ctx.vn_rig.model_copy(
                 update={
@@ -315,6 +318,7 @@ class AppActionRegistry:
         outfit_def = outfits[outfit_id]
         label = str(getattr(outfit_def, "label", outfit_id))
         async with ctx.db_manager.get_connection() as conn:
+            await ensure_db_migrated(ctx.db_manager, conn)
             await set_vn_outfit_pref(conn, ctx.character_id, outfit_id, False)
         summary.updated_vn_rig = ctx.vn_rig.model_copy(
             update={
@@ -347,6 +351,7 @@ class AppActionRegistry:
             return None
         vol = round(max(0.0, min(1.0, float(raw_vol))), 2)
         async with ctx.db_manager.get_connection() as conn:
+            await ensure_db_migrated(ctx.db_manager, conn)
             await ctx.songbook_store.update_settings(
                 conn,
                 ctx.character_id,
@@ -373,6 +378,7 @@ class AppActionRegistry:
             return None
         update = UserAddressingUpdateRequest(**kwargs)
         async with ctx.db_manager.get_connection() as conn:
+            await ensure_db_migrated(ctx.db_manager, conn)
             updated = await save_user_addressing_profile(conn, update)
         return {
             "action": "profile.update_addressing",

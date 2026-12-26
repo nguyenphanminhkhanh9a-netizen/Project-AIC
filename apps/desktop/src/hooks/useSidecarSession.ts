@@ -773,16 +773,32 @@ export function useSidecarSession(
         return;
       }
       if (fallbackEmotion) {
-        setActiveEmotion(fallbackEmotion);
-        setActiveAssetId(
-          resolvePreferredAssetId(
-            targetPack,
-            fallbackEmotion,
-            targetPack?.default_asset_id ?? null,
-          ),
+        const dyn = getDynamicGreetingRef.current?.(
+          targetPack?.character_id ?? activeCharacterIdRef.current,
         );
-        setDialogueJa(MOOD_PRESETS[fallbackEmotion].dialogueJa);
-        setDialogueVi(MOOD_PRESETS[fallbackEmotion].dialogueVi);
+        if (dyn) {
+          setActiveEmotion(dyn.emotion);
+          setActiveAssetId(
+            resolvePreferredAssetId(
+              targetPack,
+              dyn.emotion,
+              targetPack?.default_asset_id ?? null,
+            ),
+          );
+          setDialogueJa(dyn.ja);
+          setDialogueVi(dyn.vi);
+        } else {
+          setActiveEmotion(fallbackEmotion);
+          setActiveAssetId(
+            resolvePreferredAssetId(
+              targetPack,
+              fallbackEmotion,
+              targetPack?.default_asset_id ?? null,
+            ),
+          );
+          setDialogueJa(MOOD_PRESETS[fallbackEmotion].dialogueJa);
+          setDialogueVi(MOOD_PRESETS[fallbackEmotion].dialogueVi);
+        }
       }
     },
     [],
@@ -811,6 +827,7 @@ export function useSidecarSession(
   const activeEmotionRef = useRef<EmotionKey>('shy');
   const conversationIdRef = useRef<string>(DEFAULT_CONVERSATION_ID);
   const historyLengthRef = useRef<number>(0);
+  const historyRef = useRef<DialogueHistoryEntry[]>([]);
   const characterRef = useRef<CharacterSummary | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
   const allocatedBlobUrlsRef = useRef<Set<string>>(new Set());
@@ -844,6 +861,7 @@ export function useSidecarSession(
   activeEmotionRef.current = activeEmotion;
   conversationIdRef.current = conversationId;
   historyLengthRef.current = history.length;
+  historyRef.current = history;
   characterRef.current = character;
   activeVnStateRef.current = activeVnState;
   enableAudioPlaybackRef.current = enableAudioPlayback;
@@ -2122,17 +2140,32 @@ export function useSidecarSession(
       }
       conversationIdRef.current = nextConvId;
       setConversationId(nextConvId);
-      setActiveEmotion('neutral');
-      setActiveEffects([]);
-      setActiveAssetId(
-        resolvePreferredAssetId(
-          targetPack ?? null,
-          'neutral',
-          targetPack?.default_asset_id ?? null,
-        ),
-      );
-      setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
-      setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+      const dyn = getDynamicGreetingRef.current?.(characterId);
+      if (dyn) {
+        setActiveEmotion(dyn.emotion);
+        setActiveEffects([]);
+        setActiveAssetId(
+          resolvePreferredAssetId(
+            targetPack ?? null,
+            dyn.emotion,
+            targetPack?.default_asset_id ?? null,
+          ),
+        );
+        setDialogueJa(dyn.ja);
+        setDialogueVi(dyn.vi);
+      } else {
+        setActiveEmotion('neutral');
+        setActiveEffects([]);
+        setActiveAssetId(
+          resolvePreferredAssetId(
+            targetPack ?? null,
+            'neutral',
+            targetPack?.default_asset_id ?? null,
+          ),
+        );
+        setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
+        setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+      }
       setSubtitleRevision((r) => r + 1);
       setHistory([]);
       setJournalEntries([]);
@@ -2277,14 +2310,14 @@ export function useSidecarSession(
   const applyDynamicGreeting = useCallback(
     (greeting: DynamicGreetingPayload, opts?: { force?: boolean }) => {
       const shouldForce = Boolean(opts?.force);
-      let applied = false;
+      const currentHistory = historyRef.current;
+      const onlyInit =
+        currentHistory.length === 0 ||
+        (currentHistory.length === 1 && currentHistory[0].id === 'init-1');
+      if (!shouldForce && !onlyInit) {
+        return;
+      }
       setHistory((prev) => {
-        const onlyInit =
-          prev.length === 0 || (prev.length === 1 && prev[0].id === 'init-1');
-        if (!shouldForce && !onlyInit) {
-          return prev;
-        }
-        applied = true;
         if (prev.length === 1 && prev[0].id === 'init-1') {
           return [
             {
@@ -2297,12 +2330,10 @@ export function useSidecarSession(
         }
         return prev;
       });
-      if (applied || shouldForce) {
-        setActiveEmotion(greeting.emotion);
-        setDialogueJa(greeting.ja);
-        setDialogueVi(greeting.vi);
-        setSubtitleRevision((r) => r + 1);
-      }
+      setActiveEmotion(greeting.emotion);
+      setDialogueJa(greeting.ja);
+      setDialogueVi(greeting.vi);
+      setSubtitleRevision((r) => r + 1);
     },
     [],
   );

@@ -246,7 +246,7 @@ export function App() {
   const dynamicGreetingGetterRef = useRef<
     (charId: string) => ReturnType<typeof pickDynamicGreeting> | null
   >(() => null);
-  const initialGreetingAppliedRef = useRef(false);
+  const lastAppliedGreetingSigRef = useRef<string | null>(null);
 
   const userAddressing = useUserAddressing(connection);
   const appUpdater = useAppUpdater();
@@ -353,13 +353,18 @@ export function App() {
   };
 
   useEffect(() => {
-    if (userAddressing.hasLoadedFromBackend && !initialGreetingAppliedRef.current) {
-      initialGreetingAppliedRef.current = true;
-      const g = pickDynamicGreeting(userAddressing.profile, {
-        characterId: currentCharacterId,
-      });
-      applyDynamicGreeting(g);
+    if (!userAddressing.hasLoadedFromBackend) {
+      return;
     }
+    const sig = `${currentCharacterId}|${userAddressing.profile.user_name}|${userAddressing.profile.user_pronoun}|${userAddressing.profile.assistant_pronoun}`;
+    if (lastAppliedGreetingSigRef.current === sig) {
+      return;
+    }
+    lastAppliedGreetingSigRef.current = sig;
+    const g = pickDynamicGreeting(userAddressing.profile, {
+      characterId: currentCharacterId,
+    });
+    applyDynamicGreeting(g);
   }, [
     applyDynamicGreeting,
     currentCharacterId,
