@@ -449,3 +449,185 @@ async def test_orchestrator_executes_actions_and_skips_app_action_when_empty(
         )
         raw_pref = await AppSettingRepository(conn).get(USER_ADDRESSING_PREF_KEY)
         assert raw_pref is not None and "Test" in raw_pref
+
+
+def test_reminder_alias_and_prompt_directives_clarity() -> None:
+    # Alias message / text normalized into title
+    parsed = parse_app_actions(
+        [
+            {"type": "reminder.create", "params": {"message": "Nghỉ mắt", "delay_minutes": 10}},
+            {"type": "reminder.create", "params": {"text": "Uống thuốc", "delay_minutes": 20}},
+        ],
+        max_actions=3,
+    )
+    assert len(parsed) == 1
+    assert parsed[0].params["title"] == "Nghỉ mắt"
+
+    parsed_text = parse_app_actions(
+        [{"type": "reminder.create", "params": {"text": "Uống thuốc", "delay_minutes": 20}}],
+    )
+    assert parsed_text[0].params["title"] == "Uống thuốc"
+
+    # Prompt directives contain explicit format, split rule, initial & default outfit markers
+    class _FakeOutfit:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+    class _FakeRig:
+        default_outfit = "school_day"
+
+        def __init__(self) -> None:
+            self.outfits = {
+                "school_day": _FakeOutfit("Đồng phục ngày"),
+                "school_night": _FakeOutfit("Đồng phục đêm"),
+            }
+
+    directives = AppActionRegistry.build_prompt_directives(
+        vn_rig=_FakeRig(),
+        initial_outfit_id="school_day",
+    )
+    joined = "\n".join(directives)
+    assert '"title":' in joined and "Format:" in joined
+    assert "Always split pronoun and proper name cleanly" in joined
+    assert "school_day (Đồng phục ngày — mặc định)" in joined
+    assert "The outfit worn when the app opened is `school_day`" in joined
+    assert "Choose `auto` ONLY" in joined
+
+
+@pytest.mark.asyncio
+async def test_reminder_create_auto_enables_only_reminders_flag(tmp_path: Path) -> None:
+    db = DatabaseManager(str(tmp_path / "rem_auto.db"))
+    hub = SessionHub()
+    proactive_service = ProactiveService(db_manager=db, session_hub=hub)
+    # Seed rule with everything disabled
+    await proactive_service.update_settings(
+        "miku_nakano",
+        enabled=False,
+        reminders_enabled=False,
+        inactivity_enabled=False,
+        bedtime_enabled=False,
+    )
+
+    registry = AppActionRegistry()
+    actions = parse_app_actions(
+        [{"type": "reminder.create", "params": {"message": "Uống nước", "delay_minutes": 15}}]
+    )
+    summary = await registry.execute_actions(
+        actions,
+        ctx=__import__(
+            "app.orchestrator.action_registry",
+            fromlist=["ActionExecutionContext"],
+        ).ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="conv-rem",
+            turn_id="turn-rem",
+            proactive_service=proactive_service,
+        ),
+    )
+    assert len(summary.emitted_events) == 1
+    assert summary.emitted_events[0]["action"] == "reminder.create"
+
+    updated_rule = await proactive_service.get_settings("miku_nakano")
+    assert updated_rule.enabled is True
+    assert updated_rule.reminders_enabled is True
+    assert updated_rule.inactivity_enabled is False
+    assert updated_rule.bedtime_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_session_initial_outfit_is_recorded_before_switch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    db = DatabaseManager(str(tmp_path / "init_outfit.db"))
+    hub = SessionHub()
+    fake_pose = SimpleNamespace(
+        pose_id="idle",
+        body_path="body.png",
+        expressions={},
+        eyes=SimpleNamespace(open_path="e_open.png", closed_path="e_closed.png"),
+        mouth=SimpleNamespace(closed_path="m_closed.png", open_path="m_open.png"),
+        brow_paths={},
+        mouth_paths={},
+        blush_path=None,
+        effect_paths={},
+        eye_box=None,
+        mouth_box=None,
+    )
+    fake_outfit_day = SimpleNamespace(
+        label="Đồng phục ngày",
+        default_pose="idle",
+        poses={"idle": fake_pose},
+        emotion_to_poses={"happy": ["idle"], "neutral": ["idle"]},
+        emotion_to_face={},
+    )
+    fake_outfit_night = SimpleNamespace(
+        label="Đồng phục đêm",
+        default_pose="idle",
+        poses={"idle": fake_pose},
+        emotion_to_poses={"happy": ["idle"], "neutral": ["idle"]},
+        emotion_to_face={},
+    )
+    fake_rig: Any = SimpleNamespace(
+        default_outfit="school_day",
+        outfits={
+            "school_day": fake_outfit_day,
+            "school_night": fake_outfit_night,
+        },
+        outfit_schedule=SimpleNamespace(
+            enabled=False,
+            slots=[],
+            model_copy=lambda update: SimpleNamespace(enabled=update.get("enabled", False), slots=[]),
+        ),
+        canvas_width=1024,
+        canvas_height=1536,
+        model_copy=lambda update: fake_rig,
+    )
+
+    async def _fake_try_load(*_args: Any, **_kwargs: Any) -> tuple[Path, Any]:
+        return tmp_path, fake_rig
+
+    async def _fake_get_outfit_pref(*_args: Any, **_kwargs: Any) -> tuple[str | None, bool | None]:
+        return "school_day", False
+
+    monkeypatch.setattr(
+        "app.orchestrator.conversation_orchestrator.try_load_character_vn_rig",
+        _fake_try_load,
+    )
+    monkeypatch.setattr(
+        "app.orchestrator.conversation_orchestrator.get_vn_outfit_pref",
+        _fake_get_outfit_pref,
+    )
+    monkeypatch.setattr(
+        "app.orchestrator.action_registry.set_vn_outfit_pref",
+        lambda *_a, **_kw: __import__("asyncio").sleep(0),
+    )
+
+    session_initial: dict[str, str] = {}
+    strategy = _FakeLLMStrategy(
+        {
+            "text": "はい。",
+            "output_language": "ja-JP",
+            "subtitle_translations": {"vi-VN": "Vâng."},
+            "emotion": {"label": "happy", "intensity": 0.6},
+            "actions": [{"type": "outfit.switch", "params": {"outfit_id": "school_night"}}],
+        }
+    )
+    router = AIAccessRouter()
+    router.register_strategy(strategy)
+    router.set_route(AICapability.LLM, AIAccessMode.BYOK_DIRECT)
+
+    orch = ConversationOrchestrator(
+        db_manager=db,
+        ai_router=router,
+        session_hub=hub,
+        characters_dir=_characters_dir(),
+        session_initial_outfits=session_initial,
+    )
+    await orch.handle_user_text("conv-init", "Đổi sang đồ đêm")
+    assert session_initial.get("miku_nakano") == "school_day"
+    assert strategy.last_system_instruction is not None
+    assert "The outfit worn when the app opened is `school_day`" in strategy.last_system_instruction

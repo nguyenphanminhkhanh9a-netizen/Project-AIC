@@ -246,6 +246,10 @@ async def build_orchestrator_from_state(
     if not isinstance(scene_store, SceneStore):
         scene_store = SceneStore()
         state.scene_store = scene_store
+    session_initial_outfits = getattr(state, "session_initial_outfits", None)
+    if not isinstance(session_initial_outfits, dict):
+        session_initial_outfits = {}
+        state.session_initial_outfits = session_initial_outfits
 
     recent_assistant_utterances = getattr(state, "recent_assistant_utterances", None)
     if not isinstance(recent_assistant_utterances, dict):
@@ -266,6 +270,7 @@ async def build_orchestrator_from_state(
         speech_gate=speech_gate,
         scene_store=scene_store,
         proactive_service=proactive_service,
+        session_initial_outfits=session_initial_outfits,
         audio_enhancer=enhance_wav_for_stt,
         recent_assistant_utterances=recent_assistant_utterances,
         self_echo_checker=is_likely_assistant_self_echo,

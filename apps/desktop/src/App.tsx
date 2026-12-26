@@ -353,7 +353,7 @@ export function App() {
   };
 
   useEffect(() => {
-    if (!userAddressing.hasLoadedFromBackend) {
+    if (isLoading || !userAddressing.hasLoadedFromBackend) {
       return;
     }
     const sig = `${currentCharacterId}|${userAddressing.profile.user_name}|${userAddressing.profile.user_pronoun}|${userAddressing.profile.assistant_pronoun}`;
@@ -368,6 +368,7 @@ export function App() {
   }, [
     applyDynamicGreeting,
     currentCharacterId,
+    isLoading,
     userAddressing.hasLoadedFromBackend,
     userAddressing.profile,
   ]);

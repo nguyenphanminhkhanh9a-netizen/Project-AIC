@@ -1777,18 +1777,22 @@ export function useSidecarSession(
       );
 
       if (startFreshSession) {
+        const dyn = getDynamicGreetingRef.current?.(resolvedCharId);
+        const startEmotion = dyn ? dyn.emotion : 'neutral';
+        const startJa = dyn ? dyn.ja : MOOD_PRESETS.neutral.dialogueJa;
+        const startVi = dyn ? dyn.vi : MOOD_PRESETS.neutral.dialogueVi;
         const preferredAssetId = resolvePreferredAssetId(
           primaryCharacter,
-          'neutral',
+          startEmotion,
           primaryCharacter?.default_asset_id ?? null,
         );
         setHistory([]);
-        setActiveEmotion('neutral');
-        activeEmotionRef.current = 'neutral';
+        setActiveEmotion(startEmotion);
+        activeEmotionRef.current = startEmotion;
         setActiveEffects([]);
         setActiveAssetId(preferredAssetId);
-        setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
-        setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+        setDialogueJa(startJa);
+        setDialogueVi(startVi);
         setSubtitleRevision((r) => r + 1);
 
         const [journalRes, songRes, rig] = await Promise.all([
@@ -1859,9 +1863,9 @@ export function useSidecarSession(
         void emitStageStateSync({
           conversationId: effectiveConversationId,
           characterId: resolvedCharId,
-          emotion: 'neutral',
+          emotion: startEmotion,
           assetId: preferredAssetId,
-          dialogueVi: MOOD_PRESETS.neutral.dialogueVi,
+          dialogueVi: startVi,
           transitionMs: 250,
           subtitleRevision: 1,
           updatedAt: Date.now(),
@@ -1899,17 +1903,19 @@ export function useSidecarSession(
           setHistory(mapped);
           restoreVisualFromMessages(messagesRes.messages, primaryCharacter);
         } else if (resolvedCharId !== 'miku_nakano') {
-          setActiveEmotion('neutral');
+          const dyn = getDynamicGreetingRef.current?.(resolvedCharId);
+          const fallbackEmotion = dyn ? dyn.emotion : 'neutral';
+          setActiveEmotion(fallbackEmotion);
           setActiveEffects([]);
           setActiveAssetId(
             resolvePreferredAssetId(
               primaryCharacter,
-              'neutral',
+              fallbackEmotion,
               primaryCharacter?.default_asset_id ?? null,
             ),
           );
-          setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
-          setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+          setDialogueJa(dyn ? dyn.ja : MOOD_PRESETS.neutral.dialogueJa);
+          setDialogueVi(dyn ? dyn.vi : MOOD_PRESETS.neutral.dialogueVi);
           setHistory([]);
         }
 
@@ -2773,9 +2779,13 @@ export function useSidecarSession(
         setLastTurnLatency(null);
 
         const nextConvId = crypto.randomUUID();
+        const dyn = getDynamicGreetingRef.current?.(activeCharId);
+        const nextEmotion = dyn ? dyn.emotion : 'neutral';
+        const nextJa = dyn ? dyn.ja : MOOD_PRESETS.neutral.dialogueJa;
+        const nextVi = dyn ? dyn.vi : MOOD_PRESETS.neutral.dialogueVi;
         const nextAssetId = resolvePreferredAssetId(
           characterRef.current,
-          'neutral',
+          nextEmotion,
           characterRef.current?.default_asset_id ?? null,
         );
         const nextRevision = subtitleRevision + 1;
@@ -2783,12 +2793,12 @@ export function useSidecarSession(
         conversationIdRef.current = nextConvId;
         setConversationId(nextConvId);
         setHistory([]);
-        activeEmotionRef.current = 'neutral';
-        setActiveEmotion('neutral');
+        activeEmotionRef.current = nextEmotion;
+        setActiveEmotion(nextEmotion);
         setActiveEffects([]);
         setActiveAssetId(nextAssetId);
-        setDialogueJa(MOOD_PRESETS.neutral.dialogueJa);
-        setDialogueVi(MOOD_PRESETS.neutral.dialogueVi);
+        setDialogueJa(nextJa);
+        setDialogueVi(nextVi);
         setSubtitleRevision(nextRevision);
 
         if (connectionRef.current) {
@@ -2797,9 +2807,9 @@ export function useSidecarSession(
         void emitStageStateSync({
           characterId: activeCharId,
           conversationId: nextConvId,
-          emotion: 'neutral',
+          emotion: nextEmotion,
           assetId: nextAssetId,
-          dialogueVi: MOOD_PRESETS.neutral.dialogueVi,
+          dialogueVi: nextVi,
           subtitleRevision: nextRevision,
           transitionMs,
           updatedAt: Date.now(),

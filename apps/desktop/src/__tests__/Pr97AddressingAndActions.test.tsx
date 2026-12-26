@@ -201,7 +201,7 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
     expect(result.current.profile.user_pronoun).toBe('anh');
   });
 
-  it('renders Cách xưng hô tab in ProviderSettingsPanel and saves changes', async () => {
+  it('renders Cách Miku gọi bạn inside brain tab below Nâng cao without presets/preview and shows toast feedback', async () => {
     const user = userEvent.setup();
     const saveAddressing = vi.fn(async () => true);
 
@@ -216,7 +216,7 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
         isLoading={false}
         isSubmitting={false}
         feedback={null}
-        initialTab="addressing"
+        initialTab="brain"
         userAddressing={{
           profile: {
             user_name: 'Minh',
@@ -227,7 +227,7 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
           },
           hasLoadedFromBackend: true,
           isSaving: false,
-          feedback: null,
+          feedback: { kind: 'success', message: 'Đã lưu cách xưng hô.' },
           needsFirstRunSetup: false,
           saveAddressing,
           dismissFirstRunSetup: vi.fn(),
@@ -240,7 +240,26 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
       />,
     );
 
-    expect(screen.getByRole('tab', { name: /Cách xưng hô/i })).toBeInTheDocument();
+    // No separate addressing tab exists (back to 5 tabs)
+    expect(screen.getAllByRole('tab')).toHaveLength(5);
+    expect(screen.queryByRole('tab', { name: /^Cách xưng hô/i })).toBeNull();
+
+    // Addressing section sits inside brain tab BELOW Cài đặt nâng cao
+    const advDetails = screen.getByLabelText('Cài đặt nâng cao');
+    const addrSection = screen.getByLabelText('Cách xưng hô');
+    expect(
+      advDetails.compareDocumentPosition(addrSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Quick presets & greeting preview removed from Settings section
+    expect(screen.queryByText('Gợi ý nhanh')).toBeNull();
+    expect(screen.queryByText('Xem trước câu chào')).toBeNull();
+
+    // Feedback appears in FloatingToastBanner (status role outside addressing section)
+    const toast = screen.getByRole('status');
+    expect(toast.textContent).toContain('Đã lưu cách xưng hô.');
+    expect(addrSection.contains(toast)).toBe(false);
+
     const nameInput = screen.getByLabelText('Tên của bạn (tùy chọn)') as HTMLInputElement;
     expect(nameInput.value).toBe('Minh');
     await user.clear(nameInput);
@@ -311,7 +330,7 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
         isLoading={false}
         isSubmitting={false}
         feedback={null}
-        initialTab="addressing"
+        initialTab="brain"
         userAddressing={makeAddressing()}
         onSaveAndTest={vi.fn(async () => true)}
         onDeleteCredential={vi.fn(async () => true)}
@@ -337,7 +356,7 @@ describe('PR #97 Dynamic Greetings, First-Run Addressing Modal & Settings Tab', 
         isLoading={false}
         isSubmitting={false}
         feedback={null}
-        initialTab="addressing"
+        initialTab="brain"
         userAddressing={makeAddressing()}
         onSaveAndTest={vi.fn(async () => true)}
         onDeleteCredential={vi.fn(async () => true)}

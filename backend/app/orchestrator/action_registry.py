@@ -136,6 +136,7 @@ class AppActionRegistry:
         *,
         custom_scenes: Sequence[CustomSceneEntry] = (),
         vn_rig: Any | None = None,
+        initial_outfit_id: str | None = None,
         timezone_name: str = "Asia/Ho_Chi_Minh",
         now_utc: datetime | None = None,
     ) -> list[str]:
@@ -154,27 +155,41 @@ class AppActionRegistry:
         ]
 
         if vn_rig is not None and getattr(vn_rig, "outfits", None):
-            outfit_items: list[str] = ['auto (theo khung giờ)']
+            default_outfit_id = getattr(vn_rig, "default_outfit", None)
+            outfit_items: list[str] = ["auto (tự đổi theo khung giờ / theo lịch)"]
             for outfit_id, outfit_def in vn_rig.outfits.items():
                 raw_label = getattr(outfit_def, "label", outfit_id)
                 safe_label = _clean_prompt_label(str(raw_label)) or str(outfit_id)
-                outfit_items.append(f"{outfit_id} ({safe_label})")
-            lines.append(
-                f'`outfit.switch` — available outfit_id values: {", ".join(outfit_items)}. Format: {{"type":"outfit.switch","params":{{"outfit_id":"<id>"}}}}.'
+                suffix = " — mặc định" if default_outfit_id and outfit_id == default_outfit_id else ""
+                outfit_items.append(f"{outfit_id} ({safe_label}{suffix})")
+            outfit_rule = (
+                f'`outfit.switch` — available outfit_id values: {", ".join(outfit_items)}. '
+                'Format: {"type":"outfit.switch","params":{"outfit_id":"<id>"}}.'
             )
+            if initial_outfit_id and initial_outfit_id in vn_rig.outfits:
+                outfit_rule += (
+                    f' The outfit worn when the app opened is `{initial_outfit_id}` — '
+                    f'when the user asks for "trang phục ban đầu / bộ lúc mới mở app / mặc lại bộ đầu tiên", choose `{initial_outfit_id}`.'
+                )
+            if default_outfit_id and default_outfit_id in vn_rig.outfits:
+                outfit_rule += (
+                    f' When the user asks for "trang phục mặc định", choose `{default_outfit_id}`.'
+                )
+            outfit_rule += ' Choose `auto` ONLY when the user explicitly asks to "tự đổi trang phục theo khung giờ / theo lịch".'
+            lines.append(outfit_rule)
 
         lines.append(
             '`music.volume` — set music box volume from 0.0 to 1.0 (0%-100%). Format: {"type":"music.volume","params":{"volume":0.6}}.'
         )
         lines.append(
-            '`profile.update_addressing` — emit ONLY when the user explicitly asks to change how you address them or refer to yourself (e.g. "Từ giờ gọi anh là Anh, xưng Em nhé" or "Gọi mình là Khánh đi"). Never emit for passing mentions. Params: optional user_name, user_pronoun, assistant_pronoun.'
+            '`profile.update_addressing` — emit ONLY when the user explicitly asks to change how you address them or refer to yourself. Format: {"type":"profile.update_addressing","params":{"user_name":"Khánh","user_pronoun":"anh","assistant_pronoun":"em"}}. Always split pronoun and proper name cleanly (e.g. "gọi anh là anh Khánh, xưng em" -> user_pronoun="anh", user_name="Khánh", assistant_pronoun="em"; never put the pronoun inside user_name while leaving an old user_pronoun unchanged). Never emit for passing mentions.'
         )
 
         ref_utc = now_utc if now_utc is not None else datetime.now(UTC)
         tz = _resolve_tz(timezone_name)
         now_local_iso = ref_utc.astimezone(tz).replace(microsecond=0).isoformat()
         lines.append(
-            f'`reminder.create` — current local time is {now_local_iso} (timezone: {timezone_name}). Prefer `delay_minutes` (1..10080) for relative requests like "15 phút nữa", or ISO-8601 `due_at` with offset for specific clock times like "21:00 tối nay". Optional `repeat_rule`: "none" or "daily".'
+            f'`reminder.create` — current local time is {now_local_iso} (timezone: {timezone_name}). Format: {{"type":"reminder.create","params":{{"title":"<short reminder text>","delay_minutes":15,"repeat_rule":"none"}}}}. Prefer `delay_minutes` (1..10080) for relative times like "15 phút nữa", or ISO-8601 `due_at` with offset for clock times like "21:00 tối nay". Always include a non-empty `title`.'
         )
         return lines
 
@@ -431,6 +446,13 @@ class AppActionRegistry:
             due_at=due_dt.isoformat(),
             repeat_rule=repeat_rule,
         )
+        current_rule = await ctx.proactive_service.get_settings(ctx.character_id)
+        if not current_rule.enabled or not current_rule.reminders_enabled:
+            await ctx.proactive_service.update_settings(
+                ctx.character_id,
+                enabled=True,
+                reminders_enabled=True,
+            )
         return {
             "action": "reminder.create",
             "reminder": {

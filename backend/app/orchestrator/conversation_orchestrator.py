@@ -60,6 +60,7 @@ from app.orchestrator.songbook_director import (
 )
 from app.orchestrator.visual_engine import (
     EmotionVisualEngine,
+    _select_vn_outfit,
     detect_explicit_pose_change_request,
 )
 from app.proactive.service import ProactiveService
@@ -188,6 +189,7 @@ class ConversationOrchestrator:
         scene_store: SceneStore | None = None,
         proactive_service: ProactiveService | None = None,
         action_registry: AppActionRegistry | None = None,
+        session_initial_outfits: dict[str, str] | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -225,6 +227,9 @@ class ConversationOrchestrator:
         self._proactive_service = proactive_service
         self._action_registry = (
             action_registry if action_registry is not None else AppActionRegistry()
+        )
+        self._session_initial_outfits: dict[str, str] = (
+            session_initial_outfits if session_initial_outfits is not None else {}
         )
 
     def _record_recent_assistant_utterance(self, conversation_id: str, text: str) -> None:
@@ -537,9 +542,17 @@ class ConversationOrchestrator:
                 ),
             )
 
+        if vn_rig is not None and character_id not in self._session_initial_outfits:
+            if selected_vn_outfit and selected_vn_outfit in vn_rig.outfits:
+                init_outfit_id = selected_vn_outfit
+            else:
+                init_outfit_id = _select_vn_outfit(vn_rig, None, None)[0]
+            self._session_initial_outfits[character_id] = init_outfit_id
+
         action_directives = self._action_registry.build_prompt_directives(
             custom_scenes=custom_scenes,
             vn_rig=vn_rig,
+            initial_outfit_id=self._session_initial_outfits.get(character_id),
             timezone_name=proactive_tz,
         )
         system_instruction = self._prompt_composer.build_system_instruction(

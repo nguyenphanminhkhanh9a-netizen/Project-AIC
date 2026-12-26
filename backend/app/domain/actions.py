@@ -154,6 +154,12 @@ def _validate_single_action(item: Any) -> AppAction | None:
 
     if action_type == "reminder.create":
         raw_title = params.get("title")
+        if not isinstance(raw_title, str) or not raw_title.strip():
+            for alias in ("message", "text", "content", "label"):
+                candidate = params.get(alias)
+                if isinstance(candidate, str) and candidate.strip():
+                    raw_title = candidate
+                    break
         if not isinstance(raw_title, str):
             return None
         title = _CONTROL_STRIP_RE.sub(" ", raw_title).strip()
