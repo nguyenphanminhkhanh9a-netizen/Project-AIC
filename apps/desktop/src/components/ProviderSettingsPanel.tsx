@@ -2006,7 +2006,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         <div className="bh-setting-row-copy">
                           <span className="bh-setting-row-title">Dịch vụ nhận diện</span>
                           <span className="bh-setting-row-sub">
-                            Dùng chung 1 API key · tự dự phòng nếu có sẵn key thứ 2
+                            Dùng lại API key ở Bộ não AI · tự chuyển sang dịch vụ còn lại nếu đã nhập cả 2 key
                           </span>
                         </div>
                         <div className="bh-setting-row-control">
@@ -2034,7 +2034,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         <div className="bh-setting-row-copy">
                           <span className="bh-setting-row-title">Ngôn ngữ bạn nói</span>
                           <span className="bh-setting-row-sub">
-                            Tự động lưu khi đổi · chọn Tự động để nói nhiều ngôn ngữ
+                            Tự động lưu khi đổi · chọn Tự động để nhận diện nhiều ngôn ngữ
                           </span>
                         </div>
                         <div className="bh-setting-row-control">
