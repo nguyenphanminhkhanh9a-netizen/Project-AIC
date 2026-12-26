@@ -302,6 +302,117 @@ def test_bundled_builtin_live_scenes_load_stream_readonly_and_dedup(
         assert overflow.status_code == 400
 
 
+def test_scene_preference_persistence_validation_and_delete_auto_clear(
+    isolated_scenes_env: tuple[TestClient, dict[str, str], SceneStore],
+) -> None:
+    client, headers, store = isolated_scenes_env
+
+    # Auth required
+    assert client.get("/api/v1/scenes/preference").status_code == 401
+    assert client.put("/api/v1/scenes/preference", json={"preset_scene": "cozy_study"}).status_code == 401
+
+    # Default preference
+    default_res = client.get("/api/v1/scenes/preference", headers=headers)
+    assert default_res.status_code == 200
+    assert default_res.json() == {
+        "preset_scene": "default",
+        "custom_scene_id": None,
+        "live_motion_enabled": True,
+        "has_saved_preference": False,
+    }
+
+    # Upload a custom scene to reference
+    png = _make_image_bytes((15, 22, 36), fmt="PNG")
+    uploaded = client.post(
+        "/api/v1/scenes/upload",
+        headers=headers,
+        data={"title": "Cảnh lưu SQLite"},
+        files={"file": ("saved.png", png, "image/png")},
+    )
+    assert uploaded.status_code == 201
+    scene_id = uploaded.json()["scene_id"]
+
+    # Partial merge updates
+    r1 = client.put(
+        "/api/v1/scenes/preference",
+        headers=headers,
+        json={"preset_scene": "sunset_warm"},
+    )
+    assert r1.status_code == 200
+    assert r1.json() == {
+        "preset_scene": "sunset_warm",
+        "custom_scene_id": None,
+        "live_motion_enabled": True,
+        "has_saved_preference": True,
+    }
+
+    r2 = client.put(
+        "/api/v1/scenes/preference",
+        headers=headers,
+        json={"custom_scene_id": scene_id, "live_motion_enabled": False},
+    )
+    assert r2.status_code == 200
+    assert r2.json() == {
+        "preset_scene": "sunset_warm",
+        "custom_scene_id": scene_id,
+        "live_motion_enabled": False,
+        "has_saved_preference": True,
+    }
+
+    # Validation errors
+    assert (
+        client.put(
+            "/api/v1/scenes/preference",
+            headers=headers,
+            json={"preset_scene": "invalid_preset"},
+        ).status_code
+        in (400, 422)
+    )
+    assert (
+        client.put(
+            "/api/v1/scenes/preference",
+            headers=headers,
+            json={"custom_scene_id": "missing_scene_id"},
+        ).status_code
+        == 404
+    )
+
+    # Deleting the active custom scene auto-clears custom_scene_id in DB
+    del_res = client.delete(f"/api/v1/scenes/{scene_id}", headers=headers)
+    assert del_res.status_code == 200
+    after_del = client.get("/api/v1/scenes/preference", headers=headers)
+    assert after_del.status_code == 200
+    assert after_del.json() == {
+        "preset_scene": "sunset_warm",
+        "custom_scene_id": None,
+        "live_motion_enabled": False,
+        "has_saved_preference": True,
+    }
+
+    # Safe fallback if a scene folder is removed outside the API
+    uploaded2 = client.post(
+        "/api/v1/scenes/upload",
+        headers=headers,
+        data={"title": "Cảnh xoá ngoài"},
+        files={"file": ("outside.png", png, "image/png")},
+    )
+    scene_id2 = uploaded2.json()["scene_id"]
+    assert (
+        client.put(
+            "/api/v1/scenes/preference",
+            headers=headers,
+            json={"custom_scene_id": scene_id2},
+        ).status_code
+        == 200
+    )
+    import shutil
+
+    shutil.rmtree(store.root_dir / scene_id2)
+    fallback_res = client.get("/api/v1/scenes/preference", headers=headers)
+    assert fallback_res.status_code == 200
+    assert fallback_res.json()["custom_scene_id"] is None
+
+
 def _write_bytes(path: Path, data: bytes) -> Path:
     path.write_bytes(data)
     return path

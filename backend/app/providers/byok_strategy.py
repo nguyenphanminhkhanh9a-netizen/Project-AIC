@@ -124,10 +124,29 @@ class ByokDirectStrategy:
             return profiles[0]
 
     async def _load_active_stt_profile(self) -> tuple[ProviderProfileRecord | None, bool]:
-        """Resolve STT BYOK profile: dedicated STT first, or explicitly-shared LLM profile."""
+        """Resolve STT BYOK profile: dedicated STT first, then prefer keyed Gemini LLM over Groq."""
         dedicated = await self._load_active_profile(AICapability.STT)
         if dedicated is not None:
             return dedicated, False
+
+        async with self._db_manager.get_connection() as conn:
+            await ensure_db_migrated(self._db_manager, conn)
+            llm_profiles = await ProviderProfileRepository(conn).list_by_capability(
+                AICapability.LLM.value
+            )
+
+        for item in llm_profiles:
+            if (
+                item.provider == "gemini"
+                and item.access_mode == AIAccessMode.BYOK_DIRECT.value
+                and (item.extra_config_json or {}).get("stt_shared_with_gemini", True) is not False
+            ):
+                try:
+                    secret = self._credential_store.get(item.credential_ref)
+                except CredentialVaultUnavailableError:
+                    secret = None
+                if secret and secret.strip():
+                    return item, True
 
         llm_profile = await self._load_active_profile(AICapability.LLM)
         if llm_profile is not None and llm_profile.access_mode == AIAccessMode.BYOK_DIRECT.value:

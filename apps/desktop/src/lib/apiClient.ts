@@ -43,6 +43,8 @@ import type {
   ReminderPublic,
   RemindersListResponse,
   ReminderStatus,
+  ScenePreferenceResponse,
+  ScenePreferenceUpdateRequest,
   SetVnOutfitRequest,
   SidecarConnectionInfo,
   UpdateMemoryRequest,
@@ -1298,5 +1300,33 @@ export class SidecarApiClient {
     if (!res.ok) {
       throw await this.buildApiError(res, 'Không thể xoá hình nền tuỳ chỉnh');
     }
+  }
+
+  async getScenePreference(): Promise<ScenePreferenceResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/scenes/preference`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể đọc cấu hình hình nền');
+    }
+    return (await res.json()) as ScenePreferenceResponse;
+  }
+
+  async updateScenePreference(
+    patch: ScenePreferenceUpdateRequest,
+  ): Promise<ScenePreferenceResponse> {
+    const res = await fetch(`${this.baseUrl}/api/v1/scenes/preference`, {
+      method: 'PUT',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể lưu cấu hình hình nền');
+    }
+    return (await res.json()) as ScenePreferenceResponse;
   }
 }

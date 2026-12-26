@@ -194,6 +194,7 @@ export function App() {
     dismissProactiveNotice,
     selectEmotion,
     selectScene,
+    hydrateActiveScene,
     previewAsset,
     switchCharacter,
     loadAssetThumbnail,
@@ -232,16 +233,18 @@ export function App() {
 
   const appUpdater = useAppUpdater();
   const audioOutput = useAudioOutputRoute();
-  const customSceneState = useCustomScenes(connection);
-  const { selectCustomScene } = customSceneState;
+  const customSceneState = useCustomScenes(connection, {
+    onHydratePresetScene: hydrateActiveScene,
+  });
+  const { selectCustomScene, persistPresetScene } = customSceneState;
   const [scrollToScenesNonce, setScrollToScenesNonce] = useState(0);
 
   const handleSelectPresetScene = useCallback(
     (preset: ScenePresetId) => {
-      selectCustomScene(null);
       selectScene(preset);
+      persistPresetScene(preset);
     },
-    [selectCustomScene, selectScene],
+    [selectScene, persistPresetScene],
   );
 
   const handleSelectCustomScene = useCallback(
@@ -280,7 +283,7 @@ export function App() {
     effectiveOutputRoute: audioOutput.effectiveOutputRoute,
     smartBargeInEnabled: audioOutput.preferences.smartBargeInEnabled,
     echoGuardEnabled: !audioOutput.preferences.smartBargeInEnabled,
-    autoStart: true,
+    autoStart: false,
     autoStartReady: !isLoading && wsConnected,
     sidecarConnection: connection,
     onBargeIn: cancelActiveTurn,
@@ -955,7 +958,6 @@ export function App() {
             characterId={currentCharacterId}
             onSaveSttByok={providerSettings.saveSttByok}
             onSaveSttGroq={providerSettings.saveSttGroq}
-            onSaveAndTestSttLocal={providerSettings.saveAndTestSttLocal}
             onSaveModelOnly={providerSettings.saveModelOnly}
             onRefreshModels={providerSettings.refreshAvailableModels}
             onDeleteCredential={providerSettings.deleteCredential}

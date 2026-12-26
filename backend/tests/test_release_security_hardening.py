@@ -167,7 +167,7 @@ class TestReleaseApiAndWebSocketAuth:
 
     def test_route_inventory_and_dependency_coverage(self) -> None:
         openapi_paths = app.openapi()["paths"]
-        assert len(openapi_paths) == 57
+        assert len(openapi_paths) == 58
         assert "/api/v1/health" in openapi_paths
 
         included_routers = [r for r in app.routes if isinstance(r, _IncludedRouter)]
@@ -181,7 +181,7 @@ class TestReleaseApiAndWebSocketAuth:
             ctx for ctx in all_contexts if not ctx.methods and ctx.dependant is None
         ]
 
-        assert len(http_contexts) == 67
+        assert len(http_contexts) == 69
         assert len(ws_contexts) == 2
         ws_paths: set[str] = set()
         for ws_ctx in ws_contexts:
@@ -249,7 +249,7 @@ class TestReleaseApiAndWebSocketAuth:
                     assert invalid_resp.json()["detail"]["error"] == "invalid_session_token"
                     checked_count += 1
 
-        assert checked_count == 66
+        assert checked_count == 68
 
     def test_public_health_endpoint_returns_200_without_auth_and_leaks_no_secrets(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
