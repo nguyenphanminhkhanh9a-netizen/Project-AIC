@@ -566,7 +566,11 @@ export interface UseSidecarSessionResult {
   mouthLevel: MouthLevel;
   releaseSpriteUrl: (url: string) => void;
   sendMessage: (text: string) => void;
-  submitVoiceTurn: (audioBlob: Blob, durationMs: number) => Promise<void>;
+  submitVoiceTurn: (
+    audioBlob: Blob,
+    durationMs: number,
+    options?: { vadPreverified?: boolean },
+  ) => Promise<void>;
   cancelActiveTurn: () => void;
   startNewConversation: () => Promise<void>;
   switchConversation: (targetConversationId: string) => Promise<void>;
@@ -2428,7 +2432,11 @@ export function useSidecarSession(
   }, [stopMuteTextLipSync]);
 
   const submitVoiceTurn = useCallback(
-    async (audioBlob: Blob, durationMs: number) => {
+    async (
+      audioBlob: Blob,
+      durationMs: number,
+      options?: { vadPreverified?: boolean },
+    ) => {
       if (!apiRef.current) {
         notifyPlaceholder('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return;
@@ -2442,6 +2450,7 @@ export function useSidecarSession(
           audioBlob,
           charId,
           durationMs,
+          Boolean(options?.vadPreverified),
         );
         if (res.ignored_empty || res.cancelled) {
           // Owner U2 decision: keep UI completely quiet on empty/filtered utterances.

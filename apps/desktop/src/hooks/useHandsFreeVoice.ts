@@ -69,7 +69,11 @@ export interface UseHandsFreeVoiceOptions {
   vadConfig?: VadConfig;
   sidecarConnection?: SidecarConnectionInfo | null;
   onBargeIn: () => void;
-  onUtteranceReady: (audioBlob: Blob, durationMs: number) => Promise<void>;
+  onUtteranceReady: (
+    audioBlob: Blob,
+    durationMs: number,
+    options?: { vadPreverified?: boolean },
+  ) => Promise<void>;
   onUserSpeechActiveChange?: (active: boolean) => void;
   onTtsSoftDuckChange?: (ducked: boolean) => void;
 }
@@ -257,34 +261,39 @@ export function useHandsFreeVoice(
     onTtsSoftDuckChangeRef.current?.(ducked);
   }, []);
 
-  const dispatchAudioBlob = useCallback((audioBlob: Blob, durationMs: number) => {
-    if (!enabledRef.current || audioBlob.size === 0) {
-      if (enabledRef.current) {
-        setVoiceState('listening');
-      }
-      return;
-    }
-
-    const utteranceSeq = ++utteranceSeqRef.current;
-    isTranscribingRef.current = true;
-    setVoiceState('transcribing');
-    void onUtteranceReadyRef
-      .current(audioBlob, durationMs)
-      .catch(() => {
-        // Errors are surfaced via useSidecarSession
-      })
-      .finally(() => {
-        if (utteranceSeq !== utteranceSeqRef.current) {
-          return;
-        }
-        isTranscribingRef.current = false;
+  const dispatchAudioBlob = useCallback(
+    (audioBlob: Blob, durationMs: number, vadPreverified = false) => {
+      if (!enabledRef.current || audioBlob.size === 0) {
         if (enabledRef.current) {
-          setVoiceState((prev) =>
-            prev === 'error' || prev === 'hearing_speech' ? prev : 'listening',
-          );
+          setVoiceState('listening');
         }
-      });
-  }, []);
+        return;
+      }
+
+      const utteranceSeq = ++utteranceSeqRef.current;
+      isTranscribingRef.current = true;
+      setVoiceState('transcribing');
+      const callPromise = vadPreverified
+        ? onUtteranceReadyRef.current(audioBlob, durationMs, { vadPreverified: true })
+        : onUtteranceReadyRef.current(audioBlob, durationMs);
+      void callPromise
+        .catch(() => {
+          // Errors are surfaced via useSidecarSession
+        })
+        .finally(() => {
+          if (utteranceSeq !== utteranceSeqRef.current) {
+            return;
+          }
+          isTranscribingRef.current = false;
+          if (enabledRef.current) {
+            setVoiceState((prev) =>
+              prev === 'error' || prev === 'hearing_speech' ? prev : 'listening',
+            );
+          }
+        });
+    },
+    [],
+  );
 
   const cleanupResources = useCallback(() => {
     setupSeqRef.current += 1;
@@ -688,7 +697,11 @@ export function useHandsFreeVoice(
                 const copy = new Uint8Array(wavBytes.byteLength);
                 copy.set(wavBytes);
                 const wavBlob = new Blob([copy.buffer], { type: 'audio/wav' });
-                dispatchAudioBlob(wavBlob, typeof msg.duration_ms === 'number' ? msg.duration_ms : 0);
+                dispatchAudioBlob(
+                  wavBlob,
+                  typeof msg.duration_ms === 'number' ? msg.duration_ms : 0,
+                  true,
+                );
               } else {
                 setVoiceState('listening');
               }

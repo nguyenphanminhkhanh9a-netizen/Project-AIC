@@ -450,15 +450,17 @@ class SileroStreamingVad:
     """Per-session RAM-only 32 ms Silero VAD v5 state machine with 512 ms pre-roll."""
 
     FRAME_MS = 32
-    PRE_ROLL_FRAMES = 16  # 512 ms pre-roll
+    PRE_ROLL_FRAMES = 16  # 512 ms ring buffer
+    EMIT_PRE_PAD_FRAMES = 8  # 256 ms pre-pad on emitted WAV
+    EMIT_POST_PAD_FRAMES = 6  # 192 ms post-pad after last voiced frame
     MAX_UTTERANCE_FRAMES = 938  # ~30 s cap (< 1 MB RAM)
     MIN_VOICED_FRAMES = 5  # 160 ms real speech
-    END_SILENCE_FRAMES = 22  # ~704 ms trailing silence
-    POST_TTS_RELEASE_FRAMES = 7  # ~224 ms speaker echo tail guard
+    END_SILENCE_FRAMES = 15  # 480 ms trailing silence for fast turn close
+    POST_TTS_RELEASE_FRAMES = 12  # 384 ms speaker echo tail guard
 
-    IDLE_START_PROB = 0.45
-    MUSIC_SPEAKER_START_PROB = 0.55
-    START_CONFIRM_FRAMES = 2
+    IDLE_START_PROB = 0.55
+    MUSIC_SPEAKER_START_PROB = 0.65
+    START_CONFIRM_FRAMES = 3
 
     SOFT_DUCK_PROB = 0.50
     SOFT_DUCK_CONFIRM_FRAMES = 2
@@ -469,8 +471,17 @@ class SileroStreamingVad:
     HARD_BARGE_IN_HEADPHONE_FRAMES = 5
     HARD_BARGE_IN_SPEAKER_FRAMES = 6
 
-    ACTIVE_VOICED_PROB = 0.35
-    ACTIVE_SILENCE_PROB = 0.30
+    ACTIVE_VOICED_PROB = 0.42
+    ACTIVE_SILENCE_PROB = 0.35
+    ACTIVE_RESET_STREAK = 2
+
+    NOISE_FLOOR_MIN_RMS = 0.0015
+    NOISE_FLOOR_MAX_RMS = 0.05
+    MIN_START_RMS_HEADPHONE = 0.003
+    MIN_START_RMS_SPEAKER = 0.0055
+    MIN_START_RMS_ACTIVE_AUDIO = 0.009
+    ENERGY_MARGIN_IDLE = 1.6
+    ENERGY_MARGIN_ACTIVE_AUDIO = 1.9
 
     def __init__(
         self,
@@ -488,7 +499,12 @@ class SileroStreamingVad:
         self._start_hits = 0
         self._voiced_frames = 0
         self._silence_frames = 0
+        self._active_reset_streak = 0
+        self._last_voiced_frame_idx = 0
         self._max_prob = 0.0
+
+        self._noise_floor_rms = self.NOISE_FLOOR_MIN_RMS
+        self._noise_floor_initialized = False
 
         self._soft_ducked = False
         self._soft_duck_hits = 0
@@ -537,6 +553,8 @@ class SileroStreamingVad:
         self._start_hits = 0
         self._voiced_frames = 0
         self._silence_frames = 0
+        self._active_reset_streak = 0
+        self._last_voiced_frame_idx = 0
         self._max_prob = 0.0
 
     def reset(self) -> None:
@@ -546,6 +564,29 @@ class SileroStreamingVad:
         self._reset_capture()
         self._reset_barge_counters()
         self._release_guard_frames = 0
+        self._noise_floor_rms = self.NOISE_FLOOR_MIN_RMS
+        self._noise_floor_initialized = False
+
+    def _update_noise_floor(self, rms: float) -> None:
+        clamped = min(self.NOISE_FLOOR_MAX_RMS, max(self.NOISE_FLOOR_MIN_RMS, rms))
+        if not self._noise_floor_initialized:
+            self._noise_floor_rms = clamped
+            self._noise_floor_initialized = True
+            return
+        alpha = 0.15 if clamped < self._noise_floor_rms else 0.04
+        self._noise_floor_rms = self._noise_floor_rms * (1.0 - alpha) + clamped * alpha
+
+    def _required_start_rms(self) -> float:
+        if self._config.effective_output_route == "headphone":
+            min_abs = self.MIN_START_RMS_HEADPHONE
+            margin = self.ENERGY_MARGIN_IDLE
+        elif self._config.is_music_playing or self._config.is_speaking_audio:
+            min_abs = self.MIN_START_RMS_ACTIVE_AUDIO
+            margin = self.ENERGY_MARGIN_ACTIVE_AUDIO
+        else:
+            min_abs = self.MIN_START_RMS_SPEAKER
+            margin = self.ENERGY_MARGIN_IDLE
+        return max(min_abs, self._noise_floor_rms * margin)
 
     def _enter_speech_with_preroll(
         self,
@@ -555,13 +596,23 @@ class SileroStreamingVad:
         initial_voiced_frames: int = 1,
     ) -> None:
         self._in_speech = True
-        self._captured_frames = list(self._pre_roll)
-        if not self._captured_frames or self._captured_frames[-1] is not current_chunk:
-            self._captured_frames.append(current_chunk.copy())
+        keep_pre = self.EMIT_PRE_PAD_FRAMES + max(0, int(initial_voiced_frames) - 1)
+        pre_list = list(self._pre_roll)
+        # Exclude trailing copy if current_chunk was already appended to _pre_roll
+        if pre_list and pre_list[-1] is current_chunk:
+            pre_list = pre_list[:-1]
+        if keep_pre > 0 and len(pre_list) > keep_pre:
+            pre_list = pre_list[-keep_pre:]
+        elif keep_pre <= 0:
+            pre_list = []
+        self._captured_frames = pre_list
+        self._captured_frames.append(current_chunk.copy())
         self._pre_roll.clear()
         self._start_hits = 0
         self._voiced_frames = max(1, int(initial_voiced_frames))
         self._silence_frames = 0
+        self._active_reset_streak = 0
+        self._last_voiced_frame_idx = len(self._captured_frames) - 1
         self._max_prob = prob
 
     def process_frame(self, chunk_512: np.ndarray) -> VoiceStreamEvent:
@@ -588,9 +639,15 @@ class SileroStreamingVad:
             self._max_prob = max(self._max_prob, prob)
             if prob >= self.ACTIVE_VOICED_PROB:
                 self._voiced_frames += 1
-                self._silence_frames = 0
+                self._active_reset_streak += 1
+                self._last_voiced_frame_idx = len(self._captured_frames) - 1
+                if self._active_reset_streak >= self.ACTIVE_RESET_STREAK:
+                    self._silence_frames = 0
             elif prob < self.ACTIVE_SILENCE_PROB:
+                self._active_reset_streak = 0
                 self._silence_frames += 1
+            else:
+                self._active_reset_streak = 0
 
             if (
                 self._silence_frames >= self.END_SILENCE_FRAMES
@@ -609,7 +666,11 @@ class SileroStreamingVad:
                         speech_ms=voiced_frames * self.FRAME_MS,
                         max_prob=max_prob,
                     )
-                merged = np.concatenate(self._captured_frames)
+                end_idx = min(
+                    len(self._captured_frames),
+                    self._last_voiced_frame_idx + 1 + self.EMIT_POST_PAD_FRAMES,
+                )
+                merged = np.concatenate(self._captured_frames[:end_idx])
                 wav_bytes = _encode_mono_16k_wav(merged)
                 self._reset_capture()
                 return VoiceStreamEvent(
@@ -623,8 +684,14 @@ class SileroStreamingVad:
                 )
             return VoiceStreamEvent(kind="none", prob=prob, rms=rms)
 
+        # Update adaptive room noise floor strictly on quiet non-speech frames while TTS is idle
+        if prob < 0.30 and not self._config.is_speaking_audio:
+            self._update_noise_floor(rms)
+
         # Always maintain 512 ms pre-roll while not actively capturing
         self._pre_roll.append(chunk)
+
+        required_rms = self._required_start_rms()
 
         # Priority 2: Assistant TTS is actively speaking
         if self._config.is_speaking_audio:
@@ -640,7 +707,7 @@ class SileroStreamingVad:
                 else self.HARD_BARGE_IN_SPEAKER_FRAMES
             )
 
-            if prob >= self.HARD_BARGE_IN_PROB:
+            if prob >= self.HARD_BARGE_IN_PROB and rms >= required_rms:
                 self._hard_barge_hits += 1
             else:
                 self._hard_barge_hits = 0
@@ -653,7 +720,7 @@ class SileroStreamingVad:
                 return VoiceStreamEvent(kind="hard_barge_in", prob=prob, rms=rms)
 
             if not self._soft_ducked:
-                if prob >= self.SOFT_DUCK_PROB:
+                if prob >= self.SOFT_DUCK_PROB and rms >= required_rms:
                     self._soft_duck_hits += 1
                     if self._soft_duck_hits >= self.SOFT_DUCK_CONFIRM_FRAMES:
                         self._soft_ducked = True
@@ -684,7 +751,7 @@ class SileroStreamingVad:
             if self._config.is_music_playing and self._config.effective_output_route == "speaker"
             else self.IDLE_START_PROB
         )
-        if prob >= start_prob:
+        if prob >= start_prob and rms >= required_rms:
             self._start_hits += 1
             if self._start_hits >= self.START_CONFIRM_FRAMES:
                 confirmed = self._start_hits

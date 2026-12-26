@@ -119,6 +119,28 @@ _LOW_CONFIDENCE_FILLERS: frozenset[str] = frozenset(
     }
 )
 
+_SHORT_NOISE_INTERJECTIONS: frozenset[str] = frozenset(
+    {
+        "huh",
+        "uh",
+        "um",
+        "hmm",
+        "mm",
+        "mhm",
+        "ah",
+        "eh",
+        "oh",
+        "ha",
+        "ơ",
+        "à",
+        "ừm",
+        "hả",
+    }
+)
+
+_JP_CHAR_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]")
+_ECHO_STRIP_RE = re.compile(r"[\s.,!?;:…—–\-\"'()\[\]{}~♪♫*/\\|。，、！？「」『』・（）【】〜]+")
+
 _PUNCTUATION_STRIP_RE = re.compile(r'[.,!?;:…—–\-"()\[\]{}~♪♫*/\\|]+')
 _WHITESPACE_RE = re.compile(r"\s+")
 
@@ -259,11 +281,11 @@ def filter_whisper_transcript(
 
     if norm_prompt == auto_prompt_norm and normalized == auto_prompt_norm:
         if no_speech_probs or avg_logprobs:
-            if (mean_no_speech is not None and mean_no_speech >= 0.45) or (
-                mean_avg_logprob is not None and mean_avg_logprob <= -0.80
+            if (mean_no_speech is not None and mean_no_speech >= 0.25) or (
+                mean_avg_logprob is not None and mean_avg_logprob <= -0.50
             ):
                 return ""
-        elif 0 < duration_ms <= 1200:
+        elif 0 < duration_ms <= 2500:
             return ""
 
     if normalized in _LOW_CONFIDENCE_FILLERS:
@@ -285,3 +307,97 @@ def filter_whisper_transcript(
             return ""
 
     return candidate_text
+
+
+def filter_gemini_transcript(
+    raw_text: str,
+    *,
+    confidence: float | None = None,
+    duration_ms: int = 0,
+) -> str:
+    """Filter Gemini STT hallucinations, very low-confidence noise, and short interjections."""
+    candidate = raw_text.strip() if isinstance(raw_text, str) else ""
+    if not candidate:
+        return ""
+    normalized = _normalize_for_hallucination_check(candidate)
+    if not normalized:
+        return ""
+    if normalized in _JAPANESE_SINGLE_CHAR_NOISE:
+        return ""
+    if any(phrase in normalized for phrase in _UNCONDITIONAL_HALLUCINATION_PHRASES):
+        return ""
+    if _is_meaningless_short_repetition(normalized):
+        return ""
+    if confidence is not None and confidence < 0.35:
+        return ""
+    if normalized in _SHORT_NOISE_INTERJECTIONS and (
+        confidence is None or confidence < 0.85 or (0 < duration_ms <= 1600)
+    ):
+        return ""
+    if normalized in _LOW_CONFIDENCE_FILLERS and confidence is not None and confidence < 0.78:
+        return ""
+    return candidate
+
+
+def _has_tight_subsequence(needle: str, haystack: str, max_extra: int = 3) -> bool:
+    """Return True if `needle` appears in order inside a window of length <= len(needle) + max_extra."""
+    n_len = len(needle)
+    h_len = len(haystack)
+    if n_len == 0 or n_len > h_len:
+        return False
+    max_window = n_len + max_extra
+    for start in range(h_len):
+        if haystack[start] != needle[0]:
+            continue
+        limit = min(h_len, start + max_window)
+        j = 1
+        idx = start + 1
+        while j < n_len and idx < limit:
+            if haystack[idx] == needle[j]:
+                j += 1
+            idx += 1
+        if j == n_len:
+            return True
+    return False
+
+
+def _longest_common_substring_len(a: str, b: str) -> int:
+    if not a or not b:
+        return 0
+    prev = [0] * (len(b) + 1)
+    best = 0
+    for ch_a in a:
+        curr = [0] * (len(b) + 1)
+        for j, ch_b in enumerate(b, start=1):
+            if ch_a == ch_b:
+                val = prev[j - 1] + 1
+                curr[j] = val
+                best = max(best, val)
+        prev = curr
+    return best
+
+
+def is_likely_assistant_self_echo(
+    transcript_text: str,
+    detected_language: str | None,
+    recent_assistant_text: str | None,
+) -> bool:
+    """Conservatively detect short Japanese fragments echoed back from the assistant's last line."""
+    _ = detected_language
+    if not isinstance(transcript_text, str) or not isinstance(recent_assistant_text, str):
+        return False
+    clean_t = _ECHO_STRIP_RE.sub("", transcript_text)
+    clean_a = _ECHO_STRIP_RE.sub("", recent_assistant_text)
+    if not clean_t or not clean_a or len(clean_t) > 14:
+        return False
+    if _JP_CHAR_RE.search(clean_t) is None:
+        return False
+    if clean_t in clean_a:
+        return True
+    if len(clean_t) >= 2 and _has_tight_subsequence(clean_t, clean_a, max_extra=3):
+        return True
+    if len(clean_t) >= 3:
+        lcs = _longest_common_substring_len(clean_t, clean_a)
+        if lcs >= 3 and lcs >= 0.70 * len(clean_t):
+            return True
+    return False

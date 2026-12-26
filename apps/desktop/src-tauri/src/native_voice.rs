@@ -1,14 +1,14 @@
 use serde::{Deserialize, Serialize};
 use sonora::config::{
     AdaptiveDigital, EchoCanceller, EchoCanceller3Config, FixedDigital, GainController2,
-    HighPassFilter, NoiseSuppression, NoiseSuppressionLevel, PreAmplifier, TransparentModeType,
+    HighPassFilter, NoiseSuppression, NoiseSuppressionLevel, TransparentModeType,
 };
 use sonora::{AudioProcessing, Config, StreamConfig};
 
 pub const NATIVE_VOICE_SAMPLE_RATE: u32 = 16_000;
 pub const NATIVE_VOICE_APM_FRAME_SAMPLES: usize = 160; // 10 ms @ 16 kHz
 pub const NATIVE_VOICE_EMIT_FRAME_SAMPLES: usize = 512; // 32 ms @ 16 kHz (Silero VAD v5)
-pub const NATIVE_VOICE_MAX_RENDER_FIFO_SAMPLES: usize = 1_280; // 80 ms drift cap
+pub const NATIVE_VOICE_MAX_RENDER_FIFO_SAMPLES: usize = 640; // 40 ms drift cap
 pub const NATIVE_VOICE_MAX_MIC_FIFO_SAMPLES: usize = 8_000; // 500 ms post-sleep cap
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -286,38 +286,26 @@ pub fn build_sonora_apm(aec_enabled: bool) -> AudioProcessing {
         input_volume_controller: false,
         adaptive_digital: Some(AdaptiveDigital {
             headroom_db: 6.0,
-            max_gain_db: 24.0,
-            initial_gain_db: 6.0,
-            max_gain_change_db_per_second: 10.0,
-            max_output_noise_level_dbfs: -45.0,
+            max_gain_db: 12.0,
+            initial_gain_db: 3.0,
+            max_gain_change_db_per_second: 6.0,
+            max_output_noise_level_dbfs: -52.0,
         }),
         fixed_digital: FixedDigital { gain_db: 0.0 },
     });
 
     let noise_suppression = Some(NoiseSuppression {
-        level: NoiseSuppressionLevel::Low,
-        analyze_linear_aec_output_when_available: false,
+        level: NoiseSuppressionLevel::High,
+        analyze_linear_aec_output_when_available: true,
     });
 
     if aec_enabled {
         let mut aec3_cfg = EchoCanceller3Config::default();
         aec3_cfg.echo_removal_control.has_clock_drift = true;
-        aec3_cfg.suppressor.normal_tuning.mask_lf.enr_transparent = 1.5;
-        aec3_cfg.suppressor.normal_tuning.mask_lf.enr_suppress = 3.0;
-        aec3_cfg.suppressor.normal_tuning.mask_hf.enr_transparent = 1.2;
-        aec3_cfg.suppressor.normal_tuning.mask_hf.enr_suppress = 2.5;
-        aec3_cfg.suppressor.nearend_tuning.mask_lf.enr_transparent = 2.0;
-        aec3_cfg.suppressor.nearend_tuning.mask_lf.enr_suppress = 4.0;
-        aec3_cfg.suppressor.nearend_tuning.mask_hf.enr_transparent = 1.8;
-        aec3_cfg.suppressor.nearend_tuning.mask_hf.enr_suppress = 3.5;
-        aec3_cfg.suppressor.dominant_nearend_detection.enr_threshold = 0.12;
-        aec3_cfg.suppressor.dominant_nearend_detection.snr_threshold = 4.0;
-        aec3_cfg.suppressor.floor_first_increase = 0.01;
+        aec3_cfg.suppressor.dominant_nearend_detection.snr_threshold = 12.0;
 
         let config = Config {
-            pre_amplifier: Some(PreAmplifier {
-                fixed_gain_factor: 3.0,
-            }),
+            pre_amplifier: None,
             high_pass_filter: Some(HighPassFilter::default()),
             echo_canceller: Some(EchoCanceller {
                 enforce_high_pass_filtering: true,
@@ -336,9 +324,7 @@ pub fn build_sonora_apm(aec_enabled: bool) -> AudioProcessing {
             .build()
     } else {
         let config = Config {
-            pre_amplifier: Some(PreAmplifier {
-                fixed_gain_factor: 1.5,
-            }),
+            pre_amplifier: None,
             high_pass_filter: Some(HighPassFilter::default()),
             echo_canceller: None,
             noise_suppression,
@@ -753,6 +739,7 @@ mod windows_impl {
 
         let mut apm = build_sonora_apm(active_aec);
         let mut last_loopback_retry = Instant::now();
+        let mut last_loopback_packet_at: Option<Instant> = None;
 
         let initial_snapshot = {
             let mut guard = status.lock().unwrap_or_else(|e| e.into_inner());
@@ -782,6 +769,7 @@ mod windows_impl {
                 active_aec = desired_aec;
                 apm = build_sonora_apm(active_aec);
                 ren_fifo.clear();
+                last_loopback_packet_at = None;
                 loopback = if active_aec {
                     last_loopback_retry = Instant::now();
                     open_loopback_session(&enumerator).ok()
@@ -806,6 +794,7 @@ mod windows_impl {
                 mic_fifo.clear();
                 ren_fifo.clear();
                 emit_buf.clear();
+                last_loopback_packet_at = None;
                 update_status(&status, |s| {
                     s.loopback_active = false;
                 });
@@ -845,11 +834,17 @@ mod windows_impl {
 
             if active_aec {
                 if let Some(lb) = loopback.as_mut() {
+                    let prev_ren_len = ren_fifo.len();
                     match drain_session(lb, &mut ren_fifo) {
-                        DrainResult::Ok => {}
+                        DrainResult::Ok => {
+                            if ren_fifo.len() > prev_ren_len {
+                                last_loopback_packet_at = Some(Instant::now());
+                            }
+                        }
                         DrainResult::DeviceInvalidated | DrainResult::Error => {
                             drop(loopback.take());
                             ren_fifo.clear();
+                            last_loopback_packet_at = None;
                             last_loopback_retry = Instant::now();
                             update_status(&status, |s| {
                                 s.loopback_active = false;
@@ -866,6 +861,7 @@ mod windows_impl {
                     if let Ok(new_lb) = open_loopback_session(&enumerator) {
                         loopback = Some(new_lb);
                         ren_fifo.clear();
+                        last_loopback_packet_at = None;
                         apm = build_sonora_apm(true);
                         update_status(&status, |s| {
                             s.loopback_active = true;
@@ -876,6 +872,15 @@ mod windows_impl {
 
             let mut processed_any = false;
             while mic_fifo.len() >= NATIVE_VOICE_APM_FRAME_SAMPLES {
+                if active_aec
+                    && loopback.is_some()
+                    && ren_fifo.len() < NATIVE_VOICE_APM_FRAME_SAMPLES
+                    && last_loopback_packet_at
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(30))
+                    && mic_fifo.len() < NATIVE_VOICE_APM_FRAME_SAMPLES * 3
+                {
+                    break;
+                }
                 processed_any = true;
                 for slot in &mut mic_160 {
                     *slot = mic_fifo.pop_front().unwrap_or(0.0);
@@ -890,7 +895,6 @@ mod windows_impl {
                         ren_160.fill(0.0);
                     }
                     let _ = apm.process_render_f32(&[&ren_160], &mut [&mut ren_scratch]);
-                    let _ = apm.set_stream_delay_ms(20);
                 }
 
                 let _ = apm.process_capture_f32(&[&mic_160], &mut [&mut cap_out]);
@@ -1202,38 +1206,49 @@ mod tests {
         let mut ren_scratch = [0.0f32; NATIVE_VOICE_APM_FRAME_SAMPLES];
         let mut cap_out = [0.0f32; NATIVE_VOICE_APM_FRAME_SAMPLES];
         let mut clean_out = [0.0f32; NATIVE_VOICE_APM_FRAME_SAMPLES];
+        let silence = [0.0f32; NATIVE_VOICE_APM_FRAME_SAMPLES];
 
         let mut input_echo_rms_tail = 0.0f32;
         let mut output_echo_rms_tail = 0.0f32;
 
-        for frame_idx in 0..50 {
+        // Deterministic PRNG for broadband speaker echo + room noise
+        let mut rng_state: u32 = 0x1234_5678;
+        let mut next_noise = || -> f32 {
+            rng_state = rng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((rng_state >> 8) as f32 / 8_388_608.0) - 1.0
+        };
+
+        for frame_idx in 0..120 {
             let mut render = [0.0f32; NATIVE_VOICE_APM_FRAME_SAMPLES];
             let mut mic = [0.0f32; NATIVE_VOICE_APM_FRAME_SAMPLES];
             for i in 0..NATIVE_VOICE_APM_FRAME_SAMPLES {
                 let sample_idx = frame_idx * NATIVE_VOICE_APM_FRAME_SAMPLES + i;
                 let t = (sample_idx as f32) / (NATIVE_VOICE_SAMPLE_RATE as f32);
-                let music = 0.35 * (2.0 * std::f32::consts::PI * 300.0 * t).sin()
-                    + 0.2 * (2.0 * std::f32::consts::PI * 950.0 * t).sin();
+                let music = 0.30 * (2.0 * std::f32::consts::PI * 300.0 * t).sin()
+                    + 0.18 * (2.0 * std::f32::consts::PI * 950.0 * t).sin()
+                    + 0.10 * next_noise();
                 render[i] = music;
-                // Simulated acoustic echo leaked back into mic (pure echo, no near-end speech)
-                mic[i] = music * 0.15;
+                // Simulated acoustic echo leaked back into mic + faint room noise
+                mic[i] = music * 0.25 + 0.002 * next_noise();
             }
 
             let _ = aec_apm.process_render_f32(&[&render], &mut [&mut ren_scratch]);
-            let _ = aec_apm.set_stream_delay_ms(0);
             let _ = aec_apm.process_capture_f32(&[&mic], &mut [&mut cap_out]);
             assert!(cap_out.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
 
-            let _ = clean_apm.process_capture_f32(&[&mic], &mut [&mut clean_out]);
-            assert!(clean_out.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+            let _ = clean_apm.process_capture_f32(&[&silence], &mut [&mut clean_out]);
+            assert!(clean_out.iter().all(|s| s.is_finite() && s.abs() < 1e-4));
 
-            if frame_idx >= 35 {
+            if frame_idx >= 95 {
                 input_echo_rms_tail += compute_rms(&mic);
                 output_echo_rms_tail += compute_rms(&cap_out);
             }
         }
 
-        // After AEC3 converges, echo-only residual should be noticeably lower than uncancelled input.
-        assert!(output_echo_rms_tail < input_echo_rms_tail);
+        // After AEC3 converges, echo-only residual should drop below 45% of input RMS (> 7 dB).
+        assert!(
+            output_echo_rms_tail < input_echo_rms_tail * 0.45,
+            "expected strong echo suppression: out={output_echo_rms_tail}, in={input_echo_rms_tail}"
+        );
     }
 }

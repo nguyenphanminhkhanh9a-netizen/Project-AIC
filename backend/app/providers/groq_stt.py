@@ -185,8 +185,10 @@ class GroqWhisperSTTProvider:
             if len(short_lang) == 2:
                 data_fields["language"] = short_lang
                 short_lang_hint = short_lang
-        prompt_hint = build_stt_context_prompt(short_lang_hint)
-        data_fields["prompt"] = prompt_hint
+        prompt_hint: str | None = None
+        if short_lang_hint is not None:
+            prompt_hint = build_stt_context_prompt(short_lang_hint)
+            data_fields["prompt"] = prompt_hint
 
         local_buf = bytearray(audio_bytes)
         try:

@@ -190,9 +190,14 @@ describe('PR #95 Native WASAPI + sonora AEC3 + Live Silero VAD pipeline', () => 
     await waitFor(() => {
       expect(onUtteranceReady).toHaveBeenCalledTimes(1);
     });
-    const [blob, durationMs] = onUtteranceReady.mock.calls[0] as unknown as [Blob, number];
+    const [blob, durationMs, options] = onUtteranceReady.mock.calls[0] as unknown as [
+      Blob,
+      number,
+      { vadPreverified?: boolean } | undefined,
+    ];
     expect(blob.type).toBe('audio/wav');
     expect(durationMs).toBe(1568);
+    expect(options).toEqual({ vadPreverified: true });
     expect(onUserSpeechActiveChange).toHaveBeenLastCalledWith(false);
   });
 

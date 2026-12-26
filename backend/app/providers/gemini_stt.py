@@ -23,6 +23,7 @@ from app.domain.contracts import (
     TranscriptResult,
 )
 from app.providers.gemini import DEFAULT_GEMINI_BASE_URL
+from app.providers.stt_noise_filter import filter_gemini_transcript
 
 ALLOWED_STT_MIME_TYPES: frozenset[str] = frozenset(
     {
@@ -187,9 +188,13 @@ def _parse_stt_response_json(
         )
 
     raw_transcript = parsed.get("text")
-    text = raw_transcript.strip() if isinstance(raw_transcript, str) else ""
+    raw_text_str = raw_transcript.strip() if isinstance(raw_transcript, str) else ""
     detected_language = _normalize_language(parsed.get("detected_language"), fallback_language)
     confidence = _normalize_confidence(parsed.get("confidence"))
+    text = filter_gemini_transcript(raw_text_str, confidence=confidence, duration_ms=duration_ms)
+    if not text:
+        detected_language = "und"
+        confidence = 0.0
 
     return TranscriptResult(
         text=text,

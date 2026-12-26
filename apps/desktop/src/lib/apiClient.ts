@@ -512,6 +512,7 @@ export class SidecarApiClient {
     audioBlob: Blob,
     characterId = 'miku_nakano',
     durationMs = 0,
+    vadPreverified = false,
   ): Promise<VoiceTurnResponse> {
     const encodedId = encodeURIComponent(conversationId);
     const formData = new FormData();
@@ -521,6 +522,9 @@ export class SidecarApiClient {
     formData.append('audio', audioBlob, uploadFilename);
     formData.append('character_id', characterId);
     formData.append('duration_ms', String(Math.max(0, Math.round(durationMs))));
+    if (vadPreverified === true) {
+      formData.append('vad_preverified', 'true');
+    }
 
     const res = await fetch(`${this.baseUrl}/api/v1/conversations/${encodedId}/voice-turn`, {
       method: 'POST',
