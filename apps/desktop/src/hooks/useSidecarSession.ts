@@ -509,6 +509,28 @@ export interface ToastNoticePayload {
 
 export type ToastNoticeInput = string | ToastNoticePayload;
 
+export const ACTIVE_SCENE_PRESET_KEY = 'aic.stage.activeScenePreset';
+
+function readStoredScenePreset(): ScenePresetId {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_SCENE_PRESET_KEY);
+    if (raw === 'default' || raw === 'cozy_study' || raw === 'sunset_warm') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'default';
+}
+
+function writeStoredScenePreset(scene: ScenePresetId): void {
+  try {
+    window.localStorage.setItem(ACTIVE_SCENE_PRESET_KEY, scene);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export interface UseSidecarSessionResult {
   connection: SidecarConnectionInfo | null;
   conversationId: string;
@@ -549,6 +571,7 @@ export interface UseSidecarSessionResult {
   dismissProactiveNotice: () => void;
   selectEmotion: (emotion: EmotionKey) => void;
   selectScene: (scene: ScenePresetId) => void;
+  hydrateActiveScene: (scene: ScenePresetId) => void;
   previewAsset: (asset: CharacterAssetSummary) => void;
   refreshCharacters: () => Promise<void>;
   switchCharacter: (characterId: string) => Promise<void>;
@@ -616,7 +639,7 @@ export function useSidecarSession(
   const [wsConnected, setWsConnected] = useState(false);
   const wsConnectedRef = useRef(false);
   const [activeEmotion, setActiveEmotion] = useState<EmotionKey>('shy');
-  const [activeScene, setActiveScene] = useState<ScenePresetId>('default');
+  const [activeScene, setActiveScene] = useState<ScenePresetId>(() => readStoredScenePreset());
   const [spriteRefreshNonce, setSpriteRefreshNonce] = useState<number>(0);
   const [activeEffects, setActiveEffects] = useState<string[]>(() =>
     computePreviewEffectsForEmotion('shy'),
@@ -1416,7 +1439,10 @@ export function useSidecarSession(
             setActiveVnState(null);
           }
           if (payload.scene) {
-            setActiveScene(normalizeScenePreset(payload.scene));
+            const normalizedScene = normalizeScenePreset(payload.scene);
+            if (!envelope.turn_id || normalizedScene !== 'default') {
+              setActiveScene(normalizedScene);
+            }
           }
           setActiveEffects(Array.isArray(payload.effects) ? payload.effects : []);
           setTransitionMs(
@@ -2255,6 +2281,7 @@ export function useSidecarSession(
       };
 
       setActiveScene(scene);
+      writeStoredScenePreset(scene);
       const sent = wsRef.current?.sendVisualState(payload) ?? false;
       if (!sent) {
         notifyPlaceholder('Đã đổi khung cảnh.');
@@ -2262,6 +2289,11 @@ export function useSidecarSession(
     },
     [activeAssetId, activeEffects, activeEmotion, character, notifyPlaceholder],
   );
+
+  const hydrateActiveScene = useCallback((scene: ScenePresetId) => {
+    setActiveScene(scene);
+    writeStoredScenePreset(scene);
+  }, []);
 
   const selectEmotion = useCallback(
     (emotion: EmotionKey) => {
@@ -3115,6 +3147,7 @@ export function useSidecarSession(
     dismissProactiveNotice,
     selectEmotion,
     selectScene,
+    hydrateActiveScene,
     previewAsset,
     refreshCharacters,
     switchCharacter,

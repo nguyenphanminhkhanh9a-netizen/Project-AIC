@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidecarApiClient } from '../lib/apiClient';
 import { extractVideoPosterMetadata } from '../lib/sceneMediaHelper';
-import type { CustomSceneEntry, SidecarConnectionInfo } from '../lib/types';
+import type {
+  CustomSceneEntry,
+  ScenePreferenceUpdateRequest,
+  ScenePresetId,
+  SidecarConnectionInfo,
+} from '../lib/types';
 
 export const ACTIVE_CUSTOM_SCENE_KEY = 'aic.stage.activeCustomSceneId';
+export const ACTIVE_SCENE_PRESET_KEY = 'aic.stage.activeScenePreset';
 export const LIVE_SCENE_MOTION_KEY = 'aic.stage.liveSceneMotion';
 
 function readStoredString(key: string): string | null {
@@ -13,6 +19,14 @@ function readStoredString(key: string): string | null {
   } catch {
     return null;
   }
+}
+
+function readStoredPreset(): ScenePresetId {
+  const val = readStoredString(ACTIVE_SCENE_PRESET_KEY);
+  if (val === 'default' || val === 'cozy_study' || val === 'sunset_warm') {
+    return val;
+  }
+  return 'default';
 }
 
 function readStoredBool(key: string, defaultValue: boolean): boolean {
@@ -39,6 +53,10 @@ function safeRevoke(url: string | null | undefined): void {
   }
 }
 
+export interface UseCustomScenesOptions {
+  onHydratePresetScene?: (preset: ScenePresetId) => void;
+}
+
 export interface UseCustomScenesResult {
   customScenes: CustomSceneEntry[];
   activeCustomSceneId: string | null;
@@ -49,6 +67,7 @@ export interface UseCustomScenesResult {
   liveSceneMotionEnabled: boolean;
   isUploading: boolean;
   selectCustomScene: (sceneId: string | null) => void;
+  persistPresetScene: (preset: ScenePresetId) => void;
   uploadScene: (file: File, title?: string) => Promise<CustomSceneEntry>;
   deleteScene: (sceneId: string) => Promise<void>;
   setLiveSceneMotionEnabled: (enabled: boolean) => void;
@@ -56,6 +75,7 @@ export interface UseCustomScenesResult {
 
 export function useCustomScenes(
   connection: SidecarConnectionInfo | null,
+  options?: UseCustomScenesOptions,
 ): UseCustomScenesResult {
   const [customScenes, setCustomScenes] = useState<CustomSceneEntry[]>([]);
   const [activeCustomSceneId, setActiveCustomSceneId] = useState<string | null>(() =>
@@ -74,10 +94,32 @@ export function useCustomScenes(
   activeMediaRef.current = activeMedia;
   const activeSceneIdRef = useRef<string | null>(activeCustomSceneId);
   activeSceneIdRef.current = activeCustomSceneId;
+  const liveMotionRef = useRef<boolean>(liveSceneMotionEnabled);
+  liveMotionRef.current = liveSceneMotionEnabled;
+  const onHydratePresetSceneRef = useRef(options?.onHydratePresetScene);
+  onHydratePresetSceneRef.current = options?.onHydratePresetScene;
+  const prefSaveChainRef = useRef<Promise<void>>(Promise.resolve());
 
   const api = useMemo(() => (connection ? new SidecarApiClient(connection) : null), [connection]);
 
-  const selectCustomScene = useCallback((sceneId: string | null) => {
+  const persistScenePreference = useCallback(
+    (patch: ScenePreferenceUpdateRequest) => {
+      if (!api || typeof api.updateScenePreference !== 'function') {
+        return;
+      }
+      const run = async () => {
+        try {
+          await api.updateScenePreference(patch);
+        } catch {
+          // Keep local UI state responsive even if backend persistence fails transiently
+        }
+      };
+      prefSaveChainRef.current = prefSaveChainRef.current.then(run, run);
+    },
+    [api],
+  );
+
+  const applyLocalCustomScene = useCallback((sceneId: string | null) => {
     setActiveCustomSceneId(sceneId);
     try {
       if (sceneId) {
@@ -90,31 +132,104 @@ export function useCustomScenes(
     }
   }, []);
 
-  const setLiveSceneMotionEnabled = useCallback((enabled: boolean) => {
-    setLiveSceneMotionEnabledState(enabled);
-    try {
-      window.localStorage.setItem(LIVE_SCENE_MOTION_KEY, String(enabled));
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
+  const selectCustomScene = useCallback(
+    (sceneId: string | null) => {
+      applyLocalCustomScene(sceneId);
+      persistScenePreference({ custom_scene_id: sceneId });
+    },
+    [applyLocalCustomScene, persistScenePreference],
+  );
 
-  // Load custom scene list when sidecar connection becomes available (non-blocking)
+  const persistPresetScene = useCallback(
+    (preset: ScenePresetId) => {
+      applyLocalCustomScene(null);
+      try {
+        window.localStorage.setItem(ACTIVE_SCENE_PRESET_KEY, preset);
+      } catch {
+        // Ignore storage errors
+      }
+      persistScenePreference({ preset_scene: preset, custom_scene_id: null });
+    },
+    [applyLocalCustomScene, persistScenePreference],
+  );
+
+  const setLiveSceneMotionEnabled = useCallback(
+    (enabled: boolean) => {
+      setLiveSceneMotionEnabledState(enabled);
+      try {
+        window.localStorage.setItem(LIVE_SCENE_MOTION_KEY, String(enabled));
+      } catch {
+        // Ignore storage errors
+      }
+      persistScenePreference({ live_motion_enabled: enabled });
+    },
+    [persistScenePreference],
+  );
+
+  // Load custom scene list & SQLite scene preference when sidecar connection becomes available
   useEffect(() => {
     if (!api) {
       return;
     }
     let cancelled = false;
-    void api
-      .listCustomScenes()
-      .then((scenes) => {
+    const prefPromise =
+      typeof api.getScenePreference === 'function'
+        ? api.getScenePreference().catch(() => null)
+        : Promise.resolve(null);
+
+    void Promise.all([api.listCustomScenes(), prefPromise])
+      .then(([scenes, pref]) => {
         if (cancelled) {
           return;
         }
         setCustomScenes(scenes);
+
+        const hasValidPrefShape =
+          pref !== null &&
+          typeof pref === 'object' &&
+          typeof pref.has_saved_preference === 'boolean';
+
+        if (hasValidPrefShape && pref.has_saved_preference) {
+          const nextPreset: ScenePresetId =
+            pref.preset_scene === 'cozy_study' || pref.preset_scene === 'sunset_warm'
+              ? pref.preset_scene
+              : 'default';
+          onHydratePresetSceneRef.current?.(nextPreset);
+          try {
+            window.localStorage.setItem(ACTIVE_SCENE_PRESET_KEY, nextPreset);
+          } catch {
+            // Ignore storage errors
+          }
+
+          if (typeof pref.live_motion_enabled === 'boolean') {
+            setLiveSceneMotionEnabledState(pref.live_motion_enabled);
+            try {
+              window.localStorage.setItem(LIVE_SCENE_MOTION_KEY, String(pref.live_motion_enabled));
+            } catch {
+              // Ignore storage errors
+            }
+          }
+
+          const nextCustomId =
+            pref.custom_scene_id && scenes.some((item) => item.scene_id === pref.custom_scene_id)
+              ? pref.custom_scene_id
+              : null;
+          applyLocalCustomScene(nextCustomId);
+          return;
+        }
+
         const currentId = activeSceneIdRef.current;
-        if (currentId && !scenes.some((item) => item.scene_id === currentId)) {
-          selectCustomScene(null);
+        const validId =
+          currentId && scenes.some((item) => item.scene_id === currentId) ? currentId : null;
+        if (currentId && !validId) {
+          applyLocalCustomScene(null);
+        }
+        if (hasValidPrefShape && !pref.has_saved_preference) {
+          persistScenePreference({
+            preset_scene: readStoredPreset(),
+            custom_scene_id: validId,
+            live_motion_enabled: liveMotionRef.current,
+          });
         }
       })
       .catch(() => {
@@ -123,7 +238,7 @@ export function useCustomScenes(
     return () => {
       cancelled = true;
     };
-  }, [api, selectCustomScene]);
+  }, [api, applyLocalCustomScene, persistScenePreference]);
 
   // Fetch thumbnail blob URLs lazily for entries with thumbnails
   useEffect(() => {
@@ -306,6 +421,7 @@ export function useCustomScenes(
     liveSceneMotionEnabled,
     isUploading,
     selectCustomScene,
+    persistPresetScene,
     uploadScene,
     deleteScene,
     setLiveSceneMotionEnabled,

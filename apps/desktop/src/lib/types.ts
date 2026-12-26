@@ -975,3 +975,16 @@ export interface CustomSceneEntry {
 export interface CustomSceneListResponse {
   scenes: CustomSceneEntry[];
 }
+
+export interface ScenePreferenceResponse {
+  preset_scene: ScenePresetId;
+  custom_scene_id: string | null;
+  live_motion_enabled: boolean;
+  has_saved_preference: boolean;
+}
+
+export interface ScenePreferenceUpdateRequest {
+  preset_scene?: ScenePresetId | null;
+  custom_scene_id?: string | null;
+  live_motion_enabled?: boolean | null;
+}

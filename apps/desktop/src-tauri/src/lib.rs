@@ -1126,4 +1126,19 @@ mod tests {
         let restored: OverlayPreferences = serde_json::from_str(&raw).unwrap();
         assert_eq!(restored, custom);
     }
+
+    #[test]
+    fn tauri_conf_main_window_is_maximized_without_fullscreen() {
+        let raw = include_str!("../tauri.conf.json");
+        let parsed: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let windows = parsed["app"]["windows"]
+            .as_array()
+            .expect("app.windows must be an array");
+        let main_win = windows
+            .iter()
+            .find(|w| w.get("label").and_then(|v| v.as_str()) == Some("main"))
+            .expect("main window must exist in tauri.conf.json");
+        assert_eq!(main_win.get("maximized").and_then(|v| v.as_bool()), Some(true));
+        assert_ne!(main_win.get("fullscreen").and_then(|v| v.as_bool()), Some(true));
+    }
 }

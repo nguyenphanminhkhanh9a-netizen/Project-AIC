@@ -50,27 +50,21 @@ describe('PR #94 STT Auto-Save, 10 Languages & Active Sibling Sync', () => {
         onSaveAndTest={vi.fn(async () => true)}
         onSaveSttByok={onSaveSttByok}
         onSaveSttGroq={onSaveSttGroq}
-        onSaveAndTestSttLocal={vi.fn(async () => true)}
         onDeleteCredential={vi.fn(async () => true)}
         onBackToStage={vi.fn()}
       />,
     );
 
     const langSelect = screen.getByLabelText('Ngôn ngữ bạn nói') as HTMLSelectElement;
-    const engineSelect = screen.getByLabelText('Dịch vụ nhận diện qua mạng') as HTMLSelectElement;
-    const modeRow = screen.getByRole('radiogroup', { name: 'Cách nhận diện giọng nói' });
+    const engineSelect = screen.getByLabelText('Dịch vụ nhận diện') as HTMLSelectElement;
     const saveBtn = screen.getByRole('button', { name: 'Lưu cài đặt micro' });
 
     // Clean heading without AI-slop
     expect(screen.getByText('Micro & Nhận diện giọng nói')).toBeInTheDocument();
     expect(screen.queryByText(/Lắng nghe bạn/i)).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'Cách nhận diện giọng nói' })).toBeNull();
 
-    // Parent -> Child -> Detail DOM order
-    const childrenTree = screen.getByTestId('stt-mode-children');
-    expect(childrenTree).toContainElement(engineSelect);
-    expect(childrenTree).toContainElement(langSelect);
-    expect(childrenTree).not.toContainElement(modeRow);
-    expect(modeRow.compareDocumentPosition(engineSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Flat row order: Dịch vụ nhận diện -> Ngôn ngữ bạn nói
     expect(engineSelect.compareDocumentPosition(langSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     // Clean option labels without parentheses

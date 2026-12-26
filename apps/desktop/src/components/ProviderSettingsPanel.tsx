@@ -7,7 +7,6 @@ import {
   type LlmBrainProvider,
   type ProviderFeedback,
   type SaveAndTestParams,
-  type SaveSttLocalParams,
   type SaveTtsOnnxParams,
   STT_LANGUAGE_OPTIONS,
   type SttLanguageOption,
@@ -92,7 +91,6 @@ interface ProviderSettingsPanelProps {
     sttLanguage?: SttLanguageOption,
     opts?: { background?: boolean },
   ) => Promise<boolean>;
-  onSaveAndTestSttLocal?: (params: SaveSttLocalParams) => Promise<boolean>;
   onSaveModelOnly?: (params: {
     profileId: string;
     provider?: LlmBrainProvider;
@@ -355,7 +353,6 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   characterId = 'miku_nakano',
   onSaveSttByok,
   onSaveSttGroq,
-  onSaveAndTestSttLocal,
   onSaveModelOnly,
   onRefreshModels,
   onDeleteCredential,
@@ -434,41 +431,35 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
     profiles.find((p) => p.capability === 'tts' && p.provider === 'onnx_sbv2') ??
     null;
 
-  const sttLocalProfile = profiles.find((p) => p.profile_id === 'stt_local_default') ?? null;
   const sttGroqProfile = profiles.find((p) => p.profile_id === 'stt_groq_default') ?? null;
   const sttByokProfile = profiles.find((p) => p.profile_id === 'stt_gemini_default') ?? null;
   const activeSttProfile =
     profiles.find(
       (p) =>
         p.capability === 'stt' &&
+        p.access_mode !== 'local' &&
+        p.profile_id !== 'stt_local_default' &&
         (p.extra_config as { stt_active?: boolean } | undefined)?.stt_active !== false,
     ) ??
     sttGroqProfile ??
-    sttLocalProfile ??
     sttByokProfile ??
     null;
+
+  const hasKeyedGeminiLlmProfile = llmProfiles.some(
+    (p) => p.provider === 'gemini' && p.access_mode === 'byok_direct' && p.has_credential,
+  );
 
   const parseSttLanguage = (raw: unknown): SttLanguageOption =>
     isSttLanguageOption(raw) ? raw : 'vi';
 
-  const [sttMode, setSttMode] = useState<AIAccessMode>(
-    activeSttProfile?.access_mode === 'local' ? 'local' : 'byok_direct',
-  );
   const [sttCloudEngine, setSttCloudEngine] = useState<'groq' | 'gemini'>(
     activeSttProfile
       ? activeSttProfile.profile_id === 'stt_gemini_default'
         ? 'gemini'
         : 'groq'
-      : activeLlmProfile?.provider === 'gemini'
+      : hasKeyedGeminiLlmProfile || activeLlmProfile?.provider === 'gemini'
         ? 'gemini'
         : 'groq',
-  );
-  const [sttModelSize, setSttModelSize] = useState<'tiny' | 'base' | 'small'>(
-    (sttLocalProfile?.model_id as 'tiny' | 'base' | 'small' | undefined) ?? 'small',
-  );
-  const [sttDevice, setSttDevice] = useState<'auto' | 'cpu' | 'cuda'>(
-    (sttLocalProfile?.extra_config as { device?: 'auto' | 'cpu' | 'cuda' } | undefined)?.device ??
-      'auto',
   );
   const [sttLanguage, setSttLanguage] = useState<SttLanguageOption>(
     parseSttLanguage(
@@ -479,7 +470,6 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
 
   useEffect(() => {
     if (activeSttProfile) {
-      setSttMode(activeSttProfile.access_mode === 'local' ? 'local' : 'byok_direct');
       if (activeSttProfile.profile_id === 'stt_gemini_default') {
         setSttCloudEngine('gemini');
       } else if (activeSttProfile.profile_id === 'stt_groq_default') {
@@ -490,18 +480,14 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       if (isSttLanguageOption(savedLang)) {
         setSttLanguage(savedLang);
       }
+      return;
     }
-    if (sttLocalProfile) {
-      const m = sttLocalProfile.model_id;
-      if (m === 'tiny' || m === 'base' || m === 'small') {
-        setSttModelSize(m);
-      }
-      const dev = (sttLocalProfile.extra_config as { device?: string } | undefined)?.device;
-      if (dev === 'auto' || dev === 'cpu' || dev === 'cuda') {
-        setSttDevice(dev);
-      }
+    if (hasKeyedGeminiLlmProfile || activeLlmProfile?.provider === 'gemini') {
+      setSttCloudEngine('gemini');
+    } else if (activeLlmProfile?.provider === 'groq') {
+      setSttCloudEngine('groq');
     }
-  }, [activeSttProfile, sttLocalProfile]);
+  }, [activeSttProfile, hasKeyedGeminiLlmProfile, activeLlmProfile?.provider]);
 
   const initialBrain: LlmBrainProvider =
     activeLlmProfile?.provider === 'groq' ||
@@ -882,14 +868,6 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   };
 
   const handleSaveStt = () => {
-    if (sttMode === 'local') {
-      void onSaveAndTestSttLocal?.({
-        modelSize: sttModelSize,
-        device: sttDevice,
-        sttLanguage,
-      });
-      return;
-    }
     if (sttCloudEngine === 'gemini' || !onSaveSttGroq) {
       void onSaveSttByok?.(sttLanguage);
       return;
@@ -2022,120 +2000,67 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     <span className="bh-section-heading-line" aria-hidden="true" />
                   </h3>
 
-                  {onSaveSttByok && onSaveAndTestSttLocal && (
-                    <div className="bh-setting-tree">
-                      <div className="bh-setting-row bh-setting-row--parent">
+                  {onSaveSttByok && (
+                    <>
+                      <div className="bh-setting-row">
                         <div className="bh-setting-row-copy">
-                          <span className="bh-setting-row-title">Cách nhận diện giọng nói</span>
+                          <span className="bh-setting-row-title">Dịch vụ nhận diện</span>
                           <span className="bh-setting-row-sub">
-                            Nhanh qua mạng hoặc riêng tư ngay trên máy
+                            Dùng chung 1 API key · tự dự phòng nếu có sẵn key thứ 2
                           </span>
                         </div>
-                        <div
-                          className="bh-segmented-group"
-                          role="radiogroup"
-                          aria-label="Cách nhận diện giọng nói"
-                        >
-                          <button
-                            type="button"
-                            role="radio"
-                            aria-checked={sttMode === 'byok_direct'}
-                            className={`bh-segmented-btn ${
-                              sttMode === 'byok_direct' ? 'active' : ''
-                            }`}
-                            onClick={() => {
-                              const switchingFromLocal = sttMode === 'local';
-                              setSttMode('byok_direct');
-                              if (switchingFromLocal) {
-                                if (sttCloudEngine === 'gemini' || !onSaveSttGroq) {
-                                  void onSaveSttByok(sttLanguage, { background: true });
-                                } else {
-                                  void onSaveSttGroq(sttLanguage, { background: true });
-                                }
+                        <div className="bh-setting-row-control">
+                          <select
+                            className="bh-inline-select bh-inline-select--stt"
+                            aria-label="Dịch vụ nhận diện"
+                            value={sttCloudEngine}
+                            onChange={(e) => {
+                              const nextEngine = e.target.value as 'groq' | 'gemini';
+                              setSttCloudEngine(nextEngine);
+                              if (nextEngine === 'gemini' || !onSaveSttGroq) {
+                                void onSaveSttByok(sttLanguage, { background: true });
+                              } else {
+                                void onSaveSttGroq(sttLanguage, { background: true });
                               }
                             }}
                           >
-                            Qua mạng
-                          </button>
-                          <button
-                            type="button"
-                            role="radio"
-                            aria-checked={sttMode === 'local'}
-                            className={`bh-segmented-btn ${sttMode === 'local' ? 'active' : ''}`}
-                            onClick={() => setSttMode('local')}
+                            <option value="gemini">Gemini Audio</option>
+                            <option value="groq">Groq Whisper</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="bh-setting-row">
+                        <div className="bh-setting-row-copy">
+                          <span className="bh-setting-row-title">Ngôn ngữ bạn nói</span>
+                          <span className="bh-setting-row-sub">
+                            Tự động lưu khi đổi · chọn Tự động để nói nhiều ngôn ngữ
+                          </span>
+                        </div>
+                        <div className="bh-setting-row-control">
+                          <select
+                            className="bh-inline-select bh-inline-select--stt"
+                            aria-label="Ngôn ngữ bạn nói"
+                            value={sttLanguage}
+                            onChange={(e) => {
+                              const nextLang = e.target.value as SttLanguageOption;
+                              setSttLanguage(nextLang);
+                              if (sttCloudEngine === 'gemini' || !onSaveSttGroq) {
+                                void onSaveSttByok(nextLang, { background: true });
+                              } else {
+                                void onSaveSttGroq(nextLang, { background: true });
+                              }
+                            }}
                           >
-                            Trên máy
-                          </button>
+                            {STT_LANGUAGE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       </div>
-
-                      <div className="bh-setting-children" data-testid="stt-mode-children">
-                        {sttMode === 'byok_direct' && (
-                          <div className="bh-setting-row">
-                            <div className="bh-setting-row-copy">
-                              <span className="bh-setting-row-title">
-                                Dịch vụ nhận diện qua mạng
-                              </span>
-                              <span className="bh-setting-row-sub">
-                                Dùng chung 1 API key · tự dự phòng nếu có sẵn key thứ 2
-                              </span>
-                            </div>
-                            <div className="bh-setting-row-control">
-                              <select
-                                className="bh-inline-select bh-inline-select--stt"
-                                aria-label="Dịch vụ nhận diện qua mạng"
-                                value={sttCloudEngine}
-                                onChange={(e) => {
-                                  const nextEngine = e.target.value as 'groq' | 'gemini';
-                                  setSttCloudEngine(nextEngine);
-                                  if (nextEngine === 'gemini' || !onSaveSttGroq) {
-                                    void onSaveSttByok(sttLanguage, { background: true });
-                                  } else {
-                                    void onSaveSttGroq(sttLanguage, { background: true });
-                                  }
-                                }}
-                              >
-                                <option value="gemini">Gemini Audio</option>
-                                <option value="groq">Groq Whisper</option>
-                              </select>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="bh-setting-row">
-                          <div className="bh-setting-row-copy">
-                            <span className="bh-setting-row-title">Ngôn ngữ bạn nói</span>
-                            <span className="bh-setting-row-sub">
-                              Tự động lưu khi đổi · chọn Tự động để nói nhiều ngôn ngữ
-                            </span>
-                          </div>
-                          <div className="bh-setting-row-control">
-                            <select
-                              className="bh-inline-select bh-inline-select--stt"
-                              aria-label="Ngôn ngữ bạn nói"
-                              value={sttLanguage}
-                              onChange={(e) => {
-                                const nextLang = e.target.value as SttLanguageOption;
-                                setSttLanguage(nextLang);
-                                if (sttMode === 'byok_direct') {
-                                  if (sttCloudEngine === 'gemini' || !onSaveSttGroq) {
-                                    void onSaveSttByok(nextLang, { background: true });
-                                  } else {
-                                    void onSaveSttGroq(nextLang, { background: true });
-                                  }
-                                }
-                              }}
-                            >
-                              {STT_LANGUAGE_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                    </>
                   )}
 
                   {audioOutput && (
@@ -2240,7 +2165,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     </>
                   )}
 
-                  {onSaveSttByok && onSaveAndTestSttLocal && (
+                  {onSaveSttByok && (
                     <>
                       <div className="settings-actions-row">
                         <button
@@ -2267,66 +2192,21 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                           <IconSlidersInline />
                           <span className="bh-adv-pill-title">Nâng cao</span>
                           <span className="bh-adv-pill-sub">
-                            · Mô hình nhận diện &amp; phần cứng
+                            · Mô hình nhận diện &amp; nhạc nền
                           </span>
                           <IconChevronRight size={14} className="bh-adv-chevron" />
                         </summary>
                         <div className="settings-advanced-body">
-                          {sttMode === 'local' ? (
-                            <>
-                              <div className="bh-setting-row">
-                                <div className="bh-setting-row-copy">
-                                  <span className="bh-setting-row-title">
-                                    Kích cỡ mô hình nhận diện trên máy
-                                  </span>
-                                </div>
-                                <div className="bh-setting-row-control">
-                                  <select
-                                    className="bh-inline-select"
-                                    aria-label="Kích thước mô hình nhận diện"
-                                    value={sttModelSize}
-                                    onChange={(e) =>
-                                      setSttModelSize(e.target.value as 'tiny' | 'base' | 'small')
-                                    }
-                                  >
-                                    <option value="tiny">Tiny (Siêu nhẹ)</option>
-                                    <option value="base">Base (Cân bằng)</option>
-                                    <option value="small">Small (Khuyên dùng)</option>
-                                  </select>
-                                </div>
-                              </div>
-                              <div className="bh-setting-row">
-                                <div className="bh-setting-row-copy">
-                                  <span className="bh-setting-row-title">Thiết bị xử lý</span>
-                                </div>
-                                <div className="bh-setting-row-control">
-                                  <select
-                                    className="bh-inline-select"
-                                    aria-label="Thiết bị chạy nhận diện cục bộ"
-                                    value={sttDevice}
-                                    onChange={(e) =>
-                                      setSttDevice(e.target.value as 'auto' | 'cpu' | 'cuda')
-                                    }
-                                  >
-                                    <option value="auto">Tự động</option>
-                                    <option value="cpu">CPU (Int8)</option>
-                                    <option value="cuda">CUDA (GPU Float16)</option>
-                                  </select>
-                                </div>
-                              </div>
-                            </>
-                          ) : (
-                            <div className="bh-setting-row">
-                              <div className="bh-setting-row-copy">
-                                <span className="bh-setting-row-title">Mô hình nhận diện qua mạng</span>
-                                <span className="bh-setting-row-sub">
-                                  {sttCloudEngine === 'gemini'
-                                    ? 'Gemini 3.1 Flash Lite · tiếng Việt & đa ngôn ngữ'
-                                    : 'Groq Whisper Large v3 Turbo · 2.000 lượt/ngày'}
-                                </span>
-                              </div>
+                          <div className="bh-setting-row">
+                            <div className="bh-setting-row-copy">
+                              <span className="bh-setting-row-title">Mô hình nhận diện</span>
+                              <span className="bh-setting-row-sub">
+                                {sttCloudEngine === 'gemini'
+                                  ? 'Gemini 3.1 Flash Lite · tiếng Việt & đa ngôn ngữ'
+                                  : 'Groq Whisper Large v3 · nhanh & chuẩn tiếng Anh'}
+                              </span>
                             </div>
-                          )}
+                          </div>
 
                           {audioOutput && (
                             <div className="bh-setting-row">

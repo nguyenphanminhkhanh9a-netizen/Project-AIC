@@ -76,12 +76,6 @@ export interface SaveTtsOnnxParams {
   noiseScaleW?: number;
 }
 
-export interface SaveSttLocalParams {
-  modelSize: 'tiny' | 'base' | 'small';
-  device: 'auto' | 'cpu' | 'cuda';
-  sttLanguage?: SttLanguageOption;
-}
-
 const DEFAULT_ACCESS_MODES: AccessModeDescriptor[] = [
   {
     mode: 'byok_direct',
@@ -790,56 +784,6 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     [client, enqueueSttSave, upsertLocalProfile],
   );
 
-  const saveAndTestSttLocal = useCallback(
-    async ({ modelSize, device, sttLanguage = 'vi' }: SaveSttLocalParams): Promise<boolean> => {
-      if (!client) {
-        setFeedback({ kind: 'error', message: 'Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.' });
-        return false;
-      }
-      manualSttSubmitCountRef.current += 1;
-      setIsSubmitting(true);
-      setFeedback(null);
-      return enqueueSttSave(async (seq) => {
-        try {
-          const saved = await client.upsertProviderProfile({
-            profile_id: 'stt_local_default',
-            capability: 'stt',
-            provider: 'faster_whisper',
-            model_id: modelSize,
-            access_mode: 'local',
-            base_url: 'local://faster-whisper',
-            disclosure_accepted: true,
-            extra_config: { device, stt_active: true, stt_language: sttLanguage },
-          });
-          if (seq === sttSaveSeqRef.current) {
-            upsertLocalProfile(saved);
-          }
-          const tested = await client.testProviderProfile(saved.profile_id);
-          if (seq === sttSaveSeqRef.current) {
-            upsertLocalProfile(tested.profile);
-            setFeedback({
-              kind: tested.probe.ok ? 'success' : 'error',
-              message: tested.probe.message,
-            });
-          }
-          return tested.probe.ok;
-        } catch (err) {
-          if (seq === sttSaveSeqRef.current) {
-            const msg = err instanceof Error ? err.message : 'Kiểm tra Local STT thất bại.';
-            setFeedback({ kind: 'error', message: msg });
-          }
-          return false;
-        } finally {
-          manualSttSubmitCountRef.current = Math.max(0, manualSttSubmitCountRef.current - 1);
-          if (manualSttSubmitCountRef.current === 0) {
-            setIsSubmitting(false);
-          }
-        }
-      });
-    },
-    [client, enqueueSttSave, upsertLocalProfile],
-  );
-
   const importOnnxVoicePack = useCallback(
     async (characterId: string, file: File): Promise<OnnxVoicePackInspection | null> => {
       if (!client) {
@@ -1065,7 +1009,6 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     saveAndTestTtsOnnx,
     saveSttByok,
     saveSttGroq,
-    saveAndTestSttLocal,
     saveModelOnly,
     refreshAvailableModels,
     deleteCredential,

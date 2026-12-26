@@ -29,7 +29,6 @@ function MultiBrainHarness({ connection }: { connection: SidecarConnectionInfo }
       onSaveAndTest={settings.saveAndTestProfile}
       onSaveSttByok={settings.saveSttByok}
       onSaveSttGroq={settings.saveSttGroq}
-      onSaveAndTestSttLocal={settings.saveAndTestSttLocal}
       onSaveModelOnly={settings.saveModelOnly}
       onRefreshModels={settings.refreshAvailableModels}
       onDeleteCredential={settings.deleteCredential}

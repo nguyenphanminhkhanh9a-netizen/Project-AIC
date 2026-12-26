@@ -325,7 +325,7 @@ describe('Streaming Audio Queue, Echo Guard & NFR-03 Latency (M2 Task 2.2)', () 
     await waitFor(
       () => {
         expect(wsInstances.length).toBeGreaterThanOrEqual(2);
-        expect(screen.getByRole('button', { name: /Micro tự động: BẬT/i })).toBeTruthy();
+        expect(screen.getByRole('button', { name: /Micro tự động: TẮT/i })).toBeTruthy();
       },
       { timeout: 4000 },
     );
