@@ -820,3 +820,152 @@ async def test_cross_provider_failover_skips_dead_fb_profile_model_id(tmp_path: 
     assert res.success is True
     assert groq_chat_models == ["qwen/qwen3.8-27b"]
     assert res.data["failover"]["to_model"] == "qwen/qwen3.8-27b"
+
+
+def test_set_discovered_models_can_preserve_not_found_cooldown() -> None:
+    reg = ModelHealthRegistry()
+    reg.mark_unhealthy("gemini", "gemini-2.5-flash", reason="model_not_found")
+    reg.set_discovered_models(
+        "gemini",
+        "https://generativelanguage.googleapis.com",
+        ["gemini-2.5-flash", "gemini-3.5-flash-lite"],
+        clear_not_found_cooldowns=False,
+    )
+    assert reg.is_in_cooldown("gemini", "gemini-2.5-flash") is True
+    reg.set_discovered_models(
+        "gemini",
+        "https://generativelanguage.googleapis.com",
+        ["gemini-2.5-flash", "gemini-3.5-flash-lite"],
+        clear_not_found_cooldowns=True,
+    )
+    assert reg.is_in_cooldown("gemini", "gemini-2.5-flash") is False
+
+
+@pytest.mark.asyncio
+async def test_same_provider_404_persists_recovered_model_but_429_and_503_do_not(
+    tmp_path: Path,
+) -> None:
+    db = DatabaseManager(str(tmp_path / "persist_404.db"))
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        await ProviderProfileRepository(conn).upsert(
+            ProviderProfileRecord(
+                profile_id="llm_gemini_default",
+                capability="llm",
+                provider="gemini",
+                model_id="gemini-2.5-flash",
+                access_mode="byok_direct",
+                credential_ref="byok:gemini:llm_gemini_default",
+                base_url="https://generativelanguage.googleapis.com",
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={
+                    "llm_active": True,
+                    "response_mode": "auto",
+                    "fast_model_id": "gemini-2.5-flash",
+                    "deep_model_id": "gemini-2.5-pro",
+                },
+            )
+        )
+    store = InMemoryCredentialStore()
+    store.set("byok:gemini:llm_gemini_default", "AIzaFake")
+
+    fail_status = [404]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.endswith("/v1beta/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+                        {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+                        {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                        {"name": "models/gemini-3.5-pro", "supportedGenerationMethods": ["generateContent"]},
+                    ]
+                },
+            )
+        model_seg = request.url.path.split("/models/")[1].split(":")[0]
+        if model_seg in ("gemini-2.5-flash", "gemini-2.5-pro"):
+            return httpx.Response(fail_status[0], json={"error": {"message": "fail"}})
+        return _gemini_ok_response()
+
+    strategy = ByokDirectStrategy(
+        db_manager=db,
+        credential_store=store,
+        transport=httpx.MockTransport(handler),
+        resolve_dns=False,
+    )
+
+    # 1. Fast lane 404 -> persists model_id & fast_model_id
+    res_fast = await strategy.execute(
+        AIExecutionRequest(
+            capability=AICapability.LLM,
+            action="generate_turn",
+            payload={"prompt": "chào em"},
+        )
+    )
+    assert res_fast.success is True
+    assert res_fast.data["model_id"] == "gemini-3.5-flash-lite"
+    async with db.get_connection() as conn:
+        saved = await ProviderProfileRepository(conn).get("llm_gemini_default")
+    assert saved is not None
+    assert saved.model_id == "gemini-3.5-flash-lite"
+    assert saved.extra_config_json["fast_model_id"] == "gemini-3.5-flash-lite"
+    assert saved.extra_config_json["deep_model_id"] == "gemini-2.5-pro"
+
+    # 2. Deep lane 404 -> falls back & persists deep_model_id (keeps model_id since response_mode=auto)
+    res_deep = await strategy.execute(
+        AIExecutionRequest(
+            capability=AICapability.LLM,
+            action="generate_turn",
+            payload={"prompt": "phân tích thuật toán quicksort"},
+        )
+    )
+    assert res_deep.success is True
+    assert res_deep.data["failover"]["reason_code"] == "model_not_found"
+    recovered_deep_model = res_deep.data["model_id"]
+    async with db.get_connection() as conn:
+        saved_deep = await ProviderProfileRepository(conn).get("llm_gemini_default")
+    assert saved_deep is not None
+    assert saved_deep.extra_config_json["deep_model_id"] == recovered_deep_model
+    assert saved_deep.model_id == "gemini-3.5-flash-lite"
+
+    # 3. 429 and 503 must NOT overwrite persisted model_id in SQLite
+    for status_code in (429, 503):
+        db2 = DatabaseManager(str(tmp_path / f"no_persist_{status_code}.db"))
+        async with db2.get_connection() as conn:
+            await run_migrations(conn)
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="llm_gemini_default",
+                    capability="llm",
+                    provider="gemini",
+                    model_id="gemini-2.5-flash",
+                    access_mode="byok_direct",
+                    credential_ref="byok:gemini:llm_gemini_default",
+                    base_url="https://generativelanguage.googleapis.com",
+                    status="configured",
+                    disclosure_accepted=True,
+                    extra_config_json={"llm_active": True, "response_mode": "fast"},
+                )
+            )
+        fail_status[0] = status_code
+        strat2 = ByokDirectStrategy(
+            db_manager=db2,
+            credential_store=store,
+            transport=httpx.MockTransport(handler),
+            resolve_dns=False,
+        )
+        res_other = await strat2.execute(
+            AIExecutionRequest(
+                capability=AICapability.LLM,
+                action="generate_turn",
+                payload={"prompt": "chào em"},
+            )
+        )
+        assert res_other.success is True
+        async with db2.get_connection() as conn:
+            after = await ProviderProfileRepository(conn).get("llm_gemini_default")
+        assert after is not None
+        assert after.model_id == "gemini-2.5-flash"

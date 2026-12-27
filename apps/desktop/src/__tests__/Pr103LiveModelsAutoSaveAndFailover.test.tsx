@@ -721,4 +721,168 @@ describe('PR #103 Live Model Discovery, Auto-Save & Failover Toast', () => {
       ).toBeInTheDocument();
     });
   });
+
+  it('refreshes profiles on same-provider 404 failover and clears stale feedback banner', async () => {
+    let profileFetchCount = 0;
+    let currentModel = 'gemini-2.5-flash';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === '/api/v1/health') {
+          return createJsonResponse({
+            status: 'healthy',
+            version: '0.5.0',
+            environment: 'development',
+            uptime_seconds: 1,
+            active_sessions: 1,
+          });
+        }
+        if (path === '/api/v1/config') {
+          return createJsonResponse({
+            version: '0.5.0',
+            environment: 'development',
+            default_output_language: 'ja-JP',
+            default_subtitle_languages: ['ja-JP', 'vi-VN'],
+            ai_access_mode: 'byok_direct',
+          });
+        }
+        if (path === '/api/v1/characters') {
+          return createJsonResponse({ total: 0, characters: [] });
+        }
+        if (path === '/api/v1/memories') {
+          return createJsonResponse({
+            memories: [],
+            relationship_profile: {
+              character_id: 'miku_nakano',
+              bond_level: 1,
+              total_turns: 1,
+              companion_days: 1,
+              preferred_topics: [],
+              memory_enabled: true,
+              auto_extract_enabled: true,
+              updated_at: '2026-12-27T10:00:00Z',
+            },
+            changelog: [],
+          });
+        }
+        if (path === '/api/v1/providers/profiles') {
+          profileFetchCount += 1;
+          return createJsonResponse({
+            profiles: [
+              {
+                profile_id: 'llm_gemini_default',
+                capability: 'llm',
+                provider: 'gemini',
+                model_id: currentModel,
+                access_mode: 'byok_direct',
+                credential_ref: 'byok:gemini:llm_gemini_default',
+                base_url: 'https://generativelanguage.googleapis.com',
+                status: 'configured',
+                has_credential: true,
+                disclosure_accepted: true,
+                extra_config: {
+                  llm_active: true,
+                  response_mode: 'auto',
+                  fast_model_id: currentModel,
+                  deep_model_id: currentModel,
+                },
+                created_at: '2026-12-27T00:00:00Z',
+                updated_at: '2026-12-27T00:00:00Z',
+              },
+            ],
+            access_modes: [],
+            supported_models: { gemini: ['gemini-3.5-flash-lite', 'gemini-2.5-flash'] },
+            vault_available: true,
+            vault_error: null,
+          });
+        }
+        if (path === '/api/v1/providers/profiles/llm_gemini_default/test') {
+          return createJsonResponse({
+            profile: {
+              profile_id: 'llm_gemini_default',
+              capability: 'llm',
+              provider: 'gemini',
+              model_id: currentModel,
+              access_mode: 'byok_direct',
+              credential_ref: 'byok:gemini:llm_gemini_default',
+              base_url: 'https://generativelanguage.googleapis.com',
+              status: 'configured',
+              has_credential: true,
+              disclosure_accepted: true,
+              extra_config: {
+                llm_active: true,
+                response_mode: 'auto',
+                fast_model_id: currentModel,
+                deep_model_id: currentModel,
+              },
+              created_at: '2026-12-27T00:00:00Z',
+              updated_at: '2026-12-27T00:00:00Z',
+            },
+            probe: {
+              ok: true,
+              status: 'configured',
+              error_code: null,
+              message: 'OK',
+              checked_at: '2026-12-27T10:06:00Z',
+              available_models: ['gemini-3.5-flash-lite'],
+            },
+          });
+        }
+        if (path === '/api/v1/proactive') {
+          return createJsonResponse({ settings: null, rules: null, reminders: [], pending_events: [] });
+        }
+        if (path === '/api/v1/addressing') {
+          return createJsonResponse({
+            user_name: '',
+            user_pronoun: 'anh',
+            assistant_pronoun: 'em',
+            ja_honorific: 'san',
+            has_configured: true,
+          });
+        }
+        if (path === '/api/v1/scenes') {
+          return createJsonResponse({ active_preset_scene: 'default', active_custom_scene_id: null, scenes: [] });
+        }
+        if (path === '/api/v1/songs') {
+          return createJsonResponse({ songs: [], settings: { music_volume: 0.7, comfort_offer_enabled: true } });
+        }
+        return createJsonResponse({});
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => expect(Pr103FakeWebSocket.instances.length).toBeGreaterThan(0));
+    await waitFor(() => expect(profileFetchCount).toBeGreaterThanOrEqual(1));
+    const initialCount = profileFetchCount;
+    currentModel = 'gemini-3.5-flash-lite';
+
+    const ws = Pr103FakeWebSocket.instances[0];
+    ws.emitServerEnvelope({
+      schema_version: '1.0',
+      event_id: 'evt-404-persist',
+      timestamp: '2026-12-27T10:06:00Z',
+      conversation_id: 'm0-main-stage-session',
+      turn_id: 't-404',
+      type: 'app.action',
+      payload: {
+        action: 'llm.failover',
+        from_provider: 'gemini',
+        from_model: 'gemini-2.5-flash',
+        to_provider: 'gemini',
+        to_model: 'gemini-3.5-flash-lite',
+        reason_code: 'model_not_found',
+      },
+    });
+
+    await waitFor(() => expect(profileFetchCount).toBeGreaterThan(initialCount));
+    const toastTitle = await screen.findByText('Đã tự đổi mô hình');
+    fireEvent.click(toastTitle);
+
+    await waitFor(() => {
+      const modelSelect = screen.getByLabelText('Mô hình') as HTMLSelectElement;
+      expect(modelSelect.value).toBe('gemini-3.5-flash-lite');
+    });
+    expect(screen.queryByText(/Đã chuyển sang mô hình 'gemini-2\.5-flash'/i)).toBeNull();
+  });
 });

@@ -7,6 +7,7 @@ without ever exposing credentials or HTTP adapter details to `ConversationOrches
 from __future__ import annotations
 
 import base64
+import logging
 from typing import Any
 
 import httpx
@@ -305,7 +306,12 @@ class ByokDirectStrategy:
         except Exception:  # noqa: BLE001 - discovery must never break chat or mock transports
             return []
         if probe.ok and probe.available_models:
-            self._health_registry.set_discovered_models(provider, base_url, probe.available_models)
+            self._health_registry.set_discovered_models(
+                provider,
+                base_url,
+                probe.available_models,
+                clear_not_found_cooldowns=False,
+            )
             return list(probe.available_models)
         return []
 
@@ -924,6 +930,48 @@ class ByokDirectStrategy:
         finally:
             secret = ""
             primary_secret = ""
+
+        if (
+            failover_meta is not None
+            and failover_meta["reason_code"] == "model_not_found"
+            and used_provider == profile.provider
+        ):
+            try:
+                updated_extra = dict(profile.extra_config_json or {})
+                if plan.lane == "deep":
+                    updated_extra["deep_model_id"] = used_model
+                else:
+                    updated_extra["fast_model_id"] = used_model
+                resp_mode = updated_extra.get("response_mode")
+                should_replace_primary = (
+                    profile.model_id == primary_model
+                    or (resp_mode == "deep" and plan.lane == "deep")
+                    or (resp_mode != "deep" and plan.lane == "fast")
+                )
+                next_model_id = used_model if should_replace_primary else profile.model_id
+                async with self._db_manager.get_connection() as conn:
+                    await ensure_db_migrated(self._db_manager, conn)
+                    await ProviderProfileRepository(conn).upsert(
+                        ProviderProfileRecord(
+                            profile_id=profile.profile_id,
+                            capability=profile.capability,
+                            provider=profile.provider,
+                            model_id=next_model_id,
+                            access_mode=profile.access_mode,
+                            credential_ref=profile.credential_ref,
+                            base_url=profile.base_url,
+                            status=profile.status,
+                            disclosure_accepted=profile.disclosure_accepted,
+                            extra_config_json=updated_extra,
+                        )
+                    )
+            except Exception as exc:  # noqa: BLE001 - persisting recovered model must never fail a succeeded turn
+                logging.getLogger("project_aic.byok_strategy").warning(
+                    "Non-fatal failed to persist recovered model '%s' for '%s' (%s)",
+                    used_model,
+                    profile.profile_id,
+                    type(exc).__name__,
+                )
 
         result_payload: dict[str, Any] = {
             "assistant_turn": turn.model_dump(mode="json"),

@@ -476,6 +476,13 @@ export function App() {
       return;
     }
     if (payload.action === 'llm.failover') {
+      providerSettings.clearFeedback();
+      if (
+        payload.reason_code === 'model_not_found' &&
+        payload.from_provider === payload.to_provider
+      ) {
+        void providerSettings.refresh();
+      }
       const toastKey = `${payload.from_provider}:${payload.from_model}->${payload.to_provider}:${payload.to_model}:${payload.reason_code}`;
       if (lastFailoverToastKeyRef.current === toastKey) {
         return;
@@ -502,6 +509,7 @@ export function App() {
         subtitle: `Đang dùng ${providerLabel} · ${payload.to_model} (${reasonLabel})`,
         variant: 'info',
         onClick: () => {
+          providerSettings.clearFeedback();
           setSettingsInitialTab('brain');
           setSettingsTabNavNonce((n) => n + 1);
           setActiveTab('settings');
@@ -1238,6 +1246,7 @@ export function App() {
             tabNavNonce={settingsTabNavNonce}
             scrollToRemindersNonce={scrollToRemindersNonce}
             onBackToStage={() => {
+              providerSettings.clearFeedback();
               clearMissingKeyError();
               handleSelectTab('stage');
             }}

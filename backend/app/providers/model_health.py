@@ -344,8 +344,15 @@ class ModelHealthRegistry:
                 return None
             return list(entry.models)
 
-    def set_discovered_models(self, provider: str, base_url: str, models: list[str]) -> None:
-        """Cache discovered live models and clear `model_not_found` cooldowns for listed models."""
+    def set_discovered_models(
+        self,
+        provider: str,
+        base_url: str,
+        models: list[str],
+        *,
+        clear_not_found_cooldowns: bool = True,
+    ) -> None:
+        """Cache discovered live models and optionally clear `model_not_found` cooldowns."""
         norm_provider = self._normalize_provider(provider)
         key = (norm_provider, self._normalize_base_url(base_url))
         clean_models = tuple(m.strip() for m in models if isinstance(m, str) and m.strip())
@@ -355,15 +362,16 @@ class ModelHealthRegistry:
                 models=clean_models,
                 expires_at=self._clock() + self._discovery_ttl_seconds,
             )
-            stale_keys = [
-                c_key
-                for c_key, entry in self._cooldowns.items()
-                if c_key[0] == norm_provider
-                and c_key[1] in clean_set
-                and entry.reason == "model_not_found"
-            ]
-            for c_key in stale_keys:
-                self._cooldowns.pop(c_key, None)
+            if clear_not_found_cooldowns:
+                stale_keys = [
+                    c_key
+                    for c_key, entry in self._cooldowns.items()
+                    if c_key[0] == norm_provider
+                    and c_key[1] in clean_set
+                    and entry.reason == "model_not_found"
+                ]
+                for c_key in stale_keys:
+                    self._cooldowns.pop(c_key, None)
 
     def invalidate_provider(self, provider: str) -> None:
         """Clear all cooldowns and discovered model caches for `provider`."""

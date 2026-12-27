@@ -162,6 +162,9 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [isRefreshingModels, setIsRefreshingModels] = useState(false);
   const [liveModelProviders, setLiveModelProviders] = useState<Record<string, true>>({});
   const [feedback, setFeedback] = useState<ProviderFeedback | null>(null);
+  const clearFeedback = useCallback(() => {
+    setFeedback(null);
+  }, []);
   const [onnxPackInspection, setOnnxPackInspection] = useState<OnnxVoicePackInspection | null>(
     null,
   );
@@ -1039,6 +1042,7 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     isRefreshingModels,
     liveModelProviders,
     feedback,
+    clearFeedback,
     refresh,
     saveAndTestProfile,
     saveAndTestTtsOnnx,
