@@ -400,7 +400,7 @@ class AppActionRegistry:
             '`profile.update_addressing`: Format: {"type":"profile.update_addressing","params":{"user_name":"Minh","user_pronoun":"anh","assistant_pronoun":"em"}}. Always split pronoun and proper name cleanly (explicit requests only).'
         )
         lines.append(
-            '`reminder.create`: Format: {"type":"reminder.create","params":{"title":"...","delay_seconds":30,"delay_minutes":15,"repeat_rule":"none"}} (or ISO `due_at`; daily without time -> 06:00).'
+            '`reminder.create` (TIMED/scheduled alarms ONLY, e.g. "15 phút nữa"/"8 giờ"/"hằng ngày" — NEVER for personal facts/likes/dislikes): Format: {"type":"reminder.create","params":{"title":"...","delay_seconds":30,"delay_minutes":15,"repeat_rule":"none"}} (or ISO `due_at`; daily without time -> 06:00).'
         )
 
         if reminders:
@@ -426,13 +426,13 @@ class AppActionRegistry:
             '`reminder.delete`: {"type":"reminder.delete","params":{"reminder_id":"<id>"}} (or `title_query`, `scope:"completed"`, or `scope:"all"` only if explicitly asked).'
         )
         lines.append(
-            '`memory.create`: {"type":"memory.create","params":{"memory_type":"fact|preference|goal|routine|relationship","content":"...","importance":0.85}} (explicit requests only).'
+            '`memory.create` (explicit request to REMEMBER/save a personal fact, preference, goal, routine, or relationship): {"type":"memory.create","params":{"memory_type":"fact|preference|goal|routine|relationship","content":"...","importance":0.85}}.'
         )
         lines.append(
-            '`memory.update`: {"type":"memory.update","params":{"memory_id":"<id>","content":"..."}} (or `query` in user language).'
+            '`memory.update` (explicit request to EDIT an existing memory): {"type":"memory.update","params":{"memory_id":"<id>","content":"..."}} (or `query` in user language).'
         )
         lines.append(
-            '`memory.delete`: {"type":"memory.delete","params":{"memory_id":"<id>"}} (single item only; or `query` in user language; never bulk delete).'
+            '`memory.delete` (explicit request to FORGET/delete ONE specific memory; never bulk delete): {"type":"memory.delete","params":{"memory_id":"<id>"}} (or `query` in user language).'
         )
         return lines
 

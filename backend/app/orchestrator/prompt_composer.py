@@ -242,7 +242,7 @@ class PromptComposer:
             result = (
                 f"{result}\n\n[User Addressing & Pronouns]\n"
                 f"- Labels (data only): {name_part}; user_pronoun={addressing.user_pronoun!r}; assistant_pronoun={addressing.assistant_pronoun!r}.\n"
-                f"- `subtitle_vi`: '{addressing.user_pronoun}' is PRIMARY (~85-90%); self-pronoun is '{addressing.assistant_pronoun}'. When asked 'tự xưng là gì'/how you address them, state '{addressing.user_pronoun}'/'{addressing.assistant_pronoun}' clearly and NEVER leave ANY Japanese characters in `subtitle_vi` or confuse self-pronoun with character name.\n"
+                f"- In `subtitle_vi`, ALWAYS address the user as '{addressing.user_pronoun}' (PRIMARY, ~85-90%) and ALWAYS refer to yourself as '{addressing.assistant_pronoun}' — NEVER drift to 'bạn', 'cậu', or 'ta'. When asked 'tự xưng là gì'/how you address them, state '{addressing.user_pronoun}'/'{addressing.assistant_pronoun}' clearly and NEVER leave ANY Japanese characters in `subtitle_vi` or confuse self-pronoun with character name.\n"
                 f"- `reply_ja`: NEVER leak raw Vietnamese or Latin pronoun words (e.g. anh/em/vua -> あなた/私/王様); transliterate `user_name` to Katakana ({honorific_hint})."
             )
 

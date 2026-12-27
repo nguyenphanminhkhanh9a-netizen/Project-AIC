@@ -586,6 +586,14 @@ async def test_prompt_budget_under_6500_chars_and_reminder_budgeting(tmp_path: P
     assert len(sys_txt) <= 6800, f"system_instruction too long: {len(sys_txt)} chars"
     assert sys_txt.count("Lời nhắc đang chờ số ") == 2
     assert sys_txt.count("Lời nhắc đã xong số ") <= 2
+    assert "NEVER drift to 'bạn', 'cậu', or 'ta'" in sys_txt
+    assert "ALWAYS address the user as" in sys_txt
+    assert "ALWAYS refer to yourself as" in sys_txt
+    assert "TIMED/scheduled alarms ONLY" in sys_txt
+    assert "NEVER for personal facts/likes/dislikes" in sys_txt
+    assert "REMEMBER/save" in sys_txt
+    assert "EDIT an existing memory" in sys_txt
+    assert "FORGET/delete ONE specific memory" in sys_txt
 
 
 @pytest.mark.asyncio
