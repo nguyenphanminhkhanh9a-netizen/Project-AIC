@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from app.domain.contracts import AIAccessMode
 from app.pipeline.security.ssrf_guard import SSRFGuard, SSRFSecurityError
+from app.providers.model_health import is_gemini_chat_model
 
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
 SUPPORTED_GEMINI_MODELS: tuple[str, ...] = ("gemini-2.5-flash", "gemini-2.5-pro")
@@ -162,7 +163,7 @@ async def probe_gemini_connection(
                     if isinstance(methods, list) and "generateContent" not in methods:
                         continue
                     clean_id = raw_name.strip().removeprefix("models/")
-                    if clean_id and clean_id not in seen_models:
+                    if clean_id and clean_id not in seen_models and is_gemini_chat_model(clean_id):
                         seen_models.add(clean_id)
                         models.append(clean_id)
                         if len(models) >= 50:

@@ -40,14 +40,40 @@ LLMErrorCode = Literal[
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _TRANSIENT_HTTP_STATUSES = frozenset({500, 502, 503, 504})
+_GEMINI_3_PLUS_RE = re.compile(r"^gemini-(?:[3-9]|\d{2,})(?:\.|-)")
+
+
+def parse_rate_limit_headers(headers: httpx.Headers) -> tuple[float | None, bool]:
+    """Extract `(retry_after_seconds, is_daily_exhausted)` from HTTP 429 headers."""
+    retry_after: float | None = None
+    raw_retry = (headers.get("retry-after") or "").strip()
+    if raw_retry:
+        try:
+            parsed = float(raw_retry)
+            if math.isfinite(parsed) and parsed > 0:
+                retry_after = min(parsed, 3600.0)
+        except ValueError:
+            retry_after = None
+    remaining_req = (headers.get("x-ratelimit-remaining-requests") or "").strip()
+    is_daily_exhausted = remaining_req == "0"
+    return retry_after, is_daily_exhausted
 
 
 class LLMProviderError(RuntimeError):
     """Structured error raised by an LLM provider adapter (never contains secrets)."""
 
-    def __init__(self, error_code: LLMErrorCode, message: str) -> None:
+    def __init__(
+        self,
+        error_code: LLMErrorCode,
+        message: str,
+        *,
+        retry_after_seconds: float | None = None,
+        is_daily_exhausted: bool = False,
+    ) -> None:
         self.error_code = error_code
         self.message = message
+        self.retry_after_seconds = retry_after_seconds
+        self.is_daily_exhausted = is_daily_exhausted
         super().__init__(message)
 
 
@@ -309,9 +335,14 @@ class GeminiLLMProvider:
                                 f"Model '{self._model_id}' không tồn tại hoặc không hỗ trợ streamGenerateContent trên Google Gemini API (HTTP 404).",
                             )
                         if response.status_code == 429:
+                            retry_after_s, daily_exhausted = parse_rate_limit_headers(
+                                response.headers
+                            )
                             raise LLMProviderError(
                                 "quota_exceeded",
                                 "Google Gemini API key đã vượt hạn mức (quota/rate limit).",
+                                retry_after_seconds=retry_after_s,
+                                is_daily_exhausted=daily_exhausted,
                             )
                         if response.status_code != 200:
                             raise LLMProviderError(
@@ -349,6 +380,51 @@ class GeminiLLMProvider:
                                 continue
                             if not isinstance(chunk, dict):
                                 continue
+                            raw_err = chunk.get("error")
+                            if raw_err:
+                                if isinstance(raw_err, dict):
+                                    err_parts = [
+                                        str(raw_err.get(k)).strip()
+                                        for k in ("message", "status", "code")
+                                        if raw_err.get(k) is not None and str(raw_err.get(k)).strip()
+                                    ]
+                                    err_detail = (
+                                        " | ".join(err_parts)
+                                        if err_parts
+                                        else json.dumps(raw_err, ensure_ascii=False)
+                                    )
+                                else:
+                                    err_detail = str(raw_err).strip()
+                                safe_detail = (
+                                    err_detail.replace(self._api_key, "[REDACTED]")
+                                    if self._api_key
+                                    else err_detail
+                                )
+                                lowered_err = safe_detail.lower()
+                                if any(
+                                    tok in lowered_err
+                                    for tok in (
+                                        "resource_exhausted",
+                                        "quota",
+                                        "rate_limit",
+                                        "rate limit",
+                                        "429",
+                                        "too many requests",
+                                    )
+                                ):
+                                    raise LLMProviderError(
+                                        "quota_exceeded",
+                                        "Google Gemini API key đã vượt hạn mức (quota/rate limit).",
+                                    )
+                                if "not_found" in lowered_err or "404" in lowered_err:
+                                    raise LLMProviderError(
+                                        "model_not_found",
+                                        f"Model '{self._model_id}' không tồn tại hoặc không hỗ trợ streamGenerateContent trên Google Gemini API (HTTP 404).",
+                                    )
+                                raise LLMProviderError(
+                                    "network_error",
+                                    f"Google Gemini trả về lỗi trong luồng phản hồi: {safe_detail[:200]}",
+                                )
                             candidates = chunk.get("candidates")
                             if not isinstance(candidates, list) or not candidates:
                                 continue
@@ -408,6 +484,7 @@ class GeminiLLMProvider:
         *,
         on_first_clause: Any = None,
         thinking_budget: int | None = None,
+        is_deep_lane: bool = False,
     ) -> AssistantTurn:
         """Call Gemini `:generateContent` / `:streamGenerateContent` and return `AssistantTurn`."""
         from app.providers.streaming_turn_parser import active_first_clause_callback
@@ -510,6 +587,13 @@ class GeminiLLMProvider:
             "maxOutputTokens": self._max_output_tokens,
         }
         model_lower = self._model_id.strip().lower()
+        if _GEMINI_3_PLUS_RE.match(model_lower):
+            min_tokens = (
+                2048
+                if (is_deep_lane or (thinking_budget is not None and thinking_budget > 0))
+                else 1024
+            )
+            generation_config["maxOutputTokens"] = max(self._max_output_tokens, min_tokens)
         is_gemini_25 = model_lower.startswith("gemini-2.5")
         has_thinking_config = False
         if thinking_budget is not None and is_gemini_25:
@@ -587,9 +671,12 @@ class GeminiLLMProvider:
                 f"Model '{self._model_id}' không tồn tại hoặc không hỗ trợ generateContent trên Google Gemini API (HTTP 404). Vui lòng mở tab Cài đặt và chọn một model khả dụng.",
             )
         if response.status_code == 429:
+            retry_after_s, daily_exhausted = parse_rate_limit_headers(response.headers)
             raise LLMProviderError(
                 "quota_exceeded",
                 "Google Gemini API key đã vượt hạn mức (quota/rate limit).",
+                retry_after_seconds=retry_after_s,
+                is_daily_exhausted=daily_exhausted,
             )
         if response.status_code != 200:
             raise LLMProviderError(

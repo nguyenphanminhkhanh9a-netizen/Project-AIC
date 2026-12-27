@@ -472,6 +472,36 @@ export function App() {
           setMenuOpen(!isCompactViewport);
         },
       });
+      return;
+    }
+    if (payload.action === 'llm.failover') {
+      const reasonLabel =
+        payload.reason_code === 'quota_exceeded'
+          ? 'hết hạn mức'
+          : payload.reason_code === 'model_not_found'
+            ? 'mô hình không còn khả dụng'
+            : 'lỗi kết nối';
+      const providerLabel =
+        payload.to_provider === 'groq'
+          ? 'Groq'
+          : payload.to_provider === 'gemini'
+            ? 'Gemini'
+            : payload.to_provider === 'openrouter'
+              ? 'OpenRouter'
+              : payload.to_provider === 'ollama'
+                ? 'Ollama'
+                : payload.to_provider;
+      notifyPlaceholder({
+        title: 'Đã tự đổi mô hình',
+        subtitle: `Đang dùng ${providerLabel} · ${payload.to_model} (${reasonLabel})`,
+        variant: 'info',
+        onClick: () => {
+          setSettingsInitialTab('brain');
+          setSettingsTabNavNonce((n) => n + 1);
+          setActiveTab('settings');
+          setMenuOpen(!isCompactViewport);
+        },
+      });
     }
   };
 
@@ -1154,6 +1184,8 @@ export function App() {
             vaultError={providerSettings.vaultError}
             isLoading={providerSettings.isLoading}
             isSubmitting={providerSettings.isSubmitting}
+            isRefreshingModels={providerSettings.isRefreshingModels}
+            liveModelProviders={providerSettings.liveModelProviders}
             feedback={providerSettings.feedback}
             onSaveAndTest={providerSettings.saveAndTestProfile}
             onSaveAndTestTtsOnnx={providerSettings.saveAndTestTtsOnnx}

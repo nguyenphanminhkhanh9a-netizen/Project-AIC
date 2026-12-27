@@ -57,6 +57,7 @@ from app.providers.local_whisper_stt import (
     ALLOWED_WHISPER_MODELS,
     probe_local_whisper_readiness,
 )
+from app.providers.model_health import ModelHealthRegistry
 from app.providers.onnx_jp_bert import (
     DEBERTA_ONNX_MODEL_FILENAME,
     DEBERTA_ONNX_VOCAB_FILENAME,
@@ -782,6 +783,11 @@ async def upsert_provider_profile(
     if ai_router is not None and hasattr(ai_router, "set_route"):
         ai_router.set_route(payload.capability, payload.access_mode)
 
+    if payload.capability == AICapability.LLM:
+        health_reg = _get_model_health_registry(request)
+        if health_reg is not None:
+            health_reg.invalidate_provider(payload.provider)
+
     return _to_public_profile(saved, has_credential=has_credential)
 
 
@@ -835,6 +841,16 @@ async def test_provider_profile(
                 api_key=None,
                 transport=_get_probe_transport(request),
             )
+            health_reg = _get_model_health_registry(request)
+            if health_reg is not None:
+                if probe.ok and probe.available_models:
+                    health_reg.set_discovered_models(
+                        record.provider,
+                        normalized_local,
+                        probe.available_models,
+                    )
+                elif not probe.ok:
+                    health_reg.invalidate_provider(record.provider)
             async with db.get_connection() as conn:
                 repo = ProviderProfileRepository(conn)
                 updated = await repo.update_status(profile_id, probe.status)
@@ -984,6 +1000,18 @@ async def test_provider_profile(
     finally:
         secret = ""
 
+    if capability == AICapability.LLM:
+        health_reg = _get_model_health_registry(request)
+        if health_reg is not None:
+            if probe.ok and probe.available_models:
+                health_reg.set_discovered_models(
+                    record.provider,
+                    normalized_base_url,
+                    probe.available_models,
+                )
+            elif not probe.ok:
+                health_reg.invalidate_provider(record.provider)
+
     async with db.get_connection() as conn:
         repo = ProviderProfileRepository(conn)
         updated = await repo.update_status(profile_id, probe.status)
@@ -1038,11 +1066,20 @@ async def delete_provider_credential(
         repo = ProviderProfileRepository(conn)
         updated = await repo.update_status(profile_id, "missing")
 
+    health_reg = _get_model_health_registry(request)
+    if health_reg is not None:
+        health_reg.invalidate_provider(record.provider)
+
     assert updated is not None
     return _to_public_profile(updated, has_credential=False)
 
 
 _ONNX_CHAR_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+def _get_model_health_registry(request: Request) -> ModelHealthRegistry | None:
+    reg = getattr(request.app.state, "model_health_registry", None)
+    return reg if isinstance(reg, ModelHealthRegistry) else None
 
 
 def _resolve_onnx_chars_dir(request: Request) -> Path:

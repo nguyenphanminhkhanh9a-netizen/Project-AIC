@@ -13,6 +13,7 @@ from typing import Any
 
 from app.core.streaming_context import VALID_RESPONSE_MODES, LlmLane, LlmResponseMode
 from app.providers.openai_compatible_llm import (
+    _is_qwen3_model,
     _is_reasoning_model,
     is_safe_fast_lane_prompt,
     needs_deep_reasoning,
@@ -23,6 +24,7 @@ __all__ = [
     "LlmExecutionPlan",
     "LlmLane",
     "LlmResponseMode",
+    "resolve_candidate_execution_params",
     "resolve_llm_execution_plan",
 ]
 
@@ -54,6 +56,24 @@ def _clean_model_override(raw: Any) -> str | None:
     if not _SAFE_MODEL_ID_RE.match(candidate) or ".." in candidate or "//" in candidate:
         return None
     return candidate
+
+
+def resolve_candidate_execution_params(
+    provider: str,
+    model_id: str,
+    lane: LlmLane,
+) -> tuple[int | None, str | None]:
+    """Compute `(thinking_budget, reasoning_effort_override)` per candidate model & lane."""
+    clean_provider = (provider or "").strip().lower()
+    clean_model = (model_id or "").strip()
+
+    if clean_provider == "gemini" and clean_model.lower().startswith("gemini-2.5"):
+        return (1024 if lane == "deep" else 0, None)
+    if clean_provider in ("groq", "openrouter", "ollama") and _is_reasoning_model(clean_model):
+        if lane == "fast":
+            return (None, "none" if _is_qwen3_model(clean_model) else "low")
+        return (None, "medium")
+    return (None, None)
 
 
 def resolve_llm_execution_plan(
@@ -111,14 +131,11 @@ def resolve_llm_execution_plan(
         lane = "deep" if is_deep else "fast"
 
     effective_model_id = deep_model if lane == "deep" else fast_model
-
-    thinking_budget: int | None = None
-    if clean_provider == "gemini" and effective_model_id.lower().startswith("gemini-2.5"):
-        thinking_budget = 1024 if lane == "deep" else 0
-
-    reasoning_effort_override: str | None = None
-    if lane == "fast" and _is_reasoning_model(effective_model_id):
-        reasoning_effort_override = "low"
+    thinking_budget, reasoning_effort_override = resolve_candidate_execution_params(
+        clean_provider,
+        effective_model_id,
+        lane,
+    )
 
     return LlmExecutionPlan(
         lane=lane,

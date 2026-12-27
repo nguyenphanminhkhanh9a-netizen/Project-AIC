@@ -55,6 +55,8 @@ interface ProviderSettingsPanelProps {
   vaultError: string | null;
   isLoading: boolean;
   isSubmitting: boolean;
+  isRefreshingModels?: boolean;
+  liveModelProviders?: Record<string, true>;
   feedback: ProviderFeedback | null;
   onSaveAndTest: (params: SaveAndTestParams) => Promise<boolean>;
   onSaveAndTestTtsOnnx?: (params: SaveTtsOnnxParams) => Promise<boolean>;
@@ -100,7 +102,11 @@ interface ProviderSettingsPanelProps {
     disclosureAccepted: boolean;
     extraConfig?: Record<string, unknown>;
   }) => Promise<boolean>;
-  onRefreshModels?: (profileId: string, provider?: LlmBrainProvider) => Promise<boolean>;
+  onRefreshModels?: (
+    profileId: string,
+    provider?: LlmBrainProvider,
+    options?: { silent?: boolean; onModelsLoaded?: (models: string[]) => void },
+  ) => Promise<boolean>;
   onDeleteCredential: (profileId: string) => Promise<boolean>;
   overlayAutoShowOnMinimize?: boolean;
   overlayAlwaysOnTop?: boolean;
@@ -146,8 +152,202 @@ const MODEL_SPEED_LABELS: Record<string, string> = {
   'qwen/qwen3-32b:free': 'qwen/qwen3-32b:free · Suy luận',
 };
 
+const GEMINI_NON_CHAT_TOKENS = [
+  'embedding',
+  'aqa',
+  'imagen',
+  'veo',
+  'tts',
+  'transcribe',
+  'audio',
+  'robotics',
+  'computer-use',
+  'deep-research',
+  'nano-banana',
+  'omni',
+  'gemma',
+  'learnlm',
+  'lyria',
+  'chirp',
+  'bison',
+  'gecko',
+  'palm',
+] as const;
+
+const GROQ_NON_CHAT_TOKENS = [
+  'safeguard',
+  'guard',
+  'whisper',
+  'tts',
+  'playai',
+  'orpheus',
+  'moderation',
+  'embedding',
+  'transcribe',
+  'audio',
+  'speech',
+] as const;
+
+const GENERIC_OAI_NON_CHAT_TOKENS = [
+  'embedding',
+  'embed',
+  'whisper',
+  'tts',
+  'moderation',
+  'rerank',
+] as const;
+
+function isNonChatGeminiModel(modelId: string): boolean {
+  const lowered = modelId.trim().toLowerCase();
+  return !lowered || GEMINI_NON_CHAT_TOKENS.some((tok) => lowered.includes(tok));
+}
+
+function filterChatModels(provider: LlmBrainProvider, models: string[]): string[] {
+  if (provider === 'gemini') {
+    return models.filter((m) => !isNonChatGeminiModel(m));
+  }
+  const tokens = provider === 'groq' ? GROQ_NON_CHAT_TOKENS : GENERIC_OAI_NON_CHAT_TOKENS;
+  return models.filter((m) => {
+    const lowered = m.trim().toLowerCase();
+    return lowered.length > 0 && !tokens.some((tok) => lowered.includes(tok));
+  });
+}
+
+function classifyChatModelTier(modelId: string): 'fast' | 'deep' | 'balanced' {
+  const lowered = modelId.trim().toLowerCase();
+  if (!lowered || lowered.includes('allam')) {
+    return 'balanced';
+  }
+  const tokens = new Set(lowered.split(/[^a-z0-9]+/).filter(Boolean));
+  const isTiny =
+    ['mini', 'nano', '8b', '7b', '4b'].some((t) => tokens.has(t)) ||
+    lowered.includes('flash-lite');
+  if (!isTiny) {
+    const deepSignals = [
+      'gpt-oss',
+      'qwen3',
+      'deepseek-r1',
+      'qwq',
+      'thinking',
+      'reason',
+      '/o1',
+      '/o3',
+      'maverick',
+      'opus',
+      'sonnet',
+      'ultra',
+      '120b',
+    ];
+    if (deepSignals.some((sig) => lowered.includes(sig)) || tokens.has('pro')) {
+      return 'deep';
+    }
+    if (lowered.includes('70b') && !lowered.includes('versatile') && !lowered.includes('instruct')) {
+      return 'deep';
+    }
+  }
+  const fastSignals = ['flash-lite', 'flash', 'instant', 'haiku', 'scout', 'versatile'];
+  if (fastSignals.some((sig) => lowered.includes(sig))) {
+    return 'fast';
+  }
+  if (
+    tokens.has('mini') ||
+    tokens.has('nano') ||
+    tokens.has('lite') ||
+    tokens.has('8b') ||
+    tokens.has('7b') ||
+    tokens.has('4b')
+  ) {
+    return 'fast';
+  }
+  return 'balanced';
+}
+
+function isPreviewLike(modelId: string): boolean {
+  const lowered = modelId.trim().toLowerCase();
+  return lowered.includes('preview') || lowered.includes('exp') || lowered.includes('latest');
+}
+
+function pickSmartBrainPair(
+  provider: LlmBrainProvider,
+  liveModels: string[],
+): { fastModel: string; deepModel: string } {
+  const unique = Array.from(new Set(liveModels.map((m) => m.trim()).filter(Boolean)));
+  if (unique.length === 0) {
+    const preset = BRAIN_PRESETS[provider];
+    return { fastModel: preset.defaultModel, deepModel: preset.defaultDeepModel };
+  }
+  const sortScore = (modelId: string, lane: 'fast' | 'deep'): number => {
+    const lowered = modelId.toLowerCase();
+    if (lowered.includes('allam')) {
+      return 300;
+    }
+    const tier = classifyChatModelTier(modelId);
+    const previewPen = isPreviewLike(lowered) ? 10 : 0;
+    if (lane === 'fast') {
+      if (tier === 'fast') {
+        const sub =
+          provider === 'gemini'
+            ? lowered.includes('flash-lite')
+              ? 0
+              : lowered.includes('flash')
+                ? 1
+                : 2
+            : lowered.includes('instant')
+              ? 0
+              : lowered.includes('versatile')
+                ? 1
+                : 2;
+        return previewPen + sub;
+      }
+      if (tier === 'balanced') {
+        return 100 + previewPen;
+      }
+      const sub =
+        lowered.includes('qwen3') || lowered.includes('27b') || lowered.includes('32b')
+          ? 0
+          : lowered.includes('70b') || lowered.includes('maverick') || lowered.includes('sonnet')
+            ? 2
+            : lowered.includes('gpt-oss-20b')
+              ? 6
+              : 4;
+      return 200 + sub + (previewPen ? 1 : 0);
+    }
+    if (tier === 'deep') {
+      if (lowered.includes('gpt-oss-20b')) {
+        return 60 + previewPen;
+      }
+      if (lowered.includes('120b') || lowered.includes('opus') || lowered.includes('ultra')) {
+        return previewPen;
+      }
+      const tokens = new Set(lowered.split(/[^a-z0-9]+/).filter(Boolean));
+      if (tokens.has('pro')) {
+        return previewPen ? 40 : 1;
+      }
+      return 20 + previewPen;
+    }
+    if (tier === 'balanced') {
+      return 100 + previewPen;
+    }
+    const sub = lowered.includes('flash-lite') ? 0 : lowered.includes('flash') ? 1 : 2;
+    return 200 + previewPen + sub;
+  };
+  const fastRanked = [...unique].sort((a, b) => sortScore(a, 'fast') - sortScore(b, 'fast'));
+  const deepRanked = [...unique].sort((a, b) => sortScore(a, 'deep') - sortScore(b, 'deep'));
+  return { fastModel: fastRanked[0], deepModel: deepRanked[0] };
+}
+
 function formatModelOptionLabel(modelId: string): string {
-  return MODEL_SPEED_LABELS[modelId] ?? modelId;
+  if (MODEL_SPEED_LABELS[modelId]) {
+    return MODEL_SPEED_LABELS[modelId];
+  }
+  const tier = classifyChatModelTier(modelId);
+  if (tier === 'fast') {
+    return `${modelId} · Nhanh`;
+  }
+  if (tier === 'deep') {
+    return `${modelId} · Suy luận`;
+  }
+  return modelId;
 }
 
 const REASONING_MODEL_TOKENS = ['gpt-oss', 'qwen3', 'deepseek-r1', 'qwq', '/o1', '/o3'] as const;
@@ -336,6 +536,8 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   vaultError,
   isLoading,
   isSubmitting,
+  isRefreshingModels = false,
+  liveModelProviders = {},
   feedback,
   onSaveAndTest,
   onSaveAndTestTtsOnnx,
@@ -622,31 +824,29 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   );
   const [apiKeyInput, setApiKeyInput] = useState<string>('');
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
+  const [deadModelNotice, setDeadModelNotice] = useState<string | null>(null);
+  const selectedProviderRef = useRef<LlmBrainProvider>(selectedProvider);
+  selectedProviderRef.current = selectedProvider;
+  const autoRefreshedProfilesRef = useRef<Set<string>>(new Set());
 
+  const hasLiveModels = Boolean(liveModelProviders[selectedProvider]);
   const rawAvailableBrainModels = supportedModels[selectedProvider] ?? [currentPreset.defaultModel];
-  const isNonChatGroqModel = (modelId: string): boolean => {
-    const lowered = modelId.trim().toLowerCase();
-    return (
-      lowered.includes('safeguard') ||
-      lowered.includes('guard') ||
-      lowered.includes('whisper') ||
-      lowered.includes('tts') ||
-      lowered.includes('playai') ||
-      lowered.includes('orpheus') ||
-      lowered.includes('moderation') ||
-      lowered.includes('embedding')
-    );
-  };
-  const availableBrainModels =
-    selectedProvider === 'groq'
-      ? rawAvailableBrainModels.filter((m) => !isNonChatGroqModel(m))
-      : rawAvailableBrainModels;
-  const modelOptions = availableBrainModels.includes(selectedModel)
-    ? availableBrainModels
-    : [selectedModel, ...availableBrainModels].filter((m) => m.trim().length > 0);
-  const deepModelOptions = Array.from(
-    new Set([selectedDeepModel, currentPreset.defaultDeepModel, ...availableBrainModels]),
-  ).filter((m) => m.trim().length > 0);
+  const availableBrainModels = filterChatModels(selectedProvider, rawAvailableBrainModels);
+  const modelOptions = hasLiveModels && availableBrainModels.length > 0
+    ? availableBrainModels.includes(selectedModel)
+      ? availableBrainModels
+      : availableBrainModels
+    : availableBrainModels.includes(selectedModel)
+      ? availableBrainModels
+      : [selectedModel, ...availableBrainModels].filter((m) => m.trim().length > 0);
+  const deepModelOptions =
+    hasLiveModels && availableBrainModels.length > 0
+      ? availableBrainModels.includes(selectedDeepModel)
+        ? availableBrainModels
+        : availableBrainModels
+      : Array.from(
+          new Set([selectedDeepModel, currentPreset.defaultDeepModel, ...availableBrainModels]),
+        ).filter((m) => m.trim().length > 0);
 
   const autoSaveBrainModels = (next: {
     responseMode?: LlmResponseMode;
@@ -969,9 +1169,142 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         selectedMode === 'byok_direct' &&
         (apiKeyInput.trim().length > 0 ? disclosureAccepted : hasCredential));
 
+  const isSelectedProfileReady =
+    selectedBrainProfile != null &&
+    (selectedProvider === 'ollama'
+      ? selectedBrainProfile.status === 'configured'
+      : selectedBrainProfile.has_credential && selectedBrainProfile.disclosure_accepted);
+
+  const triggerSilentModelRefresh = (
+    brain: LlmBrainProvider,
+    targetProfile: ProviderProfilePublic,
+  ) => {
+    if (!onRefreshModels) {
+      return;
+    }
+    if (autoRefreshedProfilesRef.current.has(targetProfile.profile_id)) {
+      return;
+    }
+    autoRefreshedProfilesRef.current.add(targetProfile.profile_id);
+    const preset = BRAIN_PRESETS[brain];
+    const extra = (targetProfile.extra_config ?? {}) as Record<string, unknown>;
+    const rm = parseResponseMode(extra.response_mode);
+    const lanes = resolveInitialLaneModels(brain, targetProfile, preset);
+    const isOllama = brain === 'ollama';
+
+    void onRefreshModels(targetProfile.profile_id, brain, {
+      silent: true,
+      onModelsLoaded: (rawLiveModels) => {
+        const filtered = filterChatModels(brain, rawLiveModels);
+        if (filtered.length === 0) {
+          return;
+        }
+        const fastDead = !filtered.includes(lanes.fastModel);
+        const deepDead = !isOllama && !filtered.includes(lanes.deepModel);
+        if (!fastDead && !deepDead) {
+          return;
+        }
+        const smartPair = pickSmartBrainPair(brain, filtered);
+        const recoveredFast = fastDead ? smartPair.fastModel : lanes.fastModel;
+        const recoveredDeep = isOllama
+          ? recoveredFast
+          : deepDead
+            ? smartPair.deepModel
+            : lanes.deepModel;
+        if (selectedProviderRef.current === brain) {
+          setSelectedModel(recoveredFast);
+          setSelectedDeepModel(recoveredDeep);
+          setDeadModelNotice(
+            `Mô hình cũ không còn khả dụng, đã tự chuyển sang ${recoveredFast}.`,
+          );
+        }
+        if (onSaveModelOnly && (isOllama || vaultAvailable)) {
+          const nextPrimary = rm === 'deep' && !isOllama ? recoveredDeep : recoveredFast;
+          void onSaveModelOnly({
+            profileId: targetProfile.profile_id,
+            provider: brain,
+            accessMode: isOllama ? 'local' : 'byok_direct',
+            baseUrl: targetProfile.base_url,
+            modelId: nextPrimary,
+            disclosureAccepted: isOllama ? true : targetProfile.disclosure_accepted,
+            extraConfig: {
+              response_mode: rm,
+              fast_model_id: recoveredFast,
+              deep_model_id: recoveredDeep,
+            },
+          });
+        }
+      },
+    });
+  };
+
+  useEffect(() => {
+    if (activeSubTab !== 'brain' || !isSelectedProfileReady || !selectedBrainProfile) {
+      return;
+    }
+    triggerSilentModelRefresh(selectedProvider, selectedBrainProfile);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSubTab, selectedProvider, selectedBrainProfile?.profile_id, isSelectedProfileReady]);
+
   const handleSelectBrain = (brain: LlmBrainProvider) => {
     setSelectedProvider(brain);
     setApiKeyInput('');
+    setDeadModelNotice(null);
+
+    const nextPreset = BRAIN_PRESETS[brain];
+    const targetProfile =
+      llmProfiles.find((p) => p.profile_id === nextPreset.profileId) ??
+      llmProfiles.find((p) => p.provider === brain) ??
+      null;
+    const isOllama = brain === 'ollama';
+    const isTargetReady =
+      targetProfile != null &&
+      (isOllama
+        ? targetProfile.status === 'configured'
+        : targetProfile.has_credential && targetProfile.disclosure_accepted);
+
+    if (!isTargetReady || !targetProfile) {
+      return;
+    }
+
+    const isTargetAlreadyActive =
+      (targetProfile.extra_config as { llm_active?: boolean } | undefined)?.llm_active === true;
+
+    if (!isTargetAlreadyActive && onSaveModelOnly && (isOllama || vaultAvailable)) {
+      const nextExtra = (targetProfile.extra_config ?? {}) as Record<string, unknown>;
+      const nextRespMode = parseResponseMode(nextExtra.response_mode);
+      const nextLanes = resolveInitialLaneModels(brain, targetProfile, nextPreset);
+      let nextFast = nextLanes.fastModel;
+      let nextDeep = isOllama ? nextLanes.fastModel : nextLanes.deepModel;
+      if (liveModelProviders[brain]) {
+        const liveFiltered = filterChatModels(brain, supportedModels[brain] ?? []);
+        if (liveFiltered.length > 0) {
+          const smart = pickSmartBrainPair(brain, liveFiltered);
+          if (!liveFiltered.includes(nextFast)) {
+            nextFast = smart.fastModel;
+          }
+          if (!isOllama && !liveFiltered.includes(nextDeep)) {
+            nextDeep = smart.deepModel;
+          }
+        }
+      }
+      const nextPrimary = nextRespMode === 'deep' && !isOllama ? nextDeep : nextFast;
+      void onSaveModelOnly({
+        profileId: targetProfile.profile_id,
+        provider: brain,
+        accessMode: isOllama ? 'local' : 'byok_direct',
+        baseUrl: targetProfile.base_url,
+        modelId: nextPrimary,
+        disclosureAccepted: isOllama ? true : targetProfile.disclosure_accepted,
+        extraConfig: {
+          response_mode: nextRespMode,
+          fast_model_id: nextFast,
+          deep_model_id: nextDeep,
+        },
+      });
+    }
+
+    triggerSilentModelRefresh(brain, targetProfile);
   };
 
   const handleSelectSourceMode = (mode: 'byok_direct' | 'local') => {
@@ -1218,6 +1551,12 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                           ? 'Mô hình dùng cố định cho chế độ suy nghĩ kỹ'
                           : 'Chọn mô hình phù hợp với tốc độ phản hồi bạn muốn'}
                     </span>
+                    {isRefreshingModels && (
+                      <span className="bh-setting-row-sub">Đang tải danh sách mô hình…</span>
+                    )}
+                    {deadModelNotice && (
+                      <span className="bh-setting-row-sub">{deadModelNotice}</span>
+                    )}
                   </div>
                   <div className="bh-setting-row-control">
                     <select

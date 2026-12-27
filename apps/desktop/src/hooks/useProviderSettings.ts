@@ -159,6 +159,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRefreshingModels, setIsRefreshingModels] = useState(false);
+  const [liveModelProviders, setLiveModelProviders] = useState<Record<string, true>>({});
   const [feedback, setFeedback] = useState<ProviderFeedback | null>(null);
   const [onnxPackInspection, setOnnxPackInspection] = useState<OnnxVoicePackInspection | null>(
     null,
@@ -388,6 +390,9 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
             ...prev,
             [provider]: tested.probe.available_models,
           }));
+          if (tested.probe.ok) {
+            setLiveModelProviders((prev) => ({ ...prev, [provider]: true }));
+          }
         }
         setFeedback({
           kind: tested.probe.ok ? 'success' : 'error',
@@ -468,25 +473,39 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
   );
 
   const refreshAvailableModels = useCallback(
-    async (profileId: string, provider: LlmBrainProvider = 'gemini'): Promise<boolean> => {
+    async (
+      profileId: string,
+      provider: LlmBrainProvider = 'gemini',
+      options?: { silent?: boolean; onModelsLoaded?: (models: string[]) => void },
+    ): Promise<boolean> => {
       if (!client) {
         return false;
       }
-      setIsSubmitting(true);
-      setFeedback(null);
+      const silent = options?.silent === true;
+      if (silent) {
+        setIsRefreshingModels(true);
+      } else {
+        setIsSubmitting(true);
+        setFeedback(null);
+      }
       try {
         const tested = await client.testProviderProfile(profileId);
         upsertLocalProfile(tested.profile);
-        if (tested.probe.available_models && tested.probe.available_models.length > 0) {
+        const liveModels = tested.probe.available_models ?? [];
+        if (tested.probe.ok && liveModels.length > 0) {
           setSupportedModels((prev) => ({
             ...prev,
-            [provider]: tested.probe.available_models,
+            [provider]: liveModels,
           }));
-          setFeedback({
-            kind: 'success',
-            message: `Đã nạp ${tested.probe.available_models.length} model khả dụng từ ${provider}.`,
-          });
-        } else {
+          setLiveModelProviders((prev) => ({ ...prev, [provider]: true }));
+          options?.onModelsLoaded?.(liveModels);
+          if (!silent) {
+            setFeedback({
+              kind: 'success',
+              message: `Đã nạp ${liveModels.length} model khả dụng từ ${provider}.`,
+            });
+          }
+        } else if (!silent) {
           setFeedback({
             kind: tested.probe.ok ? 'success' : 'error',
             message: tested.probe.message,
@@ -494,11 +513,17 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
         }
         return tested.probe.ok;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Không thể làm mới danh sách model.';
-        setFeedback({ kind: 'error', message: msg });
+        if (!silent) {
+          const msg = err instanceof Error ? err.message : 'Không thể làm mới danh sách model.';
+          setFeedback({ kind: 'error', message: msg });
+        }
         return false;
       } finally {
-        setIsSubmitting(false);
+        if (silent) {
+          setIsRefreshingModels(false);
+        } else {
+          setIsSubmitting(false);
+        }
       }
     },
     [client, upsertLocalProfile],
@@ -514,6 +539,14 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
       try {
         const updated = await client.deleteProviderCredential(profileId);
         upsertLocalProfile(updated);
+        setLiveModelProviders((prev) => {
+          if (!(updated.provider in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[updated.provider];
+          return next;
+        });
         setFeedback({
           kind: 'info',
           message: 'Đã xoá khoá kết nối khỏi máy.',
@@ -1003,6 +1036,8 @@ export function useProviderSettings(connection: SidecarConnectionInfo | null) {
     vaultError,
     isLoading,
     isSubmitting,
+    isRefreshingModels,
+    liveModelProviders,
     feedback,
     refresh,
     saveAndTestProfile,
