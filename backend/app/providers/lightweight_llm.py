@@ -124,11 +124,26 @@ async def _load_active_llm_profile(
     async with db_manager.get_connection() as conn:
         await ensure_db_migrated(db_manager, conn)
         profiles = await ProviderProfileRepository(conn).list_by_capability(AICapability.LLM.value)
+    if not profiles:
+        return None
     for profile in profiles:
         extra = profile.extra_config_json or {}
         if extra.get("llm_active") is True:
             return profile
-    return None
+    candidates = [
+        p for p in profiles if (p.extra_config_json or {}).get("llm_active") is not False
+    ]
+    if not candidates:
+        return None
+    byok_candidates = [
+        p for p in candidates if p.access_mode == AIAccessMode.BYOK_DIRECT.value
+    ]
+    ordered = sorted(
+        byok_candidates or candidates,
+        key=lambda p: (p.updated_at, 1 if p.profile_id == "llm_gemini_default" else 0),
+        reverse=True,
+    )
+    return ordered[0]
 
 
 async def _post_json_with_400_fallback(
@@ -174,6 +189,7 @@ async def invoke_fast_json_llm(
 ) -> dict[str, Any] | None:
     """Invoke the active LLM fast lane expecting a single JSON object response."""
     secret = ""
+    raw_secret: str | None = None
     try:
         profile = await _load_active_llm_profile(db_manager)
         if profile is None:
@@ -184,9 +200,8 @@ async def invoke_fast_json_llm(
             return None
 
         extra = profile.extra_config_json or {}
-        if (
-            profile.access_mode == AIAccessMode.BYOK_DIRECT.value
-            and extra.get("disclosure_accepted") is False
+        if profile.access_mode == AIAccessMode.BYOK_DIRECT.value and (
+            not profile.disclosure_accepted or extra.get("disclosure_accepted") is False
         ):
             return None
 
@@ -219,7 +234,10 @@ async def invoke_fast_json_llm(
 
         base = safe_base_url.rstrip("/")
         if provider == "gemini":
-            url = f"{base}/models/{model_id}:generateContent"
+            if base.endswith(("/v1beta", "/v1")):
+                url = f"{base}/models/{model_id}:generateContent"
+            else:
+                url = f"{base}/v1beta/models/{model_id}:generateContent"
             headers = {
                 "x-goog-api-key": secret,
                 "Content-Type": "application/json",
@@ -310,4 +328,5 @@ async def invoke_fast_json_llm(
         logger.debug("Unexpected error in invoke_fast_json_llm", exc_info=True)
         return None
     finally:
+        raw_secret = ""
         secret = ""

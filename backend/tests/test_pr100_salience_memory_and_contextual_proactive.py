@@ -422,9 +422,10 @@ def test_invoke_fast_json_llm_400_fallback_and_no_429_retry(tmp_path: Path) -> N
                     provider="gemini",
                     access_mode="byok_direct",
                     model_id="gemini-2.5-flash",
-                    base_url="https://generativelanguage.googleapis.com/v1beta",
+                    base_url="https://generativelanguage.googleapis.com",
                     credential_ref="llm_gemini_key",
-                    extra_config_json={"llm_active": True, "disclosure_accepted": True},
+                    disclosure_accepted=True,
+                    extra_config_json={"llm_active": True},
                 )
             )
 
@@ -432,6 +433,8 @@ def test_invoke_fast_json_llm_400_fallback_and_no_429_retry(tmp_path: Path) -> N
         seen_payloads: list[dict[str, Any]] = []
 
         async def handler_400(request: httpx.Request) -> httpx.Response:
+            assert request.url.path == "/v1beta/models/gemini-2.5-flash:generateContent"
+            assert request.headers.get("x-goog-api-key") == "super-secret-test-key"
             payload = json.loads(request.content.decode("utf-8"))
             seen_payloads.append(payload)
             if len(seen_payloads) == 1:
@@ -478,12 +481,13 @@ def test_invoke_fast_json_llm_400_fallback_and_no_429_retry(tmp_path: Path) -> N
         assert res_429 is None
         assert calls_429 == 1
 
-        # Case 3: disclosure_accepted == False -> returns None without HTTP call
+        # Case 3: Top-level DB column disclosure_accepted == False -> returns None without HTTP call
         async with db.get_connection() as conn:
             repo = ProviderProfileRepository(conn)
             prof = await repo.get("llm_gemini_default")
             assert prof is not None
-            prof.extra_config_json = {"llm_active": True, "disclosure_accepted": False}
+            prof.disclosure_accepted = False
+            prof.extra_config_json = {"llm_active": True}
             await repo.upsert(prof)
 
         calls_consent = 0
@@ -503,6 +507,125 @@ def test_invoke_fast_json_llm_400_fallback_and_no_429_retry(tmp_path: Path) -> N
         )
         assert res_consent is None
         assert calls_consent == 0
+
+    asyncio.run(scenario())
+
+
+def test_invoke_fast_json_llm_gemini_v1beta_no_double_prefix(tmp_path: Path) -> None:
+    db = DatabaseManager(str(tmp_path / "llm_v1beta.db"))
+    store = InMemoryCredentialStore()
+    store.set("llm_gemini_key", "super-secret-test-key")
+
+    async def scenario() -> None:
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="llm_gemini_default",
+                    capability="llm",
+                    provider="gemini",
+                    access_mode="byok_direct",
+                    model_id="gemini-2.5-flash",
+                    base_url="https://generativelanguage.googleapis.com/v1beta",
+                    credential_ref="llm_gemini_key",
+                    disclosure_accepted=True,
+                    extra_config_json={"llm_active": True},
+                )
+            )
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            assert request.url.path == "/v1beta/models/gemini-2.5-flash:generateContent"
+            assert request.headers.get("x-goog-api-key") == "super-secret-test-key"
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]},
+            )
+
+        res = await invoke_fast_json_llm(
+            db,
+            store,
+            "sys",
+            "user",
+            transport=httpx.MockTransport(handler),
+            resolve_dns=False,
+        )
+        assert res == {"ok": True}
+
+    asyncio.run(scenario())
+
+
+def test_invoke_fast_json_llm_groq_legacy_tiebreak_and_explicit_disabled(
+    tmp_path: Path,
+) -> None:
+    db = DatabaseManager(str(tmp_path / "llm_groq.db"))
+    store = InMemoryCredentialStore()
+    store.set("llm_groq_key", "gsk-test-secret-value")
+
+    async def scenario() -> None:
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            await ProviderProfileRepository(conn).upsert(
+                ProviderProfileRecord(
+                    profile_id="llm_groq_legacy",
+                    capability="llm",
+                    provider="groq",
+                    access_mode="byok_direct",
+                    model_id="openai/gpt-oss-20b",
+                    base_url="https://api.groq.com/openai/v1",
+                    credential_ref="llm_groq_key",
+                    disclosure_accepted=True,
+                    extra_config_json={},
+                )
+            )
+
+        seen_bodies: list[dict[str, Any]] = []
+
+        async def handler_groq(request: httpx.Request) -> httpx.Response:
+            assert request.url.path == "/openai/v1/chat/completions"
+            assert request.headers.get("authorization") == "Bearer gsk-test-secret-value"
+            seen_bodies.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"memories": []}'}}]},
+            )
+
+        res = await invoke_fast_json_llm(
+            db,
+            store,
+            "sys",
+            "user",
+            transport=httpx.MockTransport(handler_groq),
+            resolve_dns=False,
+        )
+        assert res == {"memories": []}
+        assert len(seen_bodies) == 1
+        assert seen_bodies[0]["model"] == "llama-3.3-70b-versatile"
+
+        # Explicitly disabled profile (llm_active: False) -> MUST NOT be selected
+        async with db.get_connection() as conn:
+            repo = ProviderProfileRepository(conn)
+            prof = await repo.get("llm_groq_legacy")
+            assert prof is not None
+            prof.extra_config_json = {"llm_active": False}
+            await repo.upsert(prof)
+
+        disabled_calls = 0
+
+        async def handler_disabled(_request: httpx.Request) -> httpx.Response:
+            nonlocal disabled_calls
+            disabled_calls += 1
+            return httpx.Response(200, json={})
+
+        res_disabled = await invoke_fast_json_llm(
+            db,
+            store,
+            "sys",
+            "user",
+            transport=httpx.MockTransport(handler_disabled),
+            resolve_dns=False,
+        )
+        assert res_disabled is None
+        assert disabled_calls == 0
 
     asyncio.run(scenario())
 

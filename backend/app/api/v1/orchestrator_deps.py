@@ -524,8 +524,8 @@ async def build_orchestrator_from_state(
             since_iso = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
             async with resolved_db.get_connection() as conn:
                 await ensure_db_migrated(resolved_db, conn)
-                rel = await RelationshipProfileRepository(conn).get_or_create_default(char_id)
-                if not rel.memory_enabled:
+                rel = await RelationshipProfileRepository(conn).get(char_id)
+                if rel is not None and not rel.memory_enabled:
                     return
                 mem_repo = MemoryRepository(conn)
                 recent_writes = await mem_repo.count_recent_automation_writes(char_id, since_iso)
