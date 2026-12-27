@@ -65,6 +65,7 @@ class RelationshipProfilePublic(BaseModel):
     bond_level: int
     bond_xp: int
     total_turns: int
+    companion_days: int = 0
     preferred_topics: list[str]
     memory_enabled: bool
     version: int
@@ -193,12 +194,17 @@ def _to_memory_public(record: MemoryRecord) -> MemoryPublic:
     )
 
 
-def _to_profile_public(profile: RelationshipProfileRecord) -> RelationshipProfilePublic:
+def _to_profile_public(
+    profile: RelationshipProfileRecord,
+    *,
+    companion_days: int = 0,
+) -> RelationshipProfilePublic:
     return RelationshipProfilePublic(
         character_id=profile.character_id,
         bond_level=profile.bond_level,
         bond_xp=profile.bond_xp,
         total_turns=profile.total_turns,
+        companion_days=companion_days,
         preferred_topics=list(profile.preferred_topics_json),
         memory_enabled=profile.memory_enabled,
         version=profile.version,
@@ -255,10 +261,11 @@ async def list_memories(
         offset=offset,
     )
     profile = await service.get_relationship_profile(character_id)
+    companion_days = await service.compute_companion_days(character_id)
     public_memories = [_to_memory_public(item) for item in records]
     return MemoriesListResponse(
         memories=public_memories,
-        relationship_profile=_to_profile_public(profile),
+        relationship_profile=_to_profile_public(profile, companion_days=companion_days),
         total=len(public_memories),
     )
 
@@ -367,7 +374,8 @@ async def update_memory_settings(
     """Update `relationship_profiles.memory_enabled` without modifying `persona.yaml`."""
     service = _get_memory_service(request)
     updated = await service.set_memory_enabled(payload.character_id, payload.memory_enabled)
-    return _to_profile_public(updated)
+    companion_days = await service.compute_companion_days(payload.character_id)
+    return _to_profile_public(updated, companion_days=companion_days)
 
 
 @router.post(

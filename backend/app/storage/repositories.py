@@ -1022,6 +1022,47 @@ class MemoryRepository:
         row = await cursor.fetchone()
         return int(row["cnt"]) if row is not None else 0
 
+    async def get_earliest_activity_timestamp(self, character_id: str) -> str | None:
+        """Return earliest UTC ISO timestamp across `messages` and `memories` for `character_id`."""
+        candidates: list[tuple[datetime, str]] = []
+        msg_cursor = await self.conn.execute(
+            """
+            SELECT MIN(m.created_at) AS min_ts
+            FROM messages m
+            JOIN conversations c ON c.id = m.conversation_id
+            WHERE c.character_id = ?;
+            """,
+            (character_id,),
+        )
+        msg_row = await msg_cursor.fetchone()
+        if msg_row is not None and msg_row["min_ts"]:
+            raw_msg_ts = str(msg_row["min_ts"])
+            try:
+                candidates.append((_parse_utc_iso(raw_msg_ts), raw_msg_ts))
+            except ValueError:
+                pass
+
+        mem_cursor = await self.conn.execute(
+            """
+            SELECT MIN(created_at) AS min_ts
+            FROM memories
+            WHERE character_id = ?;
+            """,
+            (character_id,),
+        )
+        mem_row = await mem_cursor.fetchone()
+        if mem_row is not None and mem_row["min_ts"]:
+            raw_mem_ts = str(mem_row["min_ts"])
+            try:
+                candidates.append((_parse_utc_iso(raw_mem_ts), raw_mem_ts))
+            except ValueError:
+                pass
+
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: item[0])
+        return candidates[0][1]
+
 
 class MemoryChangeLogRepository:
     """Append-only repository for `memory_change_log` audit entries."""

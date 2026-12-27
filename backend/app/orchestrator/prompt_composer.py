@@ -168,6 +168,7 @@ class PromptComposer:
         extra_directives: Sequence[str] | None = None,
         addressing: UserAddressingProfile | None = None,
         action_directives: Sequence[str] | None = None,
+        tools_enabled: bool = False,
     ) -> str:
         """Combine immutable character persona with structured bilingual JSON output rules."""
         topics_line = (
@@ -194,8 +195,9 @@ class PromptComposer:
         if not memories:
             result = base
         else:
+            mem_cap = 4 if tools_enabled else 6
             memory_lines: list[str] = []
-            for mem in list(memories)[:6]:
+            for mem in list(memories)[:mem_cap]:
                 if mem.status != "active" or mem.sensitivity != "non_sensitive":
                     continue
                 sanitized_content = " ".join(mem.content.split())[:240].strip()
@@ -244,7 +246,17 @@ class PromptComposer:
         clean_actions = [
             f"- {a.strip()}" for a in (action_directives or ()) if isinstance(a, str) and a.strip()
         ]
-        if clean_actions:
+        if tools_enabled:
+            result = (
+                f"{result}\n\n[Native App Tools]\n"
+                "- Normal conversation or current-time questions: answer directly in 1 turn with 0 tool calls.\n"
+                "- To look up or control Stage, Wardrobe, Scenes, Music, Settings, Addressing, Journey, Reminders, or Memories, call the matching tool (`get_app_state`, `search_memories`, `manage_memory`, `get_reminders`, `manage_reminder`, `control_app`) — NEVER guess or fabricate lists, IDs, or counts.\n"
+                "- When the user asks broadly what you remember about them, call `search_memories`, summarize 6-8 highlights, and mention `remaining_count` if more exist (offering to filter by category or continue).\n"
+                "- After tool calls finish, output ONLY the final strict JSON turn (`emotion`, `intensity`, `reply_ja`, `subtitle_vi`)."
+            )
+            if clean_actions:
+                result = f"{result}\n\n[Ground Truth Clock]\n" + "\n".join(clean_actions)
+        elif clean_actions:
             result = f"{result}\n\n[App Actions Registry]\n" + "\n".join(clean_actions)
         return result
 
@@ -261,10 +273,18 @@ class PromptComposer:
         for msg in recent:
             if not msg.text or not msg.text.strip():
                 continue
+            text_val = msg.text.strip()
+            if msg.role == "assistant":
+                meta = msg.metadata_json if isinstance(msg.metadata_json, dict) else {}
+                raw_sub = meta.get("subtitle_vi")
+                if isinstance(raw_sub, str):
+                    sub_vi = raw_sub.strip()
+                    if sub_vi and sub_vi != text_val:
+                        text_val = f"{text_val} (vi: {sub_vi})"
             context.append(
                 {
                     "role": msg.role,
-                    "text": msg.text,
+                    "text": text_val,
                 }
             )
         return context

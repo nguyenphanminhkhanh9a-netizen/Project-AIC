@@ -75,6 +75,7 @@ _SALIENCE_SYSTEM_PROMPT = (
     "7. Respond with VALID JSON ONLY matching this schema:\n"
     "{\"memories\": [{\"memory_type\": \"fact|goal|preference|relationship|routine\", "
     "\"memory_key\": \"snake_case_key\", \"content\": \"...\", "
+    "\"topic\": \"1-3 short Vietnamese words (optional)\", "
     "\"importance\": 0.85, \"confidence\": 0.85}]}"
 )
 
@@ -221,6 +222,17 @@ class SelectiveSalienceMemoryExtractor:
             if not self._sensitivity_filter.check_text(content).allowed:
                 continue
 
+            clean_topic: str | None = None
+            raw_topic = item.get("topic")
+            if isinstance(raw_topic, str):
+                cand_topic = " ".join(raw_topic.split()).strip()
+                if (
+                    2 <= len(cand_topic) <= 32
+                    and 1 <= len(cand_topic.split()) <= 3
+                    and self._sensitivity_filter.check_text(cand_topic).allowed
+                ):
+                    clean_topic = cand_topic
+
             seen_keys.add(mem_key)
             validated.append(
                 ExtractedMemory(
@@ -231,6 +243,7 @@ class SelectiveSalienceMemoryExtractor:
                     importance=importance,
                     source_message_ids=msg_ids,
                     change_reason="salience_llm_extracted",
+                    topic=clean_topic,
                 )
             )
 

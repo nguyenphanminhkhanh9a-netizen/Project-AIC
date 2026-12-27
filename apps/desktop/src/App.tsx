@@ -405,7 +405,7 @@ export function App() {
       notifyPlaceholder({
         title: 'Đã tạo nhắc nhở',
         subtitle: payload.reminder?.title || undefined,
-        variant: 'success',
+        variant: 'info',
         onClick: handleOpenRemindersSection,
       });
       return;
@@ -415,7 +415,7 @@ export function App() {
       notifyPlaceholder({
         title: 'Đã cập nhật lời nhắc',
         subtitle: payload.reminder?.title || undefined,
-        variant: 'success',
+        variant: 'info',
         onClick: handleOpenRemindersSection,
       });
       return;
@@ -429,6 +429,48 @@ export function App() {
             : 'Đã xoá lời nhắc',
         variant: 'info',
         onClick: handleOpenRemindersSection,
+      });
+      return;
+    }
+    if (payload.action === 'memory.create') {
+      void refreshMemories();
+      const rawContent = payload.memory?.content?.trim() ?? '';
+      notifyPlaceholder({
+        title: 'Đã ghi nhớ',
+        subtitle: rawContent.length > 80 ? `${rawContent.slice(0, 79)}…` : rawContent || undefined,
+        variant: 'info',
+        onClick: () => {
+          setActiveTab('memory');
+          setMenuOpen(!isCompactViewport);
+        },
+      });
+      return;
+    }
+    if (payload.action === 'memory.update') {
+      void refreshMemories();
+      const rawContent = payload.memory?.content?.trim() ?? '';
+      notifyPlaceholder({
+        title: 'Đã cập nhật ký ức',
+        subtitle: rawContent.length > 80 ? `${rawContent.slice(0, 79)}…` : rawContent || undefined,
+        variant: 'info',
+        onClick: () => {
+          setActiveTab('memory');
+          setMenuOpen(!isCompactViewport);
+        },
+      });
+      return;
+    }
+    if (payload.action === 'memory.delete') {
+      void refreshMemories();
+      const rawContent = payload.memory?.content?.trim() ?? '';
+      notifyPlaceholder({
+        title: 'Đã quên ký ức',
+        subtitle: rawContent.length > 80 ? `${rawContent.slice(0, 79)}…` : rawContent || undefined,
+        variant: 'info',
+        onClick: () => {
+          setActiveTab('memory');
+          setMenuOpen(!isCompactViewport);
+        },
       });
     }
   };

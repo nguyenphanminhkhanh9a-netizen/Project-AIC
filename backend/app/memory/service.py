@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -72,6 +74,28 @@ class TurnMemoryProcessResult:
     bond_level: int = 1
     bond_xp: int = 0
     total_turns: int = 0
+
+
+def _normalize_search_text(text: str) -> str:
+    lowered = text.lower().replace("đ", "d").replace("Đ", "d")
+    decomposed = unicodedata.normalize("NFKD", lowered)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", stripped).strip()
+
+
+def _parse_iso_utc_safe(raw: str) -> datetime | None:
+    normalized = (raw or "").strip()
+    if not normalized:
+        return None
+    if normalized.endswith(("Z", "z")):
+        normalized = normalized[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 
 def _advance_bond(profile: RelationshipProfileRecord) -> None:
@@ -574,7 +598,8 @@ class MemoryService:
             )
             remaining_creates = max(0, max_per_hour - recent_writes)
 
-            return await self._persist_candidates_in_tx(
+            topics_before = list(profile.preferred_topics_json)
+            result = await self._persist_candidates_in_tx(
                 character_id=character_id,
                 user_text=user_text,
                 candidates=eligible_candidates,
@@ -583,9 +608,14 @@ class MemoryService:
                 log_repo=log_repo,
                 forbidden_tokens=forbidden_tokens,
                 now_iso=now_iso,
-                update_preferred_topics=False,
+                update_preferred_topics=True,
                 max_new_creations=remaining_creates,
             )
+            if profile.preferred_topics_json != topics_before:
+                profile.version += 1
+                profile.updated_at = now_iso
+                await prof_repo.upsert(profile, commit=False)
+            return result
 
     async def process_turn(
         self,
@@ -1073,6 +1103,142 @@ class MemoryService:
                 offset=offset,
             )
 
+    async def compute_companion_days(self, character_id: str) -> int:
+        """Compute unified companion days from earliest message/memory timestamp."""
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            profile = await RelationshipProfileRepository(conn).get(character_id)
+            earliest_iso = await MemoryRepository(conn).get_earliest_activity_timestamp(
+                character_id
+            )
+        if earliest_iso:
+            earliest_dt = _parse_iso_utc_safe(earliest_iso)
+            if earliest_dt is not None:
+                diff_days = int((datetime.now(UTC) - earliest_dt).total_seconds() // 86_400) + 1
+                return max(1, diff_days)
+        return 1 if (profile is not None and profile.total_turns > 0) else 0
+
+    async def search_memories(
+        self,
+        character_id: str,
+        *,
+        query: str | None = None,
+        memory_type: str | None = None,
+        min_importance: float | None = None,
+        days_ago: int | None = None,
+        limit: int = 15,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Search, filter, rank, and paginate active non-sensitive memories for `character_id`."""
+        bounded_limit = max(1, min(25, int(limit)))
+        bounded_offset = max(0, int(offset))
+
+        async with self._db_manager.get_connection() as conn:
+            await run_migrations(conn)
+            profile = await RelationshipProfileRepository(conn).get_or_create_default(character_id)
+            if not profile.memory_enabled:
+                return {
+                    "memory_enabled": False,
+                    "items": [],
+                    "returned_count": 0,
+                    "total_matching": 0,
+                    "total_active": 0,
+                    "remaining_count": 0,
+                    "has_more": False,
+                    "counts_by_type": {},
+                }
+            mem_repo = MemoryRepository(conn)
+            active_rows: list[MemoryRecord] = []
+            fetch_offset = 0
+            while len(active_rows) < 2000:
+                batch = await mem_repo.list_by_character(
+                    character_id,
+                    status="active",
+                    limit=500,
+                    offset=fetch_offset,
+                )
+                active_rows.extend(
+                    row for row in batch if row.sensitivity == "non_sensitive"
+                )
+                if len(batch) < 500:
+                    break
+                fetch_offset += 500
+
+        counts_by_type: dict[str, int] = {}
+        for row in active_rows:
+            counts_by_type[row.memory_type] = counts_by_type.get(row.memory_type, 0) + 1
+        total_active = len(active_rows)
+
+        filtered: list[MemoryRecord] = list(active_rows)
+        clean_type = (memory_type or "").strip().lower()
+        if clean_type:
+            filtered = [r for r in filtered if r.memory_type == clean_type]
+        if min_importance is not None:
+            threshold = float(min_importance)
+            filtered = [r for r in filtered if float(r.importance) >= threshold]
+        if days_ago is not None and days_ago > 0:
+            cutoff_dt = datetime.now(UTC) - timedelta(days=int(days_ago))
+            filtered = [
+                r
+                for r in filtered
+                if (dt := _parse_iso_utc_safe(r.created_at)) is not None and dt >= cutoff_dt
+            ]
+
+        clean_query = _normalize_search_text(query or "")
+        if clean_query:
+            tokens = [tok for tok in clean_query.split() if len(tok) >= 1]
+            scored: list[tuple[float, MemoryRecord]] = []
+            for row in filtered:
+                haystack = _normalize_search_text(f"{row.content} {row.memory_type}")
+                score = 0.0
+                if clean_query in haystack:
+                    score += 3.0
+                if tokens:
+                    matched = sum(1 for tok in tokens if tok in haystack)
+                    score += matched / len(tokens)
+                if score > 0.0:
+                    scored.append((score, row))
+            scored.sort(
+                key=lambda item: (
+                    -item[0],
+                    -float(item[1].importance),
+                    item[1].updated_at or "",
+                )
+            )
+            ranked = [item[1] for item in scored]
+        else:
+            ranked = sorted(
+                filtered,
+                key=lambda r: (
+                    float(r.importance),
+                    r.updated_at or "",
+                ),
+                reverse=True,
+            )
+
+        total_matching = len(ranked)
+        page = ranked[bounded_offset : bounded_offset + bounded_limit]
+        remaining_count = max(0, total_matching - (bounded_offset + len(page)))
+        return {
+            "memory_enabled": True,
+            "items": [
+                {
+                    "id": r.id,
+                    "memory_type": r.memory_type,
+                    "content": r.content,
+                    "importance": round(float(r.importance), 2),
+                    "created_at": r.created_at,
+                }
+                for r in page
+            ],
+            "returned_count": len(page),
+            "total_matching": total_matching,
+            "total_active": total_active,
+            "remaining_count": remaining_count,
+            "has_more": (bounded_offset + len(page)) < total_matching,
+            "counts_by_type": counts_by_type,
+        }
+
     async def get_relationship_profile(self, character_id: str) -> RelationshipProfileRecord:
         """Fetch or create default relationship profile for `character_id`."""
         async with self._db_manager.get_connection() as conn:
@@ -1146,6 +1312,7 @@ class MemoryService:
                 "bond_level": profile.bond_level,
                 "bond_xp": profile.bond_xp,
                 "total_turns": profile.total_turns,
+                "companion_days": await self.compute_companion_days(character_id),
                 "preferred_topics": list(profile.preferred_topics_json),
                 "memory_enabled": profile.memory_enabled,
                 "version": profile.version,

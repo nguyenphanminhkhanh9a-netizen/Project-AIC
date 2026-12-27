@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from app.core.credential_store import CredentialStore, CredentialVaultUnavailableError
+from app.core.tool_runtime import active_tool_runtime
 from app.domain.contracts import (
     AIAccessMode,
     AICapability,
@@ -46,6 +47,7 @@ class ByokDirectStrategy:
     """`AIAccessStrategy` executing capability calls directly with user BYOK credentials."""
 
     mode: AIAccessMode = AIAccessMode.BYOK_DIRECT
+    supports_native_tools: bool = True
 
     def __init__(
         self,
@@ -515,6 +517,7 @@ class ByokDirectStrategy:
         )
         effective_model_id = plan.effective_model_id
         first_clause_cb = active_first_clause_callback.get()
+        tool_rt = active_tool_runtime.get()
 
         try:
             if profile.provider == "gemini":
@@ -532,6 +535,7 @@ class ByokDirectStrategy:
                         system_instruction=system_instruction,
                         on_first_clause=first_clause_cb,
                         thinking_budget=plan.thinking_budget,
+                        tool_runtime=tool_rt,
                     )
                 except LLMProviderError as exc:
                     if (
@@ -552,6 +556,7 @@ class ByokDirectStrategy:
                             system_instruction=system_instruction,
                             on_first_clause=None,
                             thinking_budget=plan.thinking_budget,
+                            tool_runtime=tool_rt,
                         )
                     else:
                         raise
@@ -571,6 +576,7 @@ class ByokDirectStrategy:
                         system_instruction=system_instruction,
                         on_first_clause=first_clause_cb,
                         reasoning_effort_override=plan.reasoning_effort_override,
+                        tool_runtime=tool_rt,
                     )
                 except LLMProviderError as exc:
                     if (
@@ -592,6 +598,7 @@ class ByokDirectStrategy:
                             system_instruction=system_instruction,
                             on_first_clause=None,
                             reasoning_effort_override=plan.reasoning_effort_override,
+                            tool_runtime=tool_rt,
                         )
                     else:
                         raise

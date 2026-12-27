@@ -31,6 +31,7 @@ from app.core.streaming_context import (
     LlmLaneResolver,
     active_first_clause_callback,
 )
+from app.core.tool_runtime import active_tool_runtime
 from app.domain.addressing import UserAddressingProfile, get_user_addressing_profile
 from app.domain.asset_resolver import CharacterAssetResolver
 from app.domain.contracts import (
@@ -59,6 +60,7 @@ from app.orchestrator.songbook_director import (
     SongbookPreTurnContext,
     SongbookTurnPlan,
 )
+from app.orchestrator.tool_registry import CompanionToolRuntime, TurnToolEffects
 from app.orchestrator.visual_engine import (
     EmotionVisualEngine,
     _select_vn_outfit,
@@ -195,6 +197,7 @@ class ConversationOrchestrator:
         session_initial_outfits: dict[str, str] | None = None,
         salience_runner: Callable[[str, str, tuple[str, str]], Awaitable[None]] | None = None,
         background_tasks: set[asyncio.Task[Any]] | None = None,
+        native_tools_enabled: bool | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -240,6 +243,17 @@ class ConversationOrchestrator:
         self._background_tasks: set[asyncio.Task[Any]] = (
             background_tasks if background_tasks is not None else set()
         )
+        self._native_tools_enabled = native_tools_enabled
+
+    def _is_native_tools_enabled(self) -> bool:
+        if self._native_tools_enabled is not None:
+            return self._native_tools_enabled
+        try:
+            mode = self._ai_router.get_route(AICapability.LLM)
+            strategy = self._ai_router._strategies.get(mode)
+            return bool(getattr(strategy, "supports_native_tools", False))
+        except Exception:  # noqa: BLE001 - safe fallback to legacy prompt path
+            return False
 
     def _record_recent_assistant_utterance(self, conversation_id: str, text: str) -> None:
         clean = text.strip()
@@ -405,11 +419,13 @@ class ConversationOrchestrator:
             )
             raise OrchestratorTurnError("character_conversation_mismatch", mismatch_msg)
 
+        use_native_tools = self._is_native_tools_enabled()
+
         async def _load_memories_safe() -> list[MemoryRecord]:
             try:
                 return await self._memory_service.retrieve_active_memories(
                     character_id,
-                    top_k=6,
+                    top_k=4 if use_native_tools else 6,
                 )
             except Exception as exc:  # noqa: BLE001 - memory retrieval failure must not block turn
                 logger.warning(
@@ -569,20 +585,42 @@ class ConversationOrchestrator:
                 init_outfit_id = _select_vn_outfit(vn_rig, None, None)[0]
             self._session_initial_outfits[character_id] = init_outfit_id
 
-        action_directives = self._action_registry.build_prompt_directives(
-            custom_scenes=custom_scenes,
-            vn_rig=vn_rig,
-            initial_outfit_id=self._session_initial_outfits.get(character_id),
-            timezone_name=proactive_tz,
-            reminders=recent_reminders,
-        )
-        system_instruction = self._prompt_composer.build_system_instruction(
-            persona,
-            memories=active_memories,
-            extra_directives=pre_music_ctx.extra_directives,
-            addressing=addressing_profile,
-            action_directives=action_directives,
-        )
+        if use_native_tools:
+            full_directives = self._action_registry.build_prompt_directives(
+                custom_scenes=(),
+                vn_rig=None,
+                initial_outfit_id=None,
+                timezone_name=proactive_tz,
+                reminders=(),
+            )
+            slim_clock_directives = [full_directives[0]] if full_directives else []
+            slim_music_directives: list[str] = []
+            if pre_music_ctx.comfort_offer_allowed or pre_music_ctx.recent_comfort_offer:
+                slim_music_directives = list(pre_music_ctx.extra_directives)
+            system_instruction = self._prompt_composer.build_system_instruction(
+                persona,
+                memories=active_memories,
+                extra_directives=slim_music_directives,
+                addressing=addressing_profile,
+                action_directives=slim_clock_directives,
+                tools_enabled=True,
+            )
+        else:
+            action_directives = self._action_registry.build_prompt_directives(
+                custom_scenes=custom_scenes,
+                vn_rig=vn_rig,
+                initial_outfit_id=self._session_initial_outfits.get(character_id),
+                timezone_name=proactive_tz,
+                reminders=recent_reminders,
+            )
+            system_instruction = self._prompt_composer.build_system_instruction(
+                persona,
+                memories=active_memories,
+                extra_directives=pre_music_ctx.extra_directives,
+                addressing=addressing_profile,
+                action_directives=action_directives,
+                tools_enabled=False,
+            )
 
         await self._session_hub.broadcast(
             conversation_id,
@@ -721,11 +759,40 @@ class ConversationOrchestrator:
                 )
             )
 
+        tool_runtime: CompanionToolRuntime | None = (
+            CompanionToolRuntime(
+                db_manager=self._db_manager,
+                character_id=character_id,
+                conversation_id=conversation_id,
+                turn_id=resolved_turn_id,
+                characters_dir=self._characters_dir,
+                memory_service=self._memory_service,
+                action_registry=self._action_registry,
+                songbook_store=self._songbook_store,
+                scene_store=self._scene_store,
+                proactive_service=self._proactive_service,
+                vn_rig=vn_rig,
+                selected_vn_outfit=selected_vn_outfit,
+                initial_outfit_id=self._session_initial_outfits.get(character_id),
+                timezone_name=proactive_tz,
+                user_text=clean_text,
+                songs=songs,
+                songbook_settings=songbook_settings,
+                custom_scenes=custom_scenes,
+                active_character_name=persona.display_name,
+            )
+            if use_native_tools
+            else None
+        )
+
         llm_start = time.monotonic()
         cb_token = (
             active_first_clause_callback.set(_on_first_clause)
             if active_tts_profile is not None and self._audio_store is not None and sync_first
             else None
+        )
+        tool_token = (
+            active_tool_runtime.set(tool_runtime) if tool_runtime is not None else None
         )
         try:
             exec_result = await self._ai_router.execute(exec_request)
@@ -748,6 +815,8 @@ class ConversationOrchestrator:
             )
             raise OrchestratorTurnError("ai_router_error", error_msg) from exc
         finally:
+            if tool_token is not None:
+                active_tool_runtime.reset(tool_token)
             if cb_token is not None:
                 active_first_clause_callback.reset(cb_token)
 
@@ -826,13 +895,47 @@ class ConversationOrchestrator:
                     type(exc).__name__,
                 )
 
+            tool_effects = tool_runtime.effects if tool_runtime is not None else TurnToolEffects()
+            if tool_effects.music_play_song is not None and turn_plan.music_to_play is None:
+                turn_plan = SongbookTurnPlan(
+                    music_to_play=tool_effects.music_play_song,
+                    stop_music=False,
+                    trigger="user_request",
+                    volume=songbook_settings.music_volume,
+                    emotion=turn.emotion.label,
+                )
+            elif tool_effects.music_stop_requested and not turn_plan.stop_music:
+                turn_plan = SongbookTurnPlan(
+                    music_to_play=None,
+                    stop_music=True,
+                    trigger="user_request",
+                    volume=songbook_settings.music_volume,
+                    emotion=turn.emotion.label,
+                )
+
             action_summary = ActionExecutionSummary(
-                updated_vn_rig=vn_rig,
-                updated_selected_vn_outfit=selected_vn_outfit,
+                emitted_events=list(tool_effects.emitted_app_actions),
+                resolved_scene_override=tool_effects.resolved_scene_override,
+                updated_vn_rig=(
+                    tool_effects.updated_vn_rig if tool_effects.outfit_overridden else vn_rig
+                ),
+                updated_selected_vn_outfit=(
+                    tool_effects.updated_selected_vn_outfit
+                    if tool_effects.outfit_overridden
+                    else selected_vn_outfit
+                ),
+                outfit_overridden=tool_effects.outfit_overridden,
             )
-            if turn.actions:
-                action_summary = await self._action_registry.execute_actions(
-                    turn.actions,
+            if tool_effects.outfit_overridden:
+                vn_rig = tool_effects.updated_vn_rig
+                selected_vn_outfit = tool_effects.updated_selected_vn_outfit
+
+            remaining_actions = [
+                a for a in (turn.actions or []) if a.type not in tool_effects.executed_action_types
+            ]
+            if remaining_actions:
+                extra_summary = await self._action_registry.execute_actions(
+                    remaining_actions,
                     ActionExecutionContext(
                         db_manager=self._db_manager,
                         character_id=character_id,
@@ -847,9 +950,15 @@ class ConversationOrchestrator:
                         user_text=clean_text,
                     ),
                 )
-                if action_summary.outfit_overridden:
-                    vn_rig = action_summary.updated_vn_rig
-                    selected_vn_outfit = action_summary.updated_selected_vn_outfit
+                action_summary.emitted_events.extend(extra_summary.emitted_events)
+                if extra_summary.resolved_scene_override:
+                    action_summary.resolved_scene_override = extra_summary.resolved_scene_override
+                if extra_summary.outfit_overridden:
+                    vn_rig = extra_summary.updated_vn_rig
+                    selected_vn_outfit = extra_summary.updated_selected_vn_outfit
+                    action_summary.outfit_overridden = True
+                    action_summary.updated_vn_rig = vn_rig
+                    action_summary.updated_selected_vn_outfit = selected_vn_outfit
 
             if turn_plan.stop_music and not pre_music_ctx.fast_stop_music:
                 await self._session_hub.broadcast(
@@ -1248,6 +1357,20 @@ class ConversationOrchestrator:
                     conversation_id=conversation_id,
                     turn_id=resolved_turn_id,
                     payload=action_event,
+                ),
+            )
+
+        if tool_effects.memory_mutated:
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.MEMORY_UPDATED,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={
+                        "character_id": character_id,
+                        "created_count": tool_effects.memory_created_count,
+                    },
                 ),
             )
 

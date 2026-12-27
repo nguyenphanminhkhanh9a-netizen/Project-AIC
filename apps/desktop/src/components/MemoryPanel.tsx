@@ -279,10 +279,12 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
     searchQuery.trim().length > 0 ||
     typeFilter !== 'all' ||
     (statusFilter !== 'all' && statusFilter !== 'active');
-  const companionDays = useMemo(
-    () => computeCompanionDays(memories, totalTurns),
-    [memories, totalTurns],
-  );
+  const companionDays = useMemo(() => {
+    if (typeof relationshipProfile?.companion_days === 'number') {
+      return relationshipProfile.companion_days;
+    }
+    return computeCompanionDays(memories, totalTurns);
+  }, [relationshipProfile?.companion_days, memories, totalTurns]);
 
   const filteredMemories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
