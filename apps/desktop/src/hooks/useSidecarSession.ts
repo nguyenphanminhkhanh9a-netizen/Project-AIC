@@ -1213,6 +1213,12 @@ export function useSidecarSession(
       try {
         await playGentleReminderChime({ signal: controller.signal });
         if (controller.signal.aborted || !isMountedRef.current || isMutedRef.current) {
+          if (proactiveChimeAbortRef.current === controller) {
+            proactiveChimeAbortRef.current = null;
+            proactiveAudioActiveRef.current = false;
+            musicPlayerRef.current?.setDucked(isSpeakingAudioRef.current);
+            syncMusicDuckedState();
+          }
           return;
         }
         await new Promise<void>((resolve) => {
@@ -1231,6 +1237,12 @@ export function useSidecarSession(
           controller.signal.addEventListener('abort', onAbort, { once: true });
         });
         if (controller.signal.aborted || !isMountedRef.current || isMutedRef.current) {
+          if (proactiveChimeAbortRef.current === controller) {
+            proactiveChimeAbortRef.current = null;
+            proactiveAudioActiveRef.current = false;
+            musicPlayerRef.current?.setDucked(isSpeakingAudioRef.current);
+            syncMusicDuckedState();
+          }
           return;
         }
         if (proactiveChimeAbortRef.current === controller) {
