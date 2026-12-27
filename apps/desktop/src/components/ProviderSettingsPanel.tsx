@@ -115,6 +115,7 @@ interface ProviderSettingsPanelProps {
   userAddressing?: UseUserAddressingResult;
   initialTab?: SettingsSubTabId;
   tabNavNonce?: number;
+  scrollToRemindersNonce?: number;
   onBackToStage: () => void;
 }
 
@@ -370,6 +371,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   userAddressing,
   initialTab = 'brain',
   tabNavNonce = 0,
+  scrollToRemindersNonce = 0,
   onBackToStage,
 }) => {
   const shortName = characterId === 'sora_kurosaki' ? 'Sora' : 'Miku';
@@ -2613,6 +2615,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 onSnoozeReminder={proactive.snoozeReminder}
                 onDeleteReminder={proactive.deleteReminder}
                 onEvaluateTriggers={proactive.evaluateTriggers}
+                scrollToRemindersNonce={scrollToRemindersNonce}
               />
             ) : (
               <div className="settings-section">

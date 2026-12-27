@@ -9,6 +9,7 @@ Corresponds to Section 9.1 of docs/AIC_ARCHITECTURE_v0.5.md and Section 3.5 of M
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -1882,21 +1883,41 @@ class ProactiveEventRepository:
     async def get_last_delivered(
         self,
         character_id: str,
+        *,
+        trigger_types: Sequence[str] | None = None,
     ) -> ProactiveEventRecord | None:
         """Fetch the most recent delivered proactive event for `character_id`."""
-        cursor = await self.conn.execute(
-            """
-            SELECT
-                id, character_id, trigger_type, dedupe_key, decision, reason_code,
-                reminder_id, message_ja, subtitle_vi, emotion, created_at
-            FROM proactive_events
-            WHERE character_id = ?
-              AND decision = 'delivered'
-            ORDER BY created_at DESC, rowid DESC
-            LIMIT 1;
-            """,
-            (character_id,),
-        )
+        clean_types = [t for t in (trigger_types or ()) if t]
+        if clean_types:
+            placeholders = ", ".join("?" for _ in clean_types)
+            cursor = await self.conn.execute(
+                f"""
+                SELECT
+                    id, character_id, trigger_type, dedupe_key, decision, reason_code,
+                    reminder_id, message_ja, subtitle_vi, emotion, created_at
+                FROM proactive_events
+                WHERE character_id = ?
+                  AND decision = 'delivered'
+                  AND trigger_type IN ({placeholders})
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT 1;
+                """,
+                (character_id, *clean_types),
+            )
+        else:
+            cursor = await self.conn.execute(
+                """
+                SELECT
+                    id, character_id, trigger_type, dedupe_key, decision, reason_code,
+                    reminder_id, message_ja, subtitle_vi, emotion, created_at
+                FROM proactive_events
+                WHERE character_id = ?
+                  AND decision = 'delivered'
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT 1;
+                """,
+                (character_id,),
+            )
         row = await cursor.fetchone()
         return self._row_to_record(row) if row is not None else None
 
@@ -1905,19 +1926,35 @@ class ProactiveEventRepository:
         character_id: str,
         start_iso: str,
         end_iso: str,
+        *,
+        trigger_types: Sequence[str] | None = None,
     ) -> int:
         """Count delivered events for `character_id` in `[start_iso, end_iso)`."""
         start_dt = _parse_utc_iso(start_iso)
         end_dt = _parse_utc_iso(end_iso)
-        cursor = await self.conn.execute(
-            """
-            SELECT created_at
-            FROM proactive_events
-            WHERE character_id = ?
-              AND decision = 'delivered';
-            """,
-            (character_id,),
-        )
+        clean_types = [t for t in (trigger_types or ()) if t]
+        if clean_types:
+            placeholders = ", ".join("?" for _ in clean_types)
+            cursor = await self.conn.execute(
+                f"""
+                SELECT created_at
+                FROM proactive_events
+                WHERE character_id = ?
+                  AND decision = 'delivered'
+                  AND trigger_type IN ({placeholders});
+                """,
+                (character_id, *clean_types),
+            )
+        else:
+            cursor = await self.conn.execute(
+                """
+                SELECT created_at
+                FROM proactive_events
+                WHERE character_id = ?
+                  AND decision = 'delivered';
+                """,
+                (character_id,),
+            )
         rows = await cursor.fetchall()
         count = 0
         for row in rows:

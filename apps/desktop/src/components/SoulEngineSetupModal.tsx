@@ -35,7 +35,7 @@ export const SoulEngineSetupModal: React.FC<SoulEngineSetupModalProps> = ({
           <span className="soul-setup-modal-icon" aria-hidden="true">
             <IconSpark size={16} />
           </span>
-          <h2 className="soul-setup-modal-title">Đang cài Bộ não Ngữ điệu (DeBERTa)</h2>
+          <h2 className="soul-setup-modal-title">Đang cài Ngữ điệu tự nhiên (DeBERTa)</h2>
         </div>
 
         <div className="soul-setup-progress-box">
@@ -43,7 +43,7 @@ export const SoulEngineSetupModal: React.FC<SoulEngineSetupModalProps> = ({
             <span>
               {bertStatus.state === 'verifying'
                 ? 'Đang xác minh toàn vẹn SHA-256…'
-                : 'Đang tải bộ não ngữ điệu…'}
+                : 'Đang tải gói ngữ điệu tự nhiên…'}
             </span>
             <span>
               {pct}% · {formatMb(bertStatus.downloaded_bytes)} /{' '}
@@ -80,7 +80,7 @@ export const SoulEngineSetupModal: React.FC<SoulEngineSetupModalProps> = ({
             <IconSpark size={18} />
           </span>
           <h2 id="soul-setup-modal-title" className="soul-setup-modal-title">
-            Kích hoạt Giọng nói Có Hồn (DeBERTa ONNX)
+            Bật Ngữ điệu tự nhiên (DeBERTa ONNX)
           </h2>
         </div>
 

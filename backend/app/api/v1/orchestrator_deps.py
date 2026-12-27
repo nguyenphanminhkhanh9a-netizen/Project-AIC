@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from app.core.audio_store import EphemeralAudioStore
 from app.core.credential_store import CredentialStore, OSKeyringCredentialStore
 from app.core.session_hub import SessionHub
 from app.domain.contracts import AIAccessMode, AIAccessRouter, AICapability
+from app.domain.events import EventEnvelope, EventType
 from app.memory.salience_extractor import (
     SALIENCE_MAX_AUTO_WRITES_PER_HOUR,
     SelectiveSalienceMemoryExtractor,
@@ -544,11 +546,54 @@ async def build_orchestrator_from_state(
                 source_message_ids=msg_ids,
             )
             if candidates:
-                await memory_service.store_salient_candidates(
+                store_res = await memory_service.store_salient_candidates(
                     character_id=char_id,
                     user_text=user_text,
                     candidates=candidates,
                 )
+                mutated = (
+                    store_res.created_count
+                    + store_res.deduplicated_count
+                    + store_res.superseded_count
+                    + store_res.conflict_count
+                )
+                if mutated > 0:
+                    try:
+                        active_ids = await session_hub.list_active_conversation_ids()
+                        if active_ids:
+                            placeholders = ", ".join("?" for _ in active_ids)
+                            conv_char_map: dict[str, str] = {}
+                            async with resolved_db.get_connection() as conn:
+                                cursor = await conn.execute(
+                                    f"SELECT id, character_id FROM conversations WHERE id IN ({placeholders});",
+                                    tuple(active_ids),
+                                )
+                                rows = await cursor.fetchall()
+                                for row in rows:
+                                    conv_char_map[str(row["id"])] = str(row["character_id"])
+                            for conv_id in active_ids:
+                                mapped_char = conv_char_map.get(conv_id)
+                                if mapped_char == char_id or (
+                                    mapped_char is None and char_id == "miku_nakano"
+                                ):
+                                    await session_hub.broadcast(
+                                        conv_id,
+                                        EventEnvelope.create(
+                                            event_type=EventType.MEMORY_UPDATED,
+                                            conversation_id=conv_id,
+                                            payload={
+                                                "character_id": char_id,
+                                                "created_count": store_res.created_count,
+                                            },
+                                        ),
+                                    )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        logging.getLogger("project_aic.orchestrator_deps").debug(
+                            "Non-fatal memory.updated broadcast failure",
+                            exc_info=True,
+                        )
 
         salience_runner = _salience_runner
 

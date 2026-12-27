@@ -510,6 +510,7 @@ export interface DynamicGreetingPayload {
 export interface UseSidecarSessionOptions {
   enableAudioPlayback?: boolean;
   onAppAction?: (payload: AppActionEventPayload) => void;
+  onMemoryUpdated?: (payload: { character_id: string; created_count?: number }) => void;
   onProactiveDelivered?: (payload: ProactiveMessagePayload) => void;
   getDynamicGreeting?: (characterId: string) => DynamicGreetingPayload | null;
 }
@@ -518,6 +519,7 @@ export interface ToastNoticePayload {
   title: string;
   subtitle?: string;
   variant?: 'info' | 'success' | 'error';
+  onClick?: () => void;
 }
 
 export type ToastNoticeInput = string | ToastNoticePayload;
@@ -638,6 +640,8 @@ export function useSidecarSession(
   const enableAudioPlayback = options.enableAudioPlayback ?? false;
   const onAppActionRef = useRef(options.onAppAction);
   onAppActionRef.current = options.onAppAction;
+  const onMemoryUpdatedRef = useRef(options.onMemoryUpdated);
+  onMemoryUpdatedRef.current = options.onMemoryUpdated;
   const onProactiveDeliveredRef = useRef(options.onProactiveDelivered);
   onProactiveDeliveredRef.current = options.onProactiveDelivered;
   const getDynamicGreetingRef = useRef(options.getDynamicGreeting);
@@ -1429,7 +1433,7 @@ export function useSidecarSession(
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToastNotice(null);
-    }, 3800);
+    }, payload.onClick ? 5000 : 3800);
   }, []);
 
   const clearToastMessage = useCallback(() => {
@@ -1879,6 +1883,9 @@ export function useSidecarSession(
         },
         onAppAction: (payload) => {
           onAppActionRef.current?.(payload);
+        },
+        onMemoryUpdated: (payload) => {
+          onMemoryUpdatedRef.current?.(payload);
         },
         onErrorEvent: (code, message, nonFatal) => {
           if (nonFatal || code === 'tts_unavailable') {

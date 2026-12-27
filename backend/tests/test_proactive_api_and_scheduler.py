@@ -468,8 +468,8 @@ class TestProactiveServiceAndWebSocketDelivery:
                 ProactiveEventRecord(
                     id="ev-earlier",
                     character_id="miku_nakano",
-                    trigger_type="reminder",
-                    dedupe_key="rem-earlier",
+                    trigger_type="inactivity",
+                    dedupe_key="inactivity-earlier",
                     decision="delivered",
                     reason_code="allowed",
                     created_at="2026-12-09T11:00:00+00:00",

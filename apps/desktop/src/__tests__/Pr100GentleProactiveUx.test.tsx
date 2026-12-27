@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FloatingLeftDock } from '../components/FloatingLeftDock';
+import { FloatingToastBanner } from '../components/FloatingToast';
 import { useSidecarSession } from '../hooks/useSidecarSession';
 import * as proactiveChimeModule from '../lib/proactiveChime';
 import * as tauriBridge from '../lib/tauriBridge';
@@ -142,6 +143,67 @@ function installFetchStub(fetchedAudioIds: string[]) {
     }
     if (path.endsWith('/messages')) {
       return new Response(JSON.stringify({ total: 0, messages: [] }), { status: 200 });
+    }
+    if (path === '/api/v1/providers' || path === '/api/v1/providers/profiles') {
+      return new Response(
+        JSON.stringify({
+          profiles: [],
+          access_modes: [],
+          tts_access_modes: [],
+          stt_access_modes: [],
+          supported_models: {},
+          vault_available: true,
+          vault_error: null,
+        }),
+        { status: 200 },
+      );
+    }
+    if (path === '/api/v1/memories') {
+      return new Response(JSON.stringify({ memories: [], total: 0 }), { status: 200 });
+    }
+    if (path === '/api/v1/proactive/settings') {
+      return new Response(
+        JSON.stringify({
+          character_id: 'miku_nakano',
+          enabled: true,
+          timezone: 'Asia/Ho_Chi_Minh',
+          quiet_hours_enabled: false,
+          quiet_hours_start: '23:00',
+          quiet_hours_end: '07:00',
+          max_messages_per_day: 3,
+          cooldown_minutes: 60,
+          inactivity_enabled: true,
+          inactivity_minutes: 120,
+          reminders_enabled: true,
+          bedtime_enabled: false,
+          bedtime_time: '23:30',
+          updated_at: '2026-12-27T04:00:00Z',
+        }),
+        { status: 200 },
+      );
+    }
+    if (path === '/api/v1/proactive/reminders') {
+      return new Response(JSON.stringify({ reminders: [], total: 0 }), { status: 200 });
+    }
+    if (path === '/api/v1/proactive/events') {
+      return new Response(
+        JSON.stringify({ character_id: 'miku_nakano', events: [], total: 0 }),
+        { status: 200 },
+      );
+    }
+    if (path === '/api/v1/providers/tts/onnx/bert/status') {
+      return new Response(
+        JSON.stringify({
+          ready: true,
+          state: 'ready',
+          progress_percent: 100,
+          downloaded_bytes: 0,
+          total_bytes: 0,
+          message: 'Ready',
+          error: null,
+        }),
+        { status: 200 },
+      );
     }
     return new Response(JSON.stringify({}), { status: 200 });
   });
@@ -328,5 +390,118 @@ describe('PR #100 — Gentle proactive UX (zero chime/popup for check-ins, dot i
     expect(screen.queryByTestId('dock-stage-unread-dot')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Ký ức' }));
     expect(onSelectTab).toHaveBeenCalledWith('memory');
+  });
+
+  it('forwards memory.updated WS event silently without raising a toast', async () => {
+    const fetchedAudioIds: string[] = [];
+    globalThis.fetch = installFetchStub(fetchedAudioIds) as unknown as typeof fetch;
+    const onMemoryUpdated = vi.fn();
+
+    const { result } = renderHook(() =>
+      useSidecarSession({ enableAudioPlayback: false, onMemoryUpdated }),
+    );
+
+    await waitFor(() => {
+      expect(Pr100FakeWebSocket.instances.length).toBeGreaterThan(0);
+    });
+    const ws = Pr100FakeWebSocket.instances[Pr100FakeWebSocket.instances.length - 1];
+
+    act(() => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: 'evt-mem-upd-1',
+        timestamp: '2026-12-27T11:10:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: null,
+        type: 'memory.updated',
+        payload: {
+          character_id: 'miku_nakano',
+          created_count: 1,
+        },
+      });
+    });
+
+    expect(onMemoryUpdated).toHaveBeenCalledWith({
+      character_id: 'miku_nakano',
+      created_count: 1,
+    });
+    expect(result.current.toastNotice).toBeNull();
+  });
+
+  it('makes clickable FloatingToastBanner navigate on card click without extra buttons, and close button does not navigate', () => {
+    const onClick = vi.fn();
+    const onDismiss = vi.fn();
+
+    const { container } = render(
+      <FloatingToastBanner
+        toastId="rem-toast-1"
+        variant="success"
+        title="Đã tạo nhắc nhở"
+        subtitle="Uống nước"
+        durationMs={5000}
+        onClick={onClick}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    // Only the existing close button (×) should be rendered — no extra action button
+    const buttons = container.querySelectorAll('button');
+    expect(buttons.length).toBe(1);
+    expect(buttons[0]).toHaveAttribute('aria-label', 'Đóng thông báo');
+
+    // Clicking close button calls onDismiss ONLY, NOT onClick
+    fireEvent.click(buttons[0]);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onClick).not.toHaveBeenCalled();
+
+    // Clicking the card itself calls onClick + onDismiss
+    const card = screen.getByRole('status');
+    expect(card.className).toContain('floating-toast--clickable');
+    fireEvent.click(card);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+  });
+
+  it('wires reminder toast click in App to open Cài đặt → Nhắc nhở nhẹ nhàng showing Lời nhắc của bạn', async () => {
+    const { App } = await import('../App');
+    const fetchedAudioIds: string[] = [];
+    globalThis.fetch = installFetchStub(fetchedAudioIds) as unknown as typeof fetch;
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(Pr100FakeWebSocket.instances.length).toBeGreaterThan(0);
+    });
+    const ws = Pr100FakeWebSocket.instances[Pr100FakeWebSocket.instances.length - 1];
+
+    act(() => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: 'evt-rem-create-1',
+        timestamp: '2026-12-27T11:15:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: 'turn-rem-1',
+        type: 'app.action',
+        payload: {
+          action: 'reminder.create',
+          reminder: {
+            id: 'rem-r3-1',
+            title: 'Đứng dậy vươn vai',
+            due_at: '2026-12-27T12:00:00Z',
+            repeat_rule: 'none',
+            status: 'pending',
+          },
+        },
+      });
+    });
+
+    const toastTitle = await screen.findByText('Đã tạo nhắc nhở');
+    const toastCard = toastTitle.closest('.floating-toast');
+    expect(toastCard).not.toBeNull();
+    fireEvent.click(toastCard as Element);
+
+    await waitFor(() => {
+      expect(screen.getByText('Lời nhắc của bạn')).toBeInTheDocument();
+    });
   });
 });

@@ -113,12 +113,10 @@ def _format_user_ref(addressing: UserAddressingProfile | None) -> tuple[str, str
     u_pro = (addr.user_pronoun or "cậu").strip() or "cậu"
     self_ref = (addr.assistant_pronoun or "mình").strip() or "mình"
     raw_name = (addr.user_name or "").strip()
-    if not raw_name:
-        user_ref = u_pro
-    elif raw_name.lower() == u_pro.lower() or raw_name.lower().startswith(f"{u_pro.lower()} "):
+    if raw_name and raw_name.lower().startswith(f"{u_pro.lower()} "):
         user_ref = raw_name
     else:
-        user_ref = f"{u_pro} {raw_name}"
+        user_ref = u_pro
     u_pro_cap = u_pro[:1].upper() + u_pro[1:]
     return user_ref, u_pro, u_pro_cap, self_ref
 
@@ -834,24 +832,35 @@ class ProactiveService:
                 dedupe_delivered = await event_repo.has_delivered_dedupe_key(
                     character_id, dedupe_key
                 )
-                last_delivered = await event_repo.get_last_delivered(character_id)
+                scope_types = ("inactivity",) if trigger_type == "inactivity" else None
+                last_delivered = await event_repo.get_last_delivered(
+                    character_id,
+                    trigger_types=scope_types,
+                )
                 last_delivered_dt: datetime | None = None
                 if last_delivered is not None:
                     try:
                         last_delivered_dt = _parse_iso_utc(last_delivered.created_at)
                     except ValueError:
                         last_delivered_dt = None
-                if provisional_last_delivered_dt is not None and (
-                    last_delivered_dt is None or provisional_last_delivered_dt > last_delivered_dt
+                if (
+                    trigger_type == "inactivity"
+                    and provisional_last_delivered_dt is not None
+                    and (
+                        last_delivered_dt is None
+                        or provisional_last_delivered_dt > last_delivered_dt
+                    )
                 ):
                     last_delivered_dt = provisional_last_delivered_dt
 
-                delivered_today = (
-                    await event_repo.count_delivered_between(
-                        character_id, day_start_iso, day_end_iso
-                    )
-                    + provisional_delivered_today_delta
+                delivered_today = await event_repo.count_delivered_between(
+                    character_id,
+                    day_start_iso,
+                    day_end_iso,
+                    trigger_types=scope_types,
                 )
+                if trigger_type == "inactivity":
+                    delivered_today += provisional_delivered_today_delta
 
                 # ADR-009 / NFR-21 invariant: Policy Engine MUST run BEFORE generation & broadcast.
                 policy_decision = self._policy_engine.evaluate(
@@ -898,8 +907,9 @@ class ProactiveService:
                                 recent_delivered_subtitles=recent_subtitles,
                             )
                         )
-                        provisional_delivered_today_delta += 1
-                        provisional_last_delivered_dt = now_dt
+                        if trigger_type == "inactivity":
+                            provisional_delivered_today_delta += 1
+                            provisional_last_delivered_dt = now_dt
                         return
 
                     if isinstance(self._message_generator, CharacterTemplateMessageGenerator):
@@ -1142,7 +1152,11 @@ class ProactiveService:
                     dedupe_delivered = await event_repo.has_delivered_dedupe_key(
                         character_id, job.dedupe_key
                     )
-                    last_delivered = await event_repo.get_last_delivered(character_id)
+                    scope_types = ("inactivity",) if job.trigger_type == "inactivity" else None
+                    last_delivered = await event_repo.get_last_delivered(
+                        character_id,
+                        trigger_types=scope_types,
+                    )
                     last_delivered_dt = None
                     if last_delivered is not None:
                         try:
@@ -1150,7 +1164,10 @@ class ProactiveService:
                         except ValueError:
                             last_delivered_dt = None
                     delivered_today = await event_repo.count_delivered_between(
-                        character_id, day_start_iso, day_end_iso
+                        character_id,
+                        day_start_iso,
+                        day_end_iso,
+                        trigger_types=scope_types,
                     )
                     recheck = self._policy_engine.evaluate(
                         rule=rule,

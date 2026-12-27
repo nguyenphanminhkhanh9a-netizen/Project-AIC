@@ -70,8 +70,18 @@ def _format_addressing_hint(addressing: UserAddressingProfile) -> str:
     self_ref = (addressing.assistant_pronoun or "mình").strip() or "mình"
     u_name = (addressing.user_name or "").strip()
     if u_name:
-        return f"Call the user '{u_pro} {u_name}' (or '{u_pro}'), refer to yourself as '{self_ref}'."
-    return f"Call the user '{u_pro}', refer to yourself as '{self_ref}'."
+        return (
+            f"In `subtitle_vi`, primarily call the user '{u_pro}' and refer to yourself as '{self_ref}' "
+            f"(only occasionally use '{u_name}'; NEVER mechanically repeat '{u_pro} {u_name}' every time). "
+            f"In `reply_ja`, translate '{u_pro}' and '{self_ref}' into natural Japanese equivalents "
+            "(NEVER leak Vietnamese/Latin words like 'vua', 'anh', 'em') and transliterate "
+            f"'{u_name}' into Katakana if mentioned."
+        )
+    return (
+        f"In `subtitle_vi`, call the user '{u_pro}' and refer to yourself as '{self_ref}'. "
+        f"In `reply_ja`, translate '{u_pro}' and '{self_ref}' into natural Japanese equivalents "
+        "(NEVER leak Vietnamese/Latin words like 'vua', 'anh', 'em')."
+    )
 
 
 class ContextualProactiveGenerator:

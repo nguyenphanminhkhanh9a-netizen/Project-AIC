@@ -250,7 +250,7 @@ describe('SoulEngineSetupModal & Degraded-Mode Notice', () => {
       />,
     );
 
-    expect(screen.getByText('Kích hoạt Giọng nói Có Hồn (DeBERTa ONNX)')).toBeInTheDocument();
+    expect(screen.getByText('Bật Ngữ điệu tự nhiên (DeBERTa ONNX)')).toBeInTheDocument();
     expect(/\p{Extended_Pictographic}/u.test(container.textContent ?? '')).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: /Tải ngay \(Khuyên dùng\)/i }));
@@ -286,7 +286,7 @@ describe('SoulEngineSetupModal & Degraded-Mode Notice', () => {
     const { unmount } = render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('Kích hoạt Giọng nói Có Hồn (DeBERTa ONNX)')).toBeInTheDocument();
+      expect(screen.getByText('Bật Ngữ điệu tự nhiên (DeBERTa ONNX)')).toBeInTheDocument();
     });
     unmount();
 
@@ -347,7 +347,7 @@ describe('SoulEngineSetupModal & Degraded-Mode Notice', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText(/Bộ thổi hồn ngữ điệu tạm ngưng — giọng nói đang chạy ở chế độ cơ bản\./i),
+        screen.getByText(/Ngữ điệu tự nhiên đang tạm ngưng — giọng nói chạy ở chế độ cơ bản\./i),
       ).toBeInTheDocument();
     });
 
@@ -359,7 +359,7 @@ describe('SoulEngineSetupModal & Degraded-Mode Notice', () => {
         'true',
       );
       expect(
-        screen.queryByText(/Bộ thổi hồn ngữ điệu tạm ngưng — giọng nói đang chạy ở chế độ cơ bản\./i),
+        screen.queryByText(/Ngữ điệu tự nhiên đang tạm ngưng — giọng nói chạy ở chế độ cơ bản\./i),
       ).toBeNull();
     });
   });

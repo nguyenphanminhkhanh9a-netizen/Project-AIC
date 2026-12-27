@@ -3296,6 +3296,16 @@ select.settings-input option {
   border-color: rgba(214, 147, 141, 0.36);
 }
 
+.floating-toast--clickable {
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.floating-toast--clickable:hover {
+  border-color: var(--bh-line-bright);
+  background: rgba(16, 22, 36, 0.94);
+}
+
 .floating-toast-body {
   padding: 0;
   gap: 10px;

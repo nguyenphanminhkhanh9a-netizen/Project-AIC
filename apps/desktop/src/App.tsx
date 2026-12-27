@@ -249,6 +249,9 @@ export function App() {
     onAppAction: (payload: AppActionEventPayload) => {
       appActionHandlerRef.current(payload);
     },
+    onMemoryUpdated: (payload: { character_id: string; created_count?: number }) => {
+      memoryUpdatedHandlerRef.current(payload);
+    },
     onProactiveDelivered: (payload: ProactiveMessagePayload) => {
       proactiveDeliveredHandlerRef.current(payload);
     },
@@ -256,6 +259,9 @@ export function App() {
   });
 
   const appActionHandlerRef = useRef<(payload: AppActionEventPayload) => void>(() => {});
+  const memoryUpdatedHandlerRef = useRef<
+    (payload: { character_id: string; created_count?: number }) => void
+  >(() => {});
   const proactiveDeliveredHandlerRef = useRef<(payload: ProactiveMessagePayload) => void>(() => {});
   const dynamicGreetingGetterRef = useRef<
     (charId: string) => ReturnType<typeof pickDynamicGreeting> | null
@@ -270,6 +276,7 @@ export function App() {
   });
   const { selectCustomScene, persistPresetScene } = customSceneState;
   const [scrollToScenesNonce, setScrollToScenesNonce] = useState(0);
+  const [scrollToRemindersNonce, setScrollToRemindersNonce] = useState(0);
 
   const handleSelectPresetScene = useCallback(
     (preset: ScenePresetId) => {
@@ -330,6 +337,16 @@ export function App() {
   const { refresh: refreshMemories } = memoryState;
   const proactiveState = useProactive(connection, currentCharacterId);
   const { refresh: refreshProactive } = proactiveState;
+  memoryUpdatedHandlerRef.current = (payload: { character_id: string; created_count?: number }) => {
+    if (!payload.character_id || payload.character_id === currentCharacterId) {
+      void refreshMemories();
+    }
+  };
+  useEffect(() => {
+    if (activeTab === 'memory') {
+      void refreshMemories();
+    }
+  }, [activeTab, refreshMemories]);
   proactiveDeliveredHandlerRef.current = (payload: ProactiveMessagePayload) => {
     void refreshProactive();
     if (
@@ -352,6 +369,14 @@ export function App() {
     }
     return pickDynamicGreeting(userAddressing.profile, { characterId: charId });
   };
+
+  const handleOpenRemindersSection = useCallback(() => {
+    setSettingsInitialTab('proactive');
+    setSettingsTabNavNonce((n) => n + 1);
+    setScrollToRemindersNonce((n) => n + 1);
+    setActiveTab('settings');
+    setMenuOpen(!isCompactViewport);
+  }, [isCompactViewport]);
 
   appActionHandlerRef.current = (payload: AppActionEventPayload) => {
     if (payload.action === 'scene.switch') {
@@ -377,21 +402,34 @@ export function App() {
     }
     if (payload.action === 'reminder.create') {
       void refreshProactive();
-      notifyPlaceholder('Đã tạo nhắc nhở');
+      notifyPlaceholder({
+        title: 'Đã tạo nhắc nhở',
+        subtitle: payload.reminder?.title || undefined,
+        variant: 'success',
+        onClick: handleOpenRemindersSection,
+      });
       return;
     }
     if (payload.action === 'reminder.update') {
       void refreshProactive();
-      notifyPlaceholder('Đã cập nhật lời nhắc');
+      notifyPlaceholder({
+        title: 'Đã cập nhật lời nhắc',
+        subtitle: payload.reminder?.title || undefined,
+        variant: 'success',
+        onClick: handleOpenRemindersSection,
+      });
       return;
     }
     if (payload.action === 'reminder.delete') {
       void refreshProactive();
-      notifyPlaceholder(
-        payload.deleted_count > 1
-          ? `Đã xoá ${payload.deleted_count} lời nhắc`
-          : 'Đã xoá lời nhắc',
-      );
+      notifyPlaceholder({
+        title:
+          payload.deleted_count > 1
+            ? `Đã xoá ${payload.deleted_count} lời nhắc`
+            : 'Đã xoá lời nhắc',
+        variant: 'info',
+        onClick: handleOpenRemindersSection,
+      });
     }
   };
 
@@ -696,7 +734,7 @@ export function App() {
     const currentReady = providerSettings.onnxBertStatus.ready;
     if (prevBertReadyRef.current === false && currentReady) {
       notifyPlaceholder({
-        title: 'Đã bật Giọng có hồn — sẵn sàng trò chuyện.',
+        title: 'Đã bật Ngữ điệu tự nhiên — sẵn sàng trò chuyện.',
         variant: 'success',
       });
       clearSoulEngineDegraded();
@@ -818,7 +856,8 @@ export function App() {
           variant={toastNotice.variant ?? 'info'}
           title={toastNotice.title}
           subtitle={toastNotice.subtitle}
-          durationMs={4000}
+          durationMs={toastNotice.onClick ? 5000 : 4000}
+          onClick={toastNotice.onClick}
           onDismiss={clearToastMessage}
         />
       )}
@@ -827,7 +866,7 @@ export function App() {
         <div className="soul-degraded-banner" role="status" aria-live="polite">
           <div className="soul-degraded-banner-copy">
             <IconAlert size={15} />
-            <span>Bộ thổi hồn ngữ điệu tạm ngưng — giọng nói đang chạy ở chế độ cơ bản.</span>
+            <span>Ngữ điệu tự nhiên đang tạm ngưng — giọng nói chạy ở chế độ cơ bản.</span>
           </div>
           <div className="soul-degraded-banner-actions">
             <button
@@ -1112,6 +1151,7 @@ export function App() {
             userAddressing={userAddressing}
             initialTab={settingsInitialTab}
             tabNavNonce={settingsTabNavNonce}
+            scrollToRemindersNonce={scrollToRemindersNonce}
             onBackToStage={() => {
               clearMissingKeyError();
               handleSelectTab('stage');

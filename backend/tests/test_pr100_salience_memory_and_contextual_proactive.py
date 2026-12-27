@@ -873,3 +873,276 @@ def test_proactive_evaluate_endpoint_bypasses_startup_grace(
         body = eval_resp.json()
         assert body["delivered_count"] == 1
         assert EventType.PROACTIVE_MESSAGE.value == "proactive.message"
+
+
+# ---------------------------------------------------------------------------
+# 6. Round 3 Polish Tests (inactivity quota scope, memory.updated, addressing, 24h clock)
+# ---------------------------------------------------------------------------
+
+
+def test_inactivity_cooldown_and_daily_cap_ignore_reminders_and_bedtime(
+    tmp_path: Path,
+) -> None:
+    from app.storage.repositories import ProactiveEventRecord, ProactiveEventRepository
+
+    db = DatabaseManager(str(tmp_path / "inact_scope.db"))
+    now = datetime(2026, 12, 27, 4, 0, tzinfo=UTC)  # 11:00 Asia/Ho_Chi_Minh
+    activity_ts = (now - timedelta(hours=3)).isoformat()
+    one_min_ago = (now - timedelta(minutes=1)).isoformat()
+
+    async def scenario() -> None:
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            await CharacterRepository(conn).create(
+                CharacterRecord(id="miku_nakano", display_name="Nakano Miku")
+            )
+            await ConversationRepository(conn).create(
+                ConversationRecord(
+                    id="conv-scope",
+                    character_id="miku_nakano",
+                    title="Scope test",
+                    created_at=activity_ts,
+                    updated_at=activity_ts,
+                )
+            )
+            await MessageRepository(conn).create(
+                MessageRecord(
+                    id="msg-scope",
+                    conversation_id="conv-scope",
+                    role="user",
+                    text="Chào em nhé",
+                    created_at=activity_ts,
+                )
+            )
+            ev_repo = ProactiveEventRepository(conn)
+            await ev_repo.append(
+                ProactiveEventRecord(
+                    id="ev-rem-1",
+                    character_id="miku_nakano",
+                    trigger_type="reminder",
+                    dedupe_key="rem-1",
+                    decision="delivered",
+                    reason_code="allowed",
+                    created_at=one_min_ago,
+                )
+            )
+            await ev_repo.append(
+                ProactiveEventRecord(
+                    id="ev-bed-1",
+                    character_id="miku_nakano",
+                    trigger_type="bedtime",
+                    dedupe_key="bed-1",
+                    decision="delivered",
+                    reason_code="allowed",
+                    created_at=one_min_ago,
+                )
+            )
+
+        service = ProactiveService(db_manager=db)
+        await service.update_settings(
+            "miku_nakano",
+            enabled=True,
+            quiet_hours_enabled=False,
+            inactivity_enabled=True,
+            inactivity_minutes=60,
+            cooldown_minutes=240,
+            max_messages_per_day=1,
+            bedtime_enabled=False,
+        )
+
+        res = await service.evaluate_due_triggers(
+            "miku_nakano",
+            now=now,
+            respect_startup_grace=False,
+        )
+        assert res.delivered_count == 1
+        assert any(
+            o.trigger_type == "inactivity" and o.allowed is True for o in res.outcomes
+        )
+
+    asyncio.run(scenario())
+
+
+def test_salience_runner_broadcasts_memory_updated_only_when_saved(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from app.api.v1.orchestrator_deps import build_orchestrator_from_state
+
+    db = DatabaseManager(str(tmp_path / "mem_evt.db"))
+    hub = SessionHub()
+    broadcasts: list[tuple[str, str, dict[str, Any]]] = []
+    orig_broadcast = hub.broadcast
+
+    async def spy_broadcast(conversation_id: str, envelope: Any) -> int:
+        ev_type = envelope.type.value if hasattr(envelope.type, "value") else str(envelope.type)
+        broadcasts.append((conversation_id, ev_type, dict(envelope.payload)))
+        return await orig_broadcast(conversation_id, envelope)
+
+    hub.broadcast = spy_broadcast  # type: ignore[method-assign]
+
+    class _FakeWS:
+        async def send_json(self, _data: Any) -> None:
+            return None
+
+    class _FakeStrategy:
+        mode = AIAccessMode.BYOK_DIRECT
+
+        async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
+            del request
+            from app.domain.contracts import EmotionState
+
+            turn = AssistantTurn(
+                text="うん、わかったよ。",
+                subtitle_translations={"vi-VN": "Ừ, mình hiểu rồi."},
+                emotion=EmotionState(label="happy", intensity=0.6),
+            )
+            return AIExecutionResult(
+                capability=AICapability.LLM,
+                success=True,
+                data={"assistant_turn": turn.model_dump(mode="json")},
+                route_used=AIAccessMode.BYOK_DIRECT,
+            )
+
+    router = AIAccessRouter()
+    router.register_strategy(_FakeStrategy())  # type: ignore[arg-type]
+    router.set_route(AICapability.LLM, AIAccessMode.BYOK_DIRECT)
+
+    should_return_memory = {"enabled": True}
+
+    async def fake_salience_llm(_sys: str, _usr: str) -> dict[str, Any]:
+        if not should_return_memory["enabled"]:
+            return {"memories": []}
+        return {
+            "memories": [
+                {
+                    "memory_type": "goal",
+                    "memory_key": "jlpt_n2_goal",
+                    "content": "Đang ôn thi JLPT N2 tháng 12",
+                    "importance": 0.92,
+                    "confidence": 0.90,
+                }
+            ]
+        }
+
+    bg_tasks: set[asyncio.Task[Any]] = set()
+    state = SimpleNamespace(
+        db_manager=db,
+        credential_store=InMemoryCredentialStore(),
+        ai_router=router,
+        characters_dir=_repo_characters_dir(),
+        salience_llm_caller=fake_salience_llm,
+        background_tasks=bg_tasks,
+        disable_proactive_tts=True,
+    )
+
+    async def scenario() -> None:
+        await hub.connect("conv-mem-evt", _FakeWS())  # type: ignore[arg-type]
+        orch = await build_orchestrator_from_state(state, hub)
+
+        # Turn 1: saves memory -> emits memory.updated
+        await orch.handle_user_text(
+            "conv-mem-evt",
+            "Anh đang ôn thi JLPT N2 vào tháng 12 năm nay.",
+            character_id="miku_nakano",
+        )
+        if bg_tasks:
+            await asyncio.gather(*list(bg_tasks))
+
+        mem_events = [b for b in broadcasts if b[1] == EventType.MEMORY_UPDATED.value]
+        assert len(mem_events) == 1
+        assert mem_events[0][0] == "conv-mem-evt"
+        assert mem_events[0][2]["character_id"] == "miku_nakano"
+        assert mem_events[0][2]["created_count"] == 1
+
+        # Turn 2: no memory extracted -> NO memory.updated emitted
+        broadcasts.clear()
+        should_return_memory["enabled"] = False
+        await orch.handle_user_text(
+            "conv-mem-evt",
+            "Hôm nay trời mát mẻ và dễ chịu thật sự luôn.",
+            character_id="miku_nakano",
+        )
+        if bg_tasks:
+            await asyncio.gather(*list(bg_tasks))
+
+        assert not any(b[1] == EventType.MEMORY_UPDATED.value for b in broadcasts)
+
+    asyncio.run(scenario())
+
+
+def test_addressing_priority_jp_translation_and_format_user_ref() -> None:
+    from app.orchestrator.prompt_composer import CharacterPersona, PromptComposer
+    from app.proactive.service import _format_user_ref
+
+    persona = CharacterPersona(
+        character_id="miku_nakano",
+        display_name="Nakano Miku",
+        locale="ja-JP",
+        system_prompt_intro="You are Miku.",
+        default_tone="calm_gentle",
+        favorite_topics=("matcha",),
+    )
+    addr = UserAddressingProfile(
+        user_name="Minh",
+        user_pronoun="vua",
+        assistant_pronoun="em",
+        has_configured=True,
+    )
+    prompt = PromptComposer.build_system_instruction(persona, addressing=addr)
+    assert "PRIMARY" in prompt
+    assert "occasionally" in prompt
+    assert "NEVER leak raw Vietnamese or Latin pronoun words" in prompt
+    assert "王様" in prompt
+    assert "Katakana" in prompt
+    assert "'vua'" in prompt and "'em'" in prompt
+
+    user_ref, u_pro, _cap, self_ref = _format_user_ref(addr)
+    assert user_ref == "vua"
+    assert u_pro == "vua"
+    assert self_ref == "em"
+    assert "Minh" not in user_ref
+
+    # Contextual generator prompt carries the same rule
+    captured_sys: list[str] = []
+
+    async def spy_llm(sys_p: str, _usr: str) -> dict[str, Any]:
+        captured_sys.append(sys_p)
+        return {
+            "reply_ja": "王様、少しお休みしましょうね。",
+            "subtitle_vi": "Vua nghỉ một chút nhé.",
+            "emotion": "comforting",
+            "intensity": 0.6,
+        }
+
+    ctx = ContextualProactiveInput(
+        character_id="miku_nakano",
+        character_name="Nakano Miku",
+        persona_intro="Gentle companion.",
+        trigger_type="inactivity",
+        local_time_hhmm="15:00",
+        inactivity_minutes=120,
+        addressing=addr,
+    )
+    gen_res = asyncio.run(ContextualProactiveGenerator(llm_caller=spy_llm).generate(ctx))
+    assert gen_res is not None
+    assert "primarily call the user 'vua'" in captured_sys[0]
+    assert "NEVER leak Vietnamese/Latin words" in captured_sys[0]
+    assert "Katakana" in captured_sys[0]
+
+
+def test_action_registry_includes_24h_ground_truth_clock_directive() -> None:
+    from app.orchestrator.action_registry import AppActionRegistry
+
+    # 2026-12-27 04:02 UTC == 2026-12-27 11:02 Asia/Ho_Chi_Minh (morning / buổi sáng)
+    now_utc = datetime(2026, 12, 27, 4, 2, tzinfo=UTC)
+    directives = AppActionRegistry.build_prompt_directives(
+        timezone_name="Asia/Ho_Chi_Minh",
+        now_utc=now_utc,
+    )
+    assert directives
+    clock_line = directives[0]
+    assert "Current local date & time (ground truth): 2026-12-27 11:02" in clock_line
+    assert "24-hour clock" in clock_line
+    assert "morning / buổi sáng (午前)" in clock_line
