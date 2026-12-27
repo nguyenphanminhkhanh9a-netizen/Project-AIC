@@ -279,10 +279,12 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
     searchQuery.trim().length > 0 ||
     typeFilter !== 'all' ||
     (statusFilter !== 'all' && statusFilter !== 'active');
-  const companionDays = useMemo(
-    () => computeCompanionDays(memories, totalTurns),
-    [memories, totalTurns],
-  );
+  const companionDays = useMemo(() => {
+    if (typeof relationshipProfile?.companion_days === 'number') {
+      return relationshipProfile.companion_days;
+    }
+    return computeCompanionDays(memories, totalTurns);
+  }, [relationshipProfile?.companion_days, memories, totalTurns]);
 
   const filteredMemories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -302,7 +304,15 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
     }> = [];
     const indexByKey = new Map<string, number>();
 
-    for (const item of filteredMemories) {
+    const sortedChronologically = [...filteredMemories].sort((a, b) => {
+      const ta = new Date(a.created_at || a.updated_at).getTime();
+      const tb = new Date(b.created_at || b.updated_at).getTime();
+      const safeA = Number.isFinite(ta) ? ta : -Infinity;
+      const safeB = Number.isFinite(tb) ? tb : -Infinity;
+      return safeB - safeA;
+    });
+
+    for (const item of sortedChronologically) {
       const info = getTimelineGroupInfo(item.created_at || item.updated_at, now);
       const existingIdx = indexByKey.get(info.key);
       if (existingIdx !== undefined) {

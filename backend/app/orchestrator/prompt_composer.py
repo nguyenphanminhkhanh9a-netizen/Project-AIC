@@ -168,6 +168,7 @@ class PromptComposer:
         extra_directives: Sequence[str] | None = None,
         addressing: UserAddressingProfile | None = None,
         action_directives: Sequence[str] | None = None,
+        tools_enabled: bool = False,
     ) -> str:
         """Combine immutable character persona with structured bilingual JSON output rules."""
         topics_line = (
@@ -175,14 +176,20 @@ class PromptComposer:
             if persona.favorite_topics
             else ""
         )
+        contract_header = (
+            "Response Output Contract (single raw `{ ... }` object only, no markdown fences, no extra prose):\n"
+            '- Output keys strictly in this order inside `{ ... }`: "emotion", "intensity", "reply_ja", "subtitle_vi" (and optional "music_action", "actions") so voice synthesis can begin immediately.\n'
+            if tools_enabled
+            else "Response Output Contract (STRICT JSON ONLY):\n"
+            '- Output JSON keys strictly in this order: "emotion", "intensity", "reply_ja", "subtitle_vi" (and optional "music_action", "actions") so voice synthesis can begin immediately.\n'
+        )
         base = (
             f"{persona.system_prompt_intro}\n"
             f"Default tone: {persona.default_tone}. {topics_line}\n\n"
-            "Response Output Contract (STRICT JSON ONLY):\n"
-            '- Output JSON keys strictly in this order: "emotion", "intensity", "reply_ja", "subtitle_vi" (and optional "music_action", "actions") so voice synthesis can begin immediately.\n'
+            f"{contract_header}"
             "- Always reply in character as Japanese-first (`ja-JP`) in `reply_ja`.\n"
             "- Strict content parity: `reply_ja` and `subtitle_vi` MUST express the SAME complete answer and details — NEVER put the real answer only in `subtitle_vi` while writing a short evasive or filler `reply_ja` (such as 「えっと…ちょっと考えてみますね。」).\n"
-            "- Write `reply_ja` strictly in natural Japanese (Hiragana/Katakana/Kanji) — NEVER leave raw English Latin letters or unaccented Vietnamese in `reply_ja`. When the user asks you to speak English words or sentences, or when mentioning English song titles/artists, speak the ENTIRE English part in `reply_ja` using natural Japanese Katakana pronunciation separated by spaces (e.g. 'Under your spell' -> 「アンダー ユア スペル」; NO middle dots `・`, NO raw Latin letters) and omit technical suffixes like '(slowed + reverb)', '[Official MV]', '(Lyrics)' when speaking aloud. When mentioning Vietnamese reminder titles or user notes, translate their meaning naturally into Japanese in `reply_ja` while keeping the exact Vietnamese titles verbatim in `subtitle_vi`.\n"
+            "- Write `reply_ja` strictly in natural Japanese (Hiragana/Katakana/Kanji) — NEVER leave raw English Latin letters or unaccented Vietnamese in `reply_ja`. When the user asks you to speak English words or sentences, or when mentioning English song titles/artists, speak the ENTIRE English part in `reply_ja` using natural Japanese Katakana pronunciation separated by spaces (e.g. 'Under your spell' -> 「アンダー ユア スペル」; NO middle dots `・`, NO raw Latin letters) and omit technical suffixes like '(slowed + reverb)', '[Official MV]', '(Lyrics)' when speaking aloud. When mentioning Vietnamese scene names, outfit labels, reminder titles, or user notes, translate their meaning naturally into Japanese in `reply_ja` while keeping the exact Vietnamese names/titles verbatim in `subtitle_vi`.\n"
             "- Keep original English/Vietnamese words, song titles, artist names, and character proper names (Romaji/original form such as Ichika, Nino, Miku, Yotsuba, Itsuki) readable in `subtitle_vi` with natural, expressive Vietnamese translation — NEVER translate Kanji character names literally into Vietnamese (e.g. NEVER 'Một Hoa, Hai Na, Ngũ Tử, Tứ Lá').\n"
             "- For `reply_ja`, start with a short, natural opening sentence (~8-15 Japanese characters) before elaborating in subsequent sentences.\n"
             "- Match vocal expression in reply_ja subtly to the chosen emotion when natural (e.g., happy: warm/lively endings or light 'ふふっ'; shy: gentle hesitation 'えっと…'/'あの…'; pout: playful 'もうっ…'; comforting: soft, reassuring tone; sad: quiet, wistful tone; surprised: brief 'えっ！'/'わっ'; thinking: thoughtful 'うーん…'/'なるほど'; angry: firm, slightly sharp tone) without overusing interjections.\n"
@@ -194,8 +201,9 @@ class PromptComposer:
         if not memories:
             result = base
         else:
+            mem_cap = 4 if tools_enabled else 6
             memory_lines: list[str] = []
-            for mem in list(memories)[:6]:
+            for mem in list(memories)[:mem_cap]:
                 if mem.status != "active" or mem.sensitivity != "non_sensitive":
                     continue
                 sanitized_content = " ".join(mem.content.split())[:240].strip()
@@ -237,6 +245,7 @@ class PromptComposer:
                 f"- Data labels: {name_part}; user_pronoun={addressing.user_pronoun!r}; assistant_pronoun={addressing.assistant_pronoun!r}.\n"
                 f"- Primary vs secondary rule: '{addressing.user_pronoun}' is the PRIMARY way to address the user (~85-90% of turns).{occasional_name_vi}\n"
                 f"- In `subtitle_vi`, ALWAYS address the user as '{addressing.user_pronoun}' and refer to yourself as '{addressing.assistant_pronoun}' — NEVER drift back to generic pronouns like 'bạn' or 'cậu' unless `user_pronoun` itself is that word.\n"
+                f"- When the user asks how you address them or how you refer to yourself (e.g. 'Em đang xưng hô với anh thế nào?', 'Còn em tự xưng là gì?'), state clearly in `subtitle_vi` that you call them '{addressing.user_pronoun}' and refer to yourself as '{addressing.assistant_pronoun}' — NEVER put raw Japanese words like 'あなた' or '君' in `subtitle_vi`, and NEVER confuse 'tự xưng là gì' (your self-pronoun) with your character name.\n"
                 "- In `reply_ja`, NEVER leak raw Vietnamese or Latin pronoun words (such as 'vua', 'anh', 'em', 'sếp'). Always translate `user_pronoun` and `assistant_pronoun` into natural Japanese equivalents matching their meaning and nuance (e.g., anh/em -> あなた/君 & 私; cậu/mình -> 君 & 私; titled roles like vua -> 王様, chủ nhân -> ご主人様, đàn anh/sếp -> 先輩). For actual proper names in `user_name` (e.g. Minh, Khánh), do NOT translate meaning — transliterate them into natural Katakana (e.g. ミン, カイン) with an honorific matching the style below when occasionally mentioned.\n"
                 f"- In `reply_ja`, {honorific_hint}"
             )
@@ -244,7 +253,19 @@ class PromptComposer:
         clean_actions = [
             f"- {a.strip()}" for a in (action_directives or ()) if isinstance(a, str) and a.strip()
         ]
-        if clean_actions:
+        if tools_enabled:
+            result = (
+                f"{result}\n\n[Native App Tools]\n"
+                "- Normal conversation or current-time questions: answer directly in 1 turn with 0 tool calls.\n"
+                "- To look up or control Stage, Wardrobe, Scenes, Music, Settings, Addressing, Journey, Reminders, or Memories, call the matching tool (`get_app_state`, `search_memories`, `manage_memory`, `get_reminders`, `manage_reminder`, `control_app`) — NEVER guess or fabricate lists, IDs, or counts.\n"
+                "- When asked how long you have known each other, how many times you have talked, or what you remember about the user: ALWAYS call `get_app_state(section='journey')` and `search_memories()` (with NO `query`) — NEVER guess 'vài ngày' or repeat your own persona traits.\n"
+                "- When asked to remember, edit, or forget a memory: ALWAYS call `manage_memory` (using keywords in the user's original language or exact `memory_id`), and NEVER claim a memory was saved, updated, or forgotten unless the tool returned `ok: true`.\n"
+                "- When the user asks broadly what you remember about them, call `search_memories`, summarize 6-8 highlights, and mention `remaining_count` if more exist (offering to filter by category or continue).\n"
+                "- After tool calls finish, output ONLY the final `{ ... }` response object as plain assistant text."
+            )
+            if clean_actions:
+                result = f"{result}\n\n[Ground Truth Clock]\n" + "\n".join(clean_actions)
+        elif clean_actions:
             result = f"{result}\n\n[App Actions Registry]\n" + "\n".join(clean_actions)
         return result
 
@@ -261,10 +282,18 @@ class PromptComposer:
         for msg in recent:
             if not msg.text or not msg.text.strip():
                 continue
+            text_val = msg.text.strip()
+            if msg.role == "assistant":
+                meta = msg.metadata_json if isinstance(msg.metadata_json, dict) else {}
+                raw_sub = meta.get("subtitle_vi")
+                if isinstance(raw_sub, str):
+                    sub_vi = raw_sub.strip()
+                    if sub_vi and sub_vi != text_val:
+                        text_val = f"{text_val} (vi: {sub_vi})"
             context.append(
                 {
                     "role": msg.role,
-                    "text": msg.text,
+                    "text": text_val,
                 }
             )
         return context

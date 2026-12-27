@@ -508,6 +508,7 @@ export interface RelationshipProfilePublic {
   bond_level: number;
   bond_xp: number;
   total_turns: number;
+  companion_days?: number;
   preferred_topics: string[];
   memory_enabled: boolean;
   version: number;
@@ -1058,4 +1059,12 @@ export type AppActionEventPayload =
       deleted_count: number;
       reminder_ids: string[];
       titles: string[];
+    }
+  | {
+      action: 'memory.create' | 'memory.update' | 'memory.delete';
+      memory: {
+        id: string;
+        content: string;
+        memory_type: M4MemoryType;
+      };
     };
