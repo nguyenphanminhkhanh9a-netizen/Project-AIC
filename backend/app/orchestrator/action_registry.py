@@ -426,13 +426,13 @@ class AppActionRegistry:
             '`reminder.delete`: {"type":"reminder.delete","params":{"reminder_id":"<id>"}} (or `title_query`, `scope:"completed"`, or `scope:"all"` only if explicitly asked).'
         )
         lines.append(
-            '`memory.create` (explicit request to REMEMBER/save a personal fact, preference, goal, routine, or relationship): {"type":"memory.create","params":{"memory_type":"fact|preference|goal|routine|relationship","content":"...","importance":0.85}}.'
+            '`memory.create` (REMEMBER/save personal fact/preference/goal/routine, e.g. "remember..."/"Nhớ giúp..."): {"type":"memory.create","params":{"memory_type":"fact|preference|goal|routine|relationship","content":"...","importance":0.85}}.'
         )
         lines.append(
             '`memory.update` (explicit request to EDIT an existing memory): {"type":"memory.update","params":{"memory_id":"<id>","content":"..."}} (or `query` in user language).'
         )
         lines.append(
-            '`memory.delete` (explicit request to FORGET/delete ONE specific memory; never bulk delete): {"type":"memory.delete","params":{"memory_id":"<id>"}} (or `query` in user language).'
+            '`memory.delete` (FORGET/delete ONE specific memory, e.g. "forget..."/"Quên chuyện..."; NEVER use memory.create; no bulk delete): {"type":"memory.delete","params":{"memory_id":"<internal_id>"}} (or `query`).'
         )
         return lines
 
