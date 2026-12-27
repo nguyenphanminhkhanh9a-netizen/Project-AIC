@@ -467,6 +467,7 @@ class GeminiLLMProvider:
                                 "assistant_pronoun": {"type": "STRING", "nullable": True},
                                 "title": {"type": "STRING", "nullable": True},
                                 "due_at": {"type": "STRING", "nullable": True},
+                                "delay_seconds": {"type": "INTEGER", "nullable": True},
                                 "delay_minutes": {"type": "INTEGER", "nullable": True},
                                 "repeat_rule": {
                                     "type": "STRING",

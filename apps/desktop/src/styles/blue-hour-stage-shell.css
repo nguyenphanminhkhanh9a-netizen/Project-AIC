@@ -854,8 +854,29 @@
   padding: 78px 56px 52px 324px;
 }
 
-.proactive-notice-banner {
-  left: 24px;
+.proactive-notice-banner,
+.stage-workspace--messenger .proactive-notice-banner {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: min(480px, calc(100vw - 280px));
+  max-width: 480px;
+  z-index: 45;
+  padding: 12px 16px;
+  border-radius: 12px;
+}
+
+@media (max-width: 960px) {
+  .proactive-notice-banner,
+  .stage-workspace--messenger .proactive-notice-banner {
+    top: 102px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(480px, calc(100vw - 32px));
+  }
 }
 
 @media (max-width: 1180px) {
@@ -871,8 +892,7 @@
     padding: 104px 28px 40px 28px;
   }
   .stage-subtitle-strip.bh-film-stage--chat-open,
-  .stage-workspace--messenger .character-stage-slot,
-  .proactive-notice-banner {
+  .stage-workspace--messenger .character-stage-slot {
     left: 16px;
   }
 }

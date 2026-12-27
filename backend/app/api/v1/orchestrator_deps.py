@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -19,9 +20,20 @@ from app.proactive.service import ProactiveService
 from app.providers.byok_strategy import ByokDirectStrategy
 from app.providers.llm_routing import resolve_llm_execution_plan
 from app.providers.local_strategy import LocalAccessStrategy
+from app.providers.onnx_jp_bert import (
+    OnnxJapaneseDebertaEngine,
+    default_managed_deberta_dir,
+)
+from app.providers.onnx_sbv2_tts import (
+    OnnxStyleBertVits2TTSProvider,
+    infer_onnx_prosody_mode,
+    inspect_onnx_voice_pack,
+    is_japanese_phonemizer_installed,
+)
 from app.providers.silero_vad import SileroVadSpeechGate, get_default_silero_speech_gate
 from app.providers.stt_audio_enhancer import enhance_wav_for_stt
 from app.providers.stt_noise_filter import is_likely_assistant_self_echo
+from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager, db_manager, ensure_db_migrated
 from app.storage.repositories import ProviderProfileRepository
 from app.storage.scene_store import SceneStore
@@ -121,15 +133,149 @@ def get_proactive_service_from_state(
     active_hub = getattr(state, "session_hub", None)
     resolved_hub = active_hub if isinstance(active_hub, SessionHub) else None
 
+    async def _synthesize_proactive_tts(
+        character_id: str,
+        text_ja: str,
+        emotion: str,
+        intensity: float,
+    ) -> str | None:
+        if getattr(state, "disable_proactive_tts", False):
+            return None
+        override = getattr(state, "proactive_tts_synthesizer", None)
+        if callable(override):
+            result = await override(character_id, text_ja, emotion, intensity)
+            return str(result) if result else None
+
+        clean_text = text_ja.strip()
+        if not clean_text:
+            return None
+
+        async with resolved_db.get_connection() as conn:
+            await ensure_db_migrated(resolved_db, conn)
+            profile = await ProviderProfileRepository(conn).get("tts_onnx_default")
+        if (
+            profile is None
+            or profile.capability != AICapability.TTS.value
+            or profile.provider != "onnx_sbv2"
+        ):
+            return None
+        extra = profile.extra_config_json or {}
+        if not bool(extra.get("tts_enabled", True)):
+            return None
+
+        # Read runtime caches/engines dynamically because boot warmup runs asynchronously.
+        audio_store = getattr(state, "audio_store", None)
+        if not isinstance(audio_store, EphemeralAudioStore):
+            audio_store = EphemeralAudioStore()
+            state.audio_store = audio_store
+
+        onnx_tts_cache = getattr(state, "onnx_tts_cache", None)
+        if not isinstance(onnx_tts_cache, dict):
+            onnx_tts_cache = {}
+            state.onnx_tts_cache = onnx_tts_cache
+
+        chars_override = getattr(state, "characters_dir", None)
+        characters_dir = (
+            Path(chars_override) if chars_override is not None else resolve_characters_dir()
+        )
+        raw_pack_dir = extra.get("voice_pack_dir")
+        effective_ext_dir = (
+            str(raw_pack_dir).strip() if isinstance(raw_pack_dir, str) else ""
+        ) or None
+        imported_voice_dir = CustomAssetStore().root_dir / character_id / "onnx_voice"
+
+        raw_bert_dir = extra.get("bert_model_dir")
+        bert_model_dir = (
+            str(raw_bert_dir).strip() if isinstance(raw_bert_dir, str) else ""
+        ) or None
+        soul_engine_enabled = bool(extra.get("soul_engine_enabled", True))
+        raw_bert_engine = getattr(state, "onnx_bert_engine", None)
+        bert_engine = (
+            raw_bert_engine if isinstance(raw_bert_engine, OnnxJapaneseDebertaEngine) else None
+        )
+        if bert_engine is not None:
+            bert_engine.configure_dir(
+                external_dir=bert_model_dir,
+                managed_dir=default_managed_deberta_dir(),
+            )
+
+        provider = onnx_tts_cache.get(character_id)
+        if provider is not None and provider.voice_pack_dir != effective_ext_dir:
+            provider.unload()
+            provider = None
+        if provider is None:
+            custom_phonemizer = getattr(state, "onnx_phonemizer", None)
+            phonemizer_override = (
+                True
+                if custom_phonemizer is not None
+                else getattr(state, "onnx_phonemizer_installed_override", None)
+            )
+            if (
+                custom_phonemizer is None
+                and phonemizer_override is None
+                and not is_japanese_phonemizer_installed()
+            ):
+                return None
+            inspection = await asyncio.to_thread(
+                inspect_onnx_voice_pack,
+                characters_dir,
+                character_id,
+                voice_pack_dir=effective_ext_dir,
+                imported_voice_dir=imported_voice_dir,
+                phonemizer_installed_override=phonemizer_override,
+            )
+            if not inspection.ready:
+                return None
+            provider = OnnxStyleBertVits2TTSProvider(
+                characters_dir=characters_dir,
+                character_id=character_id,
+                voice_pack_dir=effective_ext_dir,
+                imported_voice_dir=imported_voice_dir,
+                session_factory=getattr(state, "onnx_session_factory", None),
+                phonemizer=custom_phonemizer,
+                bert_engine=bert_engine,
+                soul_engine_enabled=soul_engine_enabled,
+                owns_bert_engine=False,
+            )
+            onnx_tts_cache[character_id] = provider
+        elif hasattr(provider, "configure_soul_engine"):
+            provider.configure_soul_engine(
+                bert_engine=bert_engine,
+                soul_engine_enabled=soul_engine_enabled,
+            )
+
+        def _read_optional_float(key: str) -> float | None:
+            val = extra.get(key)
+            return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
+
+        emotion_prosody_enabled = bool(extra.get("emotion_prosody_enabled", True))
+        prosody_mode = infer_onnx_prosody_mode(extra)
+        audio_bytes = await provider.synthesize(
+            clean_text,
+            "miku_ja_default",
+            emotion=emotion,
+            intensity=intensity,
+            prosody_mode=prosody_mode,
+            length_scale=_read_optional_float("length_scale") if prosody_mode == "custom" else None,
+            sdp_ratio=_read_optional_float("sdp_ratio") if prosody_mode == "custom" else None,
+            noise_scale=_read_optional_float("noise_scale") if prosody_mode == "custom" else None,
+            noise_scale_w=_read_optional_float("noise_scale_w") if prosody_mode == "custom" else None,
+            emotion_prosody_enabled=emotion_prosody_enabled,
+        )
+        return audio_store.put(audio_bytes, mime_type=provider.mime_type)
+
     existing = getattr(state, "proactive_service", None)
     if isinstance(existing, ProactiveService) and existing._db_manager is resolved_db:
         if resolved_hub is not None and existing._session_hub is not resolved_hub:
             existing.set_session_hub(resolved_hub)
+        if existing._tts_synthesizer is None:
+            existing.set_tts_synthesizer(_synthesize_proactive_tts)
         return existing
 
     service = ProactiveService(
         db_manager=resolved_db,
         session_hub=resolved_hub,
+        tts_synthesizer=_synthesize_proactive_tts,
     )
     state.proactive_service = service
     return service

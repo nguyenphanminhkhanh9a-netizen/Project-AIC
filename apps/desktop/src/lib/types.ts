@@ -581,6 +581,7 @@ export interface ProactiveSettingsPublic {
   character_id: string;
   enabled: boolean;
   timezone: string;
+  quiet_hours_enabled?: boolean;
   quiet_hours_start: string;
   quiet_hours_end: string;
   max_messages_per_day: number;
@@ -597,6 +598,7 @@ export interface UpdateProactiveSettingsRequest {
   character_id?: string;
   enabled?: boolean;
   timezone?: string;
+  quiet_hours_enabled?: boolean;
   quiet_hours_start?: string;
   quiet_hours_end?: string;
   max_messages_per_day?: number;
@@ -700,6 +702,7 @@ export interface ProactiveMessagePayload {
   subtitle_vi: string;
   emotion: string;
   intensity: number;
+  audio_id?: string | null;
 }
 
 export interface ActiveProactiveNotice {
@@ -711,6 +714,7 @@ export interface ActiveProactiveNotice {
   subtitle_vi: string;
   emotion: EmotionKey;
   intensity: number;
+  audio_id?: string | null;
 }
 
 export type OnnxProsodyMode = 'auto' | 'custom';

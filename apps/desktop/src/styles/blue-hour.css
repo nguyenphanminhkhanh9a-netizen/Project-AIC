@@ -3399,18 +3399,6 @@ select.settings-input option {
   color: var(--status-error);
 }
 
-.proactive-notice-banner {
-  position: fixed;
-  top: 64px;
-  left: 196px;
-  right: 24px;
-  z-index: 38;
-}
-
-.stage-workspace--messenger .proactive-notice-banner {
-  right: calc(var(--messenger-width, 388px) + 28px);
-}
-
 .overlay-context-menu {
   border-radius: var(--radius-md);
   background: rgba(7, 11, 18, 0.90);
@@ -3465,8 +3453,7 @@ select.settings-input option {
     top: auto;
   }
   .stage-subtitle-strip.bh-film-stage--chat-open,
-  .stage-workspace--messenger .character-stage-slot,
-  .proactive-notice-banner {
+  .stage-workspace--messenger .character-stage-slot {
     left: 164px;
   }
 }

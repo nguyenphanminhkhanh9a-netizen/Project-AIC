@@ -49,6 +49,7 @@ class ProactiveSettingsPublic(BaseModel):
     character_id: str
     enabled: bool
     timezone: str
+    quiet_hours_enabled: bool = True
     quiet_hours_start: str
     quiet_hours_end: str
     max_messages_per_day: int
@@ -67,6 +68,7 @@ class UpdateProactiveSettingsRequest(BaseModel):
     character_id: str = Field(default="miku_nakano", pattern=_CHARACTER_ID_PATTERN)
     enabled: bool | None = None
     timezone: str | None = None
+    quiet_hours_enabled: bool | None = None
     quiet_hours_start: str | None = None
     quiet_hours_end: str | None = None
     max_messages_per_day: int | None = Field(default=None, ge=0)
@@ -235,6 +237,7 @@ def _to_settings_public(record: ProactiveRuleRecord) -> ProactiveSettingsPublic:
         character_id=record.character_id,
         enabled=record.enabled,
         timezone=record.timezone,
+        quiet_hours_enabled=record.quiet_hours_enabled,
         quiet_hours_start=record.quiet_hours_start,
         quiet_hours_end=record.quiet_hours_end,
         max_messages_per_day=record.max_messages_per_day,
@@ -347,6 +350,7 @@ async def update_proactive_settings(
         character_id=payload.character_id,
         enabled=payload.enabled,
         timezone=payload.timezone,
+        quiet_hours_enabled=payload.quiet_hours_enabled,
         quiet_hours_start=payload.quiet_hours_start,
         quiet_hours_end=payload.quiet_hours_end,
         max_messages_per_day=payload.max_messages_per_day,

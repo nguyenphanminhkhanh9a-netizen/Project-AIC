@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { CreateReminderInput } from '../hooks/useProactive';
 import type {
   ProactiveDecisionKind,
@@ -142,6 +142,9 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
   const [inactivityMinutes, setInactivityMinutes] = useState<number>(
     settings?.inactivity_minutes ?? 120,
   );
+  const [quietHoursEnabled, setQuietHoursEnabled] = useState<boolean>(
+    settings?.quiet_hours_enabled ?? true,
+  );
   const [quietHoursStart, setQuietHoursStart] = useState<string>(
     settings?.quiet_hours_start ?? '23:00',
   );
@@ -167,6 +170,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
   const [newRepeatRule, setNewRepeatRule] = useState<RepeatRule>('none');
   const [dismissedError, setDismissedError] = useState<string | null>(null);
   const [dismissedFeedback, setDismissedFeedback] = useState<string | null>(null);
+  const focusedFieldRef = useRef<string | null>(null);
 
   useEffect(() => {
     setDismissedError(null);
@@ -182,35 +186,51 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
       setInactivityEnabled(true);
       setRemindersEnabled(true);
       setBedtimeEnabled(true);
-      setInactivityMinutes(120);
-      setQuietHoursStart('23:00');
-      setQuietHoursEnd('07:00');
-      setTimezone('Asia/Ho_Chi_Minh');
-      setBedtimeTime('23:30');
-      setCooldownMinutes(60);
-      setMaxMessagesPerDay(3);
+      setQuietHoursEnabled(true);
+      if (focusedFieldRef.current !== 'inactivityMinutes') setInactivityMinutes(120);
+      if (focusedFieldRef.current !== 'quietHoursStart') setQuietHoursStart('23:00');
+      if (focusedFieldRef.current !== 'quietHoursEnd') setQuietHoursEnd('07:00');
+      if (focusedFieldRef.current !== 'timezone') setTimezone('Asia/Ho_Chi_Minh');
+      if (focusedFieldRef.current !== 'bedtimeTime') setBedtimeTime('23:30');
+      if (focusedFieldRef.current !== 'cooldownMinutes') setCooldownMinutes(60);
+      if (focusedFieldRef.current !== 'maxMessagesPerDay') setMaxMessagesPerDay(3);
       return;
     }
     setEnabled(settings.enabled);
     setInactivityEnabled(settings.inactivity_enabled);
     setRemindersEnabled(settings.reminders_enabled);
     setBedtimeEnabled(settings.bedtime_enabled);
-    setInactivityMinutes(settings.inactivity_minutes);
-    setQuietHoursStart(settings.quiet_hours_start);
-    setQuietHoursEnd(settings.quiet_hours_end);
-    setTimezone(settings.timezone);
-    setBedtimeTime(settings.bedtime_time);
-    setCooldownMinutes(settings.cooldown_minutes);
-    setMaxMessagesPerDay(settings.max_messages_per_day);
+    setQuietHoursEnabled(settings.quiet_hours_enabled ?? true);
+    if (focusedFieldRef.current !== 'inactivityMinutes') {
+      setInactivityMinutes(settings.inactivity_minutes);
+    }
+    if (focusedFieldRef.current !== 'quietHoursStart') {
+      setQuietHoursStart(settings.quiet_hours_start);
+    }
+    if (focusedFieldRef.current !== 'quietHoursEnd') {
+      setQuietHoursEnd(settings.quiet_hours_end);
+    }
+    if (focusedFieldRef.current !== 'timezone') {
+      setTimezone(settings.timezone);
+    }
+    if (focusedFieldRef.current !== 'bedtimeTime') {
+      setBedtimeTime(settings.bedtime_time);
+    }
+    if (focusedFieldRef.current !== 'cooldownMinutes') {
+      setCooldownMinutes(settings.cooldown_minutes);
+    }
+    if (focusedFieldRef.current !== 'maxMessagesPerDay') {
+      setMaxMessagesPerDay(settings.max_messages_per_day);
+    }
   }, [settings]);
 
-  const handleSaveSettingsSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    void onSaveSettings({
+  const commitSettings = (overrides: Partial<UpdateProactiveSettingsRequest> = {}) => {
+    const patch: UpdateProactiveSettingsRequest = {
       enabled,
       inactivity_enabled: inactivityEnabled,
       reminders_enabled: remindersEnabled,
       bedtime_enabled: bedtimeEnabled,
+      quiet_hours_enabled: quietHoursEnabled,
       inactivity_minutes: Math.max(1, Math.round(inactivityMinutes)),
       quiet_hours_start: quietHoursStart.trim(),
       quiet_hours_end: quietHoursEnd.trim(),
@@ -218,7 +238,20 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
       bedtime_time: bedtimeTime.trim(),
       cooldown_minutes: Math.max(0, Math.round(cooldownMinutes)),
       max_messages_per_day: Math.max(0, Math.round(maxMessagesPerDay)),
-    });
+      ...overrides,
+    };
+    void onSaveSettings(patch);
+  };
+
+  const handleFieldKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.currentTarget.blur();
+    }
+  };
+
+  const handleSaveSettingsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
   };
 
   const handleCreateReminderSubmit = async (e: React.FormEvent) => {
@@ -277,7 +310,11 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               className="bh-switch-input"
               checked={enabled}
               disabled={isSaving}
-              onChange={(e) => setEnabled(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setEnabled(next);
+                commitSettings({ enabled: next });
+              }}
             />
           </div>
         </div>
@@ -285,7 +322,9 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
         <div className="bh-setting-row">
           <div className="bh-setting-row-copy">
             <span className="bh-setting-row-title">Giờ yên tĩnh</span>
-            <span className="bh-setting-row-sub">Không làm phiền trong khoảng giờ này</span>
+            <span className="bh-setting-row-sub">
+              Chỉ áp dụng cho hỏi thăm tự động; lời nhắc hẹn giờ luôn hoạt động
+            </span>
           </div>
           <div className="bh-setting-row-control">
             <input
@@ -293,7 +332,20 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               aria-label="Giờ yên tĩnh bắt đầu"
               className="bh-inline-input"
               value={quietHoursStart}
+              disabled={!quietHoursEnabled || isSaving}
+              onFocus={() => {
+                focusedFieldRef.current = 'quietHoursStart';
+              }}
+              onKeyDown={handleFieldKeyDown}
               onChange={(e) => setQuietHoursStart(e.target.value)}
+              onBlur={() => {
+                focusedFieldRef.current = null;
+                const trimmed = quietHoursStart.trim();
+                if (!trimmed || (settings && trimmed === settings.quiet_hours_start)) {
+                  return;
+                }
+                commitSettings({ quiet_hours_start: trimmed });
+              }}
             />
             <span className="bh-inline-sep">—</span>
             <input
@@ -301,7 +353,34 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               aria-label="Giờ yên tĩnh kết thúc"
               className="bh-inline-input"
               value={quietHoursEnd}
+              disabled={!quietHoursEnabled || isSaving}
+              onFocus={() => {
+                focusedFieldRef.current = 'quietHoursEnd';
+              }}
+              onKeyDown={handleFieldKeyDown}
               onChange={(e) => setQuietHoursEnd(e.target.value)}
+              onBlur={() => {
+                focusedFieldRef.current = null;
+                const trimmed = quietHoursEnd.trim();
+                if (!trimmed || (settings && trimmed === settings.quiet_hours_end)) {
+                  return;
+                }
+                commitSettings({ quiet_hours_end: trimmed });
+              }}
+            />
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={quietHoursEnabled}
+              aria-label="Bật giờ yên tĩnh"
+              className="bh-switch-input"
+              checked={quietHoursEnabled}
+              disabled={isSaving}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setQuietHoursEnabled(next);
+                commitSettings({ quiet_hours_enabled: next });
+              }}
             />
           </div>
         </div>
@@ -318,7 +397,20 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 aria-label="Giờ đi ngủ"
                 className="bh-inline-input"
                 value={bedtimeTime}
+                disabled={isSaving}
+                onFocus={() => {
+                  focusedFieldRef.current = 'bedtimeTime';
+                }}
+                onKeyDown={handleFieldKeyDown}
                 onChange={(e) => setBedtimeTime(e.target.value)}
+                onBlur={() => {
+                  focusedFieldRef.current = null;
+                  const trimmed = bedtimeTime.trim();
+                  if (!trimmed || (settings && trimmed === settings.bedtime_time)) {
+                    return;
+                  }
+                  commitSettings({ bedtime_time: trimmed });
+                }}
               />
             )}
             <input
@@ -329,7 +421,11 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               className="bh-switch-input"
               checked={bedtimeEnabled}
               disabled={isSaving}
-              onChange={(e) => setBedtimeEnabled(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setBedtimeEnabled(next);
+                commitSettings({ bedtime_enabled: next });
+              }}
             />
           </div>
         </div>
@@ -347,11 +443,24 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               className="bh-inline-input bh-inline-input--sm"
               min={1}
               value={inactivityMinutes}
+              disabled={isSaving}
+              onFocus={() => {
+                focusedFieldRef.current = 'inactivityMinutes';
+              }}
+              onKeyDown={handleFieldKeyDown}
               onChange={(e) => {
                 const parsed = Number(e.target.value);
                 if (!Number.isNaN(parsed)) {
                   setInactivityMinutes(parsed);
                 }
+              }}
+              onBlur={() => {
+                focusedFieldRef.current = null;
+                const next = Math.max(1, Math.round(inactivityMinutes));
+                if (settings && next === settings.inactivity_minutes) {
+                  return;
+                }
+                commitSettings({ inactivity_minutes: next });
               }}
             />
             <span className="bh-inline-unit">phút</span>
@@ -363,7 +472,11 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               className="bh-switch-input"
               checked={inactivityEnabled}
               disabled={isSaving}
-              onChange={(e) => setInactivityEnabled(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setInactivityEnabled(next);
+                commitSettings({ inactivity_enabled: next });
+              }}
             />
           </div>
         </div>
@@ -381,11 +494,24 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               className="bh-inline-input bh-inline-input--sm"
               min={0}
               value={maxMessagesPerDay}
+              disabled={isSaving}
+              onFocus={() => {
+                focusedFieldRef.current = 'maxMessagesPerDay';
+              }}
+              onKeyDown={handleFieldKeyDown}
               onChange={(e) => {
                 const parsed = Number(e.target.value);
                 if (!Number.isNaN(parsed)) {
                   setMaxMessagesPerDay(parsed);
                 }
+              }}
+              onBlur={() => {
+                focusedFieldRef.current = null;
+                const next = Math.max(0, Math.round(maxMessagesPerDay));
+                if (settings && next === settings.max_messages_per_day) {
+                  return;
+                }
+                commitSettings({ max_messages_per_day: next });
               }}
             />
             <span className="bh-inline-unit">lần/ngày · cách nhau</span>
@@ -395,23 +521,35 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
               className="bh-inline-input bh-inline-input--sm"
               min={0}
               value={cooldownMinutes}
+              disabled={isSaving}
+              onFocus={() => {
+                focusedFieldRef.current = 'cooldownMinutes';
+              }}
+              onKeyDown={handleFieldKeyDown}
               onChange={(e) => {
                 const parsed = Number(e.target.value);
                 if (!Number.isNaN(parsed)) {
                   setCooldownMinutes(parsed);
                 }
               }}
+              onBlur={() => {
+                focusedFieldRef.current = null;
+                const next = Math.max(0, Math.round(cooldownMinutes));
+                if (settings && next === settings.cooldown_minutes) {
+                  return;
+                }
+                commitSettings({ cooldown_minutes: next });
+              }}
             />
             <span className="bh-inline-unit">phút</span>
           </div>
         </div>
 
-        <div className="settings-actions-row">
-          <button type="submit" className="settings-primary-btn" disabled={isSaving || isLoading}>
-            {isSaving ? 'Đang lưu…' : 'Lưu cài đặt'}
-          </button>
-          {isLoading && <span className="bh-inline-unit">Đang đồng bộ…</span>}
-        </div>
+        {isLoading && (
+          <div className="settings-actions-row">
+            <span className="bh-inline-unit">Đang đồng bộ…</span>
+          </div>
+        )}
       </form>
 
       <div className="proactive-subsection">
@@ -569,7 +707,20 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 aria-label="Múi giờ"
                 className="bh-inline-input bh-inline-input--md"
                 value={timezone}
+                disabled={isSaving}
+                onFocus={() => {
+                  focusedFieldRef.current = 'timezone';
+                }}
+                onKeyDown={handleFieldKeyDown}
                 onChange={(e) => setTimezone(e.target.value)}
+                onBlur={() => {
+                  focusedFieldRef.current = null;
+                  const trimmed = timezone.trim();
+                  if (!trimmed || (settings && trimmed === settings.timezone)) {
+                    return;
+                  }
+                  commitSettings({ timezone: trimmed });
+                }}
                 placeholder="Asia/Ho_Chi_Minh"
               />
               <datalist id="proactive-timezones-list">
@@ -594,7 +745,11 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
                 className="bh-switch-input"
                 checked={remindersEnabled}
                 disabled={isSaving}
-                onChange={(e) => setRemindersEnabled(e.target.checked)}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setRemindersEnabled(next);
+                  commitSettings({ reminders_enabled: next });
+                }}
               />
             </div>
           </div>

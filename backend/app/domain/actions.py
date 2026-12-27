@@ -169,6 +169,13 @@ def _validate_single_action(item: Any) -> AppAction | None:
         clean_reminder: dict[str, Any] = {"title": title}
         has_time = False
 
+        raw_delay_sec = params.get("delay_seconds")
+        if not isinstance(raw_delay_sec, bool) and isinstance(raw_delay_sec, (int, float)):
+            delay_sec = int(raw_delay_sec)
+            if 10 <= delay_sec <= 86400 and float(delay_sec) == float(raw_delay_sec):
+                clean_reminder["delay_seconds"] = delay_sec
+                has_time = True
+
         raw_delay = params.get("delay_minutes")
         if not isinstance(raw_delay, bool) and isinstance(raw_delay, (int, float)):
             delay_int = int(raw_delay)

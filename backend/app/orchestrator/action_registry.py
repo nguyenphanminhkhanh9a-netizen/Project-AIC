@@ -182,14 +182,14 @@ class AppActionRegistry:
             '`music.volume` — set music box volume from 0.0 to 1.0 (0%-100%). Format: {"type":"music.volume","params":{"volume":0.6}}.'
         )
         lines.append(
-            '`profile.update_addressing` — emit ONLY when the user explicitly asks to change how you address them or refer to yourself. Format: {"type":"profile.update_addressing","params":{"user_name":"Khánh","user_pronoun":"anh","assistant_pronoun":"em"}}. Always split pronoun and proper name cleanly (e.g. "gọi anh là anh Khánh, xưng em" -> user_pronoun="anh", user_name="Khánh", assistant_pronoun="em"; never put the pronoun inside user_name while leaving an old user_pronoun unchanged). Never emit for passing mentions.'
+            '`profile.update_addressing` — emit ONLY when the user explicitly asks to change how you address them or refer to yourself. Format: {"type":"profile.update_addressing","params":{"user_name":"Minh","user_pronoun":"anh","assistant_pronoun":"em"}}. Always split pronoun and proper name cleanly (e.g. "gọi anh là anh Minh, xưng em" -> user_pronoun="anh", user_name="Minh", assistant_pronoun="em"; never put the pronoun inside user_name while leaving an old user_pronoun unchanged). Never emit for passing mentions.'
         )
 
         ref_utc = now_utc if now_utc is not None else datetime.now(UTC)
         tz = _resolve_tz(timezone_name)
         now_local_iso = ref_utc.astimezone(tz).replace(microsecond=0).isoformat()
         lines.append(
-            f'`reminder.create` — current local time is {now_local_iso} (timezone: {timezone_name}). Format: {{"type":"reminder.create","params":{{"title":"<short reminder text>","delay_minutes":15,"repeat_rule":"none"}}}}. Prefer `delay_minutes` (1..10080) for relative times like "15 phút nữa", or ISO-8601 `due_at` with offset for clock times like "21:00 tối nay". Always include a non-empty `title`.'
+            f'`reminder.create` — current local time is {now_local_iso} (timezone: {timezone_name}). Format: {{"type":"reminder.create","params":{{"title":"<short reminder text>","delay_seconds":30,"delay_minutes":15,"repeat_rule":"none"}}}}. Use `delay_seconds` (10..86400) for sub-minute delays like "30 giây nữa", `delay_minutes` (1..10080) for relative times in minutes like "15 phút nữa", or ISO-8601 `due_at` with offset for clock times like "21:00 tối nay". Always include a non-empty `title`.'
         )
         return lines
 
@@ -420,11 +420,23 @@ class AppActionRegistry:
 
         now_utc = datetime.now(UTC)
         due_dt: datetime | None = None
-        if "delay_minutes" in action.params:
+        if "delay_seconds" in action.params:
+            delay_sec = action.params["delay_seconds"]
+            if (
+                not isinstance(delay_sec, bool)
+                and isinstance(delay_sec, int)
+                and 10 <= delay_sec <= 86400
+            ):
+                due_dt = now_utc + timedelta(seconds=delay_sec)
+        if due_dt is None and "delay_minutes" in action.params:
             delay_min = action.params["delay_minutes"]
-            if not isinstance(delay_min, bool) and isinstance(delay_min, int) and 1 <= delay_min <= 10080:
+            if (
+                not isinstance(delay_min, bool)
+                and isinstance(delay_min, int)
+                and 1 <= delay_min <= 10080
+            ):
                 due_dt = now_utc + timedelta(minutes=delay_min)
-        elif "due_at" in action.params and isinstance(action.params["due_at"], str):
+        if due_dt is None and "due_at" in action.params and isinstance(action.params["due_at"], str):
             raw_iso = action.params["due_at"].strip().replace("Z", "+00:00")
             try:
                 parsed = datetime.fromisoformat(raw_iso)

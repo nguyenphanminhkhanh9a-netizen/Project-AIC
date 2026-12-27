@@ -300,6 +300,19 @@ WHERE capability = 'tts'
 """
 
 
+async def _migrate_v9_proactive_quiet_hours_enabled(conn: aiosqlite.Connection) -> None:
+    """PR #99: Idempotently add `quiet_hours_enabled` column to `proactive_rules`."""
+    cursor = await conn.execute("PRAGMA table_info(proactive_rules);")
+    rows = await cursor.fetchall()
+    existing_cols = {str(row[1]) for row in rows}
+    if "quiet_hours_enabled" not in existing_cols:
+        await conn.execute(
+            "ALTER TABLE proactive_rules "
+            "ADD COLUMN quiet_hours_enabled INTEGER NOT NULL DEFAULT 1 "
+            "CHECK (quiet_hours_enabled IN (0, 1));"
+        )
+
+
 MigrationStep = str | Callable[[aiosqlite.Connection], Awaitable[None]]
 
 MIGRATIONS: list[tuple[int, str, MigrationStep]] = [
@@ -311,6 +324,7 @@ MIGRATIONS: list[tuple[int, str, MigrationStep]] = [
     (6, "006_app_settings", MIGRATION_V6_SQL),
     (7, "007_onnx_voice_prosody_auto_mode", _migrate_v7_onnx_voice_prosody_auto_mode),
     (8, "008_remove_legacy_gpt_sovits_and_cloud_tts_profiles", MIGRATION_V8_SQL),
+    (9, "009_proactive_quiet_hours_enabled", _migrate_v9_proactive_quiet_hours_enabled),
 ]
 
 

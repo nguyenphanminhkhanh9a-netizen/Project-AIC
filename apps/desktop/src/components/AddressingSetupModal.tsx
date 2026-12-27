@@ -118,7 +118,7 @@ export const AddressingSetupModal: React.FC<AddressingSetupModalProps> = ({
               type="text"
               className="settings-input"
               aria-label="Tên của bạn (tùy chọn)"
-              placeholder="Ví dụ: Khánh"
+              placeholder="Nhập tên của bạn"
               maxLength={40}
               value={userName}
               onChange={(e) => setUserName(e.target.value)}

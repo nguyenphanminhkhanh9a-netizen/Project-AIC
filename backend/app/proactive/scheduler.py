@@ -20,7 +20,7 @@ class ProactiveScheduler:
         self,
         *,
         service: ProactiveService,
-        tick_interval_seconds: float = 30.0,
+        tick_interval_seconds: float = 10.0,
         character_ids: Sequence[str] | None = None,
     ) -> None:
         if tick_interval_seconds <= 0.0:

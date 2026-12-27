@@ -1453,7 +1453,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         type="text"
                         className="settings-input bh-inline-select--stt"
                         aria-label="Tên của bạn (tùy chọn)"
-                        placeholder="Ví dụ: Khánh"
+                        placeholder="Nhập tên của bạn"
                         maxLength={40}
                         value={addrUserName}
                         onChange={(e) => setAddrUserName(e.target.value)}

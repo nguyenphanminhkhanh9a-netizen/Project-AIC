@@ -134,8 +134,8 @@ class TestMigrations:
     async def test_run_migrations_creates_tables(self, memory_db: DatabaseManager) -> None:
         async with memory_db.get_connection() as conn:
             version = await run_migrations(conn)
-            assert version == 8
-            assert await get_current_version(conn) == 8
+            assert version == 9
+            assert await get_current_version(conn) == 9
 
             cursor = await conn.execute(
                 """
@@ -176,12 +176,12 @@ class TestMigrations:
             v1 = await run_migrations(conn)
             v2 = await run_migrations(conn)
             v3 = await run_migrations(conn)
-            assert v1 == 8
-            assert v2 == 8
-            assert v3 == 8
+            assert v1 == 9
+            assert v2 == 9
+            assert v3 == 9
 
             versions = await get_applied_versions(conn)
-            assert versions == {1, 2, 3, 4, 5, 6, 7, 8}
+            assert versions == {1, 2, 3, 4, 5, 6, 7, 8, 9}
 
     async def test_migration_v7_onnx_prosody_auto_mode_and_corrupt_json(
         self, memory_db: DatabaseManager
@@ -273,9 +273,9 @@ class TestMigrations:
             await conn.commit()
 
             v = await run_migrations(conn)
-            assert v == 8
+            assert v == 9
             # Idempotent re-run
-            assert await run_migrations(conn) == 8
+            assert await run_migrations(conn) == 9
 
             import json as _json
 
@@ -446,8 +446,8 @@ class TestMigrations:
             )
             await conn.commit()
 
-            assert await run_migrations(conn) == 8
-            assert await run_migrations(conn) == 8
+            assert await run_migrations(conn) == 9
+            assert await run_migrations(conn) == 9
 
             cur = await conn.execute("SELECT profile_id FROM provider_profiles ORDER BY profile_id ASC;")
             remaining_ids = {r[0] for r in await cur.fetchall()}

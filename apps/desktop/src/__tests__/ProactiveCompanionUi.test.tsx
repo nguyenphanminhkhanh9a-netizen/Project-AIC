@@ -82,6 +82,7 @@ function createProactiveStore(overrides?: Partial<MockProactiveStore>): MockProa
       character_id: 'miku_nakano',
       enabled: false,
       timezone: 'Asia/Ho_Chi_Minh',
+      quiet_hours_enabled: true,
       quiet_hours_start: '23:00',
       quiet_hours_end: '07:00',
       max_messages_per_day: 3,
@@ -385,6 +386,10 @@ function installStatefulFetchStub(store: MockProactiveStore) {
         ...store.settings,
         enabled: typeof body.enabled === 'boolean' ? body.enabled : store.settings.enabled,
         timezone: typeof body.timezone === 'string' ? body.timezone : store.settings.timezone,
+        quiet_hours_enabled:
+          typeof body.quiet_hours_enabled === 'boolean'
+            ? body.quiet_hours_enabled
+            : store.settings.quiet_hours_enabled,
         quiet_hours_start:
           typeof body.quiet_hours_start === 'string'
             ? body.quiet_hours_start
@@ -614,14 +619,42 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     expect(remindersSwitch).toHaveAttribute('aria-checked', 'true');
     expect(bedtimeSwitch).toHaveAttribute('aria-checked', 'true');
 
-    // Toggle master ON, toggle inactivity OFF
+    // Toggle master ON, toggle inactivity OFF (auto-saves immediately, no Lưu cài đặt button)
+    expect(within(section).queryByRole('button', { name: 'Lưu cài đặt' })).not.toBeInTheDocument();
+
+    const quietHoursSwitch = within(section).getByRole('switch', {
+      name: 'Bật giờ yên tĩnh',
+    });
+    expect(quietHoursSwitch).toHaveAttribute('aria-checked', 'true');
+
     await user.click(masterSwitch);
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.enabled === true)).toBe(true);
+    });
     await user.click(inactivitySwitch);
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.inactivity_enabled === false)).toBe(true);
+    });
     expect(masterSwitch).toHaveAttribute('aria-checked', 'true');
     expect(inactivitySwitch).toHaveAttribute('aria-checked', 'false');
 
+    // Verify quiet hours switch disables/enables the two time inputs and PATCHes quiet_hours_enabled
     const qStart = within(section).getByLabelText('Giờ yên tĩnh bắt đầu');
     const qEnd = within(section).getByLabelText('Giờ yên tĩnh kết thúc');
+    expect(qStart).not.toBeDisabled();
+    expect(qEnd).not.toBeDisabled();
+    await user.click(quietHoursSwitch);
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.quiet_hours_enabled === false)).toBe(true);
+    });
+    expect(qStart).toBeDisabled();
+    expect(qEnd).toBeDisabled();
+    await user.click(quietHoursSwitch);
+    await waitFor(() => {
+      expect(quietHoursSwitch).toHaveAttribute('aria-checked', 'true');
+    });
+    expect(qStart).not.toBeDisabled();
+
     const tzInput = within(section).getByLabelText('Múi giờ');
     const bedtimeInput = within(section).getByLabelText('Giờ đi ngủ');
     const cooldownInput = within(section).getByLabelText('Thời gian nghỉ giữa 2 lần nhắc');
@@ -629,34 +662,30 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
 
     await user.clear(qStart);
     await user.type(qStart, '22:30');
+    await user.tab();
     await user.clear(qEnd);
     await user.type(qEnd, '06:30');
+    await user.tab();
     await user.clear(tzInput);
     await user.type(tzInput, 'Asia/Tokyo');
+    await user.tab();
     await user.clear(bedtimeInput);
     await user.type(bedtimeInput, '23:00');
+    await user.tab();
     await user.clear(cooldownInput);
     await user.type(cooldownInput, '45');
+    await user.tab();
     await user.clear(dailyCapInput);
     await user.type(dailyCapInput, '5');
-
-    await user.click(within(section).getByRole('button', { name: 'Lưu cài đặt' }));
+    await user.tab();
 
     await waitFor(() => {
-      expect(store.settingsPatchBodies).toHaveLength(1);
-    });
-    expect(store.settingsPatchBodies[0]).toMatchObject({
-      character_id: 'miku_nakano',
-      enabled: true,
-      inactivity_enabled: false,
-      reminders_enabled: true,
-      bedtime_enabled: true,
-      quiet_hours_start: '22:30',
-      quiet_hours_end: '06:30',
-      timezone: 'Asia/Tokyo',
-      bedtime_time: '23:00',
-      cooldown_minutes: 45,
-      max_messages_per_day: 5,
+      expect(store.settings.timezone).toBe('Asia/Tokyo');
+      expect(store.settings.quiet_hours_start).toBe('22:30');
+      expect(store.settings.quiet_hours_end).toBe('06:30');
+      expect(store.settings.bedtime_time).toBe('23:00');
+      expect(store.settings.cooldown_minutes).toBe(45);
+      expect(store.settings.max_messages_per_day).toBe(5);
     });
     expect(
       await screen.findByText('Đã lưu cài đặt đồng hành chủ động.'),
@@ -837,7 +866,9 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     const banner2 = await screen.findByRole('region', {
       name: 'Thông báo đồng hành chủ động',
     });
-    await user.click(within(banner2).getByRole('button', { name: 'Hoàn tất' }));
+    expect(within(banner2).getByText('Miku · Lời nhắc')).toBeInTheDocument();
+    expect(within(banner2).queryByRole('button', { name: 'Trả lời / Đã xem' })).not.toBeInTheDocument();
+    await user.click(within(banner2).getByRole('button', { name: 'Đã hiểu' }));
     await waitFor(() => {
       expect(store.completedReminderIds).toContain('rem-2');
       expect(
@@ -893,7 +924,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
       screen.queryByRole('region', { name: 'Thông báo đồng hành chủ động' }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText('Hoãn 15 phút')).not.toBeInTheDocument();
-    expect(screen.queryByText('Hoàn tất')).not.toBeInTheDocument();
+    expect(screen.queryByText('Đã hiểu')).not.toBeInTheDocument();
   });
 
   it('verifies SidecarApiClient 10 proactive methods & SidecarWsClient proactive.message dispatch', async () => {
