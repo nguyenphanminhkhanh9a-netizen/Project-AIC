@@ -356,6 +356,15 @@ export function App() {
     if (payload.action === 'reminder.create') {
       void refreshProactive();
       notifyPlaceholder('Đã tạo nhắc nhở');
+      return;
+    }
+    if (payload.action === 'reminder.delete') {
+      void refreshProactive();
+      notifyPlaceholder(
+        payload.deleted_count > 1
+          ? `Đã xoá ${payload.deleted_count} lời nhắc`
+          : 'Đã xoá lời nhắc',
+      );
     }
   };
 

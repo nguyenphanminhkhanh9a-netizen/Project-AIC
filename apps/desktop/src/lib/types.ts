@@ -1042,4 +1042,10 @@ export type AppActionEventPayload =
         due_at: string;
         repeat_rule: string;
       };
+    }
+  | {
+      action: 'reminder.delete';
+      deleted_count: number;
+      reminder_ids: string[];
+      titles: string[];
     };

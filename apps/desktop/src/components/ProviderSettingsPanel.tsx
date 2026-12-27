@@ -33,7 +33,6 @@ import { AppUpdatePanel } from './AppUpdatePanel';
 import { FloatingToastBanner } from './FloatingToast';
 import {
   IconArrowLeft,
-  IconCheck,
   IconChevronRight,
   IconExternalLink,
   IconPlay,
@@ -622,13 +621,65 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const [apiKeyInput, setApiKeyInput] = useState<string>('');
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
 
-  const availableBrainModels = supportedModels[selectedProvider] ?? [currentPreset.defaultModel];
+  const rawAvailableBrainModels = supportedModels[selectedProvider] ?? [currentPreset.defaultModel];
+  const isNonChatGroqModel = (modelId: string): boolean => {
+    const lowered = modelId.trim().toLowerCase();
+    return (
+      lowered.includes('safeguard') ||
+      lowered.includes('guard') ||
+      lowered.includes('whisper') ||
+      lowered.includes('tts') ||
+      lowered.includes('playai') ||
+      lowered.includes('orpheus') ||
+      lowered.includes('moderation') ||
+      lowered.includes('embedding')
+    );
+  };
+  const availableBrainModels =
+    selectedProvider === 'groq'
+      ? rawAvailableBrainModels.filter((m) => !isNonChatGroqModel(m))
+      : rawAvailableBrainModels;
   const modelOptions = availableBrainModels.includes(selectedModel)
     ? availableBrainModels
     : [selectedModel, ...availableBrainModels].filter((m) => m.trim().length > 0);
   const deepModelOptions = Array.from(
     new Set([selectedDeepModel, currentPreset.defaultDeepModel, ...availableBrainModels]),
   ).filter((m) => m.trim().length > 0);
+
+  const autoSaveBrainModels = (next: {
+    responseMode?: LlmResponseMode;
+    fastModel?: string;
+    deepModel?: string;
+  }) => {
+    if (
+      !(isLocalOllama || hasCredential) ||
+      !onSaveModelOnly ||
+      !(isLocalOllama || vaultAvailable) ||
+      isSubmitting
+    ) {
+      return;
+    }
+    const nextRm = next.responseMode ?? responseMode;
+    const nextFast = (next.fastModel ?? selectedModel).trim();
+    const nextDeep = (next.deepModel ?? selectedDeepModel).trim();
+    const nextPrimary = nextRm === 'deep' && !isLocalOllama ? nextDeep : nextFast;
+    if (!nextPrimary) {
+      return;
+    }
+    void onSaveModelOnly({
+      profileId,
+      provider: selectedProvider,
+      accessMode: isLocalOllama ? 'local' : 'byok_direct',
+      baseUrl: selectedBaseUrl,
+      modelId: nextPrimary,
+      disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
+      extraConfig: {
+        response_mode: nextRm,
+        fast_model_id: nextFast,
+        deep_model_id: isLocalOllama ? nextFast : nextDeep,
+      },
+    });
+  };
 
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(
     Boolean((ttsOnnxProfile?.extra_config as { tts_enabled?: boolean } | undefined)?.tts_enabled),
@@ -1138,34 +1189,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                                 return;
                               }
                               setResponseMode(opt.mode);
-                              if (
-                                (isLocalOllama || hasCredential) &&
-                                onSaveModelOnly &&
-                                (isLocalOllama || vaultAvailable) &&
-                                !isSubmitting
-                              ) {
-                                const nextIsEditingDeep = opt.mode === 'deep' && !isLocalOllama;
-                                const nextPrimaryModel = nextIsEditingDeep
-                                  ? selectedDeepModel
-                                  : selectedModel;
-                                if (nextPrimaryModel.trim()) {
-                                  void onSaveModelOnly({
-                                    profileId,
-                                    provider: selectedProvider,
-                                    accessMode: isLocalOllama ? 'local' : 'byok_direct',
-                                    baseUrl: selectedBaseUrl,
-                                    modelId: nextPrimaryModel,
-                                    disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
-                                    extraConfig: {
-                                      response_mode: opt.mode,
-                                      fast_model_id: selectedModel,
-                                      deep_model_id: isLocalOllama
-                                        ? selectedModel
-                                        : selectedDeepModel,
-                                    },
-                                  });
-                                }
-                              }
+                              autoSaveBrainModels({ responseMode: opt.mode });
                             }}
                           >
                             {opt.label}
@@ -1199,10 +1223,13 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       aria-label="Mô hình"
                       value={isEditingDeepInPrimary ? selectedDeepModel : selectedModel}
                       onChange={(e) => {
+                        const nextVal = e.target.value;
                         if (isEditingDeepInPrimary) {
-                          setSelectedDeepModel(e.target.value);
+                          setSelectedDeepModel(nextVal);
+                          autoSaveBrainModels({ deepModel: nextVal });
                         } else {
-                          setSelectedModel(e.target.value);
+                          setSelectedModel(nextVal);
+                          autoSaveBrainModels({ fastModel: nextVal });
                         }
                       }}
                     >
@@ -1212,6 +1239,20 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         </option>
                       ))}
                     </select>
+                    {(isLocalOllama || hasCredential) && onRefreshModels && (
+                      <button
+                        type="button"
+                        className="settings-icon-btn"
+                        title="Làm mới danh sách mô hình"
+                        aria-label="Làm mới danh sách mô hình"
+                        disabled={(!isLocalOllama && !vaultAvailable) || isSubmitting}
+                        onClick={() => {
+                          void onRefreshModels(profileId, selectedProvider);
+                        }}
+                      >
+                        <IconRefresh size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1228,7 +1269,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         className="bh-inline-select bh-brain-model-select"
                         aria-label="Mô hình suy nghĩ kỹ"
                         value={selectedDeepModel}
-                        onChange={(e) => setSelectedDeepModel(e.target.value)}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setSelectedDeepModel(nextVal);
+                          autoSaveBrainModels({ deepModel: nextVal });
+                        }}
                       >
                         {deepModelOptions.map((model) => (
                           <option key={model} value={model}>
@@ -1237,54 +1282,6 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         ))}
                       </select>
                     </div>
-                  </div>
-                )}
-
-                {(isLocalOllama || hasCredential) && (onRefreshModels || onSaveModelOnly) && (
-                  <div className="bh-brain-model-actions">
-                    {onRefreshModels && (
-                      <button
-                        type="button"
-                        className="settings-icon-btn"
-                        title="Làm mới danh sách mô hình"
-                        aria-label="Làm mới danh sách mô hình"
-                        disabled={(!isLocalOllama && !vaultAvailable) || isSubmitting}
-                        onClick={() => {
-                          void onRefreshModels(profileId, selectedProvider);
-                        }}
-                      >
-                        <IconRefresh size={14} />
-                      </button>
-                    )}
-                    {onSaveModelOnly && (
-                      <button
-                        type="button"
-                        className="bh-btn-secondary-crisp"
-                        disabled={
-                          (!isLocalOllama && !vaultAvailable) ||
-                          isSubmitting ||
-                          !effectivePrimaryModel.trim()
-                        }
-                        onClick={() => {
-                          void onSaveModelOnly({
-                            profileId,
-                            provider: selectedProvider,
-                            accessMode: isLocalOllama ? 'local' : 'byok_direct',
-                            baseUrl: selectedBaseUrl,
-                            modelId: effectivePrimaryModel,
-                            disclosureAccepted: isLocalOllama ? true : disclosureAccepted,
-                            extraConfig: {
-                              response_mode: responseMode,
-                              fast_model_id: selectedModel,
-                              deep_model_id: isLocalOllama ? selectedModel : selectedDeepModel,
-                            },
-                          });
-                        }}
-                      >
-                        <IconCheck size={13} />
-                        <span>Lưu mô hình</span>
-                      </button>
-                    )}
                   </div>
                 )}
 
@@ -1570,6 +1567,18 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         className="bh-inline-input bh-inline-input--md"
                         value={selectedModel}
                         onChange={(e) => setSelectedModel(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        onBlur={() => {
+                          const trimmed = selectedModel.trim();
+                          if (trimmed && trimmed !== (selectedBrainProfile?.model_id ?? '').trim()) {
+                            autoSaveBrainModels({ fastModel: trimmed });
+                          }
+                        }}
                         placeholder={currentPreset.defaultModel}
                       />
                     </div>

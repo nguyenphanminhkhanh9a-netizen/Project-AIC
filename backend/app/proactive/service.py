@@ -830,6 +830,8 @@ class ProactiveService:
                         reminder.updated_at = now_iso
                         if reminder.repeat_rule == "daily":
                             next_due = _parse_iso_utc(reminder.due_at) + timedelta(days=1)
+                            while next_due <= now_dt:
+                                next_due += timedelta(days=1)
                             reminder.due_at = next_due.isoformat()
                             reminder.status = "pending"
                         else:

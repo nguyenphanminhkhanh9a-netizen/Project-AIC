@@ -194,6 +194,38 @@ async def test_probe_openai_compatible_returns_latency_and_models() -> None:
 
 
 @pytest.mark.asyncio
+async def test_probe_groq_filters_non_chat_models() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "llama-3.3-70b-versatile"},
+                    {"id": "openai/gpt-oss-20b"},
+                    {"id": "qwen/qwen3-32b"},
+                    {"id": "openai/gpt-oss-safeguard-20b"},
+                    {"id": "meta-llama/llama-guard-4-12b"},
+                    {"id": "whisper-large-v3"},
+                    {"id": "playai-tts"},
+                ]
+            },
+        )
+
+    probe = await probe_openai_compatible_connection(
+        "groq",
+        "https://api.groq.com/openai/v1",
+        api_key="gsk_filter_secret",
+        transport=httpx.MockTransport(handler),
+    )
+    assert probe.ok is True
+    assert probe.available_models == [
+        "llama-3.3-70b-versatile",
+        "openai/gpt-oss-20b",
+        "qwen/qwen3-32b",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_groq_whisper_stt_transcribes_and_maps_language() -> None:
     seen_headers: dict[str, str] = {}
 

@@ -765,7 +765,10 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     await waitFor(() => {
       expect(store.completedReminderIds).toContain('rem-2');
       expect(secondCard.classList.contains('proactive-card--completed')).toBe(true);
-      expect(within(secondCard).getByRole('button', { name: 'Xong' })).toBeDisabled();
+      expect(within(secondCard).queryByRole('button', { name: 'Xong' })).not.toBeInTheDocument();
+      expect(within(secondCard).queryByRole('button', { name: 'Hoãn 15′' })).not.toBeInTheDocument();
+      expect(within(secondCard).getByText('Đã xong')).toBeInTheDocument();
+      expect(within(secondCard).getByRole('button', { name: 'Xoá' })).toBeInTheDocument();
     });
 
     // 4. Delete 'Tập giãn cơ buổi tối'
@@ -975,5 +978,102 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
 
     expect(onProactiveMessage).toHaveBeenCalledTimes(1);
     expect(onProactiveMessage.mock.calls[0][0].trigger_type).toBe('inactivity');
+  });
+
+  it('sorts reminders newest-first, filters by Tất cả/Sắp tới/Đã xong, supports numeric draft typing, and handles app.action reminder.delete', async () => {
+    const store = createProactiveStore({
+      reminders: [
+        {
+          id: 'rem-old-done',
+          character_id: 'miku_nakano',
+          title: 'Lời nhắc cũ đã xong',
+          reminder_type: 'scheduled',
+          due_at: '2026-12-08T08:00:00Z',
+          repeat_rule: 'none',
+          status: 'completed',
+          snoozed_until: null,
+          last_triggered_at: null,
+          created_at: '2026-12-08T07:00:00Z',
+          updated_at: '2026-12-08T08:05:00Z',
+        },
+        {
+          id: 'rem-newest',
+          character_id: 'miku_nakano',
+          title: 'Lời nhắc mới nhất',
+          reminder_type: 'scheduled',
+          due_at: '2026-12-10T06:00:00Z',
+          repeat_rule: 'daily',
+          status: 'pending',
+          snoozed_until: null,
+          last_triggered_at: null,
+          created_at: '2026-12-09T11:00:00Z',
+          updated_at: '2026-12-09T11:00:00Z',
+        },
+      ],
+    });
+    vi.stubGlobal('fetch', installStatefulFetchStub(store));
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByText(/Đã kết nối/);
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
+    await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
+    await user.click(screen.getByRole('tab', { name: /Nhắc nhở nhẹ nhàng/i }));
+    const section = await screen.findByRole('tabpanel', { name: 'Nhắc nhở nhẹ nhàng' });
+
+    // Newest-first ordering
+    const cards = within(section).getByLabelText('Danh sách lời nhắc').querySelectorAll('article');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain('Lời nhắc mới nhất');
+    expect(cards[1].textContent).toContain('Lời nhắc cũ đã xong');
+
+    // Filter tabs
+    const filterGroup = within(section).getByRole('radiogroup', { name: 'Lọc lời nhắc' });
+    await user.click(within(filterGroup).getByRole('radio', { name: /Sắp tới/i }));
+    expect(within(section).getByText('Lời nhắc mới nhất')).toBeInTheDocument();
+    expect(within(section).queryByText('Lời nhắc cũ đã xong')).not.toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole('radio', { name: /Đã xong/i }));
+    expect(within(section).queryByText('Lời nhắc mới nhất')).not.toBeInTheDocument();
+    expect(within(section).getByText('Lời nhắc cũ đã xong')).toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole('radio', { name: /Tất cả/i }));
+
+    // Numeric draft inputs allow clearing to empty, restore on blank blur, and save on new number blur
+    const inactivityInput = within(section).getByLabelText(
+      'Thời gian không tương tác',
+    ) as HTMLInputElement;
+    expect(inactivityInput.type).toBe('text');
+    await user.clear(inactivityInput);
+    expect(inactivityInput.value).toBe('');
+    await user.tab();
+    expect(inactivityInput.value).toBe('120');
+
+    await user.clear(inactivityInput);
+    await user.type(inactivityInput, '90');
+    await user.tab();
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.inactivity_minutes === 90)).toBe(true);
+    });
+
+    // WS app.action reminder.delete triggers refresh & toast
+    const ws = ProactiveTestWebSocket.instances[0];
+    act(() => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: 'evt-act-del-1',
+        timestamp: '2026-12-09T11:30:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: 'turn-del-1',
+        type: 'app.action',
+        payload: {
+          action: 'reminder.delete',
+          deleted_count: 1,
+          reminder_ids: ['rem-old-done'],
+          titles: ['Lời nhắc cũ đã xong'],
+        },
+      });
+    });
+    expect(await screen.findByText('Đã xoá lời nhắc')).toBeInTheDocument();
   });
 });

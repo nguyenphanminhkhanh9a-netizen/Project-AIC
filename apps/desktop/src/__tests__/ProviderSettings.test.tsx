@@ -345,9 +345,7 @@ describe('ProviderSettingsPanel (M1 Task 1.1 BYOK & 3-Mode Access Mode)', () => 
     });
 
     await user.selectOptions(modelSelect, 'gemini-2.0-flash');
-
-    const saveModelBtn = screen.getByRole('button', { name: 'Lưu mô hình' });
-    await user.click(saveModelBtn);
+    expect(screen.queryByRole('button', { name: 'Lưu mô hình' })).toBeNull();
 
     await waitFor(() => {
       expect(postPayloads[0]?.model_id).toBe('gemini-2.0-flash');

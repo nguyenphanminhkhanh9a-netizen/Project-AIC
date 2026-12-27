@@ -225,3 +225,194 @@ async def test_proactive_tts_synthesizer_runs_outside_tx_and_falls_back(tmp_path
     assert res2.delivered_count == 1
     sent_envelope2 = ws.send_json.call_args[0][0]
     assert sent_envelope2["payload"]["audio_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_daily_reminder_defaults_to_0600_and_handles_explicit_clock_time(
+    tmp_path: Path,
+) -> None:
+    from zoneinfo import ZoneInfo
+
+    db = DatabaseManager(db_path=str(tmp_path / "daily_rules.db"))
+    proactive = ProactiveService(db_manager=db)
+    registry = AppActionRegistry()
+    tz = ZoneInfo("Asia/Ho_Chi_Minh")
+
+    # 1. No time + repeat_rule="daily" parses cleanly (fail-closed preserved for none)
+    assert parse_app_actions([{"type": "reminder.create", "params": {"title": "No time"}}]) == []
+    daily_actions = parse_app_actions(
+        [{"type": "reminder.create", "params": {"title": "Uống vitamin", "repeat_rule": "daily"}}]
+    )
+    assert len(daily_actions) == 1
+    assert daily_actions[0].params["repeat_rule"] == "daily"
+
+    summary1 = await registry.execute_actions(
+        daily_actions,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="t1",
+            proactive_service=proactive,
+            timezone_name="Asia/Ho_Chi_Minh",
+            user_text="Nhắc anh hằng ngày uống vitamin",
+        ),
+    )
+    assert len(summary1.emitted_events) == 1
+    due1 = datetime.fromisoformat(summary1.emitted_events[0]["reminder"]["due_at"]).astimezone(tz)
+    assert (due1.hour, due1.minute) == (6, 0)
+    assert summary1.emitted_events[0]["reminder"]["repeat_rule"] == "daily"
+
+    # 2. LLM emits delay_minutes=1440 & repeat_rule="none" while user says "hằng ngày" without time
+    hallucinated_24h = parse_app_actions(
+        [
+            {
+                "type": "reminder.create",
+                "params": {"title": "Tập thể dục", "delay_minutes": 1440, "repeat_rule": "none"},
+            }
+        ]
+    )
+    summary2 = await registry.execute_actions(
+        hallucinated_24h,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="t2",
+            proactive_service=proactive,
+            timezone_name="Asia/Ho_Chi_Minh",
+            user_text="Nhắc anh mỗi ngày tập thể dục",
+        ),
+    )
+    assert len(summary2.emitted_events) == 1
+    due2 = datetime.fromisoformat(summary2.emitted_events[0]["reminder"]["due_at"]).astimezone(tz)
+    assert (due2.hour, due2.minute) == (6, 0)
+    assert summary2.emitted_events[0]["reminder"]["repeat_rule"] == "daily"
+
+    # 3. Past clock time with repeat_rule="daily" rolls forward instead of rejecting
+    past_today = (datetime.now(UTC) - timedelta(hours=2)).replace(microsecond=0).isoformat()
+    explicit_daily = parse_app_actions(
+        [
+            {
+                "type": "reminder.create",
+                "params": {
+                    "title": "Uống thuốc sáng",
+                    "due_at": past_today,
+                    "repeat_rule": "daily",
+                },
+            }
+        ]
+    )
+    summary3 = await registry.execute_actions(
+        explicit_daily,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="t3",
+            proactive_service=proactive,
+            timezone_name="Asia/Ho_Chi_Minh",
+            user_text="Nhắc anh 7 giờ sáng hằng ngày uống thuốc sáng",
+        ),
+    )
+    assert len(summary3.emitted_events) == 1
+    due3 = datetime.fromisoformat(summary3.emitted_events[0]["reminder"]["due_at"])
+    assert due3 > datetime.now(UTC)
+
+
+@pytest.mark.asyncio
+async def test_prompt_directives_include_newest_sanitized_reminders_and_delete_action(
+    tmp_path: Path,
+) -> None:
+    db = DatabaseManager(db_path=str(tmp_path / "rem_del.db"))
+    proactive = ProactiveService(db_manager=db)
+    registry = AppActionRegistry()
+
+    base_ts = datetime(2026, 12, 27, 8, 0, tzinfo=UTC)
+    for i in range(18):
+        rec = await proactive.create_reminder(
+            character_id="miku_nakano",
+            title=f"Nhắc số {i} {{bad}}" if i == 17 else f"Nhắc số {i}",
+            due_at=(base_ts + timedelta(hours=i + 1)).isoformat(),
+        )
+        if i == 0:
+            await proactive.complete_reminder(rec.id)
+
+    sora_rem = await proactive.create_reminder(
+        character_id="sora_kurosaki",
+        title="Riêng của Sora",
+        due_at=(base_ts + timedelta(hours=5)).isoformat(),
+    )
+
+    miku_rems = await proactive.list_reminders("miku_nakano", limit=50)
+    directives = "\n".join(
+        AppActionRegistry.build_prompt_directives(reminders=miku_rems)
+    )
+    assert "Current reminders for this character" in directives
+    assert "{bad}" not in directives
+    assert "Nhắc số 17" in directives
+    assert "reminder.delete" in directives
+    # Capped at 15 newest items
+    assert len([line for line in directives.splitlines() if line.startswith("- id=")]) == 15
+
+    # Delete by ID rejects cross-character ID
+    cross_del = parse_app_actions([{"type": "reminder.delete", "reminder_id": sora_rem.id}])
+    res_cross = await registry.execute_actions(
+        cross_del,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="td1",
+            proactive_service=proactive,
+        ),
+    )
+    assert res_cross.emitted_events == []
+
+    # Delete by unaccented Vietnamese title_query deletes 1 item
+    title_del = parse_app_actions([{"type": "reminder.delete", "title_query": "nhac so 16"}])
+    res_title = await registry.execute_actions(
+        title_del,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="td2",
+            proactive_service=proactive,
+        ),
+    )
+    assert len(res_title.emitted_events) == 1
+    assert res_title.emitted_events[0]["action"] == "reminder.delete"
+    assert res_title.emitted_events[0]["deleted_count"] == 1
+
+    # Delete completed only
+    done_del = parse_app_actions([{"type": "reminder.delete", "scope": "completed"}])
+    res_done = await registry.execute_actions(
+        done_del,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="td3",
+            proactive_service=proactive,
+        ),
+    )
+    assert len(res_done.emitted_events) == 1
+    assert res_done.emitted_events[0]["deleted_count"] == 1
+
+    # Delete all remaining for miku_nakano without touching sora_kurosaki
+    all_del = parse_app_actions([{"type": "reminder.delete", "scope": "all"}])
+    res_all = await registry.execute_actions(
+        all_del,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="td4",
+            proactive_service=proactive,
+        ),
+    )
+    assert res_all.emitted_events[0]["deleted_count"] == 16
+    assert await proactive.list_reminders("miku_nakano") == []
+    assert len(await proactive.list_reminders("sora_kurosaki")) == 1
+

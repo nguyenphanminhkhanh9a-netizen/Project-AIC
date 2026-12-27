@@ -474,6 +474,13 @@ class GeminiLLMProvider:
                                     "enum": ["none", "daily"],
                                     "nullable": True,
                                 },
+                                "reminder_id": {"type": "STRING", "nullable": True},
+                                "title_query": {"type": "STRING", "nullable": True},
+                                "scope": {
+                                    "type": "STRING",
+                                    "enum": ["completed", "all"],
+                                    "nullable": True,
+                                },
                             },
                             "required": ["type"],
                         },

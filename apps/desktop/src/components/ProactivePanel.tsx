@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CreateReminderInput } from '../hooks/useProactive';
 import type {
   ProactiveDecisionKind,
@@ -33,23 +33,16 @@ export interface ProactivePanelProps {
   onEvaluateTriggers: () => Promise<ProactiveEvaluateResponse | null>;
 }
 
-const REMINDER_TYPE_LABELS: Record<ReminderType, string> = {
-  scheduled: 'theo lịch',
-  bedtime: 'đi ngủ',
-  break: 'nghỉ giải lao',
-  custom: 'tùy chỉnh',
-};
-
 const REPEAT_RULE_LABELS: Record<RepeatRule, string> = {
-  none: 'một lần',
-  daily: 'hằng ngày',
+  none: 'Một lần',
+  daily: 'Hằng ngày',
 };
 
 const REMINDER_STATUS_LABELS: Record<ReminderStatus, string> = {
-  pending: 'đang chờ',
-  snoozed: 'đang hoãn',
-  completed: 'đã hoàn tất',
-  dismissed: 'đã bỏ qua',
+  pending: 'Đang chờ',
+  snoozed: 'Đang hoãn',
+  completed: 'Đã xong',
+  dismissed: 'Đã bỏ qua',
 };
 
 const TRIGGER_TYPE_LABELS: Record<ProactiveTriggerKind, string> = {
@@ -104,6 +97,33 @@ function formatDateTimeVi(iso: string | null | undefined): string {
   });
 }
 
+function formatTimePartsVi(iso: string | null | undefined): { hhmm: string; date: string } {
+  if (!iso) {
+    return { hhmm: '—', date: '' };
+  }
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) {
+    return { hhmm: '—', date: '' };
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    hhmm: `${pad(dt.getHours())}:${pad(dt.getMinutes())}`,
+    date: `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)}`,
+  };
+}
+
+function formatShortTimeVi(iso: string | null | undefined): string {
+  if (!iso) {
+    return '';
+  }
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) {
+    return '';
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+}
+
 function defaultDueAtLocalInput(): string {
   const target = new Date(Date.now() + 30 * 60 * 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -139,8 +159,8 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
   const [bedtimeEnabled, setBedtimeEnabled] = useState<boolean>(
     settings?.bedtime_enabled ?? true,
   );
-  const [inactivityMinutes, setInactivityMinutes] = useState<number>(
-    settings?.inactivity_minutes ?? 120,
+  const [inactivityMinutesDraft, setInactivityMinutesDraft] = useState<string>(
+    String(settings?.inactivity_minutes ?? 120),
   );
   const [quietHoursEnabled, setQuietHoursEnabled] = useState<boolean>(
     settings?.quiet_hours_enabled ?? true,
@@ -157,12 +177,13 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
   const [bedtimeTime, setBedtimeTime] = useState<string>(
     settings?.bedtime_time ?? '23:30',
   );
-  const [cooldownMinutes, setCooldownMinutes] = useState<number>(
-    settings?.cooldown_minutes ?? 60,
+  const [cooldownMinutesDraft, setCooldownMinutesDraft] = useState<string>(
+    String(settings?.cooldown_minutes ?? 60),
   );
-  const [maxMessagesPerDay, setMaxMessagesPerDay] = useState<number>(
-    settings?.max_messages_per_day ?? 3,
+  const [maxMessagesPerDayDraft, setMaxMessagesPerDayDraft] = useState<string>(
+    String(settings?.max_messages_per_day ?? 3),
   );
+  const [reminderFilter, setReminderFilter] = useState<'all' | 'active' | 'done'>('all');
 
   const [newTitle, setNewTitle] = useState('');
   const [newType, setNewType] = useState<ReminderType>('scheduled');
@@ -187,13 +208,13 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
       setRemindersEnabled(true);
       setBedtimeEnabled(true);
       setQuietHoursEnabled(true);
-      if (focusedFieldRef.current !== 'inactivityMinutes') setInactivityMinutes(120);
+      if (focusedFieldRef.current !== 'inactivityMinutes') setInactivityMinutesDraft('120');
       if (focusedFieldRef.current !== 'quietHoursStart') setQuietHoursStart('23:00');
       if (focusedFieldRef.current !== 'quietHoursEnd') setQuietHoursEnd('07:00');
       if (focusedFieldRef.current !== 'timezone') setTimezone('Asia/Ho_Chi_Minh');
       if (focusedFieldRef.current !== 'bedtimeTime') setBedtimeTime('23:30');
-      if (focusedFieldRef.current !== 'cooldownMinutes') setCooldownMinutes(60);
-      if (focusedFieldRef.current !== 'maxMessagesPerDay') setMaxMessagesPerDay(3);
+      if (focusedFieldRef.current !== 'cooldownMinutes') setCooldownMinutesDraft('60');
+      if (focusedFieldRef.current !== 'maxMessagesPerDay') setMaxMessagesPerDayDraft('3');
       return;
     }
     setEnabled(settings.enabled);
@@ -202,7 +223,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
     setBedtimeEnabled(settings.bedtime_enabled);
     setQuietHoursEnabled(settings.quiet_hours_enabled ?? true);
     if (focusedFieldRef.current !== 'inactivityMinutes') {
-      setInactivityMinutes(settings.inactivity_minutes);
+      setInactivityMinutesDraft(String(settings.inactivity_minutes));
     }
     if (focusedFieldRef.current !== 'quietHoursStart') {
       setQuietHoursStart(settings.quiet_hours_start);
@@ -217,12 +238,23 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
       setBedtimeTime(settings.bedtime_time);
     }
     if (focusedFieldRef.current !== 'cooldownMinutes') {
-      setCooldownMinutes(settings.cooldown_minutes);
+      setCooldownMinutesDraft(String(settings.cooldown_minutes));
     }
     if (focusedFieldRef.current !== 'maxMessagesPerDay') {
-      setMaxMessagesPerDay(settings.max_messages_per_day);
+      setMaxMessagesPerDayDraft(String(settings.max_messages_per_day));
     }
   }, [settings]);
+
+  const parseDraftInt = (raw: string, fallback: number, min: number): number => {
+    if (!raw.trim()) {
+      return fallback;
+    }
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) {
+      return fallback;
+    }
+    return Math.max(min, parsed);
+  };
 
   const commitSettings = (overrides: Partial<UpdateProactiveSettingsRequest> = {}) => {
     const patch: UpdateProactiveSettingsRequest = {
@@ -231,17 +263,56 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
       reminders_enabled: remindersEnabled,
       bedtime_enabled: bedtimeEnabled,
       quiet_hours_enabled: quietHoursEnabled,
-      inactivity_minutes: Math.max(1, Math.round(inactivityMinutes)),
+      inactivity_minutes: parseDraftInt(
+        inactivityMinutesDraft,
+        settings?.inactivity_minutes ?? 120,
+        1,
+      ),
       quiet_hours_start: quietHoursStart.trim(),
       quiet_hours_end: quietHoursEnd.trim(),
       timezone: timezone.trim(),
       bedtime_time: bedtimeTime.trim(),
-      cooldown_minutes: Math.max(0, Math.round(cooldownMinutes)),
-      max_messages_per_day: Math.max(0, Math.round(maxMessagesPerDay)),
+      cooldown_minutes: parseDraftInt(cooldownMinutesDraft, settings?.cooldown_minutes ?? 60, 0),
+      max_messages_per_day: parseDraftInt(
+        maxMessagesPerDayDraft,
+        settings?.max_messages_per_day ?? 3,
+        0,
+      ),
       ...overrides,
     };
     void onSaveSettings(patch);
   };
+
+  const sortedReminders = useMemo(() => {
+    return [...reminders].sort((a, b) => {
+      const ca = Date.parse(a.created_at) || 0;
+      const cb = Date.parse(b.created_at) || 0;
+      if (cb !== ca) {
+        return cb - ca;
+      }
+      const ua = Date.parse(a.updated_at) || 0;
+      const ub = Date.parse(b.updated_at) || 0;
+      return ub - ua;
+    });
+  }, [reminders]);
+
+  const activeCount = useMemo(
+    () => sortedReminders.filter((r) => r.status === 'pending' || r.status === 'snoozed').length,
+    [sortedReminders],
+  );
+  const doneCount = useMemo(
+    () => sortedReminders.filter((r) => r.status === 'completed' || r.status === 'dismissed').length,
+    [sortedReminders],
+  );
+  const visibleReminders = useMemo(() => {
+    if (reminderFilter === 'active') {
+      return sortedReminders.filter((r) => r.status === 'pending' || r.status === 'snoozed');
+    }
+    if (reminderFilter === 'done') {
+      return sortedReminders.filter((r) => r.status === 'completed' || r.status === 'dismissed');
+    }
+    return sortedReminders;
+  }, [reminderFilter, sortedReminders]);
 
   const handleFieldKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
@@ -438,25 +509,28 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
           <div className="bh-setting-row-control">
             <span className="bh-inline-unit">sau</span>
             <input
-              type="number"
+              type="text"
+              inputMode="numeric"
               aria-label="Thời gian không tương tác"
               className="bh-inline-input bh-inline-input--sm"
-              min={1}
-              value={inactivityMinutes}
+              value={inactivityMinutesDraft}
               disabled={isSaving}
               onFocus={() => {
                 focusedFieldRef.current = 'inactivityMinutes';
               }}
               onKeyDown={handleFieldKeyDown}
               onChange={(e) => {
-                const parsed = Number(e.target.value);
-                if (!Number.isNaN(parsed)) {
-                  setInactivityMinutes(parsed);
-                }
+                setInactivityMinutesDraft(e.target.value.replace(/[^\d]/g, ''));
               }}
               onBlur={() => {
                 focusedFieldRef.current = null;
-                const next = Math.max(1, Math.round(inactivityMinutes));
+                const fallback = settings?.inactivity_minutes ?? 120;
+                if (!inactivityMinutesDraft.trim()) {
+                  setInactivityMinutesDraft(String(fallback));
+                  return;
+                }
+                const next = parseDraftInt(inactivityMinutesDraft, fallback, 1);
+                setInactivityMinutesDraft(String(next));
                 if (settings && next === settings.inactivity_minutes) {
                   return;
                 }
@@ -489,25 +563,28 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
           <div className="bh-setting-row-control">
             <span className="bh-inline-unit">tối đa</span>
             <input
-              type="number"
+              type="text"
+              inputMode="numeric"
               aria-label="Giới hạn tin nhắn mỗi ngày"
               className="bh-inline-input bh-inline-input--sm"
-              min={0}
-              value={maxMessagesPerDay}
+              value={maxMessagesPerDayDraft}
               disabled={isSaving}
               onFocus={() => {
                 focusedFieldRef.current = 'maxMessagesPerDay';
               }}
               onKeyDown={handleFieldKeyDown}
               onChange={(e) => {
-                const parsed = Number(e.target.value);
-                if (!Number.isNaN(parsed)) {
-                  setMaxMessagesPerDay(parsed);
-                }
+                setMaxMessagesPerDayDraft(e.target.value.replace(/[^\d]/g, ''));
               }}
               onBlur={() => {
                 focusedFieldRef.current = null;
-                const next = Math.max(0, Math.round(maxMessagesPerDay));
+                const fallback = settings?.max_messages_per_day ?? 3;
+                if (!maxMessagesPerDayDraft.trim()) {
+                  setMaxMessagesPerDayDraft(String(fallback));
+                  return;
+                }
+                const next = parseDraftInt(maxMessagesPerDayDraft, fallback, 0);
+                setMaxMessagesPerDayDraft(String(next));
                 if (settings && next === settings.max_messages_per_day) {
                   return;
                 }
@@ -516,25 +593,28 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
             />
             <span className="bh-inline-unit">lần/ngày · cách nhau</span>
             <input
-              type="number"
+              type="text"
+              inputMode="numeric"
               aria-label="Thời gian nghỉ giữa 2 lần nhắc"
               className="bh-inline-input bh-inline-input--sm"
-              min={0}
-              value={cooldownMinutes}
+              value={cooldownMinutesDraft}
               disabled={isSaving}
               onFocus={() => {
                 focusedFieldRef.current = 'cooldownMinutes';
               }}
               onKeyDown={handleFieldKeyDown}
               onChange={(e) => {
-                const parsed = Number(e.target.value);
-                if (!Number.isNaN(parsed)) {
-                  setCooldownMinutes(parsed);
-                }
+                setCooldownMinutesDraft(e.target.value.replace(/[^\d]/g, ''));
               }}
               onBlur={() => {
                 focusedFieldRef.current = null;
-                const next = Math.max(0, Math.round(cooldownMinutes));
+                const fallback = settings?.cooldown_minutes ?? 60;
+                if (!cooldownMinutesDraft.trim()) {
+                  setCooldownMinutesDraft(String(fallback));
+                  return;
+                }
+                const next = parseDraftInt(cooldownMinutesDraft, fallback, 0);
+                setCooldownMinutesDraft(String(next));
                 if (settings && next === settings.cooldown_minutes) {
                   return;
                 }
@@ -613,63 +693,133 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
           </div>
         </form>
 
-        {reminders.length === 0 ? (
+        {sortedReminders.length === 0 ? (
           <div className="journal-empty">Chưa có lời nhắc nào.</div>
         ) : (
-          <div className="proactive-list" aria-label="Danh sách lời nhắc">
-            {reminders.map((item) => {
-              const metaParts = [
-                REMINDER_TYPE_LABELS[item.reminder_type],
-                REPEAT_RULE_LABELS[item.repeat_rule],
-                item.due_at ? formatDateTimeVi(item.due_at) : null,
-                REMINDER_STATUS_LABELS[item.status],
-                item.snoozed_until ? `hoãn tới ${formatDateTimeVi(item.snoozed_until)}` : null,
-              ]
-                .filter(Boolean)
-                .join(' · ');
+          <>
+            <div className="proactive-list-toolbar">
+              <div
+                className="bh-segmented-group bh-segmented-track"
+                role="radiogroup"
+                aria-label="Lọc lời nhắc"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={reminderFilter === 'all'}
+                  className={`bh-segmented-btn ${reminderFilter === 'all' ? 'active' : ''}`}
+                  onClick={() => setReminderFilter('all')}
+                >
+                  Tất cả ({sortedReminders.length})
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={reminderFilter === 'active'}
+                  className={`bh-segmented-btn ${reminderFilter === 'active' ? 'active' : ''}`}
+                  onClick={() => setReminderFilter('active')}
+                >
+                  Sắp tới ({activeCount})
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={reminderFilter === 'done'}
+                  className={`bh-segmented-btn ${reminderFilter === 'done' ? 'active' : ''}`}
+                  onClick={() => setReminderFilter('done')}
+                >
+                  Đã xong ({doneCount})
+                </button>
+              </div>
+              <span className="proactive-sort-hint">Mới nhất lên đầu</span>
+            </div>
 
-              return (
-                <article key={item.id} className={`bh-setting-row proactive-card--${item.status}`}>
-                  <div className="bh-setting-row-copy">
-                    <span className="bh-setting-row-title">{item.title}</span>
-                    <span className="bh-setting-row-sub">{metaParts}</span>
-                  </div>
-                  <div className="bh-setting-row-control">
-                    <button
-                      type="button"
-                      className="btn-glass-subtle"
-                      disabled={isSaving || item.status === 'completed'}
-                      onClick={() => {
-                        void onSnoozeReminder(item.id, 15);
-                      }}
+            {visibleReminders.length === 0 ? (
+              <div className="journal-empty">Không có lời nhắc nào trong mục này.</div>
+            ) : (
+              <div className="proactive-list" aria-label="Danh sách lời nhắc">
+                {visibleReminders.map((item) => {
+                  const timeParts = formatTimePartsVi(item.due_at);
+                  const isActive = item.status === 'pending' || item.status === 'snoozed';
+                  const statusToneClass =
+                    item.status === 'pending'
+                      ? 'is-pending'
+                      : item.status === 'snoozed'
+                        ? 'is-warn'
+                        : item.status === 'completed'
+                          ? 'is-ready'
+                          : 'is-muted';
+                  const statusText =
+                    item.status === 'snoozed' && item.snoozed_until
+                      ? `${REMINDER_STATUS_LABELS.snoozed} · tới ${formatShortTimeVi(item.snoozed_until)}`
+                      : REMINDER_STATUS_LABELS[item.status];
+
+                  return (
+                    <article
+                      key={item.id}
+                      className={`proactive-reminder-row proactive-card--${item.status}`}
                     >
-                      Hoãn 15′
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-glass-subtle"
-                      disabled={isSaving || item.status === 'completed'}
-                      onClick={() => {
-                        void onCompleteReminder(item.id);
-                      }}
-                    >
-                      Xong
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-glass-danger"
-                      disabled={isSaving}
-                      onClick={() => {
-                        void onDeleteReminder(item.id);
-                      }}
-                    >
-                      Xoá
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                      <div className="proactive-time-col" aria-label="Thời gian hẹn">
+                        <span className="proactive-time-hhmm">{timeParts.hhmm}</span>
+                        {timeParts.date && (
+                          <span className="proactive-time-date">{timeParts.date}</span>
+                        )}
+                      </div>
+                      <div className="proactive-reminder-body">
+                        <span className="proactive-reminder-title">{item.title}</span>
+                        <div className="proactive-reminder-meta">
+                          <span className={`bh-row-status ${statusToneClass}`}>
+                            <span className="bh-ring-dot" aria-hidden="true" />
+                            <span>{statusText}</span>
+                          </span>
+                          <span className="proactive-meta-repeat">
+                            · {REPEAT_RULE_LABELS[item.repeat_rule]}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="proactive-reminder-actions">
+                        {isActive && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn-glass-subtle proactive-btn-complete"
+                              disabled={isSaving}
+                              onClick={() => {
+                                void onCompleteReminder(item.id);
+                              }}
+                            >
+                              Xong
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-glass-subtle"
+                              disabled={isSaving}
+                              onClick={() => {
+                                void onSnoozeReminder(item.id, 15);
+                              }}
+                            >
+                              Hoãn 15′
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-glass-danger"
+                          aria-label="Xoá"
+                          disabled={isSaving}
+                          onClick={() => {
+                            void onDeleteReminder(item.id);
+                          }}
+                        >
+                          Xoá
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
 
