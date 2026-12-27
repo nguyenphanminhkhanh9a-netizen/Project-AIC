@@ -1297,6 +1297,7 @@ class ProactiveRuleRecord:
     character_id: str
     enabled: bool = False
     timezone: str = "Asia/Ho_Chi_Minh"
+    quiet_hours_enabled: bool = True
     quiet_hours_start: str = "22:00"
     quiet_hours_end: str = "08:00"
     max_messages_per_day: int = 2
@@ -1355,6 +1356,7 @@ class ProactiveRuleRepository:
             character_id=str(row["character_id"]),
             enabled=bool(row["enabled"]),
             timezone=str(row["timezone"]),
+            quiet_hours_enabled=bool(row["quiet_hours_enabled"]),
             quiet_hours_start=str(row["quiet_hours_start"]),
             quiet_hours_end=str(row["quiet_hours_end"]),
             max_messages_per_day=int(row["max_messages_per_day"]),
@@ -1372,7 +1374,8 @@ class ProactiveRuleRepository:
         cursor = await self.conn.execute(
             """
             SELECT
-                character_id, enabled, timezone, quiet_hours_start, quiet_hours_end,
+                character_id, enabled, timezone, quiet_hours_enabled,
+                quiet_hours_start, quiet_hours_end,
                 max_messages_per_day, cooldown_minutes, inactivity_enabled, inactivity_minutes,
                 reminders_enabled, bedtime_enabled, bedtime_time, updated_at
             FROM proactive_rules
@@ -1397,6 +1400,7 @@ class ProactiveRuleRepository:
                 character_id,
                 enabled,
                 timezone,
+                quiet_hours_enabled,
                 quiet_hours_start,
                 quiet_hours_end,
                 max_messages_per_day,
@@ -1408,7 +1412,7 @@ class ProactiveRuleRepository:
                 bedtime_time,
                 updated_at
             )
-            VALUES (?, 0, 'Asia/Ho_Chi_Minh', '22:00', '08:00', 2, 240, 0, 120, 0, 0, '23:00', ?);
+            VALUES (?, 0, 'Asia/Ho_Chi_Minh', 1, '22:00', '08:00', 2, 240, 0, 120, 0, 0, '23:00', ?);
             """,
             (character_id, now_iso),
         )
@@ -1431,6 +1435,7 @@ class ProactiveRuleRepository:
                 character_id,
                 enabled,
                 timezone,
+                quiet_hours_enabled,
                 quiet_hours_start,
                 quiet_hours_end,
                 max_messages_per_day,
@@ -1442,10 +1447,11 @@ class ProactiveRuleRepository:
                 bedtime_time,
                 updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(character_id) DO UPDATE SET
                 enabled = excluded.enabled,
                 timezone = excluded.timezone,
+                quiet_hours_enabled = excluded.quiet_hours_enabled,
                 quiet_hours_start = excluded.quiet_hours_start,
                 quiet_hours_end = excluded.quiet_hours_end,
                 max_messages_per_day = excluded.max_messages_per_day,
@@ -1461,6 +1467,7 @@ class ProactiveRuleRepository:
                 rule.character_id,
                 1 if rule.enabled else 0,
                 rule.timezone,
+                1 if rule.quiet_hours_enabled else 0,
                 rule.quiet_hours_start,
                 rule.quiet_hours_end,
                 rule.max_messages_per_day,

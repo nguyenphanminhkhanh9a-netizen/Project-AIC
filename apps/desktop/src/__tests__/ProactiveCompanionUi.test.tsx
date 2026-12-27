@@ -68,6 +68,7 @@ interface MockProactiveStore {
   events: ProactiveEventPublic[];
   settingsPatchBodies: Array<Record<string, unknown>>;
   createReminderBodies: Array<Record<string, unknown>>;
+  updateReminderBodies: Array<{ id: string; body: Record<string, unknown> }>;
   completedReminderIds: string[];
   snoozedCalls: Array<{ id: string; minutes: number }>;
   deletedReminderIds: string[];
@@ -82,6 +83,7 @@ function createProactiveStore(overrides?: Partial<MockProactiveStore>): MockProa
       character_id: 'miku_nakano',
       enabled: false,
       timezone: 'Asia/Ho_Chi_Minh',
+      quiet_hours_enabled: true,
       quiet_hours_start: '23:00',
       quiet_hours_end: '07:00',
       max_messages_per_day: 3,
@@ -190,6 +192,7 @@ function createProactiveStore(overrides?: Partial<MockProactiveStore>): MockProa
     ],
     settingsPatchBodies: [],
     createReminderBodies: [],
+    updateReminderBodies: [],
     completedReminderIds: [],
     snoozedCalls: [],
     deletedReminderIds: [],
@@ -385,6 +388,10 @@ function installStatefulFetchStub(store: MockProactiveStore) {
         ...store.settings,
         enabled: typeof body.enabled === 'boolean' ? body.enabled : store.settings.enabled,
         timezone: typeof body.timezone === 'string' ? body.timezone : store.settings.timezone,
+        quiet_hours_enabled:
+          typeof body.quiet_hours_enabled === 'boolean'
+            ? body.quiet_hours_enabled
+            : store.settings.quiet_hours_enabled,
         quiet_hours_start:
           typeof body.quiet_hours_start === 'string'
             ? body.quiet_hours_start
@@ -493,6 +500,32 @@ function installStatefulFetchStub(store: MockProactiveStore) {
       };
       store.reminders = store.reminders.map((r) => (r.id === id ? snoozed : r));
       return new Response(JSON.stringify(snoozed), { status: 200 });
+    }
+
+    if (path.startsWith('/api/v1/proactive/reminders/') && method === 'PATCH') {
+      const id = decodeURIComponent(path.replace('/api/v1/proactive/reminders/', ''));
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      store.updateReminderBodies.push({ id, body });
+      const existing = store.reminders.find((r) => r.id === id);
+      if (!existing) {
+        return new Response(JSON.stringify({ detail: { error: 'reminder_not_found' } }), {
+          status: 404,
+        });
+      }
+      const updated: ReminderPublic = {
+        ...existing,
+        title: typeof body.title === 'string' ? body.title : existing.title,
+        due_at: typeof body.due_at === 'string' ? body.due_at : existing.due_at,
+        repeat_rule:
+          body.repeat_rule === 'daily' || body.repeat_rule === 'none'
+            ? body.repeat_rule
+            : existing.repeat_rule,
+        status:
+          typeof body.status === 'string' ? (body.status as ReminderStatus) : existing.status,
+        updated_at: '2026-12-09T12:00:00Z',
+      };
+      store.reminders = store.reminders.map((r) => (r.id === id ? updated : r));
+      return new Response(JSON.stringify(updated), { status: 200 });
     }
 
     if (path.startsWith('/api/v1/proactive/reminders/') && method === 'DELETE') {
@@ -614,14 +647,42 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     expect(remindersSwitch).toHaveAttribute('aria-checked', 'true');
     expect(bedtimeSwitch).toHaveAttribute('aria-checked', 'true');
 
-    // Toggle master ON, toggle inactivity OFF
+    // Toggle master ON, toggle inactivity OFF (auto-saves immediately, no Lưu cài đặt button)
+    expect(within(section).queryByRole('button', { name: 'Lưu cài đặt' })).not.toBeInTheDocument();
+
+    const quietHoursSwitch = within(section).getByRole('switch', {
+      name: 'Bật giờ yên tĩnh',
+    });
+    expect(quietHoursSwitch).toHaveAttribute('aria-checked', 'true');
+
     await user.click(masterSwitch);
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.enabled === true)).toBe(true);
+    });
     await user.click(inactivitySwitch);
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.inactivity_enabled === false)).toBe(true);
+    });
     expect(masterSwitch).toHaveAttribute('aria-checked', 'true');
     expect(inactivitySwitch).toHaveAttribute('aria-checked', 'false');
 
+    // Verify quiet hours switch disables/enables the two time inputs and PATCHes quiet_hours_enabled
     const qStart = within(section).getByLabelText('Giờ yên tĩnh bắt đầu');
     const qEnd = within(section).getByLabelText('Giờ yên tĩnh kết thúc');
+    expect(qStart).not.toBeDisabled();
+    expect(qEnd).not.toBeDisabled();
+    await user.click(quietHoursSwitch);
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.quiet_hours_enabled === false)).toBe(true);
+    });
+    expect(qStart).toBeDisabled();
+    expect(qEnd).toBeDisabled();
+    await user.click(quietHoursSwitch);
+    await waitFor(() => {
+      expect(quietHoursSwitch).toHaveAttribute('aria-checked', 'true');
+    });
+    expect(qStart).not.toBeDisabled();
+
     const tzInput = within(section).getByLabelText('Múi giờ');
     const bedtimeInput = within(section).getByLabelText('Giờ đi ngủ');
     const cooldownInput = within(section).getByLabelText('Thời gian nghỉ giữa 2 lần nhắc');
@@ -629,34 +690,30 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
 
     await user.clear(qStart);
     await user.type(qStart, '22:30');
+    await user.tab();
     await user.clear(qEnd);
     await user.type(qEnd, '06:30');
+    await user.tab();
     await user.clear(tzInput);
     await user.type(tzInput, 'Asia/Tokyo');
+    await user.tab();
     await user.clear(bedtimeInput);
     await user.type(bedtimeInput, '23:00');
+    await user.tab();
     await user.clear(cooldownInput);
     await user.type(cooldownInput, '45');
+    await user.tab();
     await user.clear(dailyCapInput);
     await user.type(dailyCapInput, '5');
-
-    await user.click(within(section).getByRole('button', { name: 'Lưu cài đặt' }));
+    await user.tab();
 
     await waitFor(() => {
-      expect(store.settingsPatchBodies).toHaveLength(1);
-    });
-    expect(store.settingsPatchBodies[0]).toMatchObject({
-      character_id: 'miku_nakano',
-      enabled: true,
-      inactivity_enabled: false,
-      reminders_enabled: true,
-      bedtime_enabled: true,
-      quiet_hours_start: '22:30',
-      quiet_hours_end: '06:30',
-      timezone: 'Asia/Tokyo',
-      bedtime_time: '23:00',
-      cooldown_minutes: 45,
-      max_messages_per_day: 5,
+      expect(store.settings.timezone).toBe('Asia/Tokyo');
+      expect(store.settings.quiet_hours_start).toBe('22:30');
+      expect(store.settings.quiet_hours_end).toBe('06:30');
+      expect(store.settings.bedtime_time).toBe('23:00');
+      expect(store.settings.cooldown_minutes).toBe(45);
+      expect(store.settings.max_messages_per_day).toBe(5);
     });
     expect(
       await screen.findByText('Đã lưu cài đặt đồng hành chủ động.'),
@@ -736,7 +793,10 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     await waitFor(() => {
       expect(store.completedReminderIds).toContain('rem-2');
       expect(secondCard.classList.contains('proactive-card--completed')).toBe(true);
-      expect(within(secondCard).getByRole('button', { name: 'Xong' })).toBeDisabled();
+      expect(within(secondCard).queryByRole('button', { name: 'Xong' })).not.toBeInTheDocument();
+      expect(within(secondCard).queryByRole('button', { name: 'Hoãn 15′' })).not.toBeInTheDocument();
+      expect(within(secondCard).getByText('Đã xong')).toBeInTheDocument();
+      expect(within(secondCard).getByRole('button', { name: 'Xoá' })).toBeInTheDocument();
     });
 
     // 4. Delete 'Tập giãn cơ buổi tối'
@@ -837,7 +897,9 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     const banner2 = await screen.findByRole('region', {
       name: 'Thông báo đồng hành chủ động',
     });
-    await user.click(within(banner2).getByRole('button', { name: 'Hoàn tất' }));
+    expect(within(banner2).getByText('Miku · Lời nhắc')).toBeInTheDocument();
+    expect(within(banner2).queryByRole('button', { name: 'Trả lời / Đã xem' })).not.toBeInTheDocument();
+    await user.click(within(banner2).getByRole('button', { name: 'Đã hiểu' }));
     await waitFor(() => {
       expect(store.completedReminderIds).toContain('rem-2');
       expect(
@@ -893,7 +955,7 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
       screen.queryByRole('region', { name: 'Thông báo đồng hành chủ động' }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText('Hoãn 15 phút')).not.toBeInTheDocument();
-    expect(screen.queryByText('Hoàn tất')).not.toBeInTheDocument();
+    expect(screen.queryByText('Đã hiểu')).not.toBeInTheDocument();
   });
 
   it('verifies SidecarApiClient 10 proactive methods & SidecarWsClient proactive.message dispatch', async () => {
@@ -944,5 +1006,170 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
 
     expect(onProactiveMessage).toHaveBeenCalledTimes(1);
     expect(onProactiveMessage.mock.calls[0][0].trigger_type).toBe('inactivity');
+  });
+
+  it('sorts reminders newest-first, filters by Tất cả/Sắp tới/Đã xong, supports numeric draft typing, and handles app.action reminder.delete', async () => {
+    const store = createProactiveStore({
+      reminders: [
+        {
+          id: 'rem-old-done',
+          character_id: 'miku_nakano',
+          title: 'Lời nhắc cũ đã xong',
+          reminder_type: 'scheduled',
+          due_at: '2026-12-08T08:00:00Z',
+          repeat_rule: 'none',
+          status: 'completed',
+          snoozed_until: null,
+          last_triggered_at: null,
+          created_at: '2026-12-08T07:00:00Z',
+          updated_at: '2026-12-08T08:05:00Z',
+        },
+        {
+          id: 'rem-newest',
+          character_id: 'miku_nakano',
+          title: 'Lời nhắc mới nhất',
+          reminder_type: 'scheduled',
+          due_at: '2026-12-10T06:00:00Z',
+          repeat_rule: 'daily',
+          status: 'pending',
+          snoozed_until: null,
+          last_triggered_at: null,
+          created_at: '2026-12-09T11:00:00Z',
+          updated_at: '2026-12-09T11:00:00Z',
+        },
+      ],
+    });
+    vi.stubGlobal('fetch', installStatefulFetchStub(store));
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByText(/Đã kết nối/);
+    await user.click(screen.getByRole('button', { name: /Menu/i }));
+    await user.click(screen.getByRole('button', { name: 'Cài đặt' }));
+    await user.click(screen.getByRole('tab', { name: /Nhắc nhở nhẹ nhàng/i }));
+    const section = await screen.findByRole('tabpanel', { name: 'Nhắc nhở nhẹ nhàng' });
+
+    // Newest-first ordering (without redundant "Mới nhất lên đầu" caption)
+    expect(within(section).queryByText('Mới nhất lên đầu')).toBeNull();
+    const cards = within(section).getByLabelText('Danh sách lời nhắc').querySelectorAll('article');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain('Lời nhắc mới nhất');
+    expect(cards[1].textContent).toContain('Lời nhắc cũ đã xong');
+
+    // Filter tabs
+    const filterGroup = within(section).getByRole('radiogroup', { name: 'Lọc lời nhắc' });
+    await user.click(within(filterGroup).getByRole('radio', { name: /Sắp tới/i }));
+    expect(within(section).getByText('Lời nhắc mới nhất')).toBeInTheDocument();
+    expect(within(section).queryByText('Lời nhắc cũ đã xong')).not.toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole('radio', { name: /Đã xong/i }));
+    expect(within(section).queryByText('Lời nhắc mới nhất')).not.toBeInTheDocument();
+    expect(within(section).getByText('Lời nhắc cũ đã xong')).toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole('radio', { name: /Tất cả/i }));
+
+    // Numeric draft inputs allow clearing to empty, restore on blank blur, and save on new number blur
+    const inactivityInput = within(section).getByLabelText(
+      'Thời gian không tương tác',
+    ) as HTMLInputElement;
+    expect(inactivityInput.type).toBe('text');
+    await user.clear(inactivityInput);
+    expect(inactivityInput.value).toBe('');
+    await user.tab();
+    expect(inactivityInput.value).toBe('120');
+
+    await user.clear(inactivityInput);
+    await user.type(inactivityInput, '90');
+    await user.tab();
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.inactivity_minutes === 90)).toBe(true);
+    });
+
+    // Time text inputs accept compact HHmm ("700" -> "07:00") and restore on invalid ("99:99" or blank)
+    const qEndInput = within(section).getByLabelText('Giờ yên tĩnh kết thúc') as HTMLInputElement;
+    expect(qEndInput.type).toBe('text');
+    await user.clear(qEndInput);
+    await user.type(qEndInput, '99:99');
+    await user.tab();
+    expect(qEndInput.value).toBe('07:00');
+    await user.clear(qEndInput);
+    await user.type(qEndInput, '830');
+    await user.tab();
+    expect(qEndInput.value).toBe('08:30');
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.quiet_hours_end === '08:30')).toBe(true);
+    });
+
+    // Inline reminder editing via circular pencil button
+    const newestCard = within(section)
+      .getByText('Lời nhắc mới nhất')
+      .closest('article') as HTMLElement;
+    await user.click(within(newestCard).getByRole('button', { name: 'Sửa' }));
+    const editTitleInput = within(section).getByLabelText('Sửa tiêu đề lời nhắc');
+    const editTimeInput = within(section).getByLabelText('Sửa giờ hẹn');
+    const editDateInput = within(section).getByLabelText('Sửa ngày hẹn');
+    const editRepeatSelect = within(section).getByLabelText('Sửa lặp lại lời nhắc');
+
+    await user.clear(editTitleInput);
+    await user.type(editTitleInput, 'Tập giãn cơ sáng');
+    await user.clear(editTimeInput);
+    await user.type(editTimeInput, '07:15');
+    await user.clear(editDateInput);
+    await user.type(editDateInput, '28/12/2026');
+    await user.selectOptions(editRepeatSelect, 'daily');
+    await user.click(within(section).getByRole('button', { name: 'Lưu' }));
+
+    await waitFor(() => {
+      expect(store.updateReminderBodies).toHaveLength(1);
+    });
+    expect(store.updateReminderBodies[0].id).toBe('rem-newest');
+    expect(store.updateReminderBodies[0].body).toMatchObject({
+      title: 'Tập giãn cơ sáng',
+      repeat_rule: 'daily',
+    });
+    expect(await within(section).findByText('Tập giãn cơ sáng')).toBeInTheDocument();
+
+    // WS app.action reminder.update triggers refresh & toast
+    const ws = ProactiveTestWebSocket.instances[0];
+    act(() => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: 'evt-act-upd-1',
+        timestamp: '2026-12-09T11:25:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: 'turn-upd-1',
+        type: 'app.action',
+        payload: {
+          action: 'reminder.update',
+          reminder: {
+            id: 'rem-newest',
+            title: 'Tập giãn cơ sáng',
+            due_at: '2026-12-28T00:15:00Z',
+            repeat_rule: 'daily',
+            status: 'pending',
+          },
+        },
+      });
+    });
+    expect(await screen.findByText('Đã cập nhật lời nhắc')).toBeInTheDocument();
+
+    // WS app.action reminder.delete triggers refresh & toast
+    act(() => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: 'evt-act-del-1',
+        timestamp: '2026-12-09T11:30:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: 'turn-del-1',
+        type: 'app.action',
+        payload: {
+          action: 'reminder.delete',
+          deleted_count: 1,
+          reminder_ids: ['rem-old-done'],
+          titles: ['Lời nhắc cũ đã xong'],
+        },
+      });
+    });
+    expect(await screen.findByText('Đã xoá lời nhắc')).toBeInTheDocument();
   });
 });

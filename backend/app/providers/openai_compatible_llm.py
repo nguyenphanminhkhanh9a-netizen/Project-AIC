@@ -41,9 +41,28 @@ OPENAI_COMPATIBLE_PROVIDERS: frozenset[str] = frozenset({"groq", "openrouter", "
 SUPPORTED_GROQ_MODELS: tuple[str, ...] = (
     "llama-3.3-70b-versatile",
     "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
     "qwen/qwen3-32b",
     "llama-3.1-8b-instant",
 )
+
+_GROQ_NON_CHAT_TOKENS: tuple[str, ...] = (
+    "safeguard",
+    "guard",
+    "whisper",
+    "tts",
+    "playai",
+    "orpheus",
+    "moderation",
+    "embedding",
+)
+
+
+def _is_non_chat_model(provider_id: str, model_id: str) -> bool:
+    if provider_id.strip().lower() != "groq":
+        return False
+    lowered = model_id.strip().lower()
+    return any(tok in lowered for tok in _GROQ_NON_CHAT_TOKENS)
 SUPPORTED_OPENROUTER_MODELS: tuple[str, ...] = (
     "meta-llama/llama-3.3-70b-instruct:free",
     "google/gemma-3-27b-it:free",
@@ -1148,7 +1167,11 @@ async def probe_openai_compatible_connection(
                     raw_id = item.get("id")
                     if isinstance(raw_id, str):
                         clean_id = raw_id.strip()
-                        if clean_id and clean_id not in seen:
+                        if (
+                            clean_id
+                            and clean_id not in seen
+                            and not _is_non_chat_model(clean_provider, clean_id)
+                        ):
                             seen.add(clean_id)
                             models.append(clean_id)
                             if len(models) >= 60:

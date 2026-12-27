@@ -135,7 +135,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.onnx_warmup_task = asyncio.create_task(_warmup_onnx_on_boot())
 
     proactive_service = get_proactive_service_from_state(app.state, resolved_db=active_db)
-    tick_interval = float(getattr(app.state, "proactive_tick_interval_seconds", 30.0))
+    tick_interval = float(getattr(app.state, "proactive_tick_interval_seconds", 10.0))
     existing_scheduler = getattr(app.state, "proactive_scheduler", None)
     if (
         isinstance(existing_scheduler, ProactiveScheduler)
@@ -234,7 +234,7 @@ def create_app() -> FastAPI:
     application.state.onnx_preview_bert_engine = None
     application.state.onnx_bert_downloader = None
     application.state.resolve_provider_dns = True
-    application.state.proactive_tick_interval_seconds = 30.0
+    application.state.proactive_tick_interval_seconds = 10.0
     proactive_service = get_proactive_service_from_state(
         application.state,
         resolved_db=application.state.db_manager,

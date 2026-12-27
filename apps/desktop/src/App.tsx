@@ -239,10 +239,14 @@ export function App() {
     onAppAction: (payload: AppActionEventPayload) => {
       appActionHandlerRef.current(payload);
     },
+    onProactiveDelivered: () => {
+      proactiveDeliveredHandlerRef.current();
+    },
     getDynamicGreeting: (charId: string) => dynamicGreetingGetterRef.current(charId),
   });
 
   const appActionHandlerRef = useRef<(payload: AppActionEventPayload) => void>(() => {});
+  const proactiveDeliveredHandlerRef = useRef<() => void>(() => {});
   const dynamicGreetingGetterRef = useRef<
     (charId: string) => ReturnType<typeof pickDynamicGreeting> | null
   >(() => null);
@@ -316,6 +320,9 @@ export function App() {
   const { refresh: refreshMemories } = memoryState;
   const proactiveState = useProactive(connection, currentCharacterId);
   const { refresh: refreshProactive } = proactiveState;
+  proactiveDeliveredHandlerRef.current = () => {
+    void refreshProactive();
+  };
 
   dynamicGreetingGetterRef.current = (charId: string) => {
     if (!userAddressing.hasLoadedFromBackend) {
@@ -349,6 +356,20 @@ export function App() {
     if (payload.action === 'reminder.create') {
       void refreshProactive();
       notifyPlaceholder('Đã tạo nhắc nhở');
+      return;
+    }
+    if (payload.action === 'reminder.update') {
+      void refreshProactive();
+      notifyPlaceholder('Đã cập nhật lời nhắc');
+      return;
+    }
+    if (payload.action === 'reminder.delete') {
+      void refreshProactive();
+      notifyPlaceholder(
+        payload.deleted_count > 1
+          ? `Đã xoá ${payload.deleted_count} lời nhắc`
+          : 'Đã xoá lời nhắc',
+      );
     }
   };
 
@@ -920,29 +941,47 @@ export function App() {
           />
         )}
 
-        {activeProactiveNotice && (
-          <div
-            className="proactive-notice-banner"
-            role="region"
-            aria-label="Thông báo đồng hành chủ động"
-          >
-            <div className="proactive-notice-content">
-              <span className="proactive-notice-tag">{characterName} · Nhắc nhẹ</span>
-              <p className="proactive-notice-text">{activeProactiveNotice.subtitle_vi}</p>
-            </div>
-            <div className="proactive-notice-actions">
-              <button
-                type="button"
-                className="settings-primary-btn proactive-notice-btn"
-                onClick={() => {
-                  handleSelectTab('stage');
-                  dismissProactiveNotice();
-                }}
-              >
-                Trả lời / Đã xem
-              </button>
-              {activeProactiveNotice.reminder_id && (
-                <>
+        {activeProactiveNotice && (() => {
+          const shortName =
+            characterName === 'Nakano Miku'
+              ? 'Miku'
+              : characterName.split(' ')[0] || characterName;
+          const noticeTag =
+            activeProactiveNotice.trigger_type === 'reminder'
+              ? `${shortName} · Lời nhắc`
+              : activeProactiveNotice.trigger_type === 'bedtime'
+                ? `${shortName} · Nhắc đi ngủ`
+                : `${shortName} · Hỏi thăm`;
+          return (
+            <div
+              className="proactive-notice-banner"
+              role="region"
+              aria-label="Thông báo đồng hành chủ động"
+            >
+              <div className="proactive-notice-content">
+                <span className="proactive-notice-tag">{noticeTag}</span>
+                <p className="proactive-notice-text">{activeProactiveNotice.subtitle_vi}</p>
+              </div>
+              <div className="proactive-notice-actions">
+                <button
+                  type="button"
+                  className="settings-primary-btn proactive-notice-btn"
+                  disabled={proactiveState.isSaving}
+                  onClick={() => {
+                    const reminderId = activeProactiveNotice.reminder_id;
+                    if (reminderId) {
+                      void proactiveState.completeReminder(reminderId).finally(() => {
+                        dismissProactiveNotice();
+                      });
+                    } else {
+                      dismissProactiveNotice();
+                      void refreshProactive();
+                    }
+                  }}
+                >
+                  Đã hiểu
+                </button>
+                {activeProactiveNotice.reminder_id && (
                   <button
                     type="button"
                     className="btn-glass-subtle"
@@ -960,28 +999,11 @@ export function App() {
                   >
                     Hoãn 15 phút
                   </button>
-                  <button
-                    type="button"
-                    className="btn-glass-subtle"
-                    disabled={proactiveState.isSaving}
-                    onClick={() => {
-                      const reminderId = activeProactiveNotice.reminder_id;
-                      if (reminderId) {
-                        void proactiveState.completeReminder(reminderId).then((ok) => {
-                          if (ok) {
-                            dismissProactiveNotice();
-                          }
-                        });
-                      }
-                    }}
-                  >
-                    Hoàn tất
-                  </button>
-                </>
-              )}
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         <FloatingLeftDock
           activeTab={activeTab}

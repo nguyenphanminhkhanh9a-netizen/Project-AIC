@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -22,6 +24,7 @@ from uuid import uuid4
 import aiosqlite
 
 from app.core.session_hub import SessionHub
+from app.domain.addressing import UserAddressingProfile, get_user_addressing_profile
 from app.domain.events import EventEnvelope, EventType
 from app.proactive.policy_engine import (
     ProactivePolicyEngine,
@@ -80,6 +83,89 @@ class ProactiveMessageGenerator(Protocol):
         ...
 
 
+ProactiveTTSSynthesizer = Callable[[str, str, str, float], Awaitable[str | None]]
+
+_JA_CHAR_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff\u4e00-\u9fff]")
+_VI_DIACRITIC_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+    re.IGNORECASE,
+)
+
+
+def _has_japanese_chars(text: str) -> bool:
+    return _JA_CHAR_RE.search(text) is not None
+
+
+def _has_vietnamese_diacritics(text: str) -> bool:
+    return _VI_DIACRITIC_RE.search(text) is not None
+
+
+def _format_user_ref(addressing: UserAddressingProfile | None) -> tuple[str, str, str, str]:
+    addr = addressing if addressing is not None else UserAddressingProfile()
+    u_pro = (addr.user_pronoun or "cậu").strip() or "cậu"
+    self_ref = (addr.assistant_pronoun or "mình").strip() or "mình"
+    raw_name = (addr.user_name or "").strip()
+    if not raw_name:
+        user_ref = u_pro
+    elif raw_name.lower() == u_pro.lower() or raw_name.lower().startswith(f"{u_pro.lower()} "):
+        user_ref = raw_name
+    else:
+        user_ref = f"{u_pro} {raw_name}"
+    u_pro_cap = u_pro[:1].upper() + u_pro[1:]
+    return user_ref, u_pro, u_pro_cap, self_ref
+
+
+def _build_reminder_reply_ja(character_id: str, reminder: ReminderRecord) -> str:
+    title = reminder.title.strip()
+    is_sora = character_id == "sora_kurosaki"
+    if title and _has_japanese_chars(title) and not _has_vietnamese_diacritics(title):
+        if is_sora:
+            if reminder.reminder_type == "break":
+                return f"少し深呼吸しよう。「{title}」の時間だよ、焦らなくていいからね。"
+            if reminder.reminder_type == "bedtime":
+                return f"そろそろ夜も深いし、「{title}」を済ませて休もう。"
+            return f"「{title}」の時間だよ。落ち着いて一緒に進めようか。"
+        if reminder.reminder_type == "break":
+            return f"少し休憩しない？「{title}」の時間だよ。"
+        if reminder.reminder_type == "bedtime":
+            return f"そろそろ寝る時間だよ。「{title}」を忘れないでね。"
+        return f"約束の時間だよ。「{title}」、そろそろ始めようか。"
+
+    low = title.lower()
+    if "uống nước" in low or "uong nuoc" in low:
+        return (
+            "お水を飲む時間だよ。少しひと息ついて水分とろうか。"
+            if is_sora
+            else "ねえ、お水を飲む時間だよ。ちゃんと水分とってね。"
+        )
+    if "uống thuốc" in low or "uong thuoc" in low:
+        return (
+            "お薬の時間だよ。忘れずにちゃんと飲もうね。"
+            if is_sora
+            else "ねえ、お薬の時間だよ。忘れずに飲んでね。"
+        )
+    if (
+        reminder.reminder_type == "break"
+        or any(k in low for k in ("nghỉ", "nghi", "mắt", "mat", "giãn cơ", "gian co"))
+    ):
+        return (
+            "少し深呼吸して休憩しようか。目を休めてね。"
+            if is_sora
+            else "ねえ、少し休憩しよう？目を休めてね。"
+        )
+    if reminder.reminder_type == "bedtime" or "ngủ" in low or "ngu" in low:
+        return (
+            "そろそろ夜も深いし、ゆっくり休もうか。"
+            if is_sora
+            else "そろそろ寝る時間だよ。ゆっくり休んでね。"
+        )
+    return (
+        "約束の時間だよ。落ち着いて確認しようか。"
+        if is_sora
+        else "ねえ、約束の時間だよ。忘れないように確認してね。"
+    )
+
+
 class CharacterTemplateMessageGenerator:
     """Offline character-aware bilingual template generator (zero cloud LLM quota)."""
 
@@ -89,12 +175,15 @@ class CharacterTemplateMessageGenerator:
         character_id: str,
         trigger_type: str,
         reminder: ReminderRecord | None = None,
+        addressing: UserAddressingProfile | None = None,
     ) -> ProactiveGeneratedMessage:
+        user_ref, u_pro, u_pro_cap, self_ref = _format_user_ref(addressing)
+
         if character_id == "sora_kurosaki":
             if trigger_type == "bedtime":
                 return ProactiveGeneratedMessage(
                     reply_ja="星も綺麗な夜だよ。温かいものでも飲んで、ゆっくり休もうか。",
-                    subtitle_vi="Đêm nay sao cũng đẹp lắm đấy. Cậu uống chút gì ấm rồi nghỉ ngơi nhé.",
+                    subtitle_vi=f"Đêm nay muộn rồi {user_ref} ơi. Uống chút gì ấm rồi nghỉ ngơi sớm nhé.",
                     emotion="comforting",
                     intensity=0.7,
                 )
@@ -102,37 +191,38 @@ class CharacterTemplateMessageGenerator:
             if trigger_type == "inactivity":
                 return ProactiveGeneratedMessage(
                     reply_ja="コーヒーを淹れながら思い出してね。今、少し息抜きできそう？",
-                    subtitle_vi="Đang pha cà phê thì mình chợt nhớ tới cậu. Giờ cậu có rảnh thư giãn một chút không?",
+                    subtitle_vi=f"Đang pha cà phê thì {self_ref} nhớ tới {user_ref}. Giờ {u_pro} có rảnh nghỉ một chút không?",
                     emotion="comforting",
                     intensity=0.6,
                 )
 
             if trigger_type == "reminder" and reminder is not None:
                 title = reminder.title.strip()
+                reply_ja = _build_reminder_reply_ja(character_id, reminder)
                 if reminder.reminder_type == "break":
                     return ProactiveGeneratedMessage(
-                        reply_ja=f"少し深呼吸しよう。「{title}」の時間だよ、焦らなくていいからね。",
-                        subtitle_vi=f'Hít thở sâu một chút nhé. Đến giờ "{title}" rồi, không cần vội đâu.',
+                        reply_ja=reply_ja,
+                        subtitle_vi=f'{user_ref} nghỉ một chút nhé. Đến giờ "{title}" rồi đấy.',
                         emotion="comforting",
                         intensity=0.65,
                     )
                 if reminder.reminder_type == "bedtime":
                     return ProactiveGeneratedMessage(
-                        reply_ja=f"そろそろ夜も深いし、「{title}」を済ませて休もう。",
-                        subtitle_vi=f'Đêm cũng khuya rồi, mình hoàn thành "{title}" rồi đi ngủ nhé.',
+                        reply_ja=reply_ja,
+                        subtitle_vi=f'Khuya rồi {user_ref} ơi, nhớ "{title}" rồi đi nghỉ nhé.',
                         emotion="comforting",
                         intensity=0.7,
                     )
                 return ProactiveGeneratedMessage(
-                    reply_ja=f"「{title}」の時間だよ。落ち着いて一緒に進めようか。",
-                    subtitle_vi=f'Đến giờ "{title}" rồi đấy. Mình bình tĩnh cùng làm nhé.',
+                    reply_ja=reply_ja,
+                    subtitle_vi=f'Đến giờ rồi {user_ref} ơi. Đừng quên "{title}" nhé, {self_ref} nhắc {u_pro} đấy.',
                     emotion="happy",
                     intensity=0.65,
                 )
 
             return ProactiveGeneratedMessage(
                 reply_ja="今、少しだけ時間ある？夜風にあたりながら話そうか。",
-                subtitle_vi="Bây giờ cậu có rảnh một chút không? Mình cùng trò chuyện thư giãn nhé.",
+                subtitle_vi=f"Bây giờ {user_ref} có rảnh một chút không? Trò chuyện với {self_ref} nhé.",
                 emotion="neutral",
                 intensity=0.55,
             )
@@ -140,7 +230,7 @@ class CharacterTemplateMessageGenerator:
         if trigger_type == "bedtime":
             return ProactiveGeneratedMessage(
                 reply_ja="もう遅い時間だよ。無理しないで、そろそろ休もうね。",
-                subtitle_vi="Khuya rồi đấy. Đừng cố quá, mình đi nghỉ ngơi nhé.",
+                subtitle_vi=f"Muộn rồi {user_ref} ơi. Đừng cố quá sức, nghỉ ngơi sớm nhé.",
                 emotion="comforting",
                 intensity=0.7,
             )
@@ -148,37 +238,38 @@ class CharacterTemplateMessageGenerator:
         if trigger_type == "inactivity":
             return ProactiveGeneratedMessage(
                 reply_ja="…あの、少し静かだったから気になって。無理してない？",
-                subtitle_vi="…À này, nãy giờ thấy im ắng nên mình hơi lo. Cậu không sao chứ?",
+                subtitle_vi=f"…{user_ref} ơi, nãy giờ thấy im ắng nên {self_ref} hơi lo. {u_pro_cap} vẫn ổn chứ?",
                 emotion="shy",
                 intensity=0.6,
             )
 
         if trigger_type == "reminder" and reminder is not None:
             title = reminder.title.strip()
+            reply_ja = _build_reminder_reply_ja(character_id, reminder)
             if reminder.reminder_type == "break":
                 return ProactiveGeneratedMessage(
-                    reply_ja=f"少し休憩しない？「{title}」の時間だよ。",
-                    subtitle_vi=f'Nghỉ giải lao một chút nhé? Đến giờ "{title}" rồi đấy.',
+                    reply_ja=reply_ja,
+                    subtitle_vi=f'{user_ref} nghỉ một chút nhé? Đến giờ "{title}" rồi đấy.',
                     emotion="comforting",
                     intensity=0.65,
                 )
             if reminder.reminder_type == "bedtime":
                 return ProactiveGeneratedMessage(
-                    reply_ja=f"そろそろ寝る時間だよ。「{title}」を忘れないでね。",
-                    subtitle_vi=f'Đến giờ đi ngủ rồi nhé. Đừng quên "{title}" nha.',
+                    reply_ja=reply_ja,
+                    subtitle_vi=f'Khuya rồi {user_ref} ơi, nhớ "{title}" rồi nghỉ ngơi nhé.',
                     emotion="comforting",
                     intensity=0.7,
                 )
             return ProactiveGeneratedMessage(
-                reply_ja=f"約束の時間だよ。「{title}」、そろそろ始めようか。",
-                subtitle_vi=f'Đến giờ hẹn rồi này. Mình bắt đầu "{title}" nhé.',
+                reply_ja=reply_ja,
+                subtitle_vi=f'Đến giờ rồi {user_ref} ơi. Đừng quên "{title}" nhé, {self_ref} nhắc {u_pro} đấy.',
                 emotion="happy",
                 intensity=0.65,
             )
 
         return ProactiveGeneratedMessage(
             reply_ja="…ねえ、今少しだけ時間ある？",
-            subtitle_vi="…Này, bây giờ cậu rảnh một chút không?",
+            subtitle_vi=f"…{user_ref} ơi, bây giờ {u_pro} có rảnh một chút không?",
             emotion="neutral",
             intensity=0.55,
         )
@@ -225,6 +316,7 @@ class ProactiveService:
         session_hub: SessionHub | None = None,
         policy_engine: ProactivePolicyEngine | None = None,
         message_generator: ProactiveMessageGenerator | None = None,
+        tts_synthesizer: ProactiveTTSSynthesizer | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._session_hub = session_hub
@@ -236,11 +328,16 @@ class ProactiveService:
             if message_generator is not None
             else CharacterTemplateMessageGenerator()
         )
+        self._tts_synthesizer = tts_synthesizer
         self._locks: dict[tuple[int, str, str], asyncio.Lock] = {}
 
     def set_session_hub(self, session_hub: SessionHub | None) -> None:
         """Attach or replace the active `SessionHub` used for WebSocket broadcasts."""
         self._session_hub = session_hub
+
+    def set_tts_synthesizer(self, tts_synthesizer: ProactiveTTSSynthesizer | None) -> None:
+        """Attach or replace the optional async TTS synthesizer for proactive voice delivery."""
+        self._tts_synthesizer = tts_synthesizer
 
     def _get_lock(self, character_id: str) -> asyncio.Lock:
         loop_id = id(asyncio.get_running_loop())
@@ -268,6 +365,7 @@ class ProactiveService:
         *,
         enabled: bool | None = None,
         timezone: str | None = None,
+        quiet_hours_enabled: bool | None = None,
         quiet_hours_start: str | None = None,
         quiet_hours_end: str | None = None,
         max_messages_per_day: int | None = None,
@@ -305,6 +403,8 @@ class ProactiveService:
                 rule.enabled = enabled
             if timezone is not None:
                 rule.timezone = timezone
+            if quiet_hours_enabled is not None:
+                rule.quiet_hours_enabled = quiet_hours_enabled
             if quiet_hours_start is not None:
                 rule.quiet_hours_start = quiet_hours_start
             if quiet_hours_end is not None:
@@ -640,6 +740,10 @@ class ProactiveService:
             event_repo = ProactiveEventRepository(conn)
 
             rule = await rule_repo.get_or_create_default(character_id, commit=False)
+            try:
+                addressing_profile = await get_user_addressing_profile(conn)
+            except Exception:  # noqa: BLE001 - fallback to default addressing if unavailable
+                addressing_profile = UserAddressingProfile()
             tz = validate_timezone(rule.timezone)
             local_now = now_dt.astimezone(tz)
             day_start_utc, day_end_utc = local_day_bounds_utc(now_dt, rule.timezone)
@@ -692,11 +796,19 @@ class ProactiveService:
                 )
 
                 if policy_decision.allowed:
-                    generated = self._message_generator.generate(
-                        character_id=character_id,
-                        trigger_type=trigger_type,
-                        reminder=reminder,
-                    )
+                    if isinstance(self._message_generator, CharacterTemplateMessageGenerator):
+                        generated = self._message_generator.generate(
+                            character_id=character_id,
+                            trigger_type=trigger_type,
+                            reminder=reminder,
+                            addressing=addressing_profile,
+                        )
+                    else:
+                        generated = self._message_generator.generate(
+                            character_id=character_id,
+                            trigger_type=trigger_type,
+                            reminder=reminder,
+                        )
                     event_record = ProactiveEventRecord(
                         id=str(uuid4()),
                         character_id=character_id,
@@ -718,6 +830,8 @@ class ProactiveService:
                         reminder.updated_at = now_iso
                         if reminder.repeat_rule == "daily":
                             next_due = _parse_iso_utc(reminder.due_at) + timedelta(days=1)
+                            while next_due <= now_dt:
+                                next_due += timedelta(days=1)
                             reminder.due_at = next_due.isoformat()
                             reminder.status = "pending"
                         else:
@@ -783,9 +897,43 @@ class ProactiveService:
                     )
                 )
 
-            # 1. Due reminders
+            # 1. Due reminders (with >24h stale reminder auto-cleanup)
+            stale_cutoff = now_dt - timedelta(hours=24)
             due_reminders = await reminder_repo.list_due(character_id, now_iso)
             for reminder in due_reminders:
+                effective_due_dt: datetime | None = None
+                if reminder.status == "snoozed" and reminder.snoozed_until is not None:
+                    try:
+                        effective_due_dt = _parse_iso_utc(reminder.snoozed_until)
+                    except ValueError:
+                        effective_due_dt = None
+                if effective_due_dt is None:
+                    try:
+                        effective_due_dt = _parse_iso_utc(reminder.due_at)
+                    except ValueError:
+                        effective_due_dt = None
+
+                if effective_due_dt is not None and effective_due_dt < stale_cutoff:
+                    if reminder.repeat_rule == "none":
+                        reminder.status = "dismissed"
+                        reminder.snoozed_until = None
+                        reminder.updated_at = now_iso
+                        await reminder_repo.update(reminder, commit=False)
+                        continue
+                    if reminder.repeat_rule == "daily":
+                        try:
+                            next_due = _parse_iso_utc(reminder.due_at)
+                        except ValueError:
+                            next_due = now_dt
+                        while next_due <= now_dt:
+                            next_due += timedelta(days=1)
+                        reminder.due_at = next_due.isoformat()
+                        reminder.status = "pending"
+                        reminder.snoozed_until = None
+                        reminder.updated_at = now_iso
+                        await reminder_repo.update(reminder, commit=False)
+                        continue
+
                 await _evaluate_candidate(
                     trigger_type="reminder",
                     dedupe_key=f"reminder:{reminder.id}:{reminder.due_at}",
@@ -811,27 +959,50 @@ class ProactiveService:
                     dedupe_key=f"inactivity:{character_id}:{latest_activity_dt.isoformat()}",
                 )
 
-        # Broadcast outside DB transaction to avoid holding SQLite locks during WebSocket I/O
+        # Synthesize TTS & broadcast outside DB transaction to avoid holding SQLite locks
         broadcast_deliveries = 0
         if pending_broadcasts and self._session_hub is not None:
             target_conv_ids = await self._resolve_target_conversation_ids(character_id)
-            for event_record, generated in pending_broadcasts:
-                for conv_id in target_conv_ids:
-                    envelope = EventEnvelope.create(
-                        event_type=EventType.PROACTIVE_MESSAGE,
-                        conversation_id=conv_id,
-                        payload={
-                            "event_id": event_record.id,
-                            "character_id": character_id,
-                            "trigger_type": event_record.trigger_type,
-                            "reminder_id": event_record.reminder_id,
-                            "reply_ja": generated.reply_ja,
-                            "subtitle_vi": generated.subtitle_vi,
-                            "emotion": generated.emotion,
-                            "intensity": generated.intensity,
-                        },
-                    )
-                    broadcast_deliveries += await self._session_hub.broadcast(conv_id, envelope)
+            if target_conv_ids:
+                for event_record, generated in pending_broadcasts:
+                    audio_id: str | None = None
+                    if self._tts_synthesizer is not None:
+                        try:
+                            audio_id = await asyncio.wait_for(
+                                self._tts_synthesizer(
+                                    character_id,
+                                    generated.reply_ja,
+                                    generated.emotion,
+                                    generated.intensity,
+                                ),
+                                timeout=12.0,
+                            )
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            logger.warning(
+                                "Proactive TTS synthesis failed or timed out for event=%s; delivering text-only.",
+                                event_record.id,
+                                exc_info=True,
+                            )
+                            audio_id = None
+                    for conv_id in target_conv_ids:
+                        envelope = EventEnvelope.create(
+                            event_type=EventType.PROACTIVE_MESSAGE,
+                            conversation_id=conv_id,
+                            payload={
+                                "event_id": event_record.id,
+                                "character_id": character_id,
+                                "trigger_type": event_record.trigger_type,
+                                "reminder_id": event_record.reminder_id,
+                                "reply_ja": generated.reply_ja,
+                                "subtitle_vi": generated.subtitle_vi,
+                                "emotion": generated.emotion,
+                                "intensity": generated.intensity,
+                                "audio_id": audio_id,
+                            },
+                        )
+                        broadcast_deliveries += await self._session_hub.broadcast(conv_id, envelope)
 
         return EvaluateTriggersResult(
             character_id=character_id,

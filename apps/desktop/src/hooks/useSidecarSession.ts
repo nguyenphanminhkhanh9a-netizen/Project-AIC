@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidecarApiClient, SidecarApiError } from '../lib/apiClient';
 import { AudioQueuePlayer } from '../lib/audioQueue';
+import { playGentleReminderChime } from '../lib/proactiveChime';
 import { CompanionMusicPlayer } from '../lib/songPlayer';
 import {
   emitStageStateSync,
@@ -29,6 +30,7 @@ import type {
   MusicPlaybackState,
   MusicPlayPayload,
   MusicTrigger,
+  ProactiveMessagePayload,
   PublicConfigResponse,
   ScenePresetId,
   SidecarConnectionInfo,
@@ -507,6 +509,7 @@ export interface DynamicGreetingPayload {
 export interface UseSidecarSessionOptions {
   enableAudioPlayback?: boolean;
   onAppAction?: (payload: AppActionEventPayload) => void;
+  onProactiveDelivered?: (payload: ProactiveMessagePayload) => void;
   getDynamicGreeting?: (characterId: string) => DynamicGreetingPayload | null;
 }
 
@@ -634,6 +637,8 @@ export function useSidecarSession(
   const enableAudioPlayback = options.enableAudioPlayback ?? false;
   const onAppActionRef = useRef(options.onAppAction);
   onAppActionRef.current = options.onAppAction;
+  const onProactiveDeliveredRef = useRef(options.onProactiveDelivered);
+  onProactiveDeliveredRef.current = options.onProactiveDelivered;
   const getDynamicGreetingRef = useRef(options.getDynamicGreeting);
   getDynamicGreetingRef.current = options.getDynamicGreeting;
   const [connection, setConnection] = useState<SidecarConnectionInfo | null>(null);
@@ -835,7 +840,13 @@ export function useSidecarSession(
   const musicPlayerRef = useRef<CompanionMusicPlayer | null>(null);
   const pendingMusicRef = useRef<MusicPlayPayload | null>(null);
   const isSpeakingAudioRef = useRef<boolean>(false);
+  const isThinkingRef = useRef<boolean>(false);
   const isMicDuckedRef = useRef<boolean>(false);
+  const proactiveAudioActiveRef = useRef<boolean>(false);
+  const pendingProactiveAudioRef = useRef<Array<{ turnId: string; audioId: string | null }>>([]);
+  const proactiveChimeAbortRef = useRef<AbortController | null>(null);
+  const proactiveChimeTimerRef = useRef<number | null>(null);
+  const drainNextProactiveAudioRef = useRef<() => void>(() => {});
   const ttsActiveTurnsRef = useRef<Set<string>>(new Set());
   const musicPlayTokenRef = useRef<number>(0);
   const activeMusicRef = useRef<ActiveMusicState | null>(null);
@@ -866,6 +877,7 @@ export function useSidecarSession(
   activeVnStateRef.current = activeVnState;
   enableAudioPlaybackRef.current = enableAudioPlayback;
   isMutedRef.current = isMuted;
+  isThinkingRef.current = isThinking;
 
   const stopMuteTextLipSync = useCallback(() => {
     if (muteLipSyncIntervalRef.current !== null) {
@@ -913,6 +925,16 @@ export function useSidecarSession(
     return () => {
       isMountedRef.current = false;
       stopMuteTextLipSync();
+      if (proactiveChimeAbortRef.current) {
+        proactiveChimeAbortRef.current.abort();
+        proactiveChimeAbortRef.current = null;
+      }
+      if (proactiveChimeTimerRef.current !== null) {
+        window.clearTimeout(proactiveChimeTimerRef.current);
+        proactiveChimeTimerRef.current = null;
+      }
+      pendingProactiveAudioRef.current = [];
+      proactiveAudioActiveRef.current = false;
       audioQueueRef.current?.dispose();
       audioQueueRef.current = null;
       pendingMusicRef.current = null;
@@ -923,11 +945,27 @@ export function useSidecarSession(
   }, [stopMuteTextLipSync]);
 
   const syncMusicDuckedState = useCallback(() => {
-    const combinedDucked = isSpeakingAudioRef.current || isMicDuckedRef.current;
+    const combinedDucked =
+      isSpeakingAudioRef.current || isMicDuckedRef.current || proactiveAudioActiveRef.current;
     setMusicPlaybackState((prev) =>
       prev.isDucked === combinedDucked ? prev : { ...prev, isDucked: combinedDucked },
     );
   }, []);
+
+  const clearProactiveAudioPlayback = useCallback(() => {
+    if (proactiveChimeAbortRef.current) {
+      proactiveChimeAbortRef.current.abort();
+      proactiveChimeAbortRef.current = null;
+    }
+    if (proactiveChimeTimerRef.current !== null) {
+      window.clearTimeout(proactiveChimeTimerRef.current);
+      proactiveChimeTimerRef.current = null;
+    }
+    pendingProactiveAudioRef.current = [];
+    proactiveAudioActiveRef.current = false;
+    musicPlayerRef.current?.setDucked(isSpeakingAudioRef.current);
+    syncMusicDuckedState();
+  }, [syncMusicDuckedState]);
 
   const setMusicMicDucked = useCallback(
     (ducked: boolean) => {
@@ -937,6 +975,9 @@ export function useSidecarSession(
       isMicDuckedRef.current = ducked;
       musicPlayerRef.current?.setMicDucked(ducked);
       syncMusicDuckedState();
+      if (!ducked) {
+        drainNextProactiveAudioRef.current();
+      }
     },
     [syncMusicDuckedState],
   );
@@ -1112,6 +1153,7 @@ export function useSidecarSession(
         onQueueDrained: () => {
           ttsActiveTurnsRef.current.clear();
           isSpeakingAudioRef.current = false;
+          proactiveAudioActiveRef.current = false;
           musicPlayerRef.current?.setDucked(false);
           syncMusicDuckedState();
           const queued = pendingMusicRef.current;
@@ -1130,11 +1172,111 @@ export function useSidecarSession(
               volume: queued.volume,
             });
           }
+          drainNextProactiveAudioRef.current();
         },
       });
     }
     return audioQueueRef.current;
   }, [startMusicPlayback, syncMusicDuckedState]);
+
+  const drainNextProactiveAudio = useCallback(() => {
+    if (!enableAudioPlaybackRef.current) {
+      pendingProactiveAudioRef.current = [];
+      return;
+    }
+    if (isMutedRef.current) {
+      pendingProactiveAudioRef.current = [];
+      return;
+    }
+    if (
+      isSpeakingAudioRef.current ||
+      isThinkingRef.current ||
+      activeTurnIdRef.current !== null ||
+      isMicDuckedRef.current ||
+      proactiveAudioActiveRef.current
+    ) {
+      return;
+    }
+    const nextItem = pendingProactiveAudioRef.current.shift();
+    if (!nextItem) {
+      return;
+    }
+
+    proactiveAudioActiveRef.current = true;
+    musicPlayerRef.current?.setDucked(true);
+    syncMusicDuckedState();
+
+    const controller = new AbortController();
+    proactiveChimeAbortRef.current = controller;
+
+    void (async () => {
+      try {
+        await playGentleReminderChime({ signal: controller.signal });
+        if (controller.signal.aborted || !isMountedRef.current || isMutedRef.current) {
+          if (proactiveChimeAbortRef.current === controller) {
+            proactiveChimeAbortRef.current = null;
+            proactiveAudioActiveRef.current = false;
+            musicPlayerRef.current?.setDucked(isSpeakingAudioRef.current);
+            syncMusicDuckedState();
+          }
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          const onAbort = () => {
+            if (proactiveChimeTimerRef.current !== null) {
+              window.clearTimeout(proactiveChimeTimerRef.current);
+              proactiveChimeTimerRef.current = null;
+            }
+            resolve();
+          };
+          proactiveChimeTimerRef.current = window.setTimeout(() => {
+            proactiveChimeTimerRef.current = null;
+            controller.signal.removeEventListener('abort', onAbort);
+            resolve();
+          }, 320);
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        if (controller.signal.aborted || !isMountedRef.current || isMutedRef.current) {
+          if (proactiveChimeAbortRef.current === controller) {
+            proactiveChimeAbortRef.current = null;
+            proactiveAudioActiveRef.current = false;
+            musicPlayerRef.current?.setDucked(isSpeakingAudioRef.current);
+            syncMusicDuckedState();
+          }
+          return;
+        }
+        if (proactiveChimeAbortRef.current === controller) {
+          proactiveChimeAbortRef.current = null;
+        }
+        if (nextItem.audioId && apiRef.current) {
+          const queue = ensureAudioQueue();
+          if (queue) {
+            queue.enqueue({
+              turnId: nextItem.turnId,
+              chunkIndex: 0,
+              audioId: nextItem.audioId,
+              isFinal: true,
+            });
+            return;
+          }
+        }
+        proactiveAudioActiveRef.current = false;
+        musicPlayerRef.current?.setDucked(isSpeakingAudioRef.current);
+        syncMusicDuckedState();
+        drainNextProactiveAudioRef.current();
+      } catch {
+        if (proactiveChimeAbortRef.current === controller) {
+          proactiveChimeAbortRef.current = null;
+        }
+        proactiveAudioActiveRef.current = false;
+        musicPlayerRef.current?.setDucked(isSpeakingAudioRef.current);
+        syncMusicDuckedState();
+        drainNextProactiveAudioRef.current();
+      }
+    })();
+  }, [ensureAudioQueue, syncMusicDuckedState]);
+
+  drainNextProactiveAudioRef.current = drainNextProactiveAudio;
 
   const setTtsSoftDucked = useCallback((ducked: boolean) => {
     audioQueueRef.current?.setSoftDucked(ducked);
@@ -1142,6 +1284,7 @@ export function useSidecarSession(
 
   const stopAudio = useCallback(() => {
     stopMuteTextLipSync();
+    clearProactiveAudioPlayback();
     audioQueueRef.current?.setSoftDucked(false);
     audioQueueRef.current?.clear();
     isSpeakingAudioRef.current = false;
@@ -1150,7 +1293,7 @@ export function useSidecarSession(
     setMouthLevel(0);
     musicPlayerRef.current?.setDucked(false);
     syncMusicDuckedState();
-  }, [stopMuteTextLipSync, syncMusicDuckedState]);
+  }, [clearProactiveAudioPlayback, stopMuteTextLipSync, syncMusicDuckedState]);
 
   const playMusicEntry = useCallback(
     async (song: SongEntry, trigger: MusicTrigger = 'manual') => {
@@ -1547,11 +1690,23 @@ export function useSidecarSession(
             subtitle_vi: subtitleVi,
             emotion: nextEmotion,
             intensity,
+            audio_id: payload.audio_id ?? null,
           });
           setActiveEmotion(nextEmotion);
           const resolvedAsset = resolveCharacterAssetForEmotion(characterRef.current, nextEmotion);
           if (resolvedAsset) {
             setActiveAssetId(resolvedAsset.asset_id);
+          }
+          if (activeVnRigRef.current) {
+            const nextVn = buildInitialVnStateFromRig(
+              activeVnRigRef.current,
+              nextEmotion,
+              intensity,
+              characterRef.current?.active_vn_outfit ?? activeVnStateRef.current?.outfit_id,
+              characterRef.current?.vn_schedule_enabled,
+            );
+            activeVnStateRef.current = nextVn;
+            setActiveVnState(nextVn);
           }
           setActiveEffects(computePreviewEffectsForEmotion(nextEmotion));
           setDialogueJa(replyJa);
@@ -1572,10 +1727,22 @@ export function useSidecarSession(
             textVi: subtitleVi,
             emotionLabel: MOOD_PRESETS[nextEmotion].labelVi,
           });
+          onProactiveDeliveredRef.current?.(payload);
+          if (enableAudioPlaybackRef.current && !isMutedRef.current) {
+            pendingProactiveAudioRef.current.push({
+              turnId: `proactive-${eventId}`,
+              audioId: payload.audio_id ?? null,
+            });
+            if (pendingProactiveAudioRef.current.length > 3) {
+              pendingProactiveAudioRef.current = pendingProactiveAudioRef.current.slice(-3);
+            }
+            drainNextProactiveAudioRef.current();
+          }
         },
         onTurnCompleted: (payload) => {
           const prevTurnId = activeTurnIdRef.current;
           activeTurnIdRef.current = null;
+          isThinkingRef.current = false;
           setIsThinking(false);
           setThinkingLane(null);
           if (payload.status === 'cancelled') {
@@ -1589,6 +1756,9 @@ export function useSidecarSession(
                 pendingMusicRef.current.turn_id === (payload.turn_id ?? prevTurnId))
             ) {
               pendingMusicRef.current = null;
+            }
+            if (!isSpeakingAudioRef.current) {
+              drainNextProactiveAudioRef.current();
             }
             return;
           }
@@ -1610,6 +1780,9 @@ export function useSidecarSession(
                 volume: queued.volume,
               });
             }
+          }
+          if (!isSpeakingAudioRef.current) {
+            drainNextProactiveAudioRef.current();
           }
           setTurnCompletedCount((c) => c + 1);
           if (
@@ -2543,12 +2716,14 @@ export function useSidecarSession(
   const cancelActiveTurn = useCallback(() => {
     const turnToCancel = activeTurnIdRef.current;
     stopMuteTextLipSync();
+    clearProactiveAudioPlayback();
     audioQueueRef.current?.cancelTurn(turnToCancel);
     setIsSpeakingAudio(false);
+    isThinkingRef.current = false;
     setIsThinking(false);
     setThinkingLane(null);
     wsRef.current?.sendUserTurnCancel(turnToCancel);
-  }, [stopMuteTextLipSync]);
+  }, [clearProactiveAudioPlayback, stopMuteTextLipSync]);
 
   const submitVoiceTurn = useCallback(
     async (
@@ -2560,6 +2735,7 @@ export function useSidecarSession(
         notifyPlaceholder('Ứng dụng đang kết nối lại, vui lòng thử lại sau giây lát.');
         return;
       }
+      clearProactiveAudioPlayback();
       setMissingKeyError(null);
       const charId = character?.character_id ?? activeCharacterIdRef.current;
       const charDisplayName = character?.display_name ?? 'Nakano Miku';
@@ -2632,7 +2808,14 @@ export function useSidecarSession(
         }
       }
     },
-    [appendLiveHistoryEntry, character, conversationId, enqueueEphemeralAudioChunk, notifyPlaceholder],
+    [
+      appendLiveHistoryEntry,
+      character,
+      clearProactiveAudioPlayback,
+      conversationId,
+      enqueueEphemeralAudioChunk,
+      notifyPlaceholder,
+    ],
   );
 
   const startNewConversation = useCallback(async () => {

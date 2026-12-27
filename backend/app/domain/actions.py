@@ -18,6 +18,8 @@ AppActionType = Literal[
     "music.volume",
     "profile.update_addressing",
     "reminder.create",
+    "reminder.update",
+    "reminder.delete",
 ]
 
 ALLOWED_APP_ACTION_TYPES: frozenset[str] = frozenset(
@@ -29,6 +31,8 @@ ALLOWED_APP_ACTION_TYPES: frozenset[str] = frozenset(
         "music.volume",
         "profile.update_addressing",
         "reminder.create",
+        "reminder.update",
+        "reminder.delete",
     }
 )
 
@@ -169,6 +173,13 @@ def _validate_single_action(item: Any) -> AppAction | None:
         clean_reminder: dict[str, Any] = {"title": title}
         has_time = False
 
+        raw_delay_sec = params.get("delay_seconds")
+        if not isinstance(raw_delay_sec, bool) and isinstance(raw_delay_sec, (int, float)):
+            delay_sec = int(raw_delay_sec)
+            if 10 <= delay_sec <= 86400 and float(delay_sec) == float(raw_delay_sec):
+                clean_reminder["delay_seconds"] = delay_sec
+                has_time = True
+
         raw_delay = params.get("delay_minutes")
         if not isinstance(raw_delay, bool) and isinstance(raw_delay, (int, float)):
             delay_int = int(raw_delay)
@@ -183,16 +194,110 @@ def _validate_single_action(item: Any) -> AppAction | None:
                 clean_reminder["due_at"] = due_str
                 has_time = True
 
-        if not has_time:
-            return None
-
         raw_repeat = params.get("repeat_rule")
-        clean_reminder["repeat_rule"] = (
+        repeat_rule = (
             "daily"
             if isinstance(raw_repeat, str) and raw_repeat.strip().lower() == "daily"
             else "none"
         )
+
+        if not has_time and repeat_rule != "daily":
+            return None
+
+        clean_reminder["repeat_rule"] = repeat_rule
         return AppAction(type="reminder.create", params=clean_reminder)
+
+    if action_type == "reminder.update":
+        clean_update: dict[str, Any] = {}
+        has_locator = False
+
+        raw_id = params.get("reminder_id")
+        if isinstance(raw_id, str):
+            clean_id = raw_id.strip()
+            if clean_id and len(clean_id) <= 64 and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", clean_id):
+                clean_update["reminder_id"] = clean_id
+                has_locator = True
+
+        raw_query = params.get("title_query")
+        if not isinstance(raw_query, str) or not raw_query.strip():
+            raw_query = params.get("old_title")
+        if isinstance(raw_query, str):
+            cleaned_q = _CONTROL_STRIP_RE.sub(" ", raw_query).strip()
+            if 1 <= len(cleaned_q) <= 160:
+                clean_update["title_query"] = cleaned_q
+                has_locator = True
+
+        if not has_locator:
+            return None
+
+        has_update_field = False
+        raw_new_title = params.get("new_title")
+        if not isinstance(raw_new_title, str) or not raw_new_title.strip():
+            raw_new_title = params.get("title")
+        if isinstance(raw_new_title, str):
+            cleaned_title = _CONTROL_STRIP_RE.sub(" ", raw_new_title).strip()
+            if 1 <= len(cleaned_title) <= 160:
+                clean_update["new_title"] = cleaned_title
+                has_update_field = True
+
+        raw_due_at = params.get("due_at")
+        if isinstance(raw_due_at, str):
+            due_str = raw_due_at.strip()
+            if due_str and len(due_str) <= 64:
+                clean_update["due_at"] = due_str
+                has_update_field = True
+
+        raw_delay_sec = params.get("delay_seconds")
+        if not isinstance(raw_delay_sec, bool) and isinstance(raw_delay_sec, (int, float)):
+            delay_sec = int(raw_delay_sec)
+            if 10 <= delay_sec <= 86400 and float(delay_sec) == float(raw_delay_sec):
+                clean_update["delay_seconds"] = delay_sec
+                has_update_field = True
+
+        raw_delay = params.get("delay_minutes")
+        if not isinstance(raw_delay, bool) and isinstance(raw_delay, (int, float)):
+            delay_int = int(raw_delay)
+            if 1 <= delay_int <= 10080 and float(delay_int) == float(raw_delay):
+                clean_update["delay_minutes"] = delay_int
+                has_update_field = True
+
+        raw_repeat = params.get("repeat_rule")
+        if isinstance(raw_repeat, str):
+            repeat_val = raw_repeat.strip().lower()
+            if repeat_val in ("none", "daily"):
+                clean_update["repeat_rule"] = repeat_val
+                has_update_field = True
+
+        if not has_update_field:
+            return None
+        return AppAction(type="reminder.update", params=clean_update)
+
+    if action_type == "reminder.delete":
+        clean_delete: dict[str, Any] = {}
+
+        raw_id = params.get("reminder_id")
+        if isinstance(raw_id, str):
+            clean_id = raw_id.strip()
+            if clean_id and len(clean_id) <= 64 and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", clean_id):
+                clean_delete["reminder_id"] = clean_id
+
+        raw_query = params.get("title_query")
+        if not isinstance(raw_query, str) or not raw_query.strip():
+            raw_query = params.get("title")
+        if isinstance(raw_query, str):
+            cleaned_q = _CONTROL_STRIP_RE.sub(" ", raw_query).strip()
+            if 1 <= len(cleaned_q) <= 160:
+                clean_delete["title_query"] = cleaned_q
+
+        raw_scope = params.get("scope")
+        if isinstance(raw_scope, str):
+            scope_val = raw_scope.strip().lower()
+            if scope_val in ("completed", "all"):
+                clean_delete["scope"] = scope_val
+
+        if not clean_delete:
+            return None
+        return AppAction(type="reminder.delete", params=clean_delete)
 
     return None
 

@@ -462,7 +462,7 @@ async def test_e2e_v7_to_v8_migration_app_boot_and_legacy_rejection(
 
     # Verify idempotent re-run of run_migrations + 100% preservation of user data
     async with db.get_connection() as conn:
-        assert await run_migrations(conn) == 8
+        assert await run_migrations(conn) == 9
 
         conv_row = await (
             await conn.execute("SELECT title FROM conversations WHERE id = 'conv-keep-1';")

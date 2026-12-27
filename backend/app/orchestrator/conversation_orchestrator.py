@@ -78,6 +78,8 @@ from app.storage.repositories import (
     ProactiveRuleRepository,
     ProviderProfileRecord,
     ProviderProfileRepository,
+    ReminderRecord,
+    ReminderRepository,
 )
 from app.storage.scene_store import CustomSceneEntry, SceneStore
 from app.storage.songbook_store import SongbookStore
@@ -485,13 +487,24 @@ class ConversationOrchestrator:
                 )
                 return []
 
-        async def _load_proactive_tz_safe() -> str:
+        async def _load_proactive_context_safe() -> tuple[str, list[ReminderRecord]]:
+            tz_name = "Asia/Ho_Chi_Minh"
+            reminders_list: list[ReminderRecord] = []
             try:
-                async with self._db_manager.get_connection() as tz_conn:
-                    rule = await ProactiveRuleRepository(tz_conn).get(character_id)
-                return rule.timezone if rule is not None and rule.timezone else "Asia/Ho_Chi_Minh"
+                async with self._db_manager.get_connection() as pro_conn:
+                    rule = await ProactiveRuleRepository(pro_conn).get(character_id)
+                    if rule is not None and rule.timezone:
+                        tz_name = rule.timezone
+                    try:
+                        reminders_list = await ReminderRepository(pro_conn).list_by_character(
+                            character_id,
+                            limit=50,
+                        )
+                    except Exception:  # noqa: BLE001 - reminder list load must never block chat
+                        reminders_list = []
             except Exception:  # noqa: BLE001 - fallback to default Vietnam timezone
-                return "Asia/Ho_Chi_Minh"
+                return "Asia/Ho_Chi_Minh", []
+            return tz_name, reminders_list
 
         (
             active_memories,
@@ -499,14 +512,14 @@ class ConversationOrchestrator:
             (vn_rig, selected_vn_outfit),
             addressing_profile,
             custom_scenes,
-            proactive_tz,
+            (proactive_tz, recent_reminders),
         ) = await asyncio.gather(
             _load_memories_safe(),
             _load_songbook_safe(),
             _preload_vn_rig_safe(),
             _load_addressing_safe(),
             _load_custom_scenes_safe(),
-            _load_proactive_tz_safe(),
+            _load_proactive_context_safe(),
         )
 
         active_tts_profile: ProviderProfileRecord | None = next(
@@ -554,6 +567,7 @@ class ConversationOrchestrator:
             vn_rig=vn_rig,
             initial_outfit_id=self._session_initial_outfits.get(character_id),
             timezone_name=proactive_tz,
+            reminders=recent_reminders,
         )
         system_instruction = self._prompt_composer.build_system_instruction(
             persona,
@@ -823,6 +837,7 @@ class ConversationOrchestrator:
                         vn_rig=vn_rig,
                         selected_vn_outfit=selected_vn_outfit,
                         timezone_name=proactive_tz,
+                        user_text=clean_text,
                     ),
                 )
                 if action_summary.outfit_overridden:

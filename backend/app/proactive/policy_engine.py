@@ -160,8 +160,23 @@ class ProactivePolicyEngine:
                 reason_code="snoozed",
             )
 
-        # 4. Quiet hours in user's local IANA timezone
-        if is_within_quiet_hours(
+        # Group 1 — User-configured reminders & bedtime bypass quiet hours, cooldown, and daily cap
+        if trigger_type in ("reminder", "bedtime"):
+            if dedupe_already_delivered:
+                return PolicyDecision(
+                    allowed=False,
+                    decision="dropped",
+                    reason_code="duplicate_suppressed",
+                )
+            return PolicyDecision(
+                allowed=True,
+                decision="delivered",
+                reason_code="allowed",
+            )
+
+        # Group 2 — Automatic inactivity check-ins keep all remaining guardrails
+        # 4. Quiet hours in user's local IANA timezone (only when enabled)
+        if rule.quiet_hours_enabled and is_within_quiet_hours(
             now_utc,
             timezone_name=rule.timezone,
             quiet_hours_start=rule.quiet_hours_start,

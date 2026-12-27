@@ -84,10 +84,8 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
     // Switch back to Tự động -> auto-saves & restores deep selector
     await user.click(screen.getByRole('radio', { name: 'Tự động' }));
     expect(screen.getByLabelText('Mô hình suy nghĩ kỹ')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Lưu mô hình' })).toBeNull();
     expect(onSaveModelOnly).toHaveBeenCalledTimes(2);
-
-    await user.click(screen.getByRole('button', { name: 'Lưu mô hình' }));
-    expect(onSaveModelOnly).toHaveBeenCalledTimes(3);
     expect(onSaveModelOnly).toHaveBeenLastCalledWith(
       expect.objectContaining({
         profileId: 'llm_groq_default',
@@ -206,7 +204,8 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
       'openai/gpt-oss-120b',
     );
 
-    await user.click(screen.getByRole('button', { name: 'Lưu mô hình' }));
+    await user.selectOptions(screen.getByLabelText('Mô hình suy nghĩ kỹ'), 'qwen/qwen3-32b');
+    expect(screen.queryByRole('button', { name: 'Lưu mô hình' })).toBeNull();
     expect(onSaveModelOnly).toHaveBeenCalledWith(
       expect.objectContaining({
         profileId: 'llm_groq_default',
@@ -215,7 +214,7 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
         extraConfig: {
           response_mode: 'auto',
           fast_model_id: 'llama-3.3-70b-versatile',
-          deep_model_id: 'openai/gpt-oss-120b',
+          deep_model_id: 'qwen/qwen3-32b',
         },
       }),
     );
@@ -270,7 +269,7 @@ describe('PR #92 Brain 2-Lane Routing & Deep Thinking Status', () => {
     );
 
     await user.selectOptions(screen.getByLabelText('Mô hình'), 'qwen/qwen3-32b');
-    await user.click(screen.getByRole('button', { name: 'Lưu mô hình' }));
+    expect(screen.queryByRole('button', { name: 'Lưu mô hình' })).toBeNull();
 
     expect(onSaveModelOnly).toHaveBeenLastCalledWith(
       expect.objectContaining({

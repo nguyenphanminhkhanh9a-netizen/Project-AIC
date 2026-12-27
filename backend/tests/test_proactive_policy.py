@@ -265,7 +265,7 @@ class TestProactivePolicyEngineOrderAndRules:
         rule = _enabled_rule(timezone="Asia/Ho_Chi_Minh")
         res = engine.evaluate(
             rule=rule,
-            trigger_type="reminder",
+            trigger_type="inactivity",
             now=datetime(2026, 12, 9, 16, 0, tzinfo=UTC),  # 23:00 HCM (quiet)
             dedupe_already_delivered=True,
             last_delivered_at=datetime(2026, 12, 9, 15, 50, tzinfo=UTC),
@@ -274,6 +274,44 @@ class TestProactivePolicyEngineOrderAndRules:
         assert res.allowed is False
         assert res.decision == "deferred"
         assert res.reason_code == "quiet_hours"
+
+    def test_quiet_hours_disabled_allows_inactivity_during_quiet_window(self) -> None:
+        engine = ProactivePolicyEngine()
+        rule = _enabled_rule(timezone="Asia/Ho_Chi_Minh", quiet_hours_enabled=False)
+        res = engine.evaluate(
+            rule=rule,
+            trigger_type="inactivity",
+            now=datetime(2026, 12, 9, 16, 0, tzinfo=UTC),  # 23:00 HCM (would be quiet)
+            delivered_today_count=0,
+        )
+        assert res.allowed is True
+        assert res.decision == "delivered"
+        assert res.reason_code == "allowed"
+
+    @pytest.mark.parametrize("trigger_type", ["reminder", "bedtime"])
+    def test_user_reminders_and_bedtime_bypass_quiet_hours_cooldown_and_daily_cap(
+        self, trigger_type: str
+    ) -> None:
+        engine = ProactivePolicyEngine()
+        rule = _enabled_rule(
+            timezone="Asia/Ho_Chi_Minh",
+            quiet_hours_enabled=True,
+            quiet_hours_start="22:00",
+            quiet_hours_end="08:00",
+            cooldown_minutes=240,
+            max_messages_per_day=0,
+        )
+        res = engine.evaluate(
+            rule=rule,
+            trigger_type=trigger_type,
+            now=datetime(2026, 12, 9, 16, 0, tzinfo=UTC),  # 23:00 HCM (quiet)
+            dedupe_already_delivered=False,
+            last_delivered_at=datetime(2026, 12, 9, 15, 55, tzinfo=UTC),
+            delivered_today_count=99,
+        )
+        assert res.allowed is True
+        assert res.decision == "delivered"
+        assert res.reason_code == "allowed"
 
     def test_duplicate_suppression_drops(self) -> None:
         engine = ProactivePolicyEngine()
@@ -323,7 +361,7 @@ class TestProactivePolicyEngineOrderAndRules:
 
         under_cap = engine.evaluate(
             rule=rule,
-            trigger_type="reminder",
+            trigger_type="inactivity",
             now=datetime(2026, 12, 9, 6, 0, tzinfo=UTC),
             delivered_today_count=1,
         )
@@ -331,7 +369,7 @@ class TestProactivePolicyEngineOrderAndRules:
 
         at_cap = engine.evaluate(
             rule=rule,
-            trigger_type="reminder",
+            trigger_type="inactivity",
             now=datetime(2026, 12, 9, 6, 0, tzinfo=UTC),
             delivered_today_count=2,
         )
@@ -341,7 +379,7 @@ class TestProactivePolicyEngineOrderAndRules:
 
         zero_cap = engine.evaluate(
             rule=_enabled_rule(max_messages_per_day=0),
-            trigger_type="reminder",
+            trigger_type="inactivity",
             now=datetime(2026, 12, 9, 6, 0, tzinfo=UTC),
             delivered_today_count=0,
         )
