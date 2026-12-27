@@ -31,6 +31,7 @@ import type {
   MusicPlayPayload,
   MusicTrigger,
   ProactiveMessagePayload,
+  ProactiveTriggerKind,
   PublicConfigResponse,
   ScenePresetId,
   SidecarConnectionInfo,
@@ -843,7 +844,9 @@ export function useSidecarSession(
   const isThinkingRef = useRef<boolean>(false);
   const isMicDuckedRef = useRef<boolean>(false);
   const proactiveAudioActiveRef = useRef<boolean>(false);
-  const pendingProactiveAudioRef = useRef<Array<{ turnId: string; audioId: string | null }>>([]);
+  const pendingProactiveAudioRef = useRef<
+    Array<{ turnId: string; audioId: string | null; triggerType: ProactiveTriggerKind }>
+  >([]);
   const proactiveChimeAbortRef = useRef<AbortController | null>(null);
   const proactiveChimeTimerRef = useRef<number | null>(null);
   const drainNextProactiveAudioRef = useRef<() => void>(() => {});
@@ -1199,6 +1202,30 @@ export function useSidecarSession(
     }
     const nextItem = pendingProactiveAudioRef.current.shift();
     if (!nextItem) {
+      return;
+    }
+
+    // PR #100: Gentle check-ins (inactivity / bedtime) skip the alarm chime completely.
+    if (nextItem.triggerType !== 'reminder') {
+      if (nextItem.audioId && apiRef.current) {
+        const queue = ensureAudioQueue();
+        if (queue) {
+          proactiveAudioActiveRef.current = true;
+          musicPlayerRef.current?.setDucked(true);
+          syncMusicDuckedState();
+          queue.enqueue({
+            turnId: nextItem.turnId,
+            chunkIndex: 0,
+            audioId: nextItem.audioId,
+            isFinal: true,
+          });
+          return;
+        }
+      }
+      proactiveAudioActiveRef.current = false;
+      musicPlayerRef.current?.setDucked(isSpeakingAudioRef.current);
+      syncMusicDuckedState();
+      drainNextProactiveAudioRef.current();
       return;
     }
 
@@ -1678,20 +1705,23 @@ export function useSidecarSession(
           const intensity = typeof payload.intensity === 'number' ? payload.intensity : 0.65;
           const activeSpeaker = characterRef.current?.display_name ?? characterDisplayName;
 
-          setActiveProactiveNotice({
-            event_id: eventId,
-            character_id:
-              payload.character_id ||
-              characterRef.current?.character_id ||
-              activeCharacterIdRef.current,
-            trigger_type: payload.trigger_type,
-            reminder_id: payload.reminder_id ?? null,
-            reply_ja: replyJa,
-            subtitle_vi: subtitleVi,
-            emotion: nextEmotion,
-            intensity,
-            audio_id: payload.audio_id ?? null,
-          });
+          // PR #100: Only scheduled/manual reminders raise the floating popup banner.
+          if (payload.trigger_type === 'reminder') {
+            setActiveProactiveNotice({
+              event_id: eventId,
+              character_id:
+                payload.character_id ||
+                characterRef.current?.character_id ||
+                activeCharacterIdRef.current,
+              trigger_type: payload.trigger_type,
+              reminder_id: payload.reminder_id ?? null,
+              reply_ja: replyJa,
+              subtitle_vi: subtitleVi,
+              emotion: nextEmotion,
+              intensity,
+              audio_id: payload.audio_id ?? null,
+            });
+          }
           setActiveEmotion(nextEmotion);
           const resolvedAsset = resolveCharacterAssetForEmotion(characterRef.current, nextEmotion);
           if (resolvedAsset) {
@@ -1732,6 +1762,7 @@ export function useSidecarSession(
             pendingProactiveAudioRef.current.push({
               turnId: `proactive-${eventId}`,
               audioId: payload.audio_id ?? null,
+              triggerType: payload.trigger_type,
             });
             if (pendingProactiveAudioRef.current.length > 3) {
               pendingProactiveAudioRef.current = pendingProactiveAudioRef.current.slice(-3);

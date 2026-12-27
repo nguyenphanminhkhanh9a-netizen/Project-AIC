@@ -15,10 +15,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import uuid4
 
 import aiosqlite
@@ -26,6 +28,7 @@ import aiosqlite
 from app.core.session_hub import SessionHub
 from app.domain.addressing import UserAddressingProfile, get_user_addressing_profile
 from app.domain.events import EventEnvelope, EventType
+from app.orchestrator.prompt_composer import PromptComposer
 from app.proactive.policy_engine import (
     ProactivePolicyEngine,
     ensure_utc,
@@ -36,13 +39,18 @@ from app.proactive.policy_engine import (
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
 from app.storage.repositories import (
+    MemoryRepository,
     ProactiveEventRecord,
     ProactiveEventRepository,
     ProactiveRuleRecord,
     ProactiveRuleRepository,
+    RelationshipProfileRepository,
     ReminderRecord,
     ReminderRepository,
 )
+
+if TYPE_CHECKING:
+    from app.proactive.contextual_generator import ContextualProactiveGenerator
 
 logger = logging.getLogger("project_aic.proactive.service")
 
@@ -306,6 +314,18 @@ class EvaluateTriggersResult:
     outcomes: list[EvaluatedTriggerOutcome] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _PendingContextualJob:
+    trigger_type: Literal["inactivity", "bedtime"]
+    dedupe_key: str
+    reason_code: str
+    local_time_hhmm: str
+    inactivity_minutes: int | None
+    addressing: UserAddressingProfile
+    active_memories: tuple[str, ...]
+    recent_delivered_subtitles: tuple[str, ...]
+
+
 class ProactiveService:
     """Async service managing proactive policies, reminders, events, and WebSocket fan-out."""
 
@@ -317,6 +337,9 @@ class ProactiveService:
         policy_engine: ProactivePolicyEngine | None = None,
         message_generator: ProactiveMessageGenerator | None = None,
         tts_synthesizer: ProactiveTTSSynthesizer | None = None,
+        contextual_generator: ContextualProactiveGenerator | None = None,
+        characters_dir: Path | None = None,
+        inactivity_startup_grace_seconds: float = 0.0,
     ) -> None:
         self._db_manager = db_manager
         self._session_hub = session_hub
@@ -329,6 +352,10 @@ class ProactiveService:
             else CharacterTemplateMessageGenerator()
         )
         self._tts_synthesizer = tts_synthesizer
+        self._contextual_generator = contextual_generator
+        self._characters_dir = characters_dir
+        self._inactivity_startup_grace_seconds = max(0.0, float(inactivity_startup_grace_seconds))
+        self._started_at_monotonic = time.monotonic()
         self._locks: dict[tuple[int, str, str], asyncio.Lock] = {}
 
     def set_session_hub(self, session_hub: SessionHub | None) -> None:
@@ -338,6 +365,21 @@ class ProactiveService:
     def set_tts_synthesizer(self, tts_synthesizer: ProactiveTTSSynthesizer | None) -> None:
         """Attach or replace the optional async TTS synthesizer for proactive voice delivery."""
         self._tts_synthesizer = tts_synthesizer
+
+    def set_contextual_generator(
+        self,
+        contextual_generator: ContextualProactiveGenerator | None,
+    ) -> None:
+        """Attach or replace the optional contextual LLM generator for check-ins."""
+        self._contextual_generator = contextual_generator
+
+    def set_characters_dir(self, characters_dir: Path | None) -> None:
+        """Attach or replace the character pack directory used for persona loading."""
+        self._characters_dir = characters_dir
+
+    def set_inactivity_startup_grace_seconds(self, grace_seconds: float) -> None:
+        """Configure the startup grace window during which `inactivity` checks are skipped."""
+        self._inactivity_startup_grace_seconds = max(0.0, float(grace_seconds))
 
     def _get_lock(self, character_id: str) -> asyncio.Lock:
         loop_id = id(asyncio.get_running_loop())
@@ -719,17 +761,34 @@ class ProactiveService:
         character_id: str = "miku_nakano",
         *,
         now: datetime | None = None,
+        respect_startup_grace: bool | None = None,
     ) -> EvaluateTriggersResult:
         """Evaluate all due triggers for `character_id` under strict ADR-009 policy gating."""
         now_dt = ensure_utc(now) if now is not None else datetime.now(UTC)
         now_iso = now_dt.isoformat()
+        effective_grace = (now is None) if respect_startup_grace is None else respect_startup_grace
+        in_startup_grace = (
+            effective_grace
+            and self._inactivity_startup_grace_seconds > 0
+            and (time.monotonic() - self._started_at_monotonic)
+            < self._inactivity_startup_grace_seconds
+        )
 
         pending_broadcasts: list[tuple[ProactiveEventRecord, ProactiveGeneratedMessage]] = []
+        pending_contextual_jobs: list[_PendingContextualJob] = []
         outcomes: list[EvaluatedTriggerOutcome] = []
         delivered_count = 0
         deferred_count = 0
         dropped_count = 0
+        provisional_delivered_today_delta = 0
+        provisional_last_delivered_dt: datetime | None = None
 
+        use_contextual_pipeline = (
+            self._contextual_generator is not None
+            and isinstance(self._message_generator, CharacterTemplateMessageGenerator)
+        )
+
+        # Phase 1: Policy gating + DB snapshot inside lock/TX (zero external LLM calls here)
         async with (
             self._get_lock(character_id),
             self._db_manager.transaction() as conn,
@@ -746,6 +805,7 @@ class ProactiveService:
                 addressing_profile = UserAddressingProfile()
             tz = validate_timezone(rule.timezone)
             local_now = now_dt.astimezone(tz)
+            local_time_hhmm = f"{local_now.hour:02d}:{local_now.minute:02d}"
             day_start_utc, day_end_utc = local_day_bounds_utc(now_dt, rule.timezone)
             day_start_iso = day_start_utc.isoformat()
             day_end_iso = day_end_utc.isoformat()
@@ -755,8 +815,10 @@ class ProactiveService:
                 trigger_type: str,
                 dedupe_key: str,
                 reminder: ReminderRecord | None = None,
+                inactivity_elapsed_minutes: int | None = None,
             ) -> None:
                 nonlocal delivered_count, deferred_count, dropped_count
+                nonlocal provisional_delivered_today_delta, provisional_last_delivered_dt
 
                 snoozed_until_dt: datetime | None = None
                 if (
@@ -779,9 +841,16 @@ class ProactiveService:
                         last_delivered_dt = _parse_iso_utc(last_delivered.created_at)
                     except ValueError:
                         last_delivered_dt = None
+                if provisional_last_delivered_dt is not None and (
+                    last_delivered_dt is None or provisional_last_delivered_dt > last_delivered_dt
+                ):
+                    last_delivered_dt = provisional_last_delivered_dt
 
-                delivered_today = await event_repo.count_delivered_between(
-                    character_id, day_start_iso, day_end_iso
+                delivered_today = (
+                    await event_repo.count_delivered_between(
+                        character_id, day_start_iso, day_end_iso
+                    )
+                    + provisional_delivered_today_delta
                 )
 
                 # ADR-009 / NFR-21 invariant: Policy Engine MUST run BEFORE generation & broadcast.
@@ -796,6 +865,43 @@ class ProactiveService:
                 )
 
                 if policy_decision.allowed:
+                    if use_contextual_pipeline and trigger_type in ("inactivity", "bedtime"):
+                        rel_profile = await RelationshipProfileRepository(conn).get(character_id)
+                        memory_snippets: tuple[str, ...] = ()
+                        if rel_profile is None or rel_profile.memory_enabled:
+                            mem_rows = await MemoryRepository(conn).list_active_for_retrieval(
+                                character_id,
+                                limit=6,
+                            )
+                            memory_snippets = tuple(
+                                m.content.strip() for m in mem_rows if m.content.strip()
+                            )
+                        recent_rows = await event_repo.list_by_character(
+                            character_id,
+                            decision="delivered",
+                            limit=5,
+                        )
+                        recent_subtitles = tuple(
+                            ev.subtitle_vi.strip()
+                            for ev in recent_rows
+                            if ev.subtitle_vi.strip()
+                        )
+                        pending_contextual_jobs.append(
+                            _PendingContextualJob(
+                                trigger_type=trigger_type,  # type: ignore[arg-type]
+                                dedupe_key=dedupe_key,
+                                reason_code=policy_decision.reason_code,
+                                local_time_hhmm=local_time_hhmm,
+                                inactivity_minutes=inactivity_elapsed_minutes,
+                                addressing=addressing_profile,
+                                active_memories=memory_snippets,
+                                recent_delivered_subtitles=recent_subtitles,
+                            )
+                        )
+                        provisional_delivered_today_delta += 1
+                        provisional_last_delivered_dt = now_dt
+                        return
+
                     if isinstance(self._message_generator, CharacterTemplateMessageGenerator):
                         generated = self._message_generator.generate(
                             character_id=character_id,
@@ -949,17 +1055,160 @@ class ProactiveService:
                 )
 
             # 3. Inactivity check since latest conversation/message activity
-            latest_activity_dt = await self._get_latest_activity_utc(conn, character_id)
-            if (
-                latest_activity_dt is not None
-                and latest_activity_dt + timedelta(minutes=rule.inactivity_minutes) <= now_dt
-            ):
-                await _evaluate_candidate(
-                    trigger_type="inactivity",
-                    dedupe_key=f"inactivity:{character_id}:{latest_activity_dt.isoformat()}",
-                )
+            # Skip during startup grace window or if the latest activity is stale (> 72h).
+            if not in_startup_grace:
+                latest_activity_dt = await self._get_latest_activity_utc(conn, character_id)
+                if (
+                    latest_activity_dt is not None
+                    and latest_activity_dt + timedelta(minutes=rule.inactivity_minutes) <= now_dt
+                    and (now_dt - latest_activity_dt) <= timedelta(hours=72)
+                ):
+                    elapsed_min = max(
+                        1,
+                        int((now_dt - latest_activity_dt).total_seconds() // 60),
+                    )
+                    await _evaluate_candidate(
+                        trigger_type="inactivity",
+                        dedupe_key=f"inactivity:{character_id}:{latest_activity_dt.isoformat()}",
+                        inactivity_elapsed_minutes=elapsed_min,
+                    )
 
-        # Synthesize TTS & broadcast outside DB transaction to avoid holding SQLite locks
+        # Phase 2: Contextual LLM generation strictly OUTSIDE DB lock and transaction
+        resolved_contextual: list[tuple[_PendingContextualJob, ProactiveGeneratedMessage]] = []
+        if pending_contextual_jobs and self._contextual_generator is not None:
+            from app.proactive.contextual_generator import ContextualProactiveInput
+
+            persona_name = character_id
+            persona_intro = "Gentle, warm, low-pressure AI companion."
+            if self._characters_dir is not None:
+                pack_dir = self._characters_dir / character_id
+                try:
+                    loaded = PromptComposer.load_persona(pack_dir)
+                    persona_name = loaded.display_name or character_id
+                    persona_intro = loaded.system_prompt_intro or persona_intro
+                except Exception:  # noqa: BLE001 - safe fallback when pack missing in tests
+                    logger.debug("Persona load failed for character=%s", character_id)
+
+            for job in pending_contextual_jobs:
+                ctx = ContextualProactiveInput(
+                    character_id=character_id,
+                    character_name=persona_name,
+                    persona_intro=persona_intro,
+                    trigger_type=job.trigger_type,
+                    local_time_hhmm=job.local_time_hhmm,
+                    inactivity_minutes=job.inactivity_minutes,
+                    addressing=job.addressing,
+                    active_memories=job.active_memories,
+                    recent_delivered_subtitles=job.recent_delivered_subtitles,
+                )
+                generated_opt: ProactiveGeneratedMessage | None = None
+                try:
+                    generated_opt = await self._contextual_generator.generate(ctx)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.warning(
+                        "Contextual proactive generation failed for character=%s trigger=%s; falling back to template.",
+                        character_id,
+                        job.trigger_type,
+                        exc_info=True,
+                    )
+                    generated_opt = None
+
+                if generated_opt is None:
+                    assert isinstance(self._message_generator, CharacterTemplateMessageGenerator)
+                    generated_opt = self._message_generator.generate(
+                        character_id=character_id,
+                        trigger_type=job.trigger_type,
+                        reminder=None,
+                        addressing=job.addressing,
+                    )
+                resolved_contextual.append((job, generated_opt))
+
+        # Phase 3: Re-check dedupe & policy in a brief lock/TX before persisting check-ins
+        if resolved_contextual:
+            async with (
+                self._get_lock(character_id),
+                self._db_manager.transaction() as conn,
+            ):
+                rule_repo = ProactiveRuleRepository(conn)
+                event_repo = ProactiveEventRepository(conn)
+                rule = await rule_repo.get_or_create_default(character_id, commit=False)
+                day_start_utc, day_end_utc = local_day_bounds_utc(now_dt, rule.timezone)
+                day_start_iso = day_start_utc.isoformat()
+                day_end_iso = day_end_utc.isoformat()
+
+                for job, generated in resolved_contextual:
+                    dedupe_delivered = await event_repo.has_delivered_dedupe_key(
+                        character_id, job.dedupe_key
+                    )
+                    last_delivered = await event_repo.get_last_delivered(character_id)
+                    last_delivered_dt = None
+                    if last_delivered is not None:
+                        try:
+                            last_delivered_dt = _parse_iso_utc(last_delivered.created_at)
+                        except ValueError:
+                            last_delivered_dt = None
+                    delivered_today = await event_repo.count_delivered_between(
+                        character_id, day_start_iso, day_end_iso
+                    )
+                    recheck = self._policy_engine.evaluate(
+                        rule=rule,
+                        trigger_type=job.trigger_type,
+                        now=now_dt,
+                        dedupe_already_delivered=dedupe_delivered,
+                        last_delivered_at=last_delivered_dt,
+                        delivered_today_count=delivered_today,
+                    )
+                    if not recheck.allowed:
+                        if recheck.decision == "deferred":
+                            deferred_count += 1
+                        else:
+                            dropped_count += 1
+                        outcomes.append(
+                            EvaluatedTriggerOutcome(
+                                trigger_type=job.trigger_type,
+                                dedupe_key=job.dedupe_key,
+                                allowed=False,
+                                decision=recheck.decision,
+                                reason_code=recheck.reason_code,
+                                reminder_id=None,
+                                event_id=None,
+                                logged=False,
+                            )
+                        )
+                        continue
+
+                    event_record = ProactiveEventRecord(
+                        id=str(uuid4()),
+                        character_id=character_id,
+                        trigger_type=job.trigger_type,
+                        dedupe_key=job.dedupe_key,
+                        decision="delivered",
+                        reason_code=recheck.reason_code,
+                        reminder_id=None,
+                        message_ja=generated.reply_ja,
+                        subtitle_vi=generated.subtitle_vi,
+                        emotion=generated.emotion,
+                        created_at=now_iso,
+                    )
+                    await event_repo.append(event_record, commit=False)
+                    pending_broadcasts.append((event_record, generated))
+                    delivered_count += 1
+                    outcomes.append(
+                        EvaluatedTriggerOutcome(
+                            trigger_type=job.trigger_type,
+                            dedupe_key=job.dedupe_key,
+                            allowed=True,
+                            decision="delivered",
+                            reason_code=recheck.reason_code,
+                            reminder_id=None,
+                            event_id=event_record.id,
+                            logged=True,
+                        )
+                    )
+
+        # Phase 4: Synthesize TTS & broadcast outside DB transaction to avoid holding SQLite locks
         broadcast_deliveries = 0
         if pending_broadcasts and self._session_hub is not None:
             target_conv_ids = await self._resolve_target_conversation_ids(character_id)

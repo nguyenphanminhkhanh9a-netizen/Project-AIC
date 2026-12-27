@@ -8,6 +8,13 @@ from app.memory.extractor import (
     normalize_memory_content,
     normalize_memory_key,
 )
+from app.memory.salience_extractor import (
+    SALIENCE_MAX_AUTO_WRITES_PER_HOUR,
+    SALIENCE_MIN_CONFIDENCE,
+    SALIENCE_MIN_IMPORTANCE,
+    SelectiveSalienceMemoryExtractor,
+    should_run_salience_extraction,
+)
 from app.memory.sensitivity_filter import (
     SensitivityCheckResult,
     SensitivityFilter,
@@ -32,12 +39,16 @@ __all__ = [
     "DEDUP_CONFIDENCE_BOOST",
     "DEFAULT_RETRIEVAL_TOP_K",
     "MAX_BOND_LEVEL",
+    "SALIENCE_MAX_AUTO_WRITES_PER_HOUR",
+    "SALIENCE_MIN_CONFIDENCE",
+    "SALIENCE_MIN_IMPORTANCE",
     "SUPERSEDE_CONFIDENCE_THRESHOLD",
     "CompositeMemoryExtractor",
     "ExtractedMemory",
     "MemoryExtractor",
     "MemoryService",
     "RuleBasedMemoryExtractor",
+    "SelectiveSalienceMemoryExtractor",
     "SensitivityCheckResult",
     "SensitivityFilter",
     "SensitivityViolationError",
@@ -46,4 +57,5 @@ __all__ = [
     "normalize_for_sensitivity_scan",
     "normalize_memory_content",
     "normalize_memory_key",
+    "should_run_salience_extraction",
 ]

@@ -1002,6 +1002,25 @@ class MemoryRepository:
         row = await cursor.fetchone()
         return row is not None
 
+    async def count_recent_automation_writes(
+        self,
+        character_id: str,
+        since_iso: str,
+    ) -> int:
+        """Count memories automatically created for `character_id` at or after `since_iso`."""
+        cursor = await self.conn.execute(
+            """
+            SELECT COUNT(*) AS cnt
+            FROM memories
+            WHERE character_id = ?
+              AND updated_by = 'automation'
+              AND created_at >= ?;
+            """,
+            (character_id, since_iso),
+        )
+        row = await cursor.fetchone()
+        return int(row["cnt"]) if row is not None else 0
+
 
 class MemoryChangeLogRepository:
     """Append-only repository for `memory_change_log` audit entries."""

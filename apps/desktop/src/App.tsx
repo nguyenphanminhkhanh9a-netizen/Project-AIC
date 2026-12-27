@@ -43,13 +43,23 @@ import {
   setOverlayClickThrough,
   toggleOverlay,
 } from './lib/tauriBridge';
-import type { AppActionEventPayload, DockTabId, OverlayState } from './lib/types';
+import type {
+  AppActionEventPayload,
+  DockTabId,
+  OverlayState,
+  ProactiveMessagePayload,
+} from './lib/types';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<DockTabId>('stage');
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsSubTabId>('brain');
   const [settingsTabNavNonce, setSettingsTabNavNonce] = useState(0);
   const [chatCollapsed, setChatCollapsed] = useState(true);
+  const [hasUnreadProactiveCheckin, setHasUnreadProactiveCheckin] = useState(false);
+  const activeTabRef = useRef<DockTabId>(activeTab);
+  const chatCollapsedRef = useRef<boolean>(chatCollapsed);
+  activeTabRef.current = activeTab;
+  chatCollapsedRef.current = chatCollapsed;
   const [menuOpen, setMenuOpen] = useState(false);
   const [rightPanelCollapsed, setRightPanelCollapsed] = useState(true);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() => {
@@ -239,14 +249,14 @@ export function App() {
     onAppAction: (payload: AppActionEventPayload) => {
       appActionHandlerRef.current(payload);
     },
-    onProactiveDelivered: () => {
-      proactiveDeliveredHandlerRef.current();
+    onProactiveDelivered: (payload: ProactiveMessagePayload) => {
+      proactiveDeliveredHandlerRef.current(payload);
     },
     getDynamicGreeting: (charId: string) => dynamicGreetingGetterRef.current(charId),
   });
 
   const appActionHandlerRef = useRef<(payload: AppActionEventPayload) => void>(() => {});
-  const proactiveDeliveredHandlerRef = useRef<() => void>(() => {});
+  const proactiveDeliveredHandlerRef = useRef<(payload: ProactiveMessagePayload) => void>(() => {});
   const dynamicGreetingGetterRef = useRef<
     (charId: string) => ReturnType<typeof pickDynamicGreeting> | null
   >(() => null);
@@ -320,9 +330,21 @@ export function App() {
   const { refresh: refreshMemories } = memoryState;
   const proactiveState = useProactive(connection, currentCharacterId);
   const { refresh: refreshProactive } = proactiveState;
-  proactiveDeliveredHandlerRef.current = () => {
+  proactiveDeliveredHandlerRef.current = (payload: ProactiveMessagePayload) => {
     void refreshProactive();
+    if (
+      payload.trigger_type !== 'reminder' &&
+      (chatCollapsedRef.current || activeTabRef.current !== 'stage')
+    ) {
+      setHasUnreadProactiveCheckin(true);
+    }
   };
+
+  useEffect(() => {
+    if ((activeTab === 'stage' && !chatCollapsed) || isThinking) {
+      setHasUnreadProactiveCheckin(false);
+    }
+  }, [activeTab, chatCollapsed, isThinking]);
 
   dynamicGreetingGetterRef.current = (charId: string) => {
     if (!userAddressing.hasLoadedFromBackend) {
@@ -1020,6 +1042,7 @@ export function App() {
           activeScene={activeScene}
           activeCustomSceneTitle={customSceneState.activeCustomScene?.title ?? null}
           activeCustomSceneKind={customSceneState.activeCustomScene?.kind ?? null}
+          hasUnreadStageNotice={hasUnreadProactiveCheckin && activeTab !== 'stage'}
         />
 
         {activeTab === 'stage' && chatCollapsed && (
@@ -1030,7 +1053,9 @@ export function App() {
             title="Mở khung trò chuyện"
             onClick={() => setChatCollapsed(false)}
           >
-            {isThinking && <span className="messenger-reopen-dot" aria-hidden="true" />}
+            {(isThinking || hasUnreadProactiveCheckin) && (
+              <span className="messenger-reopen-dot" aria-hidden="true" />
+            )}
             <IconChatBubble size={15} />
             <span>Trò chuyện</span>
           </button>
