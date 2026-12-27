@@ -603,7 +603,7 @@ def _flatten_tool_history_for_non_tool_fallback(
         if role == "tool":
             raw_content = str(msg.get("content") or "").strip()
             if raw_content:
-                summaries.append(raw_content[:800])
+                summaries.append(raw_content[:MAX_TOOL_RESULT_CHARS])
             continue
         if role == "assistant" and msg.get("tool_calls"):
             continue

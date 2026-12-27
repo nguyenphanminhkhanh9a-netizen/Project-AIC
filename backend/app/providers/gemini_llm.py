@@ -142,7 +142,7 @@ def _flatten_gemini_tool_history(
                 if isinstance(fr, dict):
                     fr_name = str(fr.get("name") or "tool")
                     fr_resp = json.dumps(fr.get("response") or {}, ensure_ascii=False)
-                    summaries.append(f"{fr_name}: {fr_resp[:800]}")
+                    summaries.append(f"{fr_name}: {fr_resp[:MAX_TOOL_RESULT_CHARS]}")
                 continue
             kept_parts.append(part)
         if kept_parts:

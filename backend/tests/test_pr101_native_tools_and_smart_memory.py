@@ -1517,3 +1517,55 @@ async def test_get_app_state_scenes_resolves_active_scene_and_compact_wardrobe(
         "kind": "preset",
         "is_custom": False,
     }
+
+
+def test_post_tool_fallback_preserves_full_tool_result_up_to_limit() -> None:
+    from app.core.tool_runtime import MAX_TOOL_RESULT_CHARS
+    from app.providers.gemini_llm import _flatten_gemini_tool_history
+    from app.providers.openai_compatible_llm import (
+        _flatten_tool_history_for_non_tool_fallback,
+    )
+
+    medium_payload = {
+        "wardrobe": {"padding": "x" * 1700},
+        "tail_marker": "active_scene_preserved",
+    }
+    medium_json = json.dumps(medium_payload, ensure_ascii=False)
+    assert 1700 < len(medium_json) < MAX_TOOL_RESULT_CHARS
+
+    # OpenAI-compatible flatten preserves full ~1.8k result (not cut at 800)
+    oai_msgs: list[dict[str, Any]] = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "Check state"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": medium_json},
+    ]
+    oai_flat = _flatten_tool_history_for_non_tool_fallback(oai_msgs)
+    oai_user_content = str(oai_flat[-1]["content"])
+    assert "active_scene_preserved" in oai_user_content
+    oai_results_section = oai_user_content.split("[Tool Results]\n", 1)[1].split("\n\nReply", 1)[0]
+    assert len(oai_results_section) <= MAX_TOOL_RESULT_CHARS
+
+    # Gemini flatten preserves full ~1.8k result (not cut at 800)
+    gem_contents: list[dict[str, Any]] = [
+        {"role": "user", "parts": [{"text": "Check state"}]},
+        {"role": "model", "parts": [{"functionCall": {"name": "get_app_state", "args": {"section": "all"}}}]},
+        {"role": "user", "parts": [{"functionResponse": {"name": "get_app_state", "response": medium_payload}}]},
+    ]
+    gem_flat = _flatten_gemini_tool_history(gem_contents)
+    gem_text = "\n".join(str(p.get("text") or "") for p in gem_flat[-1]["parts"])
+    assert "active_scene_preserved" in gem_text
+    gem_results_section = gem_text.split("[Tool Results]\n", 1)[1]
+    assert len(gem_results_section) <= MAX_TOOL_RESULT_CHARS
+
+    # Oversized payload (> MAX_TOOL_RESULT_CHARS) is still strictly capped
+    huge_payload = {"blob": "y" * (MAX_TOOL_RESULT_CHARS + 1000)}
+    huge_json = json.dumps(huge_payload, ensure_ascii=False)
+    oai_huge_flat = _flatten_tool_history_for_non_tool_fallback(
+        [
+            {"role": "user", "content": "big"},
+            {"role": "tool", "tool_call_id": "c2", "content": huge_json},
+        ]
+    )
+    oai_huge_section = str(oai_huge_flat[-1]["content"]).split("[Tool Results]\n", 1)[1].split("\n\nReply", 1)[0]
+    assert len(oai_huge_section) <= MAX_TOOL_RESULT_CHARS
