@@ -1173,6 +1173,11 @@
   gap: 0;
 }
 
+.settings-byok-panel .proactive-list {
+  max-height: none;
+  overflow-y: visible;
+}
+
 .settings-byok-panel .proactive-list-toolbar {
   display: flex;
   align-items: center;
@@ -1182,11 +1187,89 @@
   flex-wrap: wrap;
 }
 
-.settings-byok-panel .proactive-sort-hint {
-  font-size: 11.5px;
-  font-weight: 300;
-  color: var(--text-muted);
-  white-space: nowrap;
+.settings-byok-panel .bh-inline-input--time {
+  width: 74px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-byok-panel .proactive-edit-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--bh-line);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: none;
+}
+
+.settings-byok-panel .proactive-edit-icon-btn:hover:not(:disabled) {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.settings-byok-panel .proactive-reminder-row--editing {
+  align-items: stretch;
+}
+
+.settings-byok-panel .proactive-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.settings-byok-panel .proactive-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-byok-panel .proactive-edit-title {
+  flex: 1;
+  min-width: 180px;
+}
+
+.settings-byok-panel .proactive-edit-datetime {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-byok-panel .proactive-edit-time {
+  width: 68px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-byok-panel .proactive-edit-date {
+  width: 104px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-byok-panel .proactive-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-byok-panel .proactive-edit-error {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--status-error);
 }
 
 .settings-byok-panel .proactive-reminder-row {

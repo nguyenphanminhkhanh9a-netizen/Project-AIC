@@ -1044,6 +1044,16 @@ export type AppActionEventPayload =
       };
     }
   | {
+      action: 'reminder.update';
+      reminder: {
+        id: string;
+        title: string;
+        due_at: string;
+        repeat_rule: string;
+        status: string;
+      };
+    }
+  | {
       action: 'reminder.delete';
       deleted_count: number;
       reminder_ids: string[];

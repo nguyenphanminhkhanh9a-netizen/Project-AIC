@@ -352,8 +352,10 @@ async def test_prompt_directives_include_newest_sanitized_reminders_and_delete_a
     assert "{bad}" not in directives
     assert "Nhắc số 17" in directives
     assert "reminder.delete" in directives
+    assert "reminder.update" in directives
+    assert "Listing reminders" in directives
     # Capped at 15 newest items
-    assert len([line for line in directives.splitlines() if line.startswith("- id=")]) == 15
+    assert len([line for line in directives.splitlines() if "[internal_id:" in line]) == 15
 
     # Delete by ID rejects cross-character ID
     cross_del = parse_app_actions([{"type": "reminder.delete", "reminder_id": sora_rem.id}])
@@ -415,4 +417,103 @@ async def test_prompt_directives_include_newest_sanitized_reminders_and_delete_a
     assert res_all.emitted_events[0]["deleted_count"] == 16
     assert await proactive.list_reminders("miku_nakano") == []
     assert len(await proactive.list_reminders("sora_kurosaki")) == 1
+
+
+@pytest.mark.asyncio
+async def test_reminder_update_validation_isolation_reactivation_and_sensitivity(
+    tmp_path: Path,
+) -> None:
+    db = DatabaseManager(db_path=str(tmp_path / "rem_upd.db"))
+    proactive = ProactiveService(db_manager=db)
+    registry = AppActionRegistry()
+
+    # Fail-closed validation: missing locator or missing update field -> []
+    assert parse_app_actions([{"type": "reminder.update", "params": {"new_title": "X"}}]) == []
+    assert parse_app_actions([{"type": "reminder.update", "params": {"reminder_id": "r1"}}]) == []
+
+    now_dt = datetime.now(UTC)
+    miku_rem = await proactive.create_reminder(
+        character_id="miku_nakano",
+        title="Uống nước buổi sáng",
+        due_at=(now_dt + timedelta(hours=1)).isoformat(),
+        repeat_rule="none",
+    )
+    await proactive.snooze_reminder(miku_rem.id, minutes=15, now=now_dt)
+
+    sora_rem = await proactive.create_reminder(
+        character_id="sora_kurosaki",
+        title="Lời nhắc của Sora",
+        due_at=(now_dt + timedelta(hours=2)).isoformat(),
+        repeat_rule="none",
+    )
+
+    # Cross-character ID rejected
+    cross_upd = parse_app_actions(
+        [{"type": "reminder.update", "reminder_id": sora_rem.id, "new_title": "Đổi trộm"}]
+    )
+    res_cross = await registry.execute_actions(
+        cross_upd,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="tu1",
+            proactive_service=proactive,
+        ),
+    )
+    assert res_cross.emitted_events == []
+
+    # Sensitive new_title blocked
+    sens_upd = parse_app_actions(
+        [
+            {
+                "type": "reminder.update",
+                "reminder_id": miku_rem.id,
+                "new_title": "api key sk-1234567890abcdef1234567890abcdef",
+            }
+        ]
+    )
+    res_sens = await registry.execute_actions(
+        sens_upd,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="tu2",
+            proactive_service=proactive,
+        ),
+    )
+    assert res_sens.emitted_events == []
+
+    # Update by unaccented Vietnamese title_query: rename + reschedule + daily -> reactivates snoozed to pending
+    future_iso = (now_dt + timedelta(hours=3)).replace(microsecond=0).isoformat()
+    ok_upd = parse_app_actions(
+        [
+            {
+                "type": "reminder.update",
+                "title_query": "uong nuoc buoi sang",
+                "new_title": "Uống nước ấm",
+                "due_at": future_iso,
+                "repeat_rule": "daily",
+            }
+        ]
+    )
+    res_ok = await registry.execute_actions(
+        ok_upd,
+        ActionExecutionContext(
+            db_manager=db,
+            character_id="miku_nakano",
+            conversation_id="c1",
+            turn_id="tu3",
+            proactive_service=proactive,
+        ),
+    )
+    assert len(res_ok.emitted_events) == 1
+    ev = res_ok.emitted_events[0]
+    assert ev["action"] == "reminder.update"
+    assert ev["reminder"]["id"] == miku_rem.id
+    assert ev["reminder"]["title"] == "Uống nước ấm"
+    assert ev["reminder"]["repeat_rule"] == "daily"
+    assert ev["reminder"]["status"] == "pending"
+
 

@@ -2608,6 +2608,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                 feedbackMessage={proactive.feedbackMessage}
                 onSaveSettings={proactive.saveSettings}
                 onCreateReminder={proactive.createReminder}
+                onUpdateReminder={proactive.updateReminder}
                 onCompleteReminder={proactive.completeReminder}
                 onSnoozeReminder={proactive.snoozeReminder}
                 onDeleteReminder={proactive.deleteReminder}

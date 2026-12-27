@@ -68,6 +68,7 @@ interface MockProactiveStore {
   events: ProactiveEventPublic[];
   settingsPatchBodies: Array<Record<string, unknown>>;
   createReminderBodies: Array<Record<string, unknown>>;
+  updateReminderBodies: Array<{ id: string; body: Record<string, unknown> }>;
   completedReminderIds: string[];
   snoozedCalls: Array<{ id: string; minutes: number }>;
   deletedReminderIds: string[];
@@ -191,6 +192,7 @@ function createProactiveStore(overrides?: Partial<MockProactiveStore>): MockProa
     ],
     settingsPatchBodies: [],
     createReminderBodies: [],
+    updateReminderBodies: [],
     completedReminderIds: [],
     snoozedCalls: [],
     deletedReminderIds: [],
@@ -498,6 +500,32 @@ function installStatefulFetchStub(store: MockProactiveStore) {
       };
       store.reminders = store.reminders.map((r) => (r.id === id ? snoozed : r));
       return new Response(JSON.stringify(snoozed), { status: 200 });
+    }
+
+    if (path.startsWith('/api/v1/proactive/reminders/') && method === 'PATCH') {
+      const id = decodeURIComponent(path.replace('/api/v1/proactive/reminders/', ''));
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      store.updateReminderBodies.push({ id, body });
+      const existing = store.reminders.find((r) => r.id === id);
+      if (!existing) {
+        return new Response(JSON.stringify({ detail: { error: 'reminder_not_found' } }), {
+          status: 404,
+        });
+      }
+      const updated: ReminderPublic = {
+        ...existing,
+        title: typeof body.title === 'string' ? body.title : existing.title,
+        due_at: typeof body.due_at === 'string' ? body.due_at : existing.due_at,
+        repeat_rule:
+          body.repeat_rule === 'daily' || body.repeat_rule === 'none'
+            ? body.repeat_rule
+            : existing.repeat_rule,
+        status:
+          typeof body.status === 'string' ? (body.status as ReminderStatus) : existing.status,
+        updated_at: '2026-12-09T12:00:00Z',
+      };
+      store.reminders = store.reminders.map((r) => (r.id === id ? updated : r));
+      return new Response(JSON.stringify(updated), { status: 200 });
     }
 
     if (path.startsWith('/api/v1/proactive/reminders/') && method === 'DELETE') {
@@ -1021,7 +1049,8 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
     await user.click(screen.getByRole('tab', { name: /Nhắc nhở nhẹ nhàng/i }));
     const section = await screen.findByRole('tabpanel', { name: 'Nhắc nhở nhẹ nhàng' });
 
-    // Newest-first ordering
+    // Newest-first ordering (without redundant "Mới nhất lên đầu" caption)
+    expect(within(section).queryByText('Mới nhất lên đầu')).toBeNull();
     const cards = within(section).getByLabelText('Danh sách lời nhắc').querySelectorAll('article');
     expect(cards).toHaveLength(2);
     expect(cards[0].textContent).toContain('Lời nhắc mới nhất');
@@ -1056,8 +1085,75 @@ describe('Proactive Companion UI, Reminders & Live Delivery (M5 Task 5.2)', () =
       expect(store.settingsPatchBodies.some((b) => b.inactivity_minutes === 90)).toBe(true);
     });
 
-    // WS app.action reminder.delete triggers refresh & toast
+    // Time text inputs accept compact HHmm ("700" -> "07:00") and restore on invalid ("99:99" or blank)
+    const qEndInput = within(section).getByLabelText('Giờ yên tĩnh kết thúc') as HTMLInputElement;
+    expect(qEndInput.type).toBe('text');
+    await user.clear(qEndInput);
+    await user.type(qEndInput, '99:99');
+    await user.tab();
+    expect(qEndInput.value).toBe('07:00');
+    await user.clear(qEndInput);
+    await user.type(qEndInput, '830');
+    await user.tab();
+    expect(qEndInput.value).toBe('08:30');
+    await waitFor(() => {
+      expect(store.settingsPatchBodies.some((b) => b.quiet_hours_end === '08:30')).toBe(true);
+    });
+
+    // Inline reminder editing via circular pencil button
+    const newestCard = within(section)
+      .getByText('Lời nhắc mới nhất')
+      .closest('article') as HTMLElement;
+    await user.click(within(newestCard).getByRole('button', { name: 'Sửa' }));
+    const editTitleInput = within(section).getByLabelText('Sửa tiêu đề lời nhắc');
+    const editTimeInput = within(section).getByLabelText('Sửa giờ hẹn');
+    const editDateInput = within(section).getByLabelText('Sửa ngày hẹn');
+    const editRepeatSelect = within(section).getByLabelText('Sửa lặp lại lời nhắc');
+
+    await user.clear(editTitleInput);
+    await user.type(editTitleInput, 'Tập giãn cơ sáng');
+    await user.clear(editTimeInput);
+    await user.type(editTimeInput, '07:15');
+    await user.clear(editDateInput);
+    await user.type(editDateInput, '28/12/2026');
+    await user.selectOptions(editRepeatSelect, 'daily');
+    await user.click(within(section).getByRole('button', { name: 'Lưu' }));
+
+    await waitFor(() => {
+      expect(store.updateReminderBodies).toHaveLength(1);
+    });
+    expect(store.updateReminderBodies[0].id).toBe('rem-newest');
+    expect(store.updateReminderBodies[0].body).toMatchObject({
+      title: 'Tập giãn cơ sáng',
+      repeat_rule: 'daily',
+    });
+    expect(await within(section).findByText('Tập giãn cơ sáng')).toBeInTheDocument();
+
+    // WS app.action reminder.update triggers refresh & toast
     const ws = ProactiveTestWebSocket.instances[0];
+    act(() => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: 'evt-act-upd-1',
+        timestamp: '2026-12-09T11:25:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: 'turn-upd-1',
+        type: 'app.action',
+        payload: {
+          action: 'reminder.update',
+          reminder: {
+            id: 'rem-newest',
+            title: 'Tập giãn cơ sáng',
+            due_at: '2026-12-28T00:15:00Z',
+            repeat_rule: 'daily',
+            status: 'pending',
+          },
+        },
+      });
+    });
+    expect(await screen.findByText('Đã cập nhật lời nhắc')).toBeInTheDocument();
+
+    // WS app.action reminder.delete triggers refresh & toast
     act(() => {
       ws.emitServerEnvelope({
         schema_version: '1.0',

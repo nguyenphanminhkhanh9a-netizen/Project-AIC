@@ -358,6 +358,11 @@ export function App() {
       notifyPlaceholder('Đã tạo nhắc nhở');
       return;
     }
+    if (payload.action === 'reminder.update') {
+      void refreshProactive();
+      notifyPlaceholder('Đã cập nhật lời nhắc');
+      return;
+    }
     if (payload.action === 'reminder.delete') {
       void refreshProactive();
       notifyPlaceholder(
