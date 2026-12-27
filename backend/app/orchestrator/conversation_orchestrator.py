@@ -778,12 +778,24 @@ class ConversationOrchestrator:
             tts_enabled=active_tts_profile is not None,
         )
         live_state_lines = AppActionRegistry.build_live_state_lines(live_snapshot)
+        sorted_recent_rems = sorted(
+            recent_reminders,
+            key=lambda r: (r.created_at or "", r.updated_at or ""),
+            reverse=True,
+        )
+        active_prompt_rems = [
+            r for r in sorted_recent_rems if r.status in ("pending", "snoozed")
+        ][:10]
+        completed_prompt_rems = [
+            r for r in sorted_recent_rems if r.status == "completed"
+        ][:2]
+        prompt_reminders = active_prompt_rems + completed_prompt_rems
         action_directives = self._action_registry.build_prompt_directives(
             custom_scenes=custom_scenes,
             vn_rig=vn_rig,
             initial_outfit_id=self._session_initial_outfits.get(character_id),
             timezone_name=proactive_tz,
-            reminders=recent_reminders,
+            reminders=prompt_reminders,
         )
         system_instruction = self._prompt_composer.build_system_instruction(
             persona,

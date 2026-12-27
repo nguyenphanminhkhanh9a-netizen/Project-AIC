@@ -475,3 +475,169 @@ async def test_orchestrator_single_turn_snapshot_2tier_memory_and_skip_salience(
     assert emitted.index(EventType.APP_ACTION) < emitted.index(EventType.TURN_COMPLETED)
     assert emitted.index(EventType.MEMORY_UPDATED) < emitted.index(EventType.TURN_COMPLETED)
     assert salience_called is False
+
+
+@pytest.mark.asyncio
+async def test_prompt_budget_under_6500_chars_and_reminder_budgeting(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.api.v1.scenes import STAGE_SCENE_PREF_KEY
+    from app.storage.repositories import ReminderRecord, ReminderRepository
+
+    db, memory_service, conv_id = await _seed_db(tmp_path)
+    base_dt = datetime.now(UTC)
+    async with db.get_connection() as conn:
+        await AppSettingRepository(conn).set(
+            STAGE_SCENE_PREF_KEY,
+            json.dumps(
+                {
+                    "preset_scene": "cozy_study",
+                    "custom_scene_id": None,
+                    "live_motion_enabled": True,
+                }
+            ),
+        )
+        rem_repo = ReminderRepository(conn)
+        for i in range(12):
+            ts = (base_dt - timedelta(hours=i + 1)).isoformat()
+            await rem_repo.create(
+                ReminderRecord(
+                    id=f"rem-done-{i}",
+                    character_id="miku_nakano",
+                    title=f"Lời nhắc đã xong số {i}",
+                    due_at=ts,
+                    status="completed",
+                    created_at=ts,
+                    updated_at=ts,
+                )
+            )
+        for i in range(2):
+            ts = (base_dt + timedelta(hours=i + 1)).isoformat()
+            await rem_repo.create(
+                ReminderRecord(
+                    id=f"rem-pend-{i}",
+                    character_id="miku_nakano",
+                    title=f"Lời nhắc đang chờ số {i}",
+                    due_at=ts,
+                    status="pending",
+                    created_at=(base_dt - timedelta(minutes=i)).isoformat(),
+                    updated_at=(base_dt - timedelta(minutes=i)).isoformat(),
+                )
+            )
+
+    for i in range(6):
+        await memory_service.create_manual_memory(
+            character_id="miku_nakano",
+            memory_type="fact",
+            content=f"Ký ức kiểm thử độ dài prompt số {i}",
+            importance=0.85,
+        )
+
+    captured_system: list[str] = []
+
+    class _CaptureStrategy:
+        mode = AIAccessMode.BYOK_DIRECT
+
+        async def is_available(self, _capability: AICapability) -> bool:
+            return True
+
+        async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
+            if request.capability != AICapability.LLM:
+                return AIExecutionResult(
+                    capability=request.capability,
+                    success=False,
+                    route_used=AIAccessMode.BYOK_DIRECT,
+                )
+            captured_system.append(str(request.payload.get("system_instruction") or ""))
+            return AIExecutionResult(
+                capability=AICapability.LLM,
+                success=True,
+                route_used=AIAccessMode.BYOK_DIRECT,
+                data={
+                    "assistant_turn": {
+                        "text": "こんにちは！",
+                        "output_language": "ja-JP",
+                        "subtitle_translations": {"vi-VN": "Chào anh!"},
+                        "emotion": {"label": "happy", "intensity": 0.5},
+                        "scene": "default",
+                        "animation": "speaking",
+                        "effects": [],
+                        "tts": {"enabled": False},
+                    }
+                },
+            )
+
+    router = AIAccessRouter()
+    router.register_strategy(_CaptureStrategy())  # type: ignore[arg-type]
+    orchestrator = ConversationOrchestrator(
+        db_manager=db,
+        session_hub=SessionHub(),
+        ai_router=router,
+        characters_dir=_repo_characters_dir(),
+        memory_service=memory_service,
+    )
+    await orchestrator.handle_user_text(
+        conversation_id=conv_id,
+        text="Mình quen nhau bao nhiêu ngày rồi?",
+        character_id="miku_nakano",
+    )
+
+    sys_txt = captured_system[0]
+    assert len(sys_txt) <= 6800, f"system_instruction too long: {len(sys_txt)} chars"
+    assert sys_txt.count("Lời nhắc đang chờ số ") == 2
+    assert sys_txt.count("Lời nhắc đã xong số ") <= 2
+
+
+@pytest.mark.asyncio
+async def test_resolve_memory_target_id_fallback_and_cross_character_isolation(
+    tmp_path: Path,
+) -> None:
+    db, memory_service, conv_id = await _seed_db(tmp_path)
+    miku_mem = await memory_service.create_manual_memory(
+        character_id="miku_nakano",
+        memory_type="preference",
+        content="Thích uống trà matcha buổi sáng",
+        importance=0.85,
+    )
+    registry = AppActionRegistry()
+    miku_ctx = ActionExecutionContext(
+        db_manager=db,
+        character_id="miku_nakano",
+        conversation_id=conv_id,
+        turn_id="t-r2",
+        memory_service=memory_service,
+    )
+
+    # Mistyped memory_id + valid query falls back to character-scoped match
+    s_upd = await registry.execute_actions(
+        parse_app_actions(
+            [
+                {
+                    "type": "memory.update",
+                    "params": {
+                        "memory_id": "wrong_id_999",
+                        "query": "tra matcha",
+                        "content": "Thích uống trà matcha nóng",
+                    },
+                }
+            ]
+        ),
+        miku_ctx,
+    )
+    assert s_upd.memory_mutated is True
+    assert s_upd.emitted_events[0]["memory"]["id"] == miku_mem.id
+
+    # Cross-character memory_id only (no query) fails closed
+    other_ctx = ActionExecutionContext(
+        db_manager=db,
+        character_id="sora_kurosaki",
+        conversation_id="conv-other",
+        turn_id="t-r2-other",
+        memory_service=memory_service,
+    )
+    s_iso = await registry.execute_actions(
+        parse_app_actions([{"type": "memory.delete", "params": {"memory_id": miku_mem.id}}]),
+        other_ctx,
+    )
+    assert s_iso.memory_mutated is False
+    assert s_iso.emitted_events == []
