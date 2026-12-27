@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { MemoryPanel } from '../components/MemoryPanel';
+import { useMemories } from '../hooks/useMemories';
 import * as tauriBridge from '../lib/tauriBridge';
-import type { RelationshipProfilePublic } from '../lib/types';
+import type { MemoryChangeLogPublic, RelationshipProfilePublic } from '../lib/types';
 
 class Pr101FakeWebSocket {
   static OPEN = 1;
@@ -393,7 +394,7 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
     });
   });
 
-  it('orders MemoryPanel timeline groups strictly newest-first regardless of importance order', () => {
+  it('orders MemoryPanel timeline groups strictly newest-first (Hôm nay -> Hôm qua -> Tuần này -> 30 ngày qua -> Tháng)', () => {
     const now = new Date();
     const makeLocalIso = (daysAgo: number, hour: number, minute: number) => {
       const d = new Date(
@@ -417,24 +418,14 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
       source_message_ids: [],
     };
 
-    // Deliberately out-of-order (simulating backend ORDER BY importance DESC):
-    // tonight -> this_week (high importance) -> today (09:00) -> today (11:30)
     const memories = [
       {
         ...baseMemory,
-        id: 'm-tonight',
-        content: 'Nhớ tối nay pha trà',
-        importance: 0.7,
-        created_at: makeLocalIso(0, 20, 30),
-        updated_at: makeLocalIso(0, 20, 30),
-      },
-      {
-        ...baseMemory,
-        id: 'm-week',
-        content: 'Ôn thi AWS tuần này',
+        id: 'm-45d',
+        content: 'Kỷ niệm 45 ngày trước',
         importance: 0.95,
-        created_at: makeLocalIso(5, 14, 0),
-        updated_at: makeLocalIso(5, 14, 0),
+        created_at: makeLocalIso(45, 12, 0),
+        updated_at: makeLocalIso(45, 12, 0),
       },
       {
         ...baseMemory,
@@ -446,11 +437,35 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
       },
       {
         ...baseMemory,
-        id: 'm-today-late',
-        content: 'Trưa nay ăn phở',
-        importance: 0.4,
-        created_at: makeLocalIso(0, 11, 30),
-        updated_at: makeLocalIso(0, 11, 30),
+        id: 'm-18d',
+        content: 'Chuyện 18 ngày trước',
+        importance: 0.9,
+        created_at: makeLocalIso(18, 15, 0),
+        updated_at: makeLocalIso(18, 15, 0),
+      },
+      {
+        ...baseMemory,
+        id: 'm-week',
+        content: 'Ôn thi AWS tuần này',
+        importance: 0.95,
+        created_at: makeLocalIso(5, 14, 0),
+        updated_at: makeLocalIso(5, 14, 0),
+      },
+      {
+        ...baseMemory,
+        id: 'm-yesterday',
+        content: 'Hôm qua uống matcha',
+        importance: 0.6,
+        created_at: makeLocalIso(1, 16, 0),
+        updated_at: makeLocalIso(1, 16, 0),
+      },
+      {
+        ...baseMemory,
+        id: 'm-today-evening',
+        content: 'Pha trà ấm buổi tối',
+        importance: 0.7,
+        created_at: makeLocalIso(0, 20, 30),
+        updated_at: makeLocalIso(0, 20, 30),
       },
     ];
 
@@ -479,17 +494,128 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
     );
 
     const text = container.textContent ?? '';
-    const idxTonight = text.indexOf('Tối nay');
+    expect(text).not.toContain('Tối nay');
     const idxToday = text.indexOf('Hôm nay');
+    const idxYesterday = text.indexOf('Hôm qua');
     const idxThisWeek = text.indexOf('Tuần này');
-    expect(idxTonight).toBeGreaterThan(-1);
-    expect(idxToday).toBeGreaterThan(idxTonight);
-    expect(idxThisWeek).toBeGreaterThan(idxToday);
+    const idx30Days = text.indexOf('30 ngày qua');
+    const idxMonth = text.indexOf('Tháng ');
+    expect(idxToday).toBeGreaterThan(-1);
+    expect(idxYesterday).toBeGreaterThan(idxToday);
+    expect(idxThisWeek).toBeGreaterThan(idxYesterday);
+    expect(idx30Days).toBeGreaterThan(idxThisWeek);
+    expect(idxMonth).toBeGreaterThan(idx30Days);
 
-    // Within Hôm nay, 11:30 must come before 09:00
-    const idxLate = text.indexOf('Trưa nay ăn phở');
+    // Within Hôm nay, 20:30 must come before 09:00
+    const idxEvening = text.indexOf('Pha trà ấm buổi tối');
     const idxEarly = text.indexOf('Sáng sớm chạy bộ');
-    expect(idxLate).toBeGreaterThan(-1);
-    expect(idxEarly).toBeGreaterThan(idxLate);
+    expect(idxEvening).toBeGreaterThan(-1);
+    expect(idxEarly).toBeGreaterThan(idxEvening);
+  });
+
+  it('shows quoted changelog content with Vietnamese reasons and hides Edit/Delete on deleted memories', () => {
+    const nowIso = new Date().toISOString();
+    const deletedMemory = {
+      id: 'm-del-1',
+      character_id: 'miku_nakano',
+      memory_type: 'preference' as const,
+      memory_key: null,
+      content: 'vua thích uống trà ô long',
+      importance: 0.7,
+      confidence: 0.9,
+      sensitivity: 'non_sensitive' as const,
+      status: 'deleted' as const,
+      source_message_ids: [],
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    const changelog: MemoryChangeLogPublic[] = [
+      {
+        log_id: 'log-del-1',
+        memory_id: 'm-del-1',
+        action: 'delete',
+        actor: 'assistant',
+        version: 2,
+        reason: 'chat_action_delete',
+        previous_snapshot_json: { content: 'vua thích uống trà ô long' },
+        new_snapshot_json: null,
+        created_at: nowIso,
+      },
+      {
+        log_id: 'log-upd-1',
+        memory_id: 'm-upd-1',
+        action: 'update',
+        actor: 'assistant',
+        version: 2,
+        reason: 'chat_action_update',
+        previous_snapshot_json: { content: 'Uống trà sáng' },
+        new_snapshot_json: { content: 'Uống matcha sáng' },
+        created_at: nowIso,
+      },
+    ];
+
+    render(
+      <MemoryPanel
+        characterName="Nakano Miku"
+        memories={[deletedMemory]}
+        relationshipProfile={null}
+        changelog={changelog}
+        statusFilter="deleted"
+        typeFilter="all"
+        isLoading={false}
+        isSaving={false}
+        errorMessage={null}
+        feedbackMessage={null}
+        onStatusFilterChange={vi.fn()}
+        onTypeFilterChange={vi.fn()}
+        onCreateMemory={vi.fn().mockResolvedValue(true)}
+        onUpdateMemory={vi.fn().mockResolvedValue(true)}
+        onDeleteMemory={vi.fn().mockResolvedValue(true)}
+        onUndoChange={vi.fn().mockResolvedValue(true)}
+        onToggleMemoryEnabled={vi.fn().mockResolvedValue(true)}
+        onExportJson={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Sửa' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xoá' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Lịch sử chỉnh sửa & Hoàn tác/i }));
+    expect(screen.getByText('“vua thích uống trà ô long”')).toBeInTheDocument();
+    expect(screen.getByText('“Uống trà sáng” → “Uống matcha sáng”')).toBeInTheDocument();
+    expect(screen.getByText(/xoá qua trò chuyện/i)).toBeInTheDocument();
+    expect(screen.getByText(/sửa qua trò chuyện/i)).toBeInTheDocument();
+    expect(screen.queryByText(/chat_action_delete/i)).toBeNull();
+    expect(screen.queryByText(/chat_action_update/i)).toBeNull();
+  });
+
+  it('defaults useMemories statusFilter to active and avoids duplicate active list fetch', async () => {
+    const memoryUrls: string[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const urlStr = String(input);
+        const url = new URL(urlStr);
+        if (url.pathname === '/api/v1/memories') {
+          memoryUrls.push(urlStr);
+        }
+        return (baseFetch as typeof fetch)(input, init);
+      }),
+    );
+
+    const conn = {
+      host: '127.0.0.1',
+      port: 18765,
+      sessionToken: 'test-token',
+      version: '0.5.0',
+    };
+    const { result } = renderHook(() => useMemories(conn, 'miku_nakano'));
+
+    expect(result.current.statusFilter).toBe('active');
+    await waitFor(() => expect(memoryUrls.length).toBe(1));
+    expect(memoryUrls[0]).toContain('status=active');
+    expect(memoryUrls[0]).not.toContain('limit=4');
   });
 });

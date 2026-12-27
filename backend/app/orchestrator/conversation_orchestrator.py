@@ -20,6 +20,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
@@ -31,7 +32,6 @@ from app.core.streaming_context import (
     LlmLaneResolver,
     active_first_clause_callback,
 )
-from app.core.tool_runtime import active_tool_runtime
 from app.domain.addressing import UserAddressingProfile, get_user_addressing_profile
 from app.domain.asset_resolver import CharacterAssetResolver
 from app.domain.contracts import (
@@ -47,11 +47,17 @@ from app.domain.contracts import (
 from app.domain.events import EventEnvelope, EventType
 from app.domain.songbook import SongbookSettings, SongEntry
 from app.memory.salience_extractor import should_run_salience_extraction
-from app.memory.service import MemoryService
+from app.memory.service import (
+    MemoryService,
+    _normalize_search_text,
+    _parse_iso_utc_safe,
+)
 from app.orchestrator.action_registry import (
+    _PRESET_SCENE_LABELS,
     ActionExecutionContext,
     ActionExecutionSummary,
     AppActionRegistry,
+    LiveAppStateSnapshot,
 )
 from app.orchestrator.prompt_composer import PromptComposer, apply_tts_pronunciation_map
 from app.orchestrator.sentence_splitter import split_japanese_sentences
@@ -60,7 +66,6 @@ from app.orchestrator.songbook_director import (
     SongbookPreTurnContext,
     SongbookTurnPlan,
 )
-from app.orchestrator.tool_registry import CompanionToolRuntime, TurnToolEffects
 from app.orchestrator.visual_engine import (
     EmotionVisualEngine,
     _select_vn_outfit,
@@ -71,16 +76,20 @@ from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager, ensure_db_migrated
 from app.storage.repositories import (
+    AppSettingRepository,
     CharacterRecord,
     CharacterRepository,
     ConversationRecord,
     ConversationRepository,
     MemoryRecord,
+    MemoryRepository,
     MessageRecord,
     MessageRepository,
+    ProactiveRuleRecord,
     ProactiveRuleRepository,
     ProviderProfileRecord,
     ProviderProfileRepository,
+    RelationshipProfileRepository,
     ReminderRecord,
     ReminderRepository,
 )
@@ -197,7 +206,6 @@ class ConversationOrchestrator:
         session_initial_outfits: dict[str, str] | None = None,
         salience_runner: Callable[[str, str, tuple[str, str]], Awaitable[None]] | None = None,
         background_tasks: set[asyncio.Task[Any]] | None = None,
-        native_tools_enabled: bool | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -243,17 +251,6 @@ class ConversationOrchestrator:
         self._background_tasks: set[asyncio.Task[Any]] = (
             background_tasks if background_tasks is not None else set()
         )
-        self._native_tools_enabled = native_tools_enabled
-
-    def _is_native_tools_enabled(self) -> bool:
-        if self._native_tools_enabled is not None:
-            return self._native_tools_enabled
-        try:
-            mode = self._ai_router.get_route(AICapability.LLM)
-            strategy = self._ai_router._strategies.get(mode)
-            return bool(getattr(strategy, "supports_native_tools", False))
-        except Exception:  # noqa: BLE001 - safe fallback to legacy prompt path
-            return False
 
     def _record_recent_assistant_utterance(self, conversation_id: str, text: str) -> None:
         clean = text.strip()
@@ -419,13 +416,108 @@ class ConversationOrchestrator:
             )
             raise OrchestratorTurnError("character_conversation_mismatch", mismatch_msg)
 
-        use_native_tools = self._is_native_tools_enabled()
-
-        async def _load_memories_safe() -> list[MemoryRecord]:
+        async def _load_memories_and_journey_safe() -> tuple[
+            list[MemoryRecord],
+            str,
+            int,
+            int,
+            int,
+            dict[str, int],
+            bool,
+            tuple[str, ...],
+        ]:
             try:
-                return await self._memory_service.retrieve_active_memories(
-                    character_id,
-                    top_k=4 if use_native_tools else 6,
+                async with self._db_manager.get_connection() as mem_conn:
+                    profile = await RelationshipProfileRepository(mem_conn).get(character_id)
+                    earliest_iso = await MemoryRepository(mem_conn).get_earliest_activity_timestamp(
+                        character_id
+                    )
+                    total_turns = profile.total_turns if profile is not None else 0
+                    memory_enabled = profile.memory_enabled if profile is not None else True
+                    preferred_topics = (
+                        tuple(str(t) for t in profile.preferred_topics_json if str(t).strip())
+                        if profile is not None
+                        else ()
+                    )
+                    companion_days = 1 if total_turns > 0 else 0
+                    if earliest_iso:
+                        earliest_dt = _parse_iso_utc_safe(earliest_iso)
+                        if earliest_dt is not None:
+                            diff_days = (
+                                int((datetime.now(UTC) - earliest_dt).total_seconds() // 86_400) + 1
+                            )
+                            companion_days = max(1, diff_days)
+
+                    if not memory_enabled:
+                        return (
+                            [],
+                            "Memory is paused by user.",
+                            companion_days,
+                            total_turns,
+                            0,
+                            {},
+                            False,
+                            preferred_topics,
+                        )
+
+                    if type(self._memory_service) is not MemoryService:
+                        top_rows = await self._memory_service.retrieve_active_memories(
+                            character_id,
+                            top_k=8,
+                        )
+                        active_rows = list(top_rows)
+                    else:
+                        raw_active = await MemoryRepository(mem_conn).list_by_character(
+                            character_id,
+                            status="active",
+                            limit=500,
+                        )
+                        active_rows = [
+                            row for row in raw_active if row.sensitivity == "non_sensitive"
+                        ]
+                        top_rows = list(active_rows[:8])
+                counts_by_type: dict[str, int] = {}
+                for row in active_rows:
+                    counts_by_type[row.memory_type] = counts_by_type.get(row.memory_type, 0) + 1
+                total_active = len(active_rows)
+
+                merged_rows = list(top_rows)
+                if total_active > 8 and clean_text:
+                    seen_ids = {r.id for r in top_rows}
+                    q_tokens = [
+                        tok for tok in _normalize_search_text(clean_text).split() if len(tok) >= 2
+                    ]
+                    if q_tokens:
+                        scored: list[tuple[int, float, MemoryRecord]] = []
+                        for row in active_rows[8:]:
+                            if row.id in seen_ids:
+                                continue
+                            hay = _normalize_search_text(row.content)
+                            hits = sum(1 for tok in q_tokens if tok in hay)
+                            if hits > 0:
+                                scored.append((hits, float(row.importance), row))
+                        scored.sort(key=lambda t: t[2].updated_at or "", reverse=True)
+                        scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+                        for _, _, row in scored[:5]:
+                            merged_rows.append(row)
+
+                breakdown = ", ".join(
+                    f"{k}: {v}" for k, v in sorted(counts_by_type.items())
+                )
+                summary_line = (
+                    f"Total active memories: {total_active} ({breakdown}); showing {len(merged_rows)}."
+                    if total_active > 0
+                    else "Total active memories: 0."
+                )
+                return (
+                    merged_rows,
+                    summary_line,
+                    companion_days,
+                    total_turns,
+                    total_active,
+                    counts_by_type,
+                    True,
+                    preferred_topics,
                 )
             except Exception as exc:  # noqa: BLE001 - memory retrieval failure must not block turn
                 logger.warning(
@@ -433,7 +525,7 @@ class ConversationOrchestrator:
                     character_id,
                     type(exc).__name__,
                 )
-                return []
+                return [], "Total active memories: 0.", 0, 0, 0, {}, True, ()
 
         async def _load_songbook_safe() -> tuple[list[SongEntry], SongbookSettings, SongbookPreTurnContext]:
             try:
@@ -510,40 +602,72 @@ class ConversationOrchestrator:
                 )
                 return []
 
-        async def _load_proactive_context_safe() -> tuple[str, list[ReminderRecord]]:
+        async def _load_scene_and_proactive_safe() -> tuple[
+            str,
+            str | None,
+            bool,
+            ProactiveRuleRecord | None,
+            str,
+            list[ReminderRecord],
+        ]:
+            from app.api.v1.scenes import STAGE_SCENE_PREF_KEY, _parse_stored_scene_pref
+
+            active_preset = "default"
+            active_custom_id: str | None = None
+            live_motion = True
+            rule_obj: ProactiveRuleRecord | None = None
             tz_name = "Asia/Ho_Chi_Minh"
             reminders_list: list[ReminderRecord] = []
             try:
                 async with self._db_manager.get_connection() as pro_conn:
-                    rule = await ProactiveRuleRepository(pro_conn).get(character_id)
-                    if rule is not None and rule.timezone:
-                        tz_name = rule.timezone
-                    if not use_native_tools:
-                        try:
-                            reminders_list = await ReminderRepository(pro_conn).list_by_character(
-                                character_id,
-                                limit=50,
-                            )
-                        except Exception:  # noqa: BLE001 - reminder list load must never block chat
-                            reminders_list = []
-            except Exception:  # noqa: BLE001 - fallback to default Vietnam timezone
-                return "Asia/Ho_Chi_Minh", []
-            return tz_name, reminders_list
+                    raw_pref = await AppSettingRepository(pro_conn).get(STAGE_SCENE_PREF_KEY)
+                    active_preset, active_custom_id, live_motion, _ = _parse_stored_scene_pref(
+                        raw_pref
+                    )
+                    rule_obj = await ProactiveRuleRepository(pro_conn).get(character_id)
+                    if rule_obj is not None and rule_obj.timezone:
+                        tz_name = rule_obj.timezone
+                    try:
+                        reminders_list = await ReminderRepository(pro_conn).list_by_character(
+                            character_id,
+                            limit=50,
+                        )
+                    except Exception:  # noqa: BLE001 - reminder list load must never block chat
+                        reminders_list = []
+            except Exception:  # noqa: BLE001 - fallback to defaults
+                return "default", None, True, None, "Asia/Ho_Chi_Minh", []
+            return active_preset, active_custom_id, live_motion, rule_obj, tz_name, reminders_list
 
         (
-            active_memories,
+            (
+                active_memories,
+                memory_summary_line,
+                companion_days,
+                total_turns,
+                total_active_memories,
+                memory_counts_by_type,
+                memory_enabled,
+                preferred_topics,
+            ),
             (songs, songbook_settings, pre_music_ctx),
             (vn_rig, selected_vn_outfit),
             addressing_profile,
             custom_scenes,
-            (proactive_tz, recent_reminders),
+            (
+                active_preset_scene,
+                active_custom_scene_id,
+                live_motion_enabled,
+                proactive_rule,
+                proactive_tz,
+                recent_reminders,
+            ),
         ) = await asyncio.gather(
-            _load_memories_safe(),
+            _load_memories_and_journey_safe(),
             _load_songbook_safe(),
             _preload_vn_rig_safe(),
             _load_addressing_safe(),
             _load_custom_scenes_safe(),
-            _load_proactive_context_safe(),
+            _load_scene_and_proactive_safe(),
         )
 
         active_tts_profile: ProviderProfileRecord | None = next(
@@ -586,42 +710,104 @@ class ConversationOrchestrator:
                 init_outfit_id = _select_vn_outfit(vn_rig, None, None)[0]
             self._session_initial_outfits[character_id] = init_outfit_id
 
-        if use_native_tools:
-            full_directives = self._action_registry.build_prompt_directives(
-                custom_scenes=(),
-                vn_rig=None,
-                initial_outfit_id=None,
-                timezone_name=proactive_tz,
-                reminders=(),
+        installed_names: list[str] = []
+        try:
+            for cid, p_dir in CharacterPackLoader.discover_character_packs(
+                self._characters_dir
+            ).items():
+                p_manifest = CharacterPackLoader.load_manifest_cached(p_dir, verify_files=False)
+                installed_names.append(p_manifest.display_name or cid)
+        except Exception:  # noqa: BLE001 - safe fallback when dir empty
+            installed_names = []
+
+        if active_custom_scene_id:
+            matched_scene = next(
+                (s for s in custom_scenes if s.scene_id == active_custom_scene_id),
+                None,
             )
-            slim_clock_directives = [full_directives[0]] if full_directives else []
-            slim_music_directives: list[str] = []
-            if pre_music_ctx.comfort_offer_allowed or pre_music_ctx.recent_comfort_offer:
-                slim_music_directives = list(pre_music_ctx.extra_directives)
-            system_instruction = self._prompt_composer.build_system_instruction(
-                persona,
-                memories=active_memories,
-                extra_directives=slim_music_directives,
-                addressing=addressing_profile,
-                action_directives=slim_clock_directives,
-                tools_enabled=True,
-            )
+            snap_scene_id = active_custom_scene_id
+            snap_scene_label = matched_scene.title if matched_scene else active_custom_scene_id
+            snap_scene_kind = matched_scene.kind if matched_scene else "custom"
         else:
-            action_directives = self._action_registry.build_prompt_directives(
-                custom_scenes=custom_scenes,
-                vn_rig=vn_rig,
-                initial_outfit_id=self._session_initial_outfits.get(character_id),
-                timezone_name=proactive_tz,
-                reminders=recent_reminders,
-            )
-            system_instruction = self._prompt_composer.build_system_instruction(
-                persona,
-                memories=active_memories,
-                extra_directives=pre_music_ctx.extra_directives,
-                addressing=addressing_profile,
-                action_directives=action_directives,
-                tools_enabled=False,
-            )
+            snap_scene_id = active_preset_scene
+            snap_scene_label = _PRESET_SCENE_LABELS.get(active_preset_scene, active_preset_scene)
+            snap_scene_kind = "preset"
+
+        cur_outfit_id: str | None = None
+        cur_outfit_label: str | None = None
+        outfit_auto_sched = False
+        if vn_rig is not None and getattr(vn_rig, "outfits", None):
+            default_oid = getattr(vn_rig, "default_outfit", None)
+            cur_outfit_id = selected_vn_outfit or default_oid
+            if cur_outfit_id and cur_outfit_id in vn_rig.outfits:
+                cur_outfit_label = str(getattr(vn_rig.outfits[cur_outfit_id], "label", cur_outfit_id))
+            sched = getattr(vn_rig, "outfit_schedule", None)
+            outfit_auto_sched = bool(getattr(sched, "enabled", False)) if sched is not None else False
+
+        active_llm_extra = (active_llm_profile.extra_config_json or {}) if active_llm_profile else {}
+        live_snapshot = LiveAppStateSnapshot(
+            character_name=persona.display_name,
+            installed_character_names=tuple(installed_names),
+            active_scene_id=snap_scene_id,
+            active_scene_label=snap_scene_label,
+            active_scene_kind=snap_scene_kind,
+            live_motion_enabled=live_motion_enabled,
+            current_outfit_id=cur_outfit_id,
+            current_outfit_label=cur_outfit_label,
+            outfit_auto_schedule=outfit_auto_sched,
+            companion_days=companion_days,
+            total_turns=total_turns,
+            active_memory_count=total_active_memories,
+            memory_counts_by_type=memory_counts_by_type,
+            memory_enabled=memory_enabled,
+            preferred_topics=preferred_topics,
+            proactive_enabled=bool(proactive_rule.enabled) if proactive_rule else False,
+            quiet_hours_enabled=bool(proactive_rule.quiet_hours_enabled) if proactive_rule else False,
+            quiet_hours_start=proactive_rule.quiet_hours_start if proactive_rule else "22:00",
+            quiet_hours_end=proactive_rule.quiet_hours_end if proactive_rule else "08:00",
+            bedtime_enabled=bool(proactive_rule.bedtime_enabled) if proactive_rule else False,
+            bedtime_time=proactive_rule.bedtime_time if proactive_rule else "23:00",
+            inactivity_enabled=bool(proactive_rule.inactivity_enabled) if proactive_rule else False,
+            inactivity_minutes=int(proactive_rule.inactivity_minutes) if proactive_rule else 120,
+            timezone_name=proactive_tz,
+            music_track_count=len(songs),
+            music_volume_pct=round(float(songbook_settings.music_volume) * 100),
+            llm_provider=active_llm_profile.provider if active_llm_profile else None,
+            llm_model_id=active_llm_profile.model_id if active_llm_profile else None,
+            response_mode=str(active_llm_extra.get("response_mode", "auto")),
+            tts_enabled=active_tts_profile is not None,
+        )
+        live_state_lines = AppActionRegistry.build_live_state_lines(live_snapshot)
+        sorted_recent_rems = sorted(
+            recent_reminders,
+            key=lambda r: (r.created_at or "", r.updated_at or ""),
+            reverse=True,
+        )
+        active_prompt_rems = [
+            r for r in sorted_recent_rems if r.status in ("pending", "snoozed")
+        ][:10]
+        completed_prompt_rems = [
+            r for r in sorted_recent_rems if r.status == "completed"
+        ][:2]
+        prompt_reminders = active_prompt_rems + completed_prompt_rems
+        action_directives = self._action_registry.build_prompt_directives(
+            custom_scenes=custom_scenes,
+            vn_rig=vn_rig,
+            initial_outfit_id=self._session_initial_outfits.get(character_id),
+            timezone_name=proactive_tz,
+            reminders=prompt_reminders,
+        )
+        system_instruction = self._prompt_composer.build_system_instruction(
+            persona,
+            memories=active_memories,
+            extra_directives=pre_music_ctx.extra_directives,
+            addressing=addressing_profile,
+            action_directives=action_directives,
+            live_state_lines=live_state_lines,
+            memory_summary_line=memory_summary_line,
+            max_memories=13,
+            include_memory_ids=True,
+        )
 
         await self._session_hub.broadcast(
             conversation_id,
@@ -760,40 +946,11 @@ class ConversationOrchestrator:
                 )
             )
 
-        tool_runtime: CompanionToolRuntime | None = (
-            CompanionToolRuntime(
-                db_manager=self._db_manager,
-                character_id=character_id,
-                conversation_id=conversation_id,
-                turn_id=resolved_turn_id,
-                characters_dir=self._characters_dir,
-                memory_service=self._memory_service,
-                action_registry=self._action_registry,
-                songbook_store=self._songbook_store,
-                scene_store=self._scene_store,
-                proactive_service=self._proactive_service,
-                vn_rig=vn_rig,
-                selected_vn_outfit=selected_vn_outfit,
-                initial_outfit_id=self._session_initial_outfits.get(character_id),
-                timezone_name=proactive_tz,
-                user_text=clean_text,
-                songs=songs,
-                songbook_settings=songbook_settings,
-                custom_scenes=custom_scenes,
-                active_character_name=persona.display_name,
-            )
-            if use_native_tools
-            else None
-        )
-
         llm_start = time.monotonic()
         cb_token = (
             active_first_clause_callback.set(_on_first_clause)
             if active_tts_profile is not None and self._audio_store is not None and sync_first
             else None
-        )
-        tool_token = (
-            active_tool_runtime.set(tool_runtime) if tool_runtime is not None else None
         )
         try:
             exec_result = await self._ai_router.execute(exec_request)
@@ -816,8 +973,6 @@ class ConversationOrchestrator:
             )
             raise OrchestratorTurnError("ai_router_error", error_msg) from exc
         finally:
-            if tool_token is not None:
-                active_tool_runtime.reset(tool_token)
             if cb_token is not None:
                 active_first_clause_callback.reset(cb_token)
 
@@ -896,47 +1051,13 @@ class ConversationOrchestrator:
                     type(exc).__name__,
                 )
 
-            tool_effects = tool_runtime.effects if tool_runtime is not None else TurnToolEffects()
-            if tool_effects.music_play_song is not None and turn_plan.music_to_play is None:
-                turn_plan = SongbookTurnPlan(
-                    music_to_play=tool_effects.music_play_song,
-                    stop_music=False,
-                    trigger="user_request",
-                    volume=songbook_settings.music_volume,
-                    emotion=turn.emotion.label,
-                )
-            elif tool_effects.music_stop_requested and not turn_plan.stop_music:
-                turn_plan = SongbookTurnPlan(
-                    music_to_play=None,
-                    stop_music=True,
-                    trigger="user_request",
-                    volume=songbook_settings.music_volume,
-                    emotion=turn.emotion.label,
-                )
-
             action_summary = ActionExecutionSummary(
-                emitted_events=list(tool_effects.emitted_app_actions),
-                resolved_scene_override=tool_effects.resolved_scene_override,
-                updated_vn_rig=(
-                    tool_effects.updated_vn_rig if tool_effects.outfit_overridden else vn_rig
-                ),
-                updated_selected_vn_outfit=(
-                    tool_effects.updated_selected_vn_outfit
-                    if tool_effects.outfit_overridden
-                    else selected_vn_outfit
-                ),
-                outfit_overridden=tool_effects.outfit_overridden,
+                updated_vn_rig=vn_rig,
+                updated_selected_vn_outfit=selected_vn_outfit,
             )
-            if tool_effects.outfit_overridden:
-                vn_rig = tool_effects.updated_vn_rig
-                selected_vn_outfit = tool_effects.updated_selected_vn_outfit
-
-            remaining_actions = [
-                a for a in (turn.actions or []) if a.type not in tool_effects.executed_action_types
-            ]
-            if remaining_actions:
-                extra_summary = await self._action_registry.execute_actions(
-                    remaining_actions,
+            if turn.actions:
+                action_summary = await self._action_registry.execute_actions(
+                    turn.actions,
                     ActionExecutionContext(
                         db_manager=self._db_manager,
                         character_id=character_id,
@@ -945,19 +1066,16 @@ class ConversationOrchestrator:
                         scene_store=self._scene_store,
                         songbook_store=self._songbook_store,
                         proactive_service=self._proactive_service,
+                        memory_service=self._memory_service,
                         vn_rig=vn_rig,
                         selected_vn_outfit=selected_vn_outfit,
                         timezone_name=proactive_tz,
                         user_text=clean_text,
                     ),
                 )
-                action_summary.emitted_events.extend(extra_summary.emitted_events)
-                if extra_summary.resolved_scene_override:
-                    action_summary.resolved_scene_override = extra_summary.resolved_scene_override
-                if extra_summary.outfit_overridden:
-                    vn_rig = extra_summary.updated_vn_rig
-                    selected_vn_outfit = extra_summary.updated_selected_vn_outfit
-                    action_summary.outfit_overridden = True
+                if action_summary.outfit_overridden:
+                    vn_rig = action_summary.updated_vn_rig
+                    selected_vn_outfit = action_summary.updated_selected_vn_outfit
                     action_summary.updated_vn_rig = vn_rig
                     action_summary.updated_selected_vn_outfit = selected_vn_outfit
 
@@ -1361,7 +1479,7 @@ class ConversationOrchestrator:
                 ),
             )
 
-        if tool_effects.memory_mutated:
+        if action_summary.memory_mutated:
             await self._session_hub.broadcast(
                 conversation_id,
                 EventEnvelope.create(
@@ -1370,7 +1488,7 @@ class ConversationOrchestrator:
                     turn_id=resolved_turn_id,
                     payload={
                         "character_id": character_id,
-                        "created_count": tool_effects.memory_created_count,
+                        "created_count": action_summary.memory_created_count,
                     },
                 ),
             )
@@ -1408,6 +1526,7 @@ class ConversationOrchestrator:
 
         if (
             self._salience_runner is not None
+            and not action_summary.memory_mutated
             and should_run_salience_extraction(clean_text)
         ):
             runner = self._salience_runner

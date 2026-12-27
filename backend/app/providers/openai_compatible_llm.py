@@ -11,20 +11,11 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
-from app.core.tool_runtime import (
-    MAX_TOOL_CALLS_PER_ROUND,
-    MAX_TOOL_RESULT_CHARS,
-    MAX_TOOL_ROUNDS,
-    ToolDeclaration,
-    ToolRuntime,
-    active_tool_runtime,
-)
 from app.domain.actions import AppAction, parse_app_actions
 from app.domain.contracts import (
     DEFAULT_OUTPUT_LANGUAGE,
@@ -519,8 +510,6 @@ def _build_openai_messages(
     prompt: str,
     context: list[dict[str, Any]] | None,
     system_instruction: str | None,
-    *,
-    has_tools: bool = False,
 ) -> list[dict[str, str]]:
     messages: list[dict[str, str]] = []
     json_contract = (
@@ -533,25 +522,13 @@ def _build_openai_messages(
         'optional "actions" (array of up to 3 objects {"type":"...","params":{...}} from [App Actions Registry], or []). '
         "Do not output any extra text outside JSON."
     )
-    tool_safe_contract = (
-        "Output ONLY a single raw `{ ... }` object with keys strictly in this order: "
-        f'"emotion" (one of {sorted(ALLOWED_EMOTIONS)}), '
-        '"intensity" (float 0.0 to 1.0), '
-        '"reply_ja" (Japanese speech), '
-        '"subtitle_vi" (natural Vietnamese subtitle), '
-        'optional "music_action", optional "actions". '
-        "No markdown fences or extra text outside `{ ... }`."
-    )
     clean_sys = system_instruction.strip() if system_instruction else ""
     if clean_sys and "Response Output Contract" in clean_sys:
         messages.append({"role": "system", "content": clean_sys})
     elif clean_sys:
-        contract = tool_safe_contract if has_tools else json_contract
-        messages.append({"role": "system", "content": f"{clean_sys}\n\n{contract}"})
+        messages.append({"role": "system", "content": f"{clean_sys}\n\n{json_contract}"})
     else:
-        messages.append(
-            {"role": "system", "content": tool_safe_contract if has_tools else json_contract}
-        )
+        messages.append({"role": "system", "content": json_contract})
 
     if context:
         for item in context:
@@ -565,87 +542,6 @@ def _build_openai_messages(
     return messages
 
 
-def _to_openai_tools(decls: Sequence[ToolDeclaration]) -> list[dict[str, Any]]:
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": decl.name,
-                "description": decl.description,
-                "parameters": decl.parameters,
-            },
-        }
-        for decl in decls
-    ]
-
-
-def _parse_tool_call_arguments(raw_args: Any) -> dict[str, Any]:
-    if isinstance(raw_args, dict):
-        return raw_args
-    if isinstance(raw_args, str) and raw_args.strip():
-        try:
-            parsed = json.loads(raw_args)
-            if isinstance(parsed, dict):
-                return parsed
-        except json.JSONDecodeError:
-            return {}
-    return {}
-
-
-def _flatten_tool_history_for_non_tool_fallback(
-    messages: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Strip `tool_calls` and `role: 'tool'` turns while preserving tool results as plain context."""
-    flattened: list[dict[str, Any]] = []
-    summaries: list[str] = []
-    for msg in messages:
-        role = msg.get("role")
-        if role == "tool":
-            raw_content = str(msg.get("content") or "").strip()
-            if raw_content:
-                summaries.append(raw_content[:MAX_TOOL_RESULT_CHARS])
-            continue
-        if role == "assistant" and msg.get("tool_calls"):
-            continue
-        flattened.append(dict(msg))
-
-    json_reminder = "Reply with a valid JSON object matching the output contract."
-    if summaries:
-        note = (
-            "\n\n[Tool Results]\n"
-            + "\n".join(summaries)[:MAX_TOOL_RESULT_CHARS]
-            + f"\n\n{json_reminder}"
-        )
-    else:
-        note = f"\n\n{json_reminder}"
-    for idx in range(len(flattened) - 1, -1, -1):
-        if flattened[idx].get("role") == "user":
-            existing = str(flattened[idx].get("content") or "")
-            flattened[idx] = {**flattened[idx], "content": f"{existing}{note}"}
-            break
-    else:
-        flattened.append({"role": "user", "content": note.strip()})
-    return flattened
-
-
-def _extract_first_choice_tool_calls(payload: Any) -> list[dict[str, Any]]:
-    if not isinstance(payload, dict):
-        return []
-    choices = payload.get("choices")
-    if not isinstance(choices, list) or not choices:
-        return []
-    first = choices[0]
-    if not isinstance(first, dict):
-        return []
-    message = first.get("message")
-    if not isinstance(message, dict):
-        return []
-    raw_calls = message.get("tool_calls")
-    if not isinstance(raw_calls, list):
-        return []
-    return [tc for tc in raw_calls if isinstance(tc, dict) and isinstance(tc.get("function"), dict)]
-
-
 def _extract_first_choice_finish_reason(payload: Any) -> str | None:
     if not isinstance(payload, dict):
         return None
@@ -657,6 +553,19 @@ def _extract_first_choice_finish_reason(payload: Any) -> str | None:
         return None
     reason = first.get("finish_reason")
     return reason if isinstance(reason, str) else None
+
+
+def _should_retry_empty_reasoning_output(response_json: Any, model_id: str) -> bool:
+    if _extract_first_choice_finish_reason(response_json) == "length":
+        return True
+    if not _is_reasoning_model(model_id) or not isinstance(response_json, dict):
+        return False
+    choices = response_json.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return False
+    message = choices[0].get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return str(content or "").strip() == ""
 
 
 def _parse_chat_completion_payload(payload: Any) -> AssistantTurn:
@@ -768,8 +677,6 @@ class OpenAICompatibleLLMProvider:
         retry_low_effort: bool = False,
         reasoning_effort_override: str | None = None,
         stream: bool = False,
-        tools: list[dict[str, Any]] | None = None,
-        tool_choice: str | None = None,
     ) -> dict[str, Any]:
         is_gpt_oss = _is_gpt_oss_model(self._model_id)
         is_qwen3 = _is_qwen3_model(self._model_id)
@@ -792,14 +699,8 @@ class OpenAICompatibleLLMProvider:
         }
         if stream:
             body["stream"] = True
-        if tools:
-            body["tools"] = tools
-            body["tool_choice"] = tool_choice if tool_choice is not None else "auto"
-        elif include_optional_flags and any(
-            "json" in str(m.get("content") or "").lower() for m in messages
-        ):
-            body["response_format"] = {"type": "json_object"}
         if include_optional_flags:
+            body["response_format"] = {"type": "json_object"}
             if reasoning_effort_override is not None and is_reasoning:
                 body["reasoning_effort"] = reasoning_effort_override
             elif fast_lane:
@@ -826,8 +727,6 @@ class OpenAICompatibleLLMProvider:
         deep_reasoning: bool = True,
         retry_low_effort: bool = False,
         reasoning_effort_override: str | None = None,
-        tools: list[dict[str, Any]] | None = None,
-        tool_choice: str | None = None,
     ) -> httpx.Response:
         include_optional = True
         response: httpx.Response | None = None
@@ -842,8 +741,6 @@ class OpenAICompatibleLLMProvider:
                 deep_reasoning=deep_reasoning,
                 retry_low_effort=retry_low_effort,
                 reasoning_effort_override=reasoning_effort_override,
-                tools=tools,
-                tool_choice=tool_choice,
             )
             try:
                 response = await client.post(
@@ -868,10 +765,6 @@ class OpenAICompatibleLLMProvider:
                     f"Không thể kết nối mạng tới {label}.{hint}",
                 )
             else:
-                if response.status_code == 400 and tools:
-                    # Let caller disable tools cleanly and fall back to non-tool JSON
-                    last_error = None
-                    break
                 if response.status_code == 400 and include_optional:
                     # Some models/endpoints reject `response_format` or `reasoning_effort`
                     include_optional = False
@@ -902,8 +795,6 @@ class OpenAICompatibleLLMProvider:
         deep_reasoning: bool = True,
         retry_low_effort: bool = False,
         reasoning_effort_override: str | None = None,
-        tools: list[dict[str, Any]] | None = None,
-        tool_choice: str | None = None,
     ) -> Any:
         if self._client is not None:
             response = await self._send_with_client(
@@ -915,8 +806,6 @@ class OpenAICompatibleLLMProvider:
                 deep_reasoning=deep_reasoning,
                 retry_low_effort=retry_low_effort,
                 reasoning_effort_override=reasoning_effort_override,
-                tools=tools,
-                tool_choice=tool_choice,
             )
         else:
             async with httpx.AsyncClient(
@@ -933,12 +822,7 @@ class OpenAICompatibleLLMProvider:
                     deep_reasoning=deep_reasoning,
                     retry_low_effort=retry_low_effort,
                     reasoning_effort_override=reasoning_effort_override,
-                    tools=tools,
-                    tool_choice=tool_choice,
                 )
-
-        if response.status_code == 400 and tools:
-            return None
 
         label = _PROVIDER_LABELS.get(self.provider_id, self.provider_id)
         if response.status_code in (401, 403):
@@ -987,8 +871,6 @@ class OpenAICompatibleLLMProvider:
         deep_reasoning: bool,
         reasoning_effort_override: str | None,
         on_first_clause: Any,
-        tools: list[dict[str, Any]] | None = None,
-        tool_choice: str | None = None,
     ) -> Any:
         from app.providers.streaming_turn_parser import IncrementalTurnClauseExtractor
 
@@ -1001,19 +883,17 @@ class OpenAICompatibleLLMProvider:
             retry_low_effort=False,
             reasoning_effort_override=reasoning_effort_override,
             stream=True,
-            tools=tools,
-            tool_choice=tool_choice,
         )
         stream_headers = {**headers, "Accept": "text/event-stream"}
         content_parts: list[str] = []
-        tool_calls_by_index: dict[int, dict[str, Any]] = {}
         last_finish_reason: str | None = None
+        has_reasoning = False
 
         for attempt in range(self._max_retries + 1):
             extractor = IncrementalTurnClauseExtractor(on_first_clause)
             content_parts = []
-            tool_calls_by_index = {}
             last_finish_reason = None
+            has_reasoning = False
             retry_transient = False
 
             try:
@@ -1025,7 +905,7 @@ class OpenAICompatibleLLMProvider:
                     timeout=httpx.Timeout(self._timeout_seconds),
                 ) as response:
                     if response.status_code == 400:
-                        return None  # Caller falls back cleanly to non-streaming / non-tool
+                        return None  # Caller falls back cleanly to non-streaming
                     if response.status_code in _TRANSIENT_HTTP_STATUSES and attempt < self._max_retries:
                         retry_transient = True
                     else:
@@ -1080,6 +960,43 @@ class OpenAICompatibleLLMProvider:
                                 continue
                             if not isinstance(chunk, dict):
                                 continue
+                            raw_err = chunk.get("error")
+                            if raw_err:
+                                if isinstance(raw_err, dict):
+                                    parts = [
+                                        str(raw_err.get(k)).strip()
+                                        for k in ("message", "code", "type")
+                                        if raw_err.get(k) is not None and str(raw_err.get(k)).strip()
+                                    ]
+                                    err_detail = (
+                                        " | ".join(parts)
+                                        if parts
+                                        else json.dumps(raw_err, ensure_ascii=False)
+                                    )
+                                else:
+                                    err_detail = str(raw_err).strip()
+                                lowered_err = err_detail.lower()
+                                if any(
+                                    tok in lowered_err
+                                    for tok in (
+                                        "rate_limit",
+                                        "rate limit",
+                                        "429",
+                                        "quota",
+                                        "too many requests",
+                                    )
+                                ):
+                                    raise LLMProviderError(
+                                        "quota_exceeded",
+                                        f"{label} đã vượt hạn mức tốc độ hoặc quota (HTTP 429).",
+                                    )
+                                raise LLMProviderError(
+                                    "network_error",
+                                    redact_secret(
+                                        f"{label} trả về lỗi trong luồng phản hồi: {err_detail[:200]}",
+                                        self._api_key,
+                                    ),
+                                )
                             choices = chunk.get("choices")
                             if not isinstance(choices, list) or not choices:
                                 continue
@@ -1093,42 +1010,20 @@ class OpenAICompatibleLLMProvider:
                             if not isinstance(delta, dict):
                                 continue
 
-                            raw_tcs = delta.get("tool_calls")
-                            if isinstance(raw_tcs, list):
-                                for tc_delta in raw_tcs:
-                                    if not isinstance(tc_delta, dict):
-                                        continue
-                                    idx = int(tc_delta.get("index", 0) or 0)
-                                    slot = tool_calls_by_index.setdefault(
-                                        idx,
-                                        {
-                                            "id": "",
-                                            "type": "function",
-                                            "function": {"name": "", "arguments": ""},
-                                        },
-                                    )
-                                    if isinstance(tc_delta.get("id"), str) and tc_delta["id"]:
-                                        slot["id"] = tc_delta["id"]
-                                    fn_delta = tc_delta.get("function")
-                                    if isinstance(fn_delta, dict):
-                                        if isinstance(fn_delta.get("name"), str):
-                                            slot["function"]["name"] += fn_delta["name"]
-                                        if isinstance(fn_delta.get("arguments"), str):
-                                            slot["function"]["arguments"] += fn_delta["arguments"]
-
-                            # Ignore delta.reasoning / delta.reasoning_content strictly
+                            # Track reasoning activity without exposing reasoning text to content/TTS
+                            if (
+                                isinstance(delta.get("reasoning"), str) and delta["reasoning"]
+                            ) or (
+                                isinstance(delta.get("reasoning_content"), str)
+                                and delta["reasoning_content"]
+                            ):
+                                has_reasoning = True
                             piece = delta.get("content")
                             if isinstance(piece, str) and piece:
                                 content_parts.append(piece)
-                                if not tool_calls_by_index:
-                                    extractor.feed(piece)
+                                extractor.feed(piece)
             except httpx.TimeoutException as exc:
-                if (
-                    not content_parts
-                    and not tool_calls_by_index
-                    and not extractor.fired
-                    and attempt < self._max_retries
-                ):
+                if not content_parts and not extractor.fired and attempt < self._max_retries:
                     await asyncio.sleep(0.05 * (attempt + 1))
                     continue
                 raise LLMProviderError(
@@ -1136,12 +1031,7 @@ class OpenAICompatibleLLMProvider:
                     f"Kết nối tới {label} bị quá thời gian chờ (timeout).",
                 ) from exc
             except httpx.RequestError as exc:
-                if (
-                    not content_parts
-                    and not tool_calls_by_index
-                    and not extractor.fired
-                    and attempt < self._max_retries
-                ):
+                if not content_parts and not extractor.fired and attempt < self._max_retries:
                     await asyncio.sleep(0.05 * (attempt + 1))
                     continue
                 hint = (
@@ -1159,16 +1049,12 @@ class OpenAICompatibleLLMProvider:
                 continue
             break
 
-        message_obj: dict[str, Any] = {"content": "".join(content_parts)}
-        if tool_calls_by_index:
-            message_obj["tool_calls"] = [
-                tool_calls_by_index[idx] for idx in sorted(tool_calls_by_index)
-            ]
         return {
             "choices": [
                 {
-                    "message": message_obj,
+                    "message": {"content": "".join(content_parts)},
                     "finish_reason": last_finish_reason,
+                    "_has_reasoning": has_reasoning,
                 }
             ]
         }
@@ -1181,9 +1067,8 @@ class OpenAICompatibleLLMProvider:
         *,
         on_first_clause: Any = None,
         reasoning_effort_override: str | None = None,
-        tool_runtime: ToolRuntime | None = None,
     ) -> AssistantTurn:
-        """Call `{base_url}/chat/completions` (SSE streaming + optional native tool calling)."""
+        """Call `{base_url}/chat/completions` (single-turn SSE streaming)."""
         from app.providers.streaming_turn_parser import active_first_clause_callback
 
         if not prompt or not prompt.strip():
@@ -1199,31 +1084,18 @@ class OpenAICompatibleLLMProvider:
             if on_first_clause is not None
             else active_first_clause_callback.get()
         )
-        effective_tools_rt = (
-            tool_runtime if tool_runtime is not None else active_tool_runtime.get()
-        )
-        openai_tools = (
-            _to_openai_tools(effective_tools_rt.declarations)
-            if effective_tools_rt is not None and effective_tools_rt.declarations
-            else None
-        )
         messages: list[dict[str, Any]] = _build_openai_messages(
             clean_prompt,
             context,
             system_instruction,
-            has_tools=bool(openai_tools),
         )
 
         async def _call_once(
             *,
-            round_tools: list[dict[str, Any]] | None,
             allow_stream: bool,
             use_fast_lane: bool,
             retry_low: bool = False,
-            tool_choice: str | None = None,
-            override_messages: list[dict[str, Any]] | None = None,
         ) -> Any:
-            req_messages = override_messages if override_messages is not None else messages
             resp_json: Any = None
             if allow_stream and effective_cb is not None:
                 if self._client is not None:
@@ -1231,13 +1103,11 @@ class OpenAICompatibleLLMProvider:
                         self._client,
                         target_url,
                         headers,
-                        req_messages,
+                        messages,
                         fast_lane=use_fast_lane,
                         deep_reasoning=deep_reasoning,
                         reasoning_effort_override=reasoning_effort_override,
                         on_first_clause=effective_cb,
-                        tools=round_tools,
-                        tool_choice=tool_choice,
                     )
                 else:
                     async with httpx.AsyncClient(
@@ -1249,174 +1119,42 @@ class OpenAICompatibleLLMProvider:
                             temp_client,
                             target_url,
                             headers,
-                            req_messages,
+                            messages,
                             fast_lane=use_fast_lane,
                             deep_reasoning=deep_reasoning,
                             reasoning_effort_override=reasoning_effort_override,
                             on_first_clause=effective_cb,
-                            tools=round_tools,
-                            tool_choice=tool_choice,
                         )
-                if resp_json is None and round_tools is not None:
-                    return None
             if resp_json is None:
                 resp_json = await self._dispatch_chat_request(
                     target_url,
                     headers,
-                    req_messages,
+                    messages,
                     fast_lane=use_fast_lane,
                     deep_reasoning=deep_reasoning,
                     retry_low_effort=retry_low,
                     reasoning_effort_override=reasoning_effort_override,
-                    tools=round_tools,
-                    tool_choice=tool_choice,
                 )
             return resp_json
 
-        if openai_tools is None or effective_tools_rt is None:
-            response_json = await _call_once(
-                round_tools=None,
-                allow_stream=True,
-                use_fast_lane=fast_lane,
-            )
-            try:
-                return _parse_chat_completion_payload(response_json)
-            except LLMProviderError as exc:
-                if (
-                    exc.error_code == "invalid_model_output"
-                    and _extract_first_choice_finish_reason(response_json) == "length"
-                ):
-                    retry_json = await _call_once(
-                        round_tools=None,
-                        allow_stream=False,
-                        use_fast_lane=False,
-                        retry_low=True,
-                    )
-                    return _parse_chat_completion_payload(retry_json)
-                raise
-
-        allow_tools = True
-        has_tool_history = False
-        for round_idx in range(MAX_TOOL_ROUNDS + 1):
-            is_final_capped_round = round_idx == MAX_TOOL_ROUNDS
-            if allow_tools and not is_final_capped_round:
-                round_tools: list[dict[str, Any]] | None = openai_tools
-                round_tool_choice: str | None = "auto"
-            elif allow_tools and is_final_capped_round and has_tool_history:
-                round_tools = openai_tools
-                round_tool_choice = "none"
-            else:
-                round_tools = None
-                round_tool_choice = None
-
-            response_json = await _call_once(
-                round_tools=round_tools,
-                allow_stream=True,
-                use_fast_lane=fast_lane and round_idx == 0,
-                tool_choice=round_tool_choice,
-            )
-            if response_json is None and round_tools is not None:
-                allow_tools = False
-                fallback_msgs = _flatten_tool_history_for_non_tool_fallback(messages)
-                response_json = await _call_once(
-                    round_tools=None,
-                    allow_stream=False,
-                    use_fast_lane=fast_lane,
-                    tool_choice=None,
-                    override_messages=fallback_msgs,
-                )
-                return _parse_chat_completion_payload(response_json)
-
-            can_execute_tools = round_tools is not None and round_tool_choice != "none"
-            tool_calls = (
-                _extract_first_choice_tool_calls(response_json) if can_execute_tools else []
-            )
-            if tool_calls:
-                bounded_calls = tool_calls[:MAX_TOOL_CALLS_PER_ROUND]
-                normalized_calls: list[dict[str, Any]] = []
-                tool_results: list[tuple[str, str]] = []
-                for idx, tc in enumerate(bounded_calls):
-                    tc_id = str(tc.get("id") or f"call_{round_idx}_{idx}")
-                    fn = tc.get("function") or {}
-                    fn_name = str(fn.get("name") or "").strip()
-                    fn_args_raw = fn.get("arguments")
-                    fn_args_str = (
-                        fn_args_raw
-                        if isinstance(fn_args_raw, str)
-                        else json.dumps(fn_args_raw or {}, ensure_ascii=False)
-                    )
-                    normalized_calls.append(
-                        {
-                            "id": tc_id,
-                            "type": "function",
-                            "function": {"name": fn_name, "arguments": fn_args_str},
-                        }
-                    )
-                    parsed_args = _parse_tool_call_arguments(fn_args_raw)
-                    res_dict = await effective_tools_rt.execute(fn_name, parsed_args)
-                    res_json = json.dumps(res_dict, ensure_ascii=False)
-                    if len(res_json) > MAX_TOOL_RESULT_CHARS:
-                        res_json = json.dumps(
-                            {
-                                "truncated": True,
-                                "preview": res_json[: max(256, MAX_TOOL_RESULT_CHARS - 64)],
-                            },
-                            ensure_ascii=False,
-                        )
-                    tool_results.append((tc_id, res_json))
-
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": normalized_calls,
-                    }
-                )
-                for tc_id, res_json in tool_results:
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc_id,
-                            "content": res_json,
-                        }
-                    )
-                has_tool_history = True
-                continue
-
-            try:
-                return _parse_chat_completion_payload(response_json)
-            except LLMProviderError as exc:
-                if exc.error_code == "invalid_model_output" and round_tools is not None:
-                    allow_tools = False
-                    fallback_msgs = _flatten_tool_history_for_non_tool_fallback(messages)
-                    fallback_json = await _call_once(
-                        round_tools=None,
-                        allow_stream=False,
-                        use_fast_lane=fast_lane,
-                        tool_choice=None,
-                        override_messages=fallback_msgs,
-                    )
-                    return _parse_chat_completion_payload(fallback_json)
-                if (
-                    exc.error_code == "invalid_model_output"
-                    and _extract_first_choice_finish_reason(response_json) == "length"
-                ):
-                    retry_msgs = _flatten_tool_history_for_non_tool_fallback(messages)
-                    retry_json = await _call_once(
-                        round_tools=None,
-                        allow_stream=False,
-                        use_fast_lane=False,
-                        retry_low=True,
-                        tool_choice=None,
-                        override_messages=retry_msgs,
-                    )
-                    return _parse_chat_completion_payload(retry_json)
-                raise
-
-        raise LLMProviderError(
-            "invalid_model_output",
-            "Model không trả về câu trả lời cuối cùng sau giới hạn gọi công cụ.",
+        response_json = await _call_once(
+            allow_stream=True,
+            use_fast_lane=fast_lane,
         )
+        try:
+            return _parse_chat_completion_payload(response_json)
+        except LLMProviderError as exc:
+            if (
+                exc.error_code == "invalid_model_output"
+                and _should_retry_empty_reasoning_output(response_json, self._model_id)
+            ):
+                retry_json = await _call_once(
+                    allow_stream=False,
+                    use_fast_lane=False,
+                    retry_low=True,
+                )
+                return _parse_chat_completion_payload(retry_json)
+            raise
 
 
 async def probe_openai_compatible_connection(

@@ -56,7 +56,7 @@ export function useMemories(
   const [relationshipProfile, setRelationshipProfile] =
     useState<RelationshipProfilePublic | null>(null);
   const [changelog, setChangelog] = useState<MemoryChangeLogPublic[]>([]);
-  const [statusFilter, setStatusFilter] = useState<M4MemoryStatus | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<M4MemoryStatus | 'all'>('active');
   const [typeFilter, setTypeFilter] = useState<M4MemoryType | 'all'>('all');
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -110,7 +110,8 @@ export function useMemories(
       }
       const effectiveStatus = overrideFilters?.status ?? statusFilter;
       const effectiveType = overrideFilters?.type ?? typeFilter;
-      const isUnfiltered = effectiveStatus === 'all' && effectiveType === 'all';
+      const coversActiveList =
+        (effectiveStatus === 'all' || effectiveStatus === 'active') && effectiveType === 'all';
       const seq = ++requestSeqRef.current;
 
       setIsLoading(true);
@@ -120,7 +121,7 @@ export function useMemories(
           ...(effectiveType !== 'all' ? { memoryType: effectiveType } : {}),
         });
         const changelogPromise = client.listMemoryChangelog(characterId, { limit: 50 });
-        const topActivePromise = isUnfiltered
+        const topActivePromise = coversActiveList
           ? Promise.resolve(null)
           : client.listMemories(characterId, { status: 'active', limit: 4 });
 
@@ -139,14 +140,14 @@ export function useMemories(
           if (listRes.relationship_profile) {
             setRelationshipProfile(listRes.relationship_profile);
           }
-          if (isUnfiltered) {
+          if (coversActiveList) {
             setTopActiveMemories(
               listRes.memories.filter((item) => item.status === 'active').slice(0, 4),
             );
           }
         }
 
-        if (!isUnfiltered && topActiveRes && Array.isArray(topActiveRes.memories)) {
+        if (!coversActiveList && topActiveRes && Array.isArray(topActiveRes.memories)) {
           setTopActiveMemories(
             topActiveRes.memories.filter((item) => item.status === 'active').slice(0, 4),
           );

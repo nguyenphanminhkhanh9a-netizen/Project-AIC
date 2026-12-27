@@ -305,47 +305,47 @@ class SongbookDirector:
         ]
 
         if not songs:
-            directives.append("0 tracks — empty library.")
-        else:
-            for song in _select_representative_songs(songs, _MAX_PROMPT_TRACKS):
-                safe_id = _sanitize_directive_label(song.id, max_length=128)
-                safe_title = _sanitize_directive_label(_clean_spoken_song_title(song.title))
-                safe_artist = _sanitize_directive_label(song.artist or "unknown")
-                line = f"id={safe_id} | title={safe_title} | artist={safe_artist} | mood={song.mood}"
-                if song.aliases:
-                    clean_aliases = ", ".join(
-                        _sanitize_directive_label(alias, max_length=40)
-                        for alias in song.aliases[:3]
-                        if alias.strip()
-                    )
-                    if clean_aliases:
-                        line += f" | aliases={clean_aliases}"
-                directives.append(line)
-            if state.last_played_song_id:
-                safe_last = _sanitize_directive_label(state.last_played_song_id, max_length=128)
-                directives.append(
-                    f"Recently played track id={safe_last}; prefer a different fitting track when alternatives exist."
+            directives = [
+                library_header,
+                "0 tracks — empty library.",
+                "Boundary Rule: For Local Music Box queries, report 0 tracks with music_action=null; for outside/general music questions, answer freely with music_action=null.",
+                "Do NOT proactively offer comfort music on this turn.",
+                "Never sing or write song lyrics.",
+            ]
+            return SongbookPreTurnContext(
+                fast_stop_music=fast_stop,
+                comfort_offer_allowed=comfort_offer_allowed,
+                recent_comfort_offer=recent_comfort_offer,
+                extra_directives=directives,
+            )
+
+        for song in _select_representative_songs(songs, _MAX_PROMPT_TRACKS):
+            safe_id = _sanitize_directive_label(song.id, max_length=128)
+            safe_title = _sanitize_directive_label(_clean_spoken_song_title(song.title))
+            safe_artist = _sanitize_directive_label(song.artist or "unknown")
+            line = f"id={safe_id} | title={safe_title} | artist={safe_artist} | mood={song.mood}"
+            if song.aliases:
+                clean_aliases = ", ".join(
+                    _sanitize_directive_label(alias, max_length=40)
+                    for alias in song.aliases[:3]
+                    if alias.strip()
                 )
+                if clean_aliases:
+                    line += f" | aliases={clean_aliases}"
+            directives.append(line)
+        if state.last_played_song_id:
+            safe_last = _sanitize_directive_label(state.last_played_song_id, max_length=128)
+            directives.append(f"Recently played id={safe_last}; vary when alternatives exist.")
 
         directives.append(
-            "Boundary Rule (Local Music Box vs Outside World): "
-            "When asked how many tracks or which songs are in your Local Music Box / library / disk folder, "
-            "answer strictly using ONLY the exact count and track titles listed above (never invent tracks or fake counts) and set music_action=null. "
-            "When asked for general music recommendations, artists, anime OSTs, or world music outside your disk library, "
-            "answer freely using broad music knowledge without restricting to Local Music Box, and set music_action=null."
+            "Boundary Rule: Answer Local Music Box questions strictly using exact ids/titles above (music_action=null); answer general music questions freely (music_action=null)."
         )
         directives.append(
-            "Playback Control Rule: "
-            "When the user wants to play, switch, or pick a track from Local Music Box (by mood, partial title, or conversation reference like first/second/that one), "
-            "set music_action to type=play with the exact matching song_id and trigger=user_request. "
-            "When the user asks for a specific track name NOT in Local Music Box, set music_action=null, politely say it is not in Local Music Box, list available tracks, and NEVER claim music is playing. "
-            "When the user wants to stop or pause playback, set music_action to type=stop."
+            "Playback: play/switch -> music_action type=play, exact song_id, trigger=user_request; missing track -> music_action=null; stop -> type=stop."
         )
         if comfort_offer_allowed:
             directives.append(
-                "Comfort Offer Rule (Consent-First): "
-                "If the user seems deeply sad, exhausted, or distressed, empathize warmly first and gently ask if they want to listen to a soothing track together with music_action=null. "
-                "ONLY after they consent, set music_action to type=play with trigger=comfort_accepted and a soothing/melancholy/chill track id (NEVER upbeat)."
+                "Comfort Offer: if deeply sad, empathize and ask with music_action=null; play soothing/melancholy/chill (NEVER upbeat) ONLY after consent."
             )
         else:
             directives.append("Do NOT proactively offer comfort music on this turn.")
@@ -353,9 +353,7 @@ class SongbookDirector:
                 directives.append(
                     "If the user is accepting your previous offer for comforting music, set music_action to type=play with trigger=comfort_accepted and a soothing/melancholy/chill track id (NEVER upbeat)."
                 )
-        directives.append(
-            "You only play audio tracks to listen together — NEVER sing or write song lyrics."
-        )
+        directives.append("Never sing or write song lyrics.")
 
         return SongbookPreTurnContext(
             fast_stop_music=fast_stop,
