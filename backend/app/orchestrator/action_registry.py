@@ -17,7 +17,8 @@ from app.domain.actions import ALLOWED_APP_ACTION_TYPES, AppAction
 from app.domain.addressing import UserAddressingUpdateRequest, save_user_addressing_profile
 from app.domain.contracts import AssistantTurn
 from app.domain.songbook import MusicAction, SongbookSettingsUpdate
-from app.memory.sensitivity_filter import SensitivityFilter
+from app.memory.sensitivity_filter import SensitivityFilter, SensitivityViolationError
+from app.memory.service import MemoryService
 from app.proactive.service import ProactiveService
 from app.storage.database import DatabaseManager, ensure_db_migrated
 from app.storage.repositories import AppSettingRepository, ReminderRecord
@@ -128,6 +129,42 @@ def _find_matching_reminder(
     return None
 
 
+@dataclass(frozen=True)
+class LiveAppStateSnapshot:
+    """Compact non-secret snapshot of live app state injected into every single-turn prompt."""
+
+    character_name: str
+    installed_character_names: tuple[str, ...] = ()
+    active_scene_id: str = "default"
+    active_scene_label: str = "Đêm xanh"
+    active_scene_kind: str = "preset"
+    live_motion_enabled: bool = True
+    current_outfit_id: str | None = None
+    current_outfit_label: str | None = None
+    outfit_auto_schedule: bool = False
+    companion_days: int = 0
+    total_turns: int = 0
+    active_memory_count: int = 0
+    memory_counts_by_type: dict[str, int] = field(default_factory=dict)
+    memory_enabled: bool = True
+    preferred_topics: tuple[str, ...] = ()
+    proactive_enabled: bool = False
+    quiet_hours_enabled: bool = False
+    quiet_hours_start: str = "22:00"
+    quiet_hours_end: str = "08:00"
+    bedtime_enabled: bool = False
+    bedtime_time: str = "23:00"
+    inactivity_enabled: bool = False
+    inactivity_minutes: int = 120
+    timezone_name: str = "Asia/Ho_Chi_Minh"
+    music_track_count: int = 0
+    music_volume_pct: int = 35
+    llm_provider: str | None = None
+    llm_model_id: str | None = None
+    response_mode: str = "auto"
+    tts_enabled: bool = True
+
+
 @dataclass
 class ActionExecutionContext:
     """Per-turn runtime dependencies for executing validated app actions."""
@@ -139,6 +176,7 @@ class ActionExecutionContext:
     scene_store: SceneStore | None = None
     songbook_store: SongbookStore | None = None
     proactive_service: ProactiveService | None = None
+    memory_service: MemoryService | None = None
     vn_rig: Any | None = None
     selected_vn_outfit: str | None = None
     timezone_name: str = "Asia/Ho_Chi_Minh"
@@ -154,6 +192,8 @@ class ActionExecutionSummary:
     updated_vn_rig: Any | None = None
     updated_selected_vn_outfit: str | None = None
     outfit_overridden: bool = False
+    memory_mutated: bool = False
+    memory_created_count: int = 0
 
 
 ActionHandler = Callable[
@@ -183,6 +223,84 @@ class AppActionRegistry:
             self.register("reminder.create", self._handle_create_reminder)
             self.register("reminder.update", self._handle_update_reminder)
             self.register("reminder.delete", self._handle_delete_reminder)
+            self.register("memory.create", self._handle_memory_create)
+            self.register("memory.update", self._handle_memory_update)
+            self.register("memory.delete", self._handle_memory_delete)
+
+    @staticmethod
+    def build_live_state_lines(snapshot: LiveAppStateSnapshot) -> list[str]:
+        """Build 4 compact, sanitized live-state lines injected into single-turn prompts."""
+        char_name = _clean_prompt_label(snapshot.character_name, max_len=48) or "companion"
+        installed = [
+            _clean_prompt_label(name, max_len=40)
+            for name in snapshot.installed_character_names[:8]
+            if _clean_prompt_label(name, max_len=40)
+        ]
+        installed_part = f" (installed: {', '.join(installed)})" if installed else ""
+        scene_id = _clean_prompt_label(snapshot.active_scene_id, max_len=64) or "default"
+        scene_label = _clean_prompt_label(snapshot.active_scene_label, max_len=60) or scene_id
+        scene_kind = _clean_prompt_label(snapshot.active_scene_kind, max_len=24) or "preset"
+        live_motion = "ON" if snapshot.live_motion_enabled else "OFF"
+        outfit_id = _clean_prompt_label(snapshot.current_outfit_id or "none", max_len=48) or "none"
+        outfit_label = (
+            _clean_prompt_label(snapshot.current_outfit_label or outfit_id, max_len=48)
+            or outfit_id
+        )
+        auto_sched = "ON" if snapshot.outfit_auto_schedule else "OFF"
+
+        breakdown_parts = [
+            f"{_clean_prompt_label(k, max_len=20)}: {int(v)}"
+            for k, v in sorted(snapshot.memory_counts_by_type.items())
+            if v > 0
+        ]
+        breakdown = ", ".join(breakdown_parts) if breakdown_parts else "none"
+        safe_topics = [
+            _clean_prompt_label(t, max_len=32)
+            for t in snapshot.preferred_topics[:8]
+            if _clean_prompt_label(t, max_len=32)
+        ]
+        auto_mem = "ON" if snapshot.memory_enabled else "OFF"
+
+        pro_on = "ON" if snapshot.proactive_enabled else "OFF"
+        quiet_on = "ON" if snapshot.quiet_hours_enabled else "OFF"
+        bed_on = "ON" if snapshot.bedtime_enabled else "OFF"
+        inact_on = "ON" if snapshot.inactivity_enabled else "OFF"
+        q_start = _clean_prompt_label(snapshot.quiet_hours_start, max_len=10) or "22:00"
+        q_end = _clean_prompt_label(snapshot.quiet_hours_end, max_len=10) or "08:00"
+        bed_t = _clean_prompt_label(snapshot.bedtime_time, max_len=10) or "23:00"
+        tz_clean = _clean_prompt_label(snapshot.timezone_name, max_len=40) or "Asia/Ho_Chi_Minh"
+
+        llm_part = (
+            f"{_clean_prompt_label(snapshot.llm_provider, max_len=24)}/{_clean_prompt_label(snapshot.llm_model_id or 'default', max_len=64)}"
+            if snapshot.llm_provider
+            else "unconfigured"
+        )
+        resp_mode = _clean_prompt_label(snapshot.response_mode, max_len=20) or "auto"
+        tts_on = "ON" if snapshot.tts_enabled else "OFF"
+        vol_pct = max(0, min(100, int(snapshot.music_volume_pct)))
+
+        return [
+            (
+                f'Stage & Scene: character="{char_name}"{installed_part}; '
+                f'active_scene="{scene_label}" (id={scene_id}, kind={scene_kind}, live_motion={live_motion}); '
+                f'current_outfit="{outfit_label}" (id={outfit_id}, auto_schedule={auto_sched}).'
+            ),
+            (
+                f"Journey & Memory Stats (exact ground truth — NEVER guess): "
+                f"{int(snapshot.companion_days)} days together, {int(snapshot.total_turns)} conversation turns, "
+                f"{int(snapshot.active_memory_count)} active memories ({breakdown}), "
+                f"auto_memory={auto_mem}, preferred_topics={safe_topics}."
+            ),
+            (
+                f"Proactive & Quiet Hours: proactive={pro_on}, "
+                f"quiet_hours={quiet_on} ({q_start}-{q_end}, tz={tz_clean}), "
+                f"bedtime={bed_on} ({bed_t}), inactivity={inact_on} ({int(snapshot.inactivity_minutes)}m)."
+            ),
+            (
+                f"Music & System: music_box={int(snapshot.music_track_count)} tracks (volume {vol_pct}%), "
+                f"active_ai={llm_part} (mode={resp_mode}), voice_tts={tts_on}."
+            ),
+        ]
 
     def register(self, action_type: str, handler: ActionHandler) -> None:
         """Register a handler strictly for an allowlisted action type."""
@@ -317,6 +435,15 @@ class AppActionRegistry:
         )
         lines.append(
             '`reminder.delete` — emit ONLY when the user explicitly asks to delete/cancel/clear reminder(s). Prefer exact `reminder_id` (`internal_id` from the list above): {"type":"reminder.delete","params":{"reminder_id":"<id>"}}; or {"title_query":"<keyword>"}; or {"scope":"completed"} to clear finished reminders; use {"scope":"all"} ONLY when the user explicitly asks to delete ALL reminders.'
+        )
+        lines.append(
+            '`memory.create` — emit ONLY when the user explicitly asks to remember a durable personal fact/preference/goal/routine. Format: {"type":"memory.create","params":{"memory_type":"fact|preference|goal|routine|relationship","content":"<concise note in user language>","importance":0.85}}.'
+        )
+        lines.append(
+            '`memory.update` — emit ONLY when the user explicitly asks to edit an existing memory. Prefer exact `memory_id` (`internal_id` from the memory list above) or `query` keywords in the user\'s original language. Format: {"type":"memory.update","params":{"memory_id":"<internal_id>","content":"<updated note>"}}.'
+        )
+        lines.append(
+            '`memory.delete` — emit ONLY when the user explicitly asks to forget ONE specific memory. Prefer exact `memory_id` (`internal_id` from the memory list above) or `query` keywords in the user\'s original language; NEVER attempt bulk delete. Format: {"type":"memory.delete","params":{"memory_id":"<internal_id>"}}.'
         )
         return lines
 
@@ -790,4 +917,146 @@ class AppActionRegistry:
             "deleted_count": len(deleted_ids),
             "reminder_ids": deleted_ids,
             "titles": deleted_titles,
+        }
+
+    async def _resolve_memory_target_id(
+        self,
+        ctx: ActionExecutionContext,
+        params: dict[str, Any],
+    ) -> str | None:
+        if ctx.memory_service is None:
+            return None
+        raw_id = params.get("memory_id")
+        if isinstance(raw_id, str) and raw_id.strip():
+            target_id = raw_id.strip()
+            active_items = await ctx.memory_service.list_memories(
+                ctx.character_id,
+                status="active",
+                limit=200,
+            )
+            if any(item.id == target_id for item in active_items):
+                return target_id
+            return None
+        raw_query = params.get("query")
+        if isinstance(raw_query, str) and raw_query.strip():
+            res = await ctx.memory_service.search_memories(
+                ctx.character_id,
+                query=raw_query.strip(),
+                limit=1,
+            )
+            found = res.get("items") or []
+            if found and isinstance(found[0], dict) and isinstance(found[0].get("id"), str):
+                return str(found[0]["id"])
+        return None
+
+    async def _handle_memory_create(
+        self,
+        action: AppAction,
+        ctx: ActionExecutionContext,
+        summary: ActionExecutionSummary,
+    ) -> dict[str, Any] | None:
+        if ctx.memory_service is None:
+            return None
+        content = str(action.params.get("content") or "").strip()
+        if not content:
+            return None
+        mem_type = str(action.params.get("memory_type") or "fact").strip().lower()
+        raw_imp = action.params.get("importance")
+        importance = (
+            max(0.0, min(1.0, float(raw_imp)))
+            if isinstance(raw_imp, (int, float)) and not isinstance(raw_imp, bool)
+            else 0.85
+        )
+        try:
+            created = await ctx.memory_service.create_manual_memory(
+                character_id=ctx.character_id,
+                memory_type=mem_type,
+                content=content,
+                importance=importance,
+                reason="chat_action_create",
+            )
+        except SensitivityViolationError:
+            return None
+        summary.memory_mutated = True
+        summary.memory_created_count += 1
+        return {
+            "action": "memory.create",
+            "memory": {
+                "id": created.id,
+                "content": created.content[:120],
+                "memory_type": created.memory_type,
+            },
+        }
+
+    async def _handle_memory_update(
+        self,
+        action: AppAction,
+        ctx: ActionExecutionContext,
+        summary: ActionExecutionSummary,
+    ) -> dict[str, Any] | None:
+        if ctx.memory_service is None:
+            return None
+        target_id = await self._resolve_memory_target_id(ctx, action.params)
+        if target_id is None:
+            return None
+        raw_content = action.params.get("content")
+        content_opt = (
+            str(raw_content).strip()
+            if isinstance(raw_content, str) and raw_content.strip()
+            else None
+        )
+        raw_imp = action.params.get("importance")
+        imp_opt = (
+            max(0.0, min(1.0, float(raw_imp)))
+            if isinstance(raw_imp, (int, float)) and not isinstance(raw_imp, bool)
+            else None
+        )
+        if content_opt is None and imp_opt is None:
+            return None
+        try:
+            updated = await ctx.memory_service.update_memory(
+                target_id,
+                content=content_opt,
+                importance=imp_opt,
+                reason="chat_action_update",
+            )
+        except SensitivityViolationError:
+            return None
+        if updated is None:
+            return None
+        summary.memory_mutated = True
+        return {
+            "action": "memory.update",
+            "memory": {
+                "id": updated.id,
+                "content": updated.content[:120],
+                "memory_type": updated.memory_type,
+            },
+        }
+
+    async def _handle_memory_delete(
+        self,
+        action: AppAction,
+        ctx: ActionExecutionContext,
+        summary: ActionExecutionSummary,
+    ) -> dict[str, Any] | None:
+        if ctx.memory_service is None:
+            return None
+        target_id = await self._resolve_memory_target_id(ctx, action.params)
+        if target_id is None:
+            return None
+        deleted = await ctx.memory_service.delete_memory(
+            target_id,
+            reason="chat_action_delete",
+        )
+        if deleted is None:
+            return None
+        summary.memory_mutated = True
+        return {
+            "action": "memory.delete",
+            "memory": {
+                "id": deleted.id,
+                "content": deleted.content[:120],
+                "memory_type": deleted.memory_type,
+            },
         }

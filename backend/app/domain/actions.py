@@ -20,6 +20,9 @@ AppActionType = Literal[
     "reminder.create",
     "reminder.update",
     "reminder.delete",
+    "memory.create",
+    "memory.update",
+    "memory.delete",
 ]
 
 ALLOWED_APP_ACTION_TYPES: frozenset[str] = frozenset(
@@ -33,7 +36,14 @@ ALLOWED_APP_ACTION_TYPES: frozenset[str] = frozenset(
         "reminder.create",
         "reminder.update",
         "reminder.delete",
+        "memory.create",
+        "memory.update",
+        "memory.delete",
     }
+)
+
+_VALID_MEMORY_TYPES: frozenset[str] = frozenset(
+    {"preference", "fact", "goal", "routine", "relationship"}
 )
 
 _SETTER_ACTION_TYPES: frozenset[str] = frozenset(
@@ -298,6 +308,103 @@ def _validate_single_action(item: Any) -> AppAction | None:
         if not clean_delete:
             return None
         return AppAction(type="reminder.delete", params=clean_delete)
+
+    if action_type == "memory.create":
+        raw_content = params.get("content")
+        if not isinstance(raw_content, str) or not raw_content.strip():
+            for alias in ("text", "note"):
+                candidate = params.get(alias)
+                if isinstance(candidate, str) and candidate.strip():
+                    raw_content = candidate
+                    break
+        if not isinstance(raw_content, str):
+            return None
+        content = _CONTROL_STRIP_RE.sub(" ", raw_content).strip()
+        if not content or len(content) > 240:
+            return None
+
+        raw_mtype = params.get("memory_type")
+        mem_type = (
+            raw_mtype.strip().lower()
+            if isinstance(raw_mtype, str) and raw_mtype.strip().lower() in _VALID_MEMORY_TYPES
+            else "fact"
+        )
+        raw_imp = params.get("importance")
+        if not isinstance(raw_imp, bool) and isinstance(raw_imp, (int, float)):
+            imp_val = float(raw_imp)
+            importance = max(0.0, min(1.0, imp_val)) if math.isfinite(imp_val) else 0.85
+        else:
+            importance = 0.85
+        return AppAction(
+            type="memory.create",
+            params={
+                "memory_type": mem_type,
+                "content": content,
+                "importance": round(importance, 4),
+            },
+        )
+
+    if action_type == "memory.update":
+        clean_mem_upd: dict[str, Any] = {}
+        has_locator = False
+
+        raw_id = params.get("memory_id")
+        if isinstance(raw_id, str):
+            clean_id = raw_id.strip()
+            if clean_id and len(clean_id) <= 64 and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", clean_id):
+                clean_mem_upd["memory_id"] = clean_id
+                has_locator = True
+
+        raw_query = params.get("query")
+        if isinstance(raw_query, str):
+            cleaned_q = _CONTROL_STRIP_RE.sub(" ", raw_query).strip()
+            if 1 <= len(cleaned_q) <= 160:
+                clean_mem_upd["query"] = cleaned_q
+                has_locator = True
+
+        if not has_locator:
+            return None
+
+        has_update_field = False
+        raw_content = params.get("content")
+        if isinstance(raw_content, str):
+            cleaned_c = _CONTROL_STRIP_RE.sub(" ", raw_content).strip()
+            if 1 <= len(cleaned_c) <= 240:
+                clean_mem_upd["content"] = cleaned_c
+                has_update_field = True
+
+        raw_imp = params.get("importance")
+        if not isinstance(raw_imp, bool) and isinstance(raw_imp, (int, float)):
+            imp_val = float(raw_imp)
+            if math.isfinite(imp_val):
+                clean_mem_upd["importance"] = round(max(0.0, min(1.0, imp_val)), 4)
+                has_update_field = True
+
+        if not has_update_field:
+            return None
+        return AppAction(type="memory.update", params=clean_mem_upd)
+
+    if action_type == "memory.delete":
+        # Strictly single-target only: reject scope="all" or targetless deletes
+        if isinstance(params.get("scope"), str) and params["scope"].strip():
+            return None
+        clean_mem_del: dict[str, Any] = {}
+
+        raw_id = params.get("memory_id")
+        if isinstance(raw_id, str):
+            clean_id = raw_id.strip()
+            if clean_id and len(clean_id) <= 64 and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", clean_id):
+                clean_mem_del["memory_id"] = clean_id
+
+        raw_query = params.get("query")
+        if isinstance(raw_query, str):
+            cleaned_q = _CONTROL_STRIP_RE.sub(" ", raw_query).strip()
+            if 1 <= len(cleaned_q) <= 160:
+                clean_mem_del["query"] = cleaned_q
+
+        if not clean_mem_del:
+            return None
+        return AppAction(type="memory.delete", params=clean_mem_del)
 
     return None
 

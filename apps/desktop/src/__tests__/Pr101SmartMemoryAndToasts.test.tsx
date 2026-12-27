@@ -393,7 +393,7 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
     });
   });
 
-  it('orders MemoryPanel timeline groups strictly newest-first regardless of importance order', () => {
+  it('orders MemoryPanel timeline groups strictly newest-first (Hôm nay -> Hôm qua -> Tuần này -> 30 ngày qua -> Tháng)', () => {
     const now = new Date();
     const makeLocalIso = (daysAgo: number, hour: number, minute: number) => {
       const d = new Date(
@@ -417,24 +417,14 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
       source_message_ids: [],
     };
 
-    // Deliberately out-of-order (simulating backend ORDER BY importance DESC):
-    // tonight -> this_week (high importance) -> today (09:00) -> today (11:30)
     const memories = [
       {
         ...baseMemory,
-        id: 'm-tonight',
-        content: 'Nhớ tối nay pha trà',
-        importance: 0.7,
-        created_at: makeLocalIso(0, 20, 30),
-        updated_at: makeLocalIso(0, 20, 30),
-      },
-      {
-        ...baseMemory,
-        id: 'm-week',
-        content: 'Ôn thi AWS tuần này',
+        id: 'm-45d',
+        content: 'Kỷ niệm 45 ngày trước',
         importance: 0.95,
-        created_at: makeLocalIso(5, 14, 0),
-        updated_at: makeLocalIso(5, 14, 0),
+        created_at: makeLocalIso(45, 12, 0),
+        updated_at: makeLocalIso(45, 12, 0),
       },
       {
         ...baseMemory,
@@ -446,11 +436,35 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
       },
       {
         ...baseMemory,
-        id: 'm-today-late',
-        content: 'Trưa nay ăn phở',
-        importance: 0.4,
-        created_at: makeLocalIso(0, 11, 30),
-        updated_at: makeLocalIso(0, 11, 30),
+        id: 'm-18d',
+        content: 'Chuyện 18 ngày trước',
+        importance: 0.9,
+        created_at: makeLocalIso(18, 15, 0),
+        updated_at: makeLocalIso(18, 15, 0),
+      },
+      {
+        ...baseMemory,
+        id: 'm-week',
+        content: 'Ôn thi AWS tuần này',
+        importance: 0.95,
+        created_at: makeLocalIso(5, 14, 0),
+        updated_at: makeLocalIso(5, 14, 0),
+      },
+      {
+        ...baseMemory,
+        id: 'm-yesterday',
+        content: 'Hôm qua uống matcha',
+        importance: 0.6,
+        created_at: makeLocalIso(1, 16, 0),
+        updated_at: makeLocalIso(1, 16, 0),
+      },
+      {
+        ...baseMemory,
+        id: 'm-today-evening',
+        content: 'Pha trà ấm buổi tối',
+        importance: 0.7,
+        created_at: makeLocalIso(0, 20, 30),
+        updated_at: makeLocalIso(0, 20, 30),
       },
     ];
 
@@ -479,17 +493,22 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
     );
 
     const text = container.textContent ?? '';
-    const idxTonight = text.indexOf('Tối nay');
+    expect(text).not.toContain('Tối nay');
     const idxToday = text.indexOf('Hôm nay');
+    const idxYesterday = text.indexOf('Hôm qua');
     const idxThisWeek = text.indexOf('Tuần này');
-    expect(idxTonight).toBeGreaterThan(-1);
-    expect(idxToday).toBeGreaterThan(idxTonight);
-    expect(idxThisWeek).toBeGreaterThan(idxToday);
+    const idx30Days = text.indexOf('30 ngày qua');
+    const idxMonth = text.indexOf('Tháng ');
+    expect(idxToday).toBeGreaterThan(-1);
+    expect(idxYesterday).toBeGreaterThan(idxToday);
+    expect(idxThisWeek).toBeGreaterThan(idxYesterday);
+    expect(idx30Days).toBeGreaterThan(idxThisWeek);
+    expect(idxMonth).toBeGreaterThan(idx30Days);
 
-    // Within Hôm nay, 11:30 must come before 09:00
-    const idxLate = text.indexOf('Trưa nay ăn phở');
+    // Within Hôm nay, 20:30 must come before 09:00
+    const idxEvening = text.indexOf('Pha trà ấm buổi tối');
     const idxEarly = text.indexOf('Sáng sớm chạy bộ');
-    expect(idxLate).toBeGreaterThan(-1);
-    expect(idxEarly).toBeGreaterThan(idxLate);
+    expect(idxEvening).toBeGreaterThan(-1);
+    expect(idxEarly).toBeGreaterThan(idxEvening);
   });
 });

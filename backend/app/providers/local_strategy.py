@@ -13,7 +13,6 @@ from typing import Any
 
 import httpx
 
-from app.core.tool_runtime import active_tool_runtime
 from app.domain.contracts import (
     AIAccessMode,
     AICapability,
@@ -50,7 +49,6 @@ class LocalAccessStrategy:
     """`AIAccessStrategy` executing local inference (Ollama LLM, ONNX SBV2 TTS & faster-whisper STT)."""
 
     mode: AIAccessMode = AIAccessMode.LOCAL
-    supports_native_tools: bool = True
 
     def __init__(
         self,
@@ -187,7 +185,6 @@ class LocalAccessStrategy:
                 system_instruction=system_instruction,
                 on_first_clause=active_first_clause_callback.get(),
                 reasoning_effort_override=plan.reasoning_effort_override,
-                tool_runtime=active_tool_runtime.get(),
             )
         except LLMProviderError as exc:
             return self._error_result(AICapability.LLM, exc.error_code, exc.message)

@@ -143,7 +143,10 @@ function formatTimelineTime(iso: string): string {
   if (isToday) {
     return date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
   }
-  return `${date.getDate()} tháng ${date.getMonth() + 1}`;
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getDate()} tháng ${date.getMonth() + 1}`;
+  }
+  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
 }
 
 interface TimelineGroupInfo {
@@ -162,12 +165,7 @@ function getTimelineGroupInfo(iso: string, now: Date): TimelineGroupInfo {
   const diffDays = Math.round((startOfToday - startOfDate) / 86_400_000);
 
   if (diffDays <= 0) {
-    const isEvening = date.getHours() >= 18;
-    return {
-      key: isEvening ? 'tonight' : 'today',
-      label: isEvening ? 'Tối nay' : 'Hôm nay',
-      isMonthly: false,
-    };
+    return { key: 'today', label: 'Hôm nay', isMonthly: false };
   }
   if (diffDays === 1) {
     return { key: 'yesterday', label: 'Hôm qua', isMonthly: false };
@@ -176,7 +174,7 @@ function getTimelineGroupInfo(iso: string, now: Date): TimelineGroupInfo {
     return { key: 'this_week', label: 'Tuần này', isMonthly: false };
   }
   if (diffDays <= 30) {
-    return { key: 'last_week', label: 'Tuần trước', isMonthly: false };
+    return { key: 'last_30_days', label: '30 ngày qua', isMonthly: false };
   }
   const yyyy = date.getFullYear();
   const month = date.getMonth() + 1;
