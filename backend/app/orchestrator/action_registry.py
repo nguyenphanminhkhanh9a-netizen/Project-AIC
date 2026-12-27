@@ -13,7 +13,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.api.v1.scenes import STAGE_SCENE_PREF_KEY, _parse_stored_scene_pref
 from app.domain.actions import ALLOWED_APP_ACTION_TYPES, AppAction
 from app.domain.addressing import UserAddressingUpdateRequest, save_user_addressing_profile
 from app.domain.contracts import AssistantTurn
@@ -307,6 +306,8 @@ class AppActionRegistry:
         ctx: ActionExecutionContext,
         summary: ActionExecutionSummary,
     ) -> dict[str, Any] | None:
+        from app.api.v1.scenes import STAGE_SCENE_PREF_KEY, _parse_stored_scene_pref
+
         scene_id = str(action.params.get("scene_id", "")).strip()
         if not scene_id:
             return None
@@ -603,14 +604,6 @@ class AppActionRegistry:
             if norm_q:
                 ordered = sorted(
                     all_rems,
-                    key=lambda r: (
-                        0 if r.status in ("pending", "snoozed") else 1,
-                        r.created_at or "",
-                        r.updated_at or "",
-                    ),
-                )
-                # Prefer newest created within active/inactive bucket
-                ordered.sort(
                     key=lambda r: (
                         1 if r.status in ("pending", "snoozed") else 0,
                         r.created_at or "",
