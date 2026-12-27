@@ -309,6 +309,7 @@ class GeminiLLMProvider:
         request_body: dict[str, Any],
         *,
         has_thinking_config: bool,
+        stop_on_400: bool = False,
     ) -> httpx.Response:
         response: httpx.Response | None = None
         last_error: LLMProviderError | None = None
@@ -347,6 +348,9 @@ class GeminiLLMProvider:
                     "Không thể kết nối mạng tới Google Gemini API.",
                 )
             else:
+                if response.status_code == 400 and stop_on_400:
+                    last_error = None
+                    break
                 if response.status_code == 400 and allow_thinking:
                     # Fallback cleanly if model rejects thinkingConfig
                     allow_thinking = False
@@ -703,12 +707,15 @@ class GeminiLLMProvider:
                         )
                 if s_json is not None:
                     return s_json, 200
+                if use_tools:
+                    return None, 400
             if self._client is not None:
                 response = await self._send_with_client(
                     self._client,
                     target_url,
                     req_body,
                     has_thinking_config=has_thinking_config,
+                    stop_on_400=use_tools,
                 )
             else:
                 async with httpx.AsyncClient(
@@ -721,6 +728,7 @@ class GeminiLLMProvider:
                         target_url,
                         req_body,
                         has_thinking_config=has_thinking_config,
+                        stop_on_400=use_tools,
                     )
             if response.status_code == 400 and use_tools:
                 return None, 400

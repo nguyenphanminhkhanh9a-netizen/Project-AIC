@@ -320,7 +320,7 @@ class CompanionToolRuntime(ToolRuntime):
                 "active_character_name": self._active_character_name,
                 "installed_characters": installed,
             }
-            outfits: list[dict[str, Any]] = []
+            outfits: list[dict[str, str]] = []
             default_outfit = None
             auto_schedule = False
             if self._vn_rig is not None and getattr(self._vn_rig, "outfits", None):
@@ -332,12 +332,12 @@ class CompanionToolRuntime(ToolRuntime):
                         {
                             "id": str(oid),
                             "label": str(getattr(odef, "label", oid)),
-                            "is_initial": bool(self._initial_outfit_id and oid == self._initial_outfit_id),
-                            "is_default": bool(default_outfit and oid == default_outfit),
                         }
                     )
             out["wardrobe"] = {
                 "current_outfit_id": self._selected_vn_outfit or default_outfit,
+                "initial_outfit_id": self._initial_outfit_id,
+                "default_outfit_id": default_outfit,
                 "auto_schedule_enabled": auto_schedule,
                 "outfits": outfits,
             }
@@ -355,7 +355,34 @@ class CompanionToolRuntime(ToolRuntime):
                 active_scene, active_custom_scene_id, live_motion_enabled, _ = (
                     _parse_stored_scene_pref(raw_pref)
                 )
+            if active_custom_scene_id:
+                matched_scene = next(
+                    (s for s in self._custom_scenes if s.scene_id == active_custom_scene_id),
+                    None,
+                )
+                if matched_scene is not None:
+                    active_scene_obj: dict[str, Any] = {
+                        "id": matched_scene.scene_id,
+                        "label": matched_scene.title,
+                        "kind": matched_scene.kind,
+                        "is_custom": True,
+                    }
+                else:
+                    active_scene_obj = {
+                        "id": active_custom_scene_id,
+                        "label": active_custom_scene_id,
+                        "kind": "custom",
+                        "is_custom": True,
+                    }
+            else:
+                active_scene_obj = {
+                    "id": active_scene,
+                    "label": _PRESET_SCENE_LABELS.get(active_scene, active_scene),
+                    "kind": "preset",
+                    "is_custom": False,
+                }
             out["scenes"] = {
+                "active_scene": active_scene_obj,
                 "active_preset_scene": active_scene,
                 "active_custom_scene_id": active_custom_scene_id,
                 "live_motion_enabled": live_motion_enabled,

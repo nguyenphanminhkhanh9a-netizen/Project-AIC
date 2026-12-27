@@ -519,6 +519,8 @@ def _build_openai_messages(
     prompt: str,
     context: list[dict[str, Any]] | None,
     system_instruction: str | None,
+    *,
+    has_tools: bool = False,
 ) -> list[dict[str, str]]:
     messages: list[dict[str, str]] = []
     json_contract = (
@@ -531,15 +533,25 @@ def _build_openai_messages(
         'optional "actions" (array of up to 3 objects {"type":"...","params":{...}} from [App Actions Registry], or []). '
         "Do not output any extra text outside JSON."
     )
-    if system_instruction and system_instruction.strip():
-        messages.append(
-            {
-                "role": "system",
-                "content": f"{system_instruction.strip()}\n\n{json_contract}",
-            }
-        )
+    tool_safe_contract = (
+        "Output ONLY a single raw `{ ... }` object with keys strictly in this order: "
+        f'"emotion" (one of {sorted(ALLOWED_EMOTIONS)}), '
+        '"intensity" (float 0.0 to 1.0), '
+        '"reply_ja" (Japanese speech), '
+        '"subtitle_vi" (natural Vietnamese subtitle), '
+        'optional "music_action", optional "actions". '
+        "No markdown fences or extra text outside `{ ... }`."
+    )
+    clean_sys = system_instruction.strip() if system_instruction else ""
+    if clean_sys and "Response Output Contract" in clean_sys:
+        messages.append({"role": "system", "content": clean_sys})
+    elif clean_sys:
+        contract = tool_safe_contract if has_tools else json_contract
+        messages.append({"role": "system", "content": f"{clean_sys}\n\n{contract}"})
     else:
-        messages.append({"role": "system", "content": json_contract})
+        messages.append(
+            {"role": "system", "content": tool_safe_contract if has_tools else json_contract}
+        )
 
     if context:
         for item in context:
@@ -597,15 +609,22 @@ def _flatten_tool_history_for_non_tool_fallback(
             continue
         flattened.append(dict(msg))
 
+    json_reminder = "Reply with a valid JSON object matching the output contract."
     if summaries:
-        note = "\n\n[Tool Results]\n" + "\n".join(summaries)[:MAX_TOOL_RESULT_CHARS]
-        for idx in range(len(flattened) - 1, -1, -1):
-            if flattened[idx].get("role") == "user":
-                existing = str(flattened[idx].get("content") or "")
-                flattened[idx] = {**flattened[idx], "content": f"{existing}{note}"}
-                break
-        else:
-            flattened.append({"role": "user", "content": note.strip()})
+        note = (
+            "\n\n[Tool Results]\n"
+            + "\n".join(summaries)[:MAX_TOOL_RESULT_CHARS]
+            + f"\n\n{json_reminder}"
+        )
+    else:
+        note = f"\n\n{json_reminder}"
+    for idx in range(len(flattened) - 1, -1, -1):
+        if flattened[idx].get("role") == "user":
+            existing = str(flattened[idx].get("content") or "")
+            flattened[idx] = {**flattened[idx], "content": f"{existing}{note}"}
+            break
+    else:
+        flattened.append({"role": "user", "content": note.strip()})
     return flattened
 
 
@@ -776,7 +795,9 @@ class OpenAICompatibleLLMProvider:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = tool_choice if tool_choice is not None else "auto"
-        elif include_optional_flags:
+        elif include_optional_flags and any(
+            "json" in str(m.get("content") or "").lower() for m in messages
+        ):
             body["response_format"] = {"type": "json_object"}
         if include_optional_flags:
             if reasoning_effort_override is not None and is_reasoning:
@@ -1173,11 +1194,6 @@ class OpenAICompatibleLLMProvider:
         deep_reasoning = needs_deep_reasoning(clean_prompt, context)
         target_url = f"{self._base_url}/chat/completions"
         headers = self._build_headers()
-        messages: list[dict[str, Any]] = _build_openai_messages(
-            clean_prompt,
-            context,
-            system_instruction,
-        )
         effective_cb = (
             on_first_clause
             if on_first_clause is not None
@@ -1190,6 +1206,12 @@ class OpenAICompatibleLLMProvider:
             _to_openai_tools(effective_tools_rt.declarations)
             if effective_tools_rt is not None and effective_tools_rt.declarations
             else None
+        )
+        messages: list[dict[str, Any]] = _build_openai_messages(
+            clean_prompt,
+            context,
+            system_instruction,
+            has_tools=bool(openai_tools),
         )
 
         async def _call_once(
@@ -1235,6 +1257,8 @@ class OpenAICompatibleLLMProvider:
                             tools=round_tools,
                             tool_choice=tool_choice,
                         )
+                if resp_json is None and round_tools is not None:
+                    return None
             if resp_json is None:
                 resp_json = await self._dispatch_chat_request(
                     target_url,
@@ -1293,11 +1317,7 @@ class OpenAICompatibleLLMProvider:
             )
             if response_json is None and round_tools is not None:
                 allow_tools = False
-                fallback_msgs = (
-                    _flatten_tool_history_for_non_tool_fallback(messages)
-                    if has_tool_history
-                    else messages
-                )
+                fallback_msgs = _flatten_tool_history_for_non_tool_fallback(messages)
                 response_json = await _call_once(
                     round_tools=None,
                     allow_stream=False,
@@ -1368,11 +1388,7 @@ class OpenAICompatibleLLMProvider:
             except LLMProviderError as exc:
                 if exc.error_code == "invalid_model_output" and round_tools is not None:
                     allow_tools = False
-                    fallback_msgs = (
-                        _flatten_tool_history_for_non_tool_fallback(messages)
-                        if has_tool_history
-                        else messages
-                    )
+                    fallback_msgs = _flatten_tool_history_for_non_tool_fallback(messages)
                     fallback_json = await _call_once(
                         round_tools=None,
                         allow_stream=False,
@@ -1385,11 +1401,7 @@ class OpenAICompatibleLLMProvider:
                     exc.error_code == "invalid_model_output"
                     and _extract_first_choice_finish_reason(response_json) == "length"
                 ):
-                    retry_msgs = (
-                        _flatten_tool_history_for_non_tool_fallback(messages)
-                        if has_tool_history
-                        else messages
-                    )
+                    retry_msgs = _flatten_tool_history_for_non_tool_fallback(messages)
                     retry_json = await _call_once(
                         round_tools=None,
                         allow_stream=False,

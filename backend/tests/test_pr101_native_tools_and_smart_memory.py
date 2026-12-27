@@ -1192,3 +1192,328 @@ async def test_search_memories_tie_break_newest_first(tmp_path: Path) -> None:
     assert len(res["items"]) == 2
     assert res["items"][0]["id"] == newer.id
     assert res["items"][1]["id"] == older.id
+
+
+# ---------------------------------------------------------------------------
+# 8. PR #101 Round 3 regression tests (Zero-Hack Hardening)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_openai_streaming_400_with_tools_no_double_request_and_no_json_token() -> None:
+    persona = PromptComposer.load_persona(_repo_characters_dir() / "miku_nakano")
+    sys_prompt = PromptComposer.build_system_instruction(persona, tools_enabled=True)
+    assert "json" not in sys_prompt.lower()
+
+    seen: list[dict[str, Any]] = []
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        seen.append(body)
+        if len(seen) == 1:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "tool_use_failed"}},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "emotion": "neutral",
+                                    "intensity": 0.5,
+                                    "reply_ja": "ちゃんと答えるよ。",
+                                    "subtitle_vi": "Mình trả lời đàng hoàng đây.",
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    rt = _FakeToolRuntime(lambda _n, _a: _async_val({"ok": True}))
+    clauses: list[tuple[str, str, float]] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAICompatibleLLMProvider(
+            provider_id="groq",
+            api_key="test-key",
+            model_id="openai/gpt-oss-20b",
+            base_url=GROQ_DEFAULT_BASE_URL,
+            client=client,
+        )
+        turn = await provider.generate_turn(
+            prompt="Chào em",
+            system_instruction=sys_prompt,
+            on_first_clause=lambda c, e, i: clauses.append((c, e, i)),
+            tool_runtime=rt,
+        )
+
+    assert len(seen) == 2
+    assert seen[0].get("stream") is True
+    assert "tools" in seen[0]
+    assert "json" not in seen[0]["messages"][0]["content"].lower()
+    assert "Output ONLY a valid JSON object" not in seen[0]["messages"][0]["content"]
+    assert "tools" not in seen[1]
+    assert seen[1].get("response_format") == {"type": "json_object"}
+    assert turn.text == "ちゃんと答えるよ。"
+
+
+@pytest.mark.asyncio
+async def test_openai_post_tool_round2_streaming_400_falls_back_in_one_call() -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        seen.append(body)
+        if len(seen) == 1:
+            sse = (
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"ping_tool","arguments":"{\\"q\\":\\"ok\\"}"}}]}}]}\n\n'
+                "data: [DONE]\n\n"
+            )
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=sse)
+        if len(seen) == 2:
+            return httpx.Response(400, json={"error": {"message": "tool_use_failed"}})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "emotion": "happy",
+                                    "intensity": 0.6,
+                                    "reply_ja": "確認できたよ。",
+                                    "subtitle_vi": "Mình xác nhận rồi.",
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    rt = _FakeToolRuntime(lambda _n, _a: _async_val({"ok": True, "state": "on"}))
+    clauses: list[tuple[str, str, float]] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAICompatibleLLMProvider(
+            provider_id="groq",
+            api_key="test-key",
+            model_id="openai/gpt-oss-20b",
+            base_url=GROQ_DEFAULT_BASE_URL,
+            client=client,
+        )
+        turn = await provider.generate_turn(
+            prompt="Check state",
+            system_instruction="Simple system",
+            on_first_clause=lambda c, e, i: clauses.append((c, e, i)),
+            tool_runtime=rt,
+        )
+
+    assert len(seen) == 3
+    assert seen[1].get("stream") is True
+    assert "tools" in seen[1]
+    assert "tools" not in seen[2]
+    assert seen[2].get("response_format") == {"type": "json_object"}
+    assert all(m.get("role") != "tool" for m in seen[2]["messages"])
+    assert all(not m.get("tool_calls") for m in seen[2]["messages"])
+    assert any("[Tool Results]" in str(m.get("content") or "") for m in seen[2]["messages"])
+    assert turn.text == "確認できたよ。"
+
+
+@pytest.mark.asyncio
+async def test_gemini_streaming_and_non_streaming_400_with_tools_no_duplicate_call() -> None:
+    rt = _FakeToolRuntime(lambda _n, _a: _async_val({"ok": True}))
+
+    # Case A: streaming + thinkingConfig -> exact 2 calls
+    stream_calls: list[dict[str, Any]] = []
+
+    async def stream_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        stream_calls.append(body)
+        if len(stream_calls) == 1:
+            return httpx.Response(400, json={"error": {"message": "tools rejected"}})
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "emotion": "neutral",
+                                            "intensity": 0.4,
+                                            "reply_ja": "わかった。",
+                                            "subtitle_vi": "Hiểu rồi.",
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    clauses: list[tuple[str, str, float]] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(stream_handler)) as client:
+        provider = GeminiLLMProvider(api_key="gem-key", model_id="gemini-2.5-flash", client=client)
+        turn_a = await provider.generate_turn(
+            prompt="hi",
+            system_instruction="sys",
+            on_first_clause=lambda c, e, i: clauses.append((c, e, i)),
+            tool_runtime=rt,
+        )
+    assert len(stream_calls) == 2
+    assert "tools" in stream_calls[0]
+    assert "tools" not in stream_calls[1]
+    assert "responseSchema" in stream_calls[1].get("generationConfig", {})
+    assert turn_a.text == "わかった。"
+
+    # Case B: non-streaming + thinkingConfig -> exact 2 calls (no allow_thinking=False retry with tools)
+    non_stream_calls: list[dict[str, Any]] = []
+
+    async def non_stream_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        non_stream_calls.append(body)
+        if len(non_stream_calls) == 1:
+            return httpx.Response(400, json={"error": {"message": "tools rejected"}})
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "emotion": "neutral",
+                                            "intensity": 0.4,
+                                            "reply_ja": "了解。",
+                                            "subtitle_vi": "Rõ rồi.",
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(non_stream_handler)) as client:
+        provider = GeminiLLMProvider(api_key="gem-key", model_id="gemini-2.5-flash", client=client)
+        turn_b = await provider.generate_turn(
+            prompt="hi",
+            system_instruction="sys",
+            tool_runtime=rt,
+        )
+    assert len(non_stream_calls) == 2
+    assert "tools" in non_stream_calls[0]
+    assert "tools" not in non_stream_calls[1]
+    assert "responseSchema" in non_stream_calls[1].get("generationConfig", {})
+    assert turn_b.text == "了解。"
+
+
+@pytest.mark.asyncio
+async def test_get_app_state_scenes_resolves_active_scene_and_compact_wardrobe(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from app.api.v1.scenes import STAGE_SCENE_PREF_KEY
+    from app.storage.repositories import AppSettingRepository
+    from app.storage.scene_store import CustomSceneEntry
+
+    db, memory_service, conv_id = await _seed_db(tmp_path)
+    custom_scene = CustomSceneEntry(
+        scene_id="builtin_rainy_highrise",
+        title="Đêm mưa cao tầng",
+        kind="video",
+        mime_type="video/mp4",
+        file_name="rain.mp4",
+        luminance=0.25,
+        file_size_bytes=1024,
+        created_at="2026-12-27T00:00:00Z",
+    )
+    fake_rig = SimpleNamespace(
+        default_outfit="school_uniform",
+        outfit_schedule=SimpleNamespace(enabled=True),
+        outfits={
+            "school_uniform": SimpleNamespace(label="Đồng phục"),
+            "casual_night": SimpleNamespace(label="Đồ ngủ đêm"),
+        },
+    )
+
+    async with db.get_connection() as conn:
+        await AppSettingRepository(conn).set(
+            STAGE_SCENE_PREF_KEY,
+            json.dumps(
+                {
+                    "preset_scene": "cozy_study",
+                    "custom_scene_id": "builtin_rainy_highrise",
+                    "live_motion_enabled": True,
+                },
+                ensure_ascii=False,
+            ),
+        )
+
+    runtime = CompanionToolRuntime(
+        db_manager=db,
+        character_id="miku_nakano",
+        conversation_id=conv_id,
+        turn_id="turn-r3",
+        characters_dir=_repo_characters_dir(),
+        memory_service=memory_service,
+        action_registry=AppActionRegistry(),
+        custom_scenes=[custom_scene],
+        vn_rig=fake_rig,
+        selected_vn_outfit="casual_night",
+        initial_outfit_id="school_uniform",
+    )
+    res_custom = await runtime.execute("get_app_state", {"section": "all"})
+    assert res_custom["scenes"]["active_scene"] == {
+        "id": "builtin_rainy_highrise",
+        "label": "Đêm mưa cao tầng",
+        "kind": "video",
+        "is_custom": True,
+    }
+    assert res_custom["scenes"]["active_preset_scene"] == "cozy_study"
+    assert res_custom["scenes"]["active_custom_scene_id"] == "builtin_rainy_highrise"
+
+    wardrobe = res_custom["wardrobe"]
+    assert wardrobe["initial_outfit_id"] == "school_uniform"
+    assert wardrobe["default_outfit_id"] == "school_uniform"
+    assert wardrobe["outfits"] == [
+        {"id": "school_uniform", "label": "Đồng phục"},
+        {"id": "casual_night", "label": "Đồ ngủ đêm"},
+    ]
+    for item in wardrobe["outfits"]:
+        assert set(item.keys()) == {"id", "label"}
+
+    async with db.get_connection() as conn:
+        await AppSettingRepository(conn).set(
+            STAGE_SCENE_PREF_KEY,
+            json.dumps(
+                {
+                    "preset_scene": "cozy_study",
+                    "custom_scene_id": None,
+                    "live_motion_enabled": True,
+                },
+                ensure_ascii=False,
+            ),
+        )
+    res_preset = await runtime.execute("get_app_state", {"section": "scenes"})
+    assert res_preset["scenes"]["active_scene"] == {
+        "id": "cozy_study",
+        "label": "Phòng học ấm",
+        "kind": "preset",
+        "is_custom": False,
+    }
