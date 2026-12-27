@@ -7,6 +7,7 @@ without ever exposing credentials or HTTP adapter details to `ConversationOrches
 from __future__ import annotations
 
 import base64
+import logging
 from typing import Any
 
 import httpx
@@ -19,7 +20,11 @@ from app.domain.contracts import (
     AIExecutionResult,
 )
 from app.pipeline.security.ssrf_guard import SSRFSecurityError
-from app.providers.gemini import DEFAULT_GEMINI_BASE_URL, validate_provider_base_url
+from app.providers.gemini import (
+    DEFAULT_GEMINI_BASE_URL,
+    probe_gemini_connection,
+    validate_provider_base_url,
+)
 from app.providers.gemini_llm import GeminiLLMProvider, LLMProviderError
 from app.providers.gemini_stt import (
     DEFAULT_GEMINI_STT_MODEL,
@@ -28,10 +33,19 @@ from app.providers.gemini_stt import (
     STTProviderError,
 )
 from app.providers.groq_stt import DEFAULT_GROQ_STT_MODEL, GroqWhisperSTTProvider
-from app.providers.llm_routing import resolve_llm_execution_plan
+from app.providers.llm_routing import (
+    resolve_candidate_execution_params,
+    resolve_llm_execution_plan,
+)
+from app.providers.model_health import (
+    ModelHealthRegistry,
+    classify_chat_model_tier,
+    rank_chat_models,
+)
 from app.providers.openai_compatible_llm import (
     GROQ_DEFAULT_BASE_URL,
     OpenAICompatibleLLMProvider,
+    probe_openai_compatible_connection,
 )
 from app.providers.streaming_turn_parser import active_first_clause_callback
 from app.providers.stt_noise_filter import resolve_stt_language
@@ -40,6 +54,21 @@ from app.storage.repositories import ProviderProfileRecord, ProviderProfileRepos
 
 BYOK_LLM_PROVIDERS: frozenset[str] = frozenset({"gemini", "groq", "openrouter"})
 BYOK_STT_PROVIDERS: frozenset[str] = frozenset({"gemini", "groq"})
+MAX_LLM_FALLBACK_ATTEMPTS = 3
+_LLM_FAILOVER_ERROR_CODES: frozenset[str] = frozenset(
+    {"quota_exceeded", "model_not_found", "network_error"}
+)
+
+
+def _extract_extra_model_ids(extra_config: dict[str, Any] | None) -> list[str]:
+    if not isinstance(extra_config, dict):
+        return []
+    out: list[str] = []
+    for key in ("fast_model_id", "deep_model_id"):
+        raw = extra_config.get(key)
+        if isinstance(raw, str) and raw.strip():
+            out.append(raw.strip())
+    return out
 
 
 class ByokDirectStrategy:
@@ -56,6 +85,7 @@ class ByokDirectStrategy:
         transport: httpx.AsyncBaseTransport | None = None,
         stt_transport: httpx.AsyncBaseTransport | None = None,
         resolve_dns: bool = True,
+        health_registry: ModelHealthRegistry | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._credential_store = credential_store
@@ -64,6 +94,9 @@ class ByokDirectStrategy:
         self._transport = transport
         self._stt_transport = stt_transport if stt_transport is not None else transport
         self._resolve_dns = resolve_dns
+        self._health_registry = (
+            health_registry if health_registry is not None else ModelHealthRegistry()
+        )
 
     async def aclose(self) -> None:
         """Close internally-owned Keep-Alive client if created."""
@@ -243,6 +276,138 @@ class ByokDirectStrategy:
             return None
 
         return target_provider, model_id, safe_url, secret
+
+    async def _discover_models_safe(
+        self,
+        provider: str,
+        base_url: str,
+        api_key: str,
+    ) -> list[str]:
+        cached = self._health_registry.get_discovered_models(provider, base_url)
+        if cached is not None:
+            return cached
+        try:
+            if provider == "gemini":
+                probe = await probe_gemini_connection(
+                    api_key,
+                    base_url=base_url,
+                    timeout_seconds=8.0,
+                    transport=self._transport,
+                )
+            else:
+                probe = await probe_openai_compatible_connection(
+                    provider,
+                    base_url,
+                    api_key=api_key,
+                    timeout_seconds=8.0,
+                    client=self._http_client if self._transport is None else None,
+                    transport=self._transport,
+                )
+        except Exception:  # noqa: BLE001 - discovery must never break chat or mock transports
+            return []
+        if probe.ok and probe.available_models:
+            self._health_registry.set_discovered_models(
+                provider,
+                base_url,
+                probe.available_models,
+                clear_not_found_cooldowns=False,
+            )
+            return list(probe.available_models)
+        return []
+
+    async def _load_fallback_llm_profiles(
+        self,
+        primary_profile_id: str,
+    ) -> list[tuple[ProviderProfileRecord, str, str]]:
+        """Load eligible BYOK-only LLM fallback profiles (FR-41: never Ollama)."""
+        async with self._db_manager.get_connection() as conn:
+            await ensure_db_migrated(self._db_manager, conn)
+            profiles = await ProviderProfileRepository(conn).list_by_capability(
+                AICapability.LLM.value
+            )
+
+        eligible: list[tuple[ProviderProfileRecord, str, str]] = []
+        for item in profiles:
+            if item.profile_id == primary_profile_id:
+                continue
+            if item.access_mode != AIAccessMode.BYOK_DIRECT.value:
+                continue
+            if item.provider not in BYOK_LLM_PROVIDERS:
+                continue
+            if not item.disclosure_accepted:
+                continue
+            try:
+                safe_url = validate_provider_base_url(
+                    item.base_url,
+                    AIAccessMode.BYOK_DIRECT,
+                    resolve_dns=self._resolve_dns,
+                )
+            except SSRFSecurityError:
+                continue
+            try:
+                raw_secret = self._credential_store.get(item.credential_ref)
+            except CredentialVaultUnavailableError:
+                continue
+            if not raw_secret or not raw_secret.strip():
+                continue
+            eligible.append((item, safe_url, raw_secret.strip()))
+        return eligible
+
+    async def _invoke_llm_candidate(
+        self,
+        *,
+        provider: str,
+        api_key: str,
+        model_id: str,
+        base_url: str,
+        prompt: str,
+        context: list[dict[str, Any]] | None,
+        system_instruction: str | None,
+        lane: str,
+        on_first_clause: Any,
+        is_fallback: bool,
+    ) -> Any:
+        cand_thinking, cand_reasoning = resolve_candidate_execution_params(
+            provider,
+            model_id,
+            lane,  # type: ignore[arg-type]
+        )
+        shared_client = self._http_client if self._transport is None else None
+        if provider == "gemini":
+            gemini_adapter = GeminiLLMProvider(
+                api_key=api_key,
+                model_id=model_id,
+                base_url=base_url,
+                timeout_seconds=18.0 if is_fallback else 20.0,
+                max_retries=0 if is_fallback else 1,
+                client=shared_client,
+                transport=self._transport,
+            )
+            return await gemini_adapter.generate_turn(
+                prompt=prompt,
+                context=context,
+                system_instruction=system_instruction,
+                on_first_clause=None if is_fallback else on_first_clause,
+                thinking_budget=cand_thinking,
+                is_deep_lane=(lane == "deep"),
+            )
+        oai_adapter = OpenAICompatibleLLMProvider(
+            provider_id=provider,
+            api_key=api_key,
+            model_id=model_id,
+            base_url=base_url,
+            timeout_seconds=18.0 if is_fallback else 20.0,
+            max_retries=0 if is_fallback else 1,
+            client=shared_client,
+            transport=self._transport,
+        )
+        return await oai_adapter.generate_turn(
+            prompt=prompt,
+            context=context,
+            system_instruction=system_instruction,
+            on_first_clause=None if is_fallback else on_first_clause,
+            reasoning_effort_override=cand_reasoning,
+        )
 
     async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:
         """Execute an `AIExecutionRequest` using the configured BYOK profile & OS Vault secret."""
@@ -513,101 +678,313 @@ class ByokDirectStrategy:
             prompt=prompt,
             context=context,
         )
-        effective_model_id = plan.effective_model_id
+        primary_secret = secret.strip()
+        primary_model = plan.effective_model_id
         first_clause_cb = active_first_clause_callback.get()
+        primary_cooldown_reason = self._health_registry.get_cooldown_reason(
+            profile.provider,
+            primary_model,
+        )
+
+        async def _try_failover_chain(
+            *,
+            reason_code: str,
+            already_tried: set[tuple[str, str]],
+        ) -> tuple[Any, str, str] | None:
+            attempts = 0
+            # 1. Same-provider static configured fallbacks (profile.model_id FIRST)
+            same_static: list[str] = []
+            if profile.model_id and profile.model_id != primary_model:
+                same_static.append(profile.model_id)
+            for mid in _extract_extra_model_ids(profile.extra_config_json):
+                if mid not in same_static:
+                    same_static.append(mid)
+
+            for cand_model in same_static:
+                if attempts >= MAX_LLM_FALLBACK_ATTEMPTS:
+                    return None
+                pair = (profile.provider, cand_model)
+                if pair in already_tried or self._health_registry.is_in_cooldown(*pair):
+                    continue
+                already_tried.add(pair)
+                attempts += 1
+                try:
+                    fb_turn = await self._invoke_llm_candidate(
+                        provider=profile.provider,
+                        api_key=primary_secret,
+                        model_id=cand_model,
+                        base_url=safe_base_url,
+                        prompt=prompt,
+                        context=context,
+                        system_instruction=system_instruction,
+                        lane=plan.lane,
+                        on_first_clause=None,
+                        is_fallback=True,
+                    )
+                    self._health_registry.mark_healthy(*pair)
+                    return fb_turn, profile.provider, cand_model
+                except LLMProviderError as fb_exc:
+                    if fb_exc.error_code == "invalid_api_key":
+                        return None
+                    if fb_exc.error_code in _LLM_FAILOVER_ERROR_CODES:
+                        self._health_registry.mark_unhealthy(
+                            pair[0],
+                            pair[1],
+                            reason=fb_exc.error_code,
+                            retry_after_seconds=fb_exc.retry_after_seconds,
+                            is_daily_exhausted=fb_exc.is_daily_exhausted,
+                        )
+                    continue
+
+            # 2. Same-provider live discovered models (ranked for current lane)
+            if attempts < MAX_LLM_FALLBACK_ATTEMPTS:
+                discovered = await self._discover_models_safe(
+                    profile.provider,
+                    safe_base_url,
+                    primary_secret,
+                )
+                ranked_live = rank_chat_models(profile.provider, discovered, lane=plan.lane)
+                for cand_model in ranked_live:
+                    if attempts >= MAX_LLM_FALLBACK_ATTEMPTS:
+                        return None
+                    pair = (profile.provider, cand_model)
+                    if pair in already_tried or self._health_registry.is_in_cooldown(*pair):
+                        continue
+                    already_tried.add(pair)
+                    attempts += 1
+                    try:
+                        fb_turn = await self._invoke_llm_candidate(
+                            provider=profile.provider,
+                            api_key=primary_secret,
+                            model_id=cand_model,
+                            base_url=safe_base_url,
+                            prompt=prompt,
+                            context=context,
+                            system_instruction=system_instruction,
+                            lane=plan.lane,
+                            on_first_clause=None,
+                            is_fallback=True,
+                        )
+                        self._health_registry.mark_healthy(*pair)
+                        return fb_turn, profile.provider, cand_model
+                    except LLMProviderError as fb_exc:
+                        if fb_exc.error_code == "invalid_api_key":
+                            return None
+                        if fb_exc.error_code in _LLM_FAILOVER_ERROR_CODES:
+                            self._health_registry.mark_unhealthy(
+                                pair[0],
+                                pair[1],
+                                reason=fb_exc.error_code,
+                                retry_after_seconds=fb_exc.retry_after_seconds,
+                                is_daily_exhausted=fb_exc.is_daily_exhausted,
+                            )
+                        continue
+
+            # 3. Cross-provider BYOK fallback (never Ollama per FR-41)
+            if attempts < MAX_LLM_FALLBACK_ATTEMPTS and reason_code in _LLM_FAILOVER_ERROR_CODES:
+                fb_profiles = await self._load_fallback_llm_profiles(profile.profile_id)
+                for fb_profile, fb_url, fb_secret in fb_profiles:
+                    try:
+                        if attempts >= MAX_LLM_FALLBACK_ATTEMPTS:
+                            return None
+                        fb_live = await self._discover_models_safe(
+                            fb_profile.provider,
+                            fb_url,
+                            fb_secret,
+                        )
+                        fb_candidates: list[str] = []
+                        if fb_live:
+                            ranked_fb = rank_chat_models(
+                                fb_profile.provider,
+                                fb_live,
+                                lane=plan.lane,
+                            )
+                            if (
+                                fb_profile.model_id in ranked_fb
+                                and ranked_fb
+                                and classify_chat_model_tier(
+                                    fb_profile.provider,
+                                    fb_profile.model_id,
+                                )
+                                == classify_chat_model_tier(
+                                    fb_profile.provider,
+                                    ranked_fb[0],
+                                )
+                            ):
+                                fb_candidates = [
+                                    fb_profile.model_id,
+                                    *[m for m in ranked_fb if m != fb_profile.model_id],
+                                ]
+                            else:
+                                fb_candidates = ranked_fb
+                        else:
+                            for m in [
+                                fb_profile.model_id,
+                                *_extract_extra_model_ids(fb_profile.extra_config_json),
+                            ]:
+                                if m and m not in fb_candidates:
+                                    fb_candidates.append(m)
+
+                        for cand_model in fb_candidates:
+                            if attempts >= MAX_LLM_FALLBACK_ATTEMPTS:
+                                return None
+                            pair = (fb_profile.provider, cand_model)
+                            if pair in already_tried or self._health_registry.is_in_cooldown(*pair):
+                                continue
+                            already_tried.add(pair)
+                            attempts += 1
+                            try:
+                                fb_turn = await self._invoke_llm_candidate(
+                                    provider=fb_profile.provider,
+                                    api_key=fb_secret,
+                                    model_id=cand_model,
+                                    base_url=fb_url,
+                                    prompt=prompt,
+                                    context=context,
+                                    system_instruction=system_instruction,
+                                    lane=plan.lane,
+                                    on_first_clause=None,
+                                    is_fallback=True,
+                                )
+                                self._health_registry.mark_healthy(*pair)
+                                return fb_turn, fb_profile.provider, cand_model
+                            except LLMProviderError as fb_exc:
+                                if fb_exc.error_code == "invalid_api_key":
+                                    break  # Skip remaining models for this broken key
+                                if fb_exc.error_code in _LLM_FAILOVER_ERROR_CODES:
+                                    self._health_registry.mark_unhealthy(
+                                        pair[0],
+                                        pair[1],
+                                        reason=fb_exc.error_code,
+                                        retry_after_seconds=fb_exc.retry_after_seconds,
+                                        is_daily_exhausted=fb_exc.is_daily_exhausted,
+                                    )
+                                continue
+                    finally:
+                        fb_secret = ""
+            return None
+
+        used_provider = profile.provider
+        used_model = primary_model
+        failover_meta: dict[str, str] | None = None
+        turn: Any = None
 
         try:
-            if profile.provider == "gemini":
+            # 0ms cooldown skip when primary is already marked unhealthy
+            if primary_cooldown_reason is not None:
+                skipped_res = await _try_failover_chain(
+                    reason_code=primary_cooldown_reason,
+                    already_tried={(profile.provider, primary_model)},
+                )
+                if skipped_res is not None:
+                    turn, used_provider, used_model = skipped_res
+                    failover_meta = {
+                        "from_provider": profile.provider,
+                        "from_model": primary_model,
+                        "to_provider": used_provider,
+                        "to_model": used_model,
+                        "reason_code": primary_cooldown_reason,
+                    }
+
+            if turn is None:
                 try:
-                    gemini_adapter = GeminiLLMProvider(
-                        api_key=secret,
-                        model_id=effective_model_id,
+                    turn = await self._invoke_llm_candidate(
+                        provider=profile.provider,
+                        api_key=primary_secret,
+                        model_id=primary_model,
                         base_url=safe_base_url,
-                        client=self._http_client if self._transport is None else None,
-                        transport=self._transport,
-                    )
-                    turn = await gemini_adapter.generate_turn(
                         prompt=prompt,
                         context=context,
                         system_instruction=system_instruction,
+                        lane=plan.lane,
                         on_first_clause=first_clause_cb,
-                        thinking_budget=plan.thinking_budget,
+                        is_fallback=False,
                     )
-                except LLMProviderError as exc:
-                    if (
-                        exc.error_code == "model_not_found"
-                        and effective_model_id != profile.model_id
-                    ):
-                        effective_model_id = profile.model_id
-                        fallback_gemini = GeminiLLMProvider(
-                            api_key=secret,
-                            model_id=effective_model_id,
-                            base_url=safe_base_url,
-                            client=self._http_client if self._transport is None else None,
-                            transport=self._transport,
-                        )
-                        turn = await fallback_gemini.generate_turn(
-                            prompt=prompt,
-                            context=context,
-                            system_instruction=system_instruction,
-                            on_first_clause=None,
-                            thinking_budget=plan.thinking_budget,
-                        )
-                    else:
+                    self._health_registry.mark_healthy(profile.provider, primary_model)
+                except LLMProviderError as primary_exc:
+                    if primary_exc.error_code not in _LLM_FAILOVER_ERROR_CODES:
                         raise
-            else:
-                try:
-                    oai_adapter = OpenAICompatibleLLMProvider(
-                        provider_id=profile.provider,
-                        api_key=secret,
-                        model_id=effective_model_id,
-                        base_url=safe_base_url,
-                        client=self._http_client if self._transport is None else None,
-                        transport=self._transport,
+                    self._health_registry.mark_unhealthy(
+                        profile.provider,
+                        primary_model,
+                        reason=primary_exc.error_code,
+                        retry_after_seconds=primary_exc.retry_after_seconds,
+                        is_daily_exhausted=primary_exc.is_daily_exhausted,
                     )
-                    turn = await oai_adapter.generate_turn(
-                        prompt=prompt,
-                        context=context,
-                        system_instruction=system_instruction,
-                        on_first_clause=first_clause_cb,
-                        reasoning_effort_override=plan.reasoning_effort_override,
+                    recovered = await _try_failover_chain(
+                        reason_code=primary_exc.error_code,
+                        already_tried={(profile.provider, primary_model)},
                     )
-                except LLMProviderError as exc:
-                    if (
-                        exc.error_code == "model_not_found"
-                        and effective_model_id != profile.model_id
-                    ):
-                        effective_model_id = profile.model_id
-                        fallback_oai = OpenAICompatibleLLMProvider(
-                            provider_id=profile.provider,
-                            api_key=secret,
-                            model_id=effective_model_id,
-                            base_url=safe_base_url,
-                            client=self._http_client if self._transport is None else None,
-                            transport=self._transport,
-                        )
-                        turn = await fallback_oai.generate_turn(
-                            prompt=prompt,
-                            context=context,
-                            system_instruction=system_instruction,
-                            on_first_clause=None,
-                            reasoning_effort_override=plan.reasoning_effort_override,
-                        )
-                    else:
+                    if recovered is None:
                         raise
+                    turn, used_provider, used_model = recovered
+                    failover_meta = {
+                        "from_provider": profile.provider,
+                        "from_model": primary_model,
+                        "to_provider": used_provider,
+                        "to_model": used_model,
+                        "reason_code": primary_exc.error_code,
+                    }
         except LLMProviderError as exc:
             return self._error_result(request.capability, exc.error_code, exc.message)
         finally:
             secret = ""
+            primary_secret = ""
+
+        if (
+            failover_meta is not None
+            and failover_meta["reason_code"] == "model_not_found"
+            and used_provider == profile.provider
+        ):
+            try:
+                updated_extra = dict(profile.extra_config_json or {})
+                if plan.lane == "deep":
+                    updated_extra["deep_model_id"] = used_model
+                else:
+                    updated_extra["fast_model_id"] = used_model
+                resp_mode = updated_extra.get("response_mode")
+                should_replace_primary = (
+                    profile.model_id == primary_model
+                    or (resp_mode == "deep" and plan.lane == "deep")
+                    or (resp_mode != "deep" and plan.lane == "fast")
+                )
+                next_model_id = used_model if should_replace_primary else profile.model_id
+                async with self._db_manager.get_connection() as conn:
+                    await ensure_db_migrated(self._db_manager, conn)
+                    await ProviderProfileRepository(conn).upsert(
+                        ProviderProfileRecord(
+                            profile_id=profile.profile_id,
+                            capability=profile.capability,
+                            provider=profile.provider,
+                            model_id=next_model_id,
+                            access_mode=profile.access_mode,
+                            credential_ref=profile.credential_ref,
+                            base_url=profile.base_url,
+                            status=profile.status,
+                            disclosure_accepted=profile.disclosure_accepted,
+                            extra_config_json=updated_extra,
+                        )
+                    )
+            except Exception as exc:  # noqa: BLE001 - persisting recovered model must never fail a succeeded turn
+                logging.getLogger("project_aic.byok_strategy").warning(
+                    "Non-fatal failed to persist recovered model '%s' for '%s' (%s)",
+                    used_model,
+                    profile.profile_id,
+                    type(exc).__name__,
+                )
+
+        result_payload: dict[str, Any] = {
+            "assistant_turn": turn.model_dump(mode="json"),
+            "provider": used_provider,
+            "model_id": used_model,
+            "llm_lane": plan.lane,
+        }
+        if failover_meta is not None:
+            result_payload["failover"] = failover_meta
 
         return AIExecutionResult(
             capability=request.capability,
             success=True,
-            data={
-                "assistant_turn": turn.model_dump(mode="json"),
-                "provider": profile.provider,
-                "model_id": effective_model_id,
-                "llm_lane": plan.lane,
-            },
+            data=result_payload,
             route_used=AIAccessMode.BYOK_DIRECT,
         )

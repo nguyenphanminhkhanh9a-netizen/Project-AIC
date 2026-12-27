@@ -1479,6 +1479,28 @@ class ConversationOrchestrator:
                 ),
             )
 
+        raw_failover = exec_result.data.get("failover")
+        if isinstance(raw_failover, dict) and all(
+            isinstance(raw_failover.get(k), str) and raw_failover.get(k, "").strip()
+            for k in ("from_provider", "from_model", "to_provider", "to_model", "reason_code")
+        ):
+            await self._session_hub.broadcast(
+                conversation_id,
+                EventEnvelope.create(
+                    event_type=EventType.APP_ACTION,
+                    conversation_id=conversation_id,
+                    turn_id=resolved_turn_id,
+                    payload={
+                        "action": "llm.failover",
+                        "from_provider": str(raw_failover["from_provider"]),
+                        "from_model": str(raw_failover["from_model"]),
+                        "to_provider": str(raw_failover["to_provider"]),
+                        "to_model": str(raw_failover["to_model"]),
+                        "reason_code": str(raw_failover["reason_code"]),
+                    },
+                ),
+            )
+
         if action_summary.memory_mutated:
             await self._session_hub.broadcast(
                 conversation_id,

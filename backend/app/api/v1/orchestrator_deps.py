@@ -29,6 +29,7 @@ from app.providers.byok_strategy import ByokDirectStrategy
 from app.providers.lightweight_llm import FastJsonLlmCaller, invoke_fast_json_llm
 from app.providers.llm_routing import resolve_llm_execution_plan
 from app.providers.local_strategy import LocalAccessStrategy
+from app.providers.model_health import ModelHealthRegistry
 from app.providers.onnx_jp_bert import (
     OnnxJapaneseDebertaEngine,
     default_managed_deberta_dir,
@@ -406,6 +407,10 @@ async def build_orchestrator_from_state(
         ai_router = custom_router
     else:
         ai_router = AIAccessRouter()
+        model_health_registry = getattr(state, "model_health_registry", None)
+        if not isinstance(model_health_registry, ModelHealthRegistry):
+            model_health_registry = ModelHealthRegistry()
+            state.model_health_registry = model_health_registry
         ai_router.register_strategy(
             ByokDirectStrategy(
                 db_manager=resolved_db,
@@ -414,6 +419,7 @@ async def build_orchestrator_from_state(
                 transport=llm_transport,
                 stt_transport=stt_transport,
                 resolve_dns=resolve_dns,
+                health_registry=model_health_registry,
             )
         )
         whisper_model_factory = getattr(state, "whisper_model_factory", None)

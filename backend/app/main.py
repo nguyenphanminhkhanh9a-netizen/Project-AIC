@@ -25,6 +25,7 @@ from app.core.config import settings
 from app.core.credential_store import OSKeyringCredentialStore
 from app.core.session_hub import SessionHub, get_session_hub
 from app.proactive.scheduler import ProactiveScheduler
+from app.providers.model_health import ModelHealthRegistry
 from app.providers.onnx_jp_bert import (
     OnnxDebertaDownloader,
     OnnxJapaneseDebertaEngine,
@@ -236,6 +237,7 @@ def create_app() -> FastAPI:
     application.state.credential_store = OSKeyringCredentialStore()
     application.state.gemini_probe_transport = None
     application.state.gemini_llm_transport = None
+    application.state.model_health_registry = ModelHealthRegistry()
     application.state.audio_store = EphemeralAudioStore()
     application.state.background_tasks = set()
     application.state.scene_store = SceneStore()

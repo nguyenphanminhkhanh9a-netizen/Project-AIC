@@ -333,6 +333,7 @@ export function App() {
 
   const currentCharacterId = character?.character_id ?? activeCharacterId;
   const providerSettings = useProviderSettings(connection);
+  const lastFailoverToastKeyRef = useRef<string | null>(null);
   const memoryState = useMemories(connection, currentCharacterId);
   const { refresh: refreshMemories } = memoryState;
   const proactiveState = useProactive(connection, currentCharacterId);
@@ -469,6 +470,49 @@ export function App() {
         variant: 'info',
         onClick: () => {
           setActiveTab('memory');
+          setMenuOpen(!isCompactViewport);
+        },
+      });
+      return;
+    }
+    if (payload.action === 'llm.failover') {
+      providerSettings.clearFeedback();
+      if (
+        payload.reason_code === 'model_not_found' &&
+        payload.from_provider === payload.to_provider
+      ) {
+        void providerSettings.refresh();
+      }
+      const toastKey = `${payload.from_provider}:${payload.from_model}->${payload.to_provider}:${payload.to_model}:${payload.reason_code}`;
+      if (lastFailoverToastKeyRef.current === toastKey) {
+        return;
+      }
+      lastFailoverToastKeyRef.current = toastKey;
+      const reasonLabel =
+        payload.reason_code === 'quota_exceeded'
+          ? 'hết hạn mức'
+          : payload.reason_code === 'model_not_found'
+            ? 'mô hình không còn khả dụng'
+            : 'lỗi kết nối';
+      const providerLabel =
+        payload.to_provider === 'groq'
+          ? 'Groq'
+          : payload.to_provider === 'gemini'
+            ? 'Gemini'
+            : payload.to_provider === 'openrouter'
+              ? 'OpenRouter'
+              : payload.to_provider === 'ollama'
+                ? 'Ollama'
+                : payload.to_provider;
+      notifyPlaceholder({
+        title: 'Đã tự đổi mô hình',
+        subtitle: `Đang dùng ${providerLabel} · ${payload.to_model} (${reasonLabel})`,
+        variant: 'info',
+        onClick: () => {
+          providerSettings.clearFeedback();
+          setSettingsInitialTab('brain');
+          setSettingsTabNavNonce((n) => n + 1);
+          setActiveTab('settings');
           setMenuOpen(!isCompactViewport);
         },
       });
@@ -817,6 +861,11 @@ export function App() {
     providerSettings.profiles.find((profile) => profile.capability === 'llm') ??
     null;
 
+  const activeLlmProfileKey = `${activeLlmProfile?.profile_id ?? ''}:${activeLlmProfile?.model_id ?? ''}:${activeLlmProfile?.updated_at ?? ''}`;
+  useEffect(() => {
+    lastFailoverToastKeyRef.current = null;
+  }, [activeLlmProfileKey]);
+
   const lastUserMessage =
     history.find((entry) => entry.role === 'user')?.textVi?.trim() ?? null;
 
@@ -1154,6 +1203,8 @@ export function App() {
             vaultError={providerSettings.vaultError}
             isLoading={providerSettings.isLoading}
             isSubmitting={providerSettings.isSubmitting}
+            isRefreshingModels={providerSettings.isRefreshingModels}
+            liveModelProviders={providerSettings.liveModelProviders}
             feedback={providerSettings.feedback}
             onSaveAndTest={providerSettings.saveAndTestProfile}
             onSaveAndTestTtsOnnx={providerSettings.saveAndTestTtsOnnx}
@@ -1195,6 +1246,7 @@ export function App() {
             tabNavNonce={settingsTabNavNonce}
             scrollToRemindersNonce={scrollToRemindersNonce}
             onBackToStage={() => {
+              providerSettings.clearFeedback();
               clearMissingKeyError();
               handleSelectTab('stage');
             }}

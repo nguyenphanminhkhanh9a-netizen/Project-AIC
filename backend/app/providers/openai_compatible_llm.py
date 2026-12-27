@@ -30,7 +30,9 @@ from app.providers.gemini_llm import (
     LLMProviderError,
     _normalize_emotion,
     _normalize_intensity,
+    parse_rate_limit_headers,
 )
+from app.providers.model_health import is_openai_compatible_chat_model
 
 GROQ_DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
@@ -46,23 +48,9 @@ SUPPORTED_GROQ_MODELS: tuple[str, ...] = (
     "llama-3.1-8b-instant",
 )
 
-_GROQ_NON_CHAT_TOKENS: tuple[str, ...] = (
-    "safeguard",
-    "guard",
-    "whisper",
-    "tts",
-    "playai",
-    "orpheus",
-    "moderation",
-    "embedding",
-)
-
 
 def _is_non_chat_model(provider_id: str, model_id: str) -> bool:
-    if provider_id.strip().lower() != "groq":
-        return False
-    lowered = model_id.strip().lower()
-    return any(tok in lowered for tok in _GROQ_NON_CHAT_TOKENS)
+    return not is_openai_compatible_chat_model(provider_id, model_id)
 SUPPORTED_OPENROUTER_MODELS: tuple[str, ...] = (
     "meta-llama/llama-3.3-70b-instruct:free",
     "google/gemma-3-27b-it:free",
@@ -839,9 +827,12 @@ class OpenAICompatibleLLMProvider:
                 ),
             )
         if response.status_code == 429:
+            retry_after_s, daily_exhausted = parse_rate_limit_headers(response.headers)
             raise LLMProviderError(
                 "quota_exceeded",
                 f"{label} đã vượt hạn mức tốc độ hoặc quota (HTTP 429).",
+                retry_after_seconds=retry_after_s,
+                is_daily_exhausted=daily_exhausted,
             )
         if response.status_code != 200:
             raise LLMProviderError(
@@ -923,9 +914,14 @@ class OpenAICompatibleLLMProvider:
                                 ),
                             )
                         if response.status_code == 429:
+                            retry_after_s, daily_exhausted = parse_rate_limit_headers(
+                                response.headers
+                            )
                             raise LLMProviderError(
                                 "quota_exceeded",
                                 f"{label} đã vượt hạn mức tốc độ hoặc quota (HTTP 429).",
+                                retry_after_seconds=retry_after_s,
+                                is_daily_exhausted=daily_exhausted,
                             )
                         if response.status_code != 200:
                             raise LLMProviderError(

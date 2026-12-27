@@ -1067,4 +1067,12 @@ export type AppActionEventPayload =
         content: string;
         memory_type: M4MemoryType;
       };
+    }
+  | {
+      action: 'llm.failover';
+      from_provider: string;
+      from_model: string;
+      to_provider: string;
+      to_model: string;
+      reason_code: 'quota_exceeded' | 'model_not_found' | 'network_error';
     };
