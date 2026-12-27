@@ -102,6 +102,11 @@ def _gemini_ok_response(reply_ja: str = "こんにちは。", subtitle_vi: str =
 async def test_probe_gemini_filters_non_chat_models_and_keeps_order() -> None:
     raw_models = [
         {"name": "models/gemini-nano-banana-pro", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-2.5-flash-image", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-3-pro-image", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-3.1-flash-lite-image", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-3.1-pro-preview-customtools", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/antigravity-preview-05-2026", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/gemini-3.5-transcribe", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/gemini-omni-2.0", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/imagen-3.0", "supportedGenerationMethods": ["generateContent"]},
@@ -136,6 +141,11 @@ async def test_probe_gemini_filters_non_chat_models_and_keeps_order() -> None:
     assert len(probe.available_models) == 50
     for forbidden in (
         "gemini-nano-banana-pro",
+        "gemini-2.5-flash-image",
+        "gemini-3-pro-image",
+        "gemini-3.1-flash-lite-image",
+        "gemini-3.1-pro-preview-customtools",
+        "antigravity-preview-05-2026",
         "gemini-3.5-transcribe",
         "gemini-omni-2.0",
         "imagen-3.0",
@@ -210,6 +220,25 @@ def test_tier_classification_and_cross_lane_ranking() -> None:
     assert fast_m == "qwen/qwen3.8-27b"
     assert deep_m == "openai/gpt-oss-120b"
     assert rank_chat_models("groq", groq_live, lane="fast")[-1] == "allam-2-7b"
+
+    gemini_versions = [
+        "gemini-2.5-flash",
+        "gemini-3.5-flash",
+        "gemini-3.8-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+    ]
+    assert rank_chat_models("gemini", gemini_versions, lane="fast") == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash",
+        "gemini-2.5-flash",
+    ]
+    g_fast, _g_deep = pick_auto_paired_models("gemini", gemini_versions)
+    assert g_fast == "gemini-3.5-flash-lite"
 
 
 @pytest.mark.asyncio
@@ -721,3 +750,73 @@ async def test_gemini_3x_max_output_tokens_and_sse_error_frame() -> None:
     with pytest.raises(LLMProviderError) as exc_info:
         await prov_sse.generate_turn("Chào", on_first_clause=lambda _c, _e, _i: None)
     assert exc_info.value.error_code == "quota_exceeded"
+
+
+@pytest.mark.asyncio
+async def test_cross_provider_failover_skips_dead_fb_profile_model_id(tmp_path: Path) -> None:
+    db = DatabaseManager(str(tmp_path / "cross_skip_dead.db"))
+    async with db.get_connection() as conn:
+        await run_migrations(conn)
+        repo = ProviderProfileRepository(conn)
+        await repo.upsert(
+            ProviderProfileRecord(
+                profile_id="llm_gemini_default",
+                capability="llm",
+                provider="gemini",
+                model_id="gemini-3.5-flash-lite",
+                access_mode="byok_direct",
+                credential_ref="byok:gemini:llm_gemini_default",
+                base_url="https://generativelanguage.googleapis.com",
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={"llm_active": True, "response_mode": "fast"},
+            )
+        )
+        await repo.upsert(
+            ProviderProfileRecord(
+                profile_id="llm_groq_default",
+                capability="llm",
+                provider="groq",
+                model_id="llama-3.3-70b-versatile",  # dead model absent from fb_live
+                access_mode="byok_direct",
+                credential_ref="byok:groq:llm_groq_default",
+                base_url="https://api.groq.com/openai/v1",
+                status="configured",
+                disclosure_accepted=True,
+                extra_config_json={"llm_active": False},
+            )
+        )
+
+    store = InMemoryCredentialStore()
+    store.set("byok:gemini:llm_gemini_default", "AIzaFake")
+    store.set("byok:groq:llm_groq_default", "gsk_fake")
+
+    groq_chat_models: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "generativelanguage.googleapis.com":
+            if request.method == "GET":
+                return httpx.Response(200, json={"models": []})
+            return httpx.Response(429, json={"error": {"message": "quota exceeded"}})
+        if request.method == "GET" and request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "qwen/qwen3.8-27b"}]})
+        body = json.loads(request.content.decode("utf-8"))
+        groq_chat_models.append(body["model"])
+        return _groq_ok_response()
+
+    strategy = ByokDirectStrategy(
+        db_manager=db,
+        credential_store=store,
+        transport=httpx.MockTransport(handler),
+        resolve_dns=False,
+    )
+    res = await strategy.execute(
+        AIExecutionRequest(
+            capability=AICapability.LLM,
+            action="generate_turn",
+            payload={"prompt": "chào em"},
+        )
+    )
+    assert res.success is True
+    assert groq_chat_models == ["qwen/qwen3.8-27b"]
+    assert res.data["failover"]["to_model"] == "qwen/qwen3.8-27b"

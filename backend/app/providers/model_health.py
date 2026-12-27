@@ -34,6 +34,8 @@ _GEMINI_NON_CHAT_TOKENS: tuple[str, ...] = (
     "bison",
     "gecko",
     "palm",
+    "-image",
+    "customtools",
 )
 
 _GROQ_NON_CHAT_TOKENS: tuple[str, ...] = (
@@ -86,12 +88,22 @@ _FAST_SUBSTRING_SIGNALS: tuple[str, ...] = (
 )
 _FAST_EXACT_TOKENS: frozenset[str] = frozenset({"mini", "nano", "lite", "8b", "7b", "4b"})
 _TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9]+")
+_GEMINI_VERSION_RE = re.compile(r"^gemini-(\d+)(?:\.(\d+))?")
+
+
+def _gemini_version_sort_key(model_id: str) -> tuple[int, int]:
+    match = _GEMINI_VERSION_RE.match(model_id.strip().lower())
+    if not match:
+        return (0, 0)
+    major = int(match.group(1))
+    minor = int(match.group(2)) if match.group(2) is not None else 0
+    return (-major, -minor)
 
 
 def is_gemini_chat_model(model_id: str) -> bool:
     """Return True if `model_id` is a text-chat Gemini model."""
     lowered = model_id.strip().lower()
-    if not lowered:
+    if not lowered or not lowered.startswith("gemini-"):
         return False
     return not any(tok in lowered for tok in _GEMINI_NON_CHAT_TOKENS)
 
@@ -143,23 +155,24 @@ def classify_chat_model_tier(provider: str, model_id: str) -> ModelSpeedTier:
     return "balanced"
 
 
-def _fast_lane_sort_key(provider: str, model_id: str) -> tuple[int, int, int]:
+def _fast_lane_sort_key(provider: str, model_id: str) -> tuple[int, int, int, int, int]:
     clean_provider = provider.strip().lower()
     lowered = model_id.strip().lower()
     if _is_specialty_model(lowered):
-        return (3, 0, 0)
+        return (3, 0, 0, 0, 0)
 
     tier = classify_chat_model_tier(clean_provider, model_id)
     preview_penalty = 1 if _is_preview_like(lowered) else 0
+    ver_major, ver_minor = _gemini_version_sort_key(lowered)
 
     if tier == "fast":
         if clean_provider == "gemini":
             sub = 0 if "flash-lite" in lowered else 1 if "flash" in lowered else 2
-            return (0, preview_penalty, sub)
+            return (0, preview_penalty, sub, ver_major, ver_minor)
         sub = 0 if "instant" in lowered else 1 if "versatile" in lowered else 2
-        return (0, preview_penalty, sub)
+        return (0, preview_penalty, sub, ver_major, ver_minor)
     if tier == "balanced":
-        return (1, preview_penalty, 0)
+        return (1, preview_penalty, 0, ver_major, ver_minor)
 
     # Cross-lane borrowing into deep/reasoning models when fast models are absent.
     if "qwen3" in lowered or "27b" in lowered or "32b" in lowered:
@@ -172,35 +185,36 @@ def _fast_lane_sort_key(provider: str, model_id: str) -> tuple[int, int, int]:
         sub = 2
     else:
         sub = 2
-    return (2, sub, preview_penalty)
+    return (2, sub, preview_penalty, ver_major, ver_minor)
 
 
-def _deep_lane_sort_key(provider: str, model_id: str) -> tuple[int, int, int]:
+def _deep_lane_sort_key(provider: str, model_id: str) -> tuple[int, int, int, int, int]:
     clean_provider = provider.strip().lower()
     lowered = model_id.strip().lower()
     if _is_specialty_model(lowered):
-        return (3, 0, 0)
+        return (3, 0, 0, 0, 0)
 
     tier = classify_chat_model_tier(clean_provider, model_id)
     preview_penalty = 1 if _is_preview_like(lowered) else 0
     tokens = {t for t in _TOKEN_SPLIT_RE.split(lowered) if t}
+    ver_major, ver_minor = _gemini_version_sort_key(lowered)
 
     if tier == "deep":
         if "gpt-oss-20b" in lowered or ("gpt-oss" in lowered and "20b" in tokens):
-            return (0, 3, preview_penalty)
+            return (0, 3, preview_penalty, ver_major, ver_minor)
         if "120b" in lowered or "opus" in lowered or "ultra" in lowered:
-            return (0, 0, preview_penalty)
+            return (0, 0, preview_penalty, ver_major, ver_minor)
         if "pro" in tokens:
-            return (0, 0 if not preview_penalty else 2, preview_penalty)
+            return (0, 0 if not preview_penalty else 2, preview_penalty, ver_major, ver_minor)
         if any(sig in lowered for sig in ("qwen3", "deepseek-r1", "qwq", "70b", "maverick", "sonnet")):
-            return (0, 1, preview_penalty)
-        return (0, 2, preview_penalty)
+            return (0, 1, preview_penalty, ver_major, ver_minor)
+        return (0, 2, preview_penalty, ver_major, ver_minor)
     if tier == "balanced":
-        return (1, preview_penalty, 0)
+        return (1, preview_penalty, 0, ver_major, ver_minor)
 
     # Cross-lane borrowing into fast models when deep models are absent.
     sub = 0 if "flash-lite" in lowered else 1 if "flash" in lowered else 2
-    return (2, preview_penalty, sub)
+    return (2, preview_penalty, sub, ver_major, ver_minor)
 
 
 def rank_chat_models(

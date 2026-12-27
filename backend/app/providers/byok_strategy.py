@@ -36,7 +36,11 @@ from app.providers.llm_routing import (
     resolve_candidate_execution_params,
     resolve_llm_execution_plan,
 )
-from app.providers.model_health import ModelHealthRegistry, rank_chat_models
+from app.providers.model_health import (
+    ModelHealthRegistry,
+    classify_chat_model_tier,
+    rank_chat_models,
+)
 from app.providers.openai_compatible_llm import (
     GROQ_DEFAULT_BASE_URL,
     OpenAICompatibleLLMProvider,
@@ -368,8 +372,8 @@ class ByokDirectStrategy:
                 api_key=api_key,
                 model_id=model_id,
                 base_url=base_url,
-                timeout_seconds=20.0 if is_fallback else 30.0,
-                max_retries=1 if is_fallback else 2,
+                timeout_seconds=18.0 if is_fallback else 20.0,
+                max_retries=0 if is_fallback else 1,
                 client=shared_client,
                 transport=self._transport,
             )
@@ -386,8 +390,8 @@ class ByokDirectStrategy:
             api_key=api_key,
             model_id=model_id,
             base_url=base_url,
-            timeout_seconds=20.0 if is_fallback else 25.0,
-            max_retries=1,
+            timeout_seconds=18.0 if is_fallback else 20.0,
+            max_retries=0 if is_fallback else 1,
             client=shared_client,
             transport=self._transport,
         )
@@ -777,18 +781,43 @@ class ByokDirectStrategy:
                     try:
                         if attempts >= MAX_LLM_FALLBACK_ATTEMPTS:
                             return None
-                        fb_candidates: list[str] = []
-                        for m in [fb_profile.model_id, *_extract_extra_model_ids(fb_profile.extra_config_json)]:
-                            if m and m not in fb_candidates:
-                                fb_candidates.append(m)
                         fb_live = await self._discover_models_safe(
                             fb_profile.provider,
                             fb_url,
                             fb_secret,
                         )
-                        for m in rank_chat_models(fb_profile.provider, fb_live, lane=plan.lane):
-                            if m not in fb_candidates:
-                                fb_candidates.append(m)
+                        fb_candidates: list[str] = []
+                        if fb_live:
+                            ranked_fb = rank_chat_models(
+                                fb_profile.provider,
+                                fb_live,
+                                lane=plan.lane,
+                            )
+                            if (
+                                fb_profile.model_id in ranked_fb
+                                and ranked_fb
+                                and classify_chat_model_tier(
+                                    fb_profile.provider,
+                                    fb_profile.model_id,
+                                )
+                                == classify_chat_model_tier(
+                                    fb_profile.provider,
+                                    ranked_fb[0],
+                                )
+                            ):
+                                fb_candidates = [
+                                    fb_profile.model_id,
+                                    *[m for m in ranked_fb if m != fb_profile.model_id],
+                                ]
+                            else:
+                                fb_candidates = ranked_fb
+                        else:
+                            for m in [
+                                fb_profile.model_id,
+                                *_extract_extra_model_ids(fb_profile.extra_config_json),
+                            ]:
+                                if m and m not in fb_candidates:
+                                    fb_candidates.append(m)
 
                         for cand_model in fb_candidates:
                             if attempts >= MAX_LLM_FALLBACK_ATTEMPTS:

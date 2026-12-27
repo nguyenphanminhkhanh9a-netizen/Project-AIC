@@ -443,4 +443,282 @@ describe('PR #103 Live Model Discovery, Auto-Save & Failover Toast', () => {
       expect(screen.getByLabelText('Dịch vụ')).toBeInTheDocument();
     });
   });
+
+  it('serializes Save -> Refresh on provider switch and avoids racing POST /test', async () => {
+    const geminiProfile: ProviderProfilePublic = {
+      profile_id: 'llm_gemini_default',
+      capability: 'llm',
+      provider: 'gemini',
+      model_id: 'gemini-3.5-flash-lite',
+      access_mode: 'byok_direct',
+      credential_ref: 'byok:gemini:llm_gemini_default',
+      base_url: 'https://generativelanguage.googleapis.com',
+      status: 'configured',
+      has_credential: true,
+      disclosure_accepted: true,
+      extra_config: { llm_active: true, response_mode: 'auto' },
+      created_at: '2026-12-27T00:00:00Z',
+      updated_at: '2026-12-27T00:00:00Z',
+    };
+    const groqProfile: ProviderProfilePublic = {
+      profile_id: 'llm_groq_default',
+      capability: 'llm',
+      provider: 'groq',
+      model_id: 'qwen/qwen3.8-27b',
+      access_mode: 'byok_direct',
+      credential_ref: 'byok:groq:llm_groq_default',
+      base_url: 'https://api.groq.com/openai/v1',
+      status: 'configured',
+      has_credential: true,
+      disclosure_accepted: true,
+      extra_config: {
+        llm_active: false,
+        response_mode: 'auto',
+        fast_model_id: 'qwen/qwen3.8-27b',
+        deep_model_id: 'openai/gpt-oss-120b',
+      },
+      created_at: '2026-12-27T00:00:00Z',
+      updated_at: '2026-12-27T00:00:00Z',
+    };
+
+    let resolveSave!: (ok: boolean) => void;
+    const onSaveModelOnly = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const onRefreshModels = vi.fn().mockResolvedValue(true);
+    const user = userEvent.setup();
+
+    render(
+      <ProviderSettingsPanel
+        profiles={[geminiProfile, groqProfile]}
+        accessModes={[]}
+        supportedModels={{
+          gemini: ['gemini-3.5-flash-lite'],
+          groq: ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b'],
+        }}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onSaveModelOnly={onSaveModelOnly}
+        onRefreshModels={onRefreshModels}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(onRefreshModels).toHaveBeenCalledWith('llm_gemini_default', 'gemini', expect.anything());
+    });
+    onRefreshModels.mockClear();
+
+    await user.selectOptions(screen.getByLabelText('Dịch vụ'), 'groq');
+    expect(onSaveModelOnly).toHaveBeenCalledTimes(1);
+    expect(onRefreshModels).not.toHaveBeenCalled();
+
+    resolveSave(true);
+    await waitFor(() => {
+      expect(onRefreshModels).toHaveBeenCalledWith(
+        'llm_groq_default',
+        'groq',
+        expect.objectContaining({ silent: true }),
+      );
+    });
+  });
+
+  it('recovers dead saved model on manual refresh button click', async () => {
+    const geminiProfile: ProviderProfilePublic = {
+      profile_id: 'llm_gemini_default',
+      capability: 'llm',
+      provider: 'gemini',
+      model_id: 'gemini-2.5-flash',
+      access_mode: 'byok_direct',
+      credential_ref: 'byok:gemini:llm_gemini_default',
+      base_url: 'https://generativelanguage.googleapis.com',
+      status: 'configured',
+      has_credential: true,
+      disclosure_accepted: true,
+      extra_config: {
+        llm_active: true,
+        response_mode: 'auto',
+        fast_model_id: 'gemini-2.5-flash',
+        deep_model_id: 'gemini-2.5-flash',
+      },
+      created_at: '2026-12-27T00:00:00Z',
+      updated_at: '2026-12-27T00:00:00Z',
+    };
+    const onSaveModelOnly = vi.fn().mockResolvedValue(true);
+    const onRefreshModels = vi.fn(
+      async (
+        _profileId: string,
+        _provider?: string,
+        options?: { silent?: boolean; onModelsLoaded?: (models: string[]) => void },
+      ) => {
+        if (!options?.silent) {
+          options?.onModelsLoaded?.(['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']);
+        }
+        return true;
+      },
+    );
+    const user = userEvent.setup();
+
+    render(
+      <ProviderSettingsPanel
+        profiles={[geminiProfile]}
+        accessModes={[]}
+        supportedModels={{ gemini: ['gemini-2.5-flash'] }}
+        config={null}
+        vaultAvailable={true}
+        vaultError={null}
+        isLoading={false}
+        isSubmitting={false}
+        feedback={null}
+        onSaveAndTest={vi.fn().mockResolvedValue(true)}
+        onSaveModelOnly={onSaveModelOnly}
+        onRefreshModels={onRefreshModels}
+        onDeleteCredential={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(onRefreshModels).toHaveBeenCalledTimes(1));
+    expect(onSaveModelOnly).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Làm mới danh sách mô hình' }));
+    await waitFor(() => {
+      expect(onSaveModelOnly).toHaveBeenCalledWith(
+        expect.objectContaining({
+          profileId: 'llm_gemini_default',
+          provider: 'gemini',
+          modelId: 'gemini-3.5-flash-lite',
+        }),
+      );
+    });
+  });
+
+  it('deduplicates identical consecutive llm.failover toasts and shows new toast on target change', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === '/api/v1/health') {
+          return createJsonResponse({
+            status: 'healthy',
+            version: '0.5.0',
+            environment: 'development',
+            uptime_seconds: 1,
+            active_sessions: 1,
+          });
+        }
+        if (path === '/api/v1/config') {
+          return createJsonResponse({
+            version: '0.5.0',
+            environment: 'development',
+            default_output_language: 'ja-JP',
+            default_subtitle_languages: ['ja-JP', 'vi-VN'],
+            ai_access_mode: 'byok_direct',
+          });
+        }
+        if (path === '/api/v1/characters') {
+          return createJsonResponse({ total: 0, characters: [] });
+        }
+        if (path === '/api/v1/memories') {
+          return createJsonResponse({
+            memories: [],
+            relationship_profile: {
+              character_id: 'miku_nakano',
+              bond_level: 1,
+              total_turns: 1,
+              companion_days: 1,
+              preferred_topics: [],
+              memory_enabled: true,
+              auto_extract_enabled: true,
+              updated_at: '2026-12-27T10:00:00Z',
+            },
+            changelog: [],
+          });
+        }
+        if (path === '/api/v1/providers/profiles') {
+          return createJsonResponse({
+            profiles: [],
+            access_modes: [],
+            supported_models: {},
+            vault_available: true,
+            vault_error: null,
+          });
+        }
+        if (path === '/api/v1/proactive') {
+          return createJsonResponse({ settings: null, rules: null, reminders: [], pending_events: [] });
+        }
+        if (path === '/api/v1/addressing') {
+          return createJsonResponse({
+            user_name: '',
+            user_pronoun: 'anh',
+            assistant_pronoun: 'em',
+            ja_honorific: 'san',
+            has_configured: true,
+          });
+        }
+        if (path === '/api/v1/scenes') {
+          return createJsonResponse({ active_preset_scene: 'default', active_custom_scene_id: null, scenes: [] });
+        }
+        if (path === '/api/v1/songs') {
+          return createJsonResponse({ songs: [], settings: { music_volume: 0.7, comfort_offer_enabled: true } });
+        }
+        return createJsonResponse({});
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => expect(Pr103FakeWebSocket.instances.length).toBeGreaterThan(0));
+    const ws = Pr103FakeWebSocket.instances[0];
+
+    const sendFailover = (eventId: string, toModel: string) => {
+      ws.emitServerEnvelope({
+        schema_version: '1.0',
+        event_id: eventId,
+        timestamp: '2026-12-27T10:05:00Z',
+        conversation_id: 'm0-main-stage-session',
+        turn_id: eventId,
+        type: 'app.action',
+        payload: {
+          action: 'llm.failover',
+          from_provider: 'gemini',
+          from_model: 'gemini-3.5-flash',
+          to_provider: 'groq',
+          to_model: toModel,
+          reason_code: 'quota_exceeded',
+        },
+      });
+    };
+
+    sendFailover('evt-f-1', 'qwen/qwen3.8-27b');
+    await waitFor(() => {
+      expect(
+        screen.getAllByText('Đang dùng Groq · qwen/qwen3.8-27b (hết hạn mức)'),
+      ).toHaveLength(1);
+    });
+
+    // Identical failover event must be deduplicated
+    sendFailover('evt-f-2', 'qwen/qwen3.8-27b');
+    await waitFor(() => {
+      expect(
+        screen.getAllByText('Đang dùng Groq · qwen/qwen3.8-27b (hết hạn mức)'),
+      ).toHaveLength(1);
+    });
+
+    // Different target model must emit a new toast
+    sendFailover('evt-f-3', 'openai/gpt-oss-120b');
+    await waitFor(() => {
+      expect(
+        screen.getByText('Đang dùng Groq · openai/gpt-oss-120b (hết hạn mức)'),
+      ).toBeInTheDocument();
+    });
+  });
 });

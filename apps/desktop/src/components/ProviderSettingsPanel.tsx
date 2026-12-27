@@ -172,6 +172,8 @@ const GEMINI_NON_CHAT_TOKENS = [
   'bison',
   'gecko',
   'palm',
+  '-image',
+  'customtools',
 ] as const;
 
 const GROQ_NON_CHAT_TOKENS = [
@@ -199,7 +201,11 @@ const GENERIC_OAI_NON_CHAT_TOKENS = [
 
 function isNonChatGeminiModel(modelId: string): boolean {
   const lowered = modelId.trim().toLowerCase();
-  return !lowered || GEMINI_NON_CHAT_TOKENS.some((tok) => lowered.includes(tok));
+  return (
+    !lowered ||
+    !lowered.startsWith('gemini-') ||
+    GEMINI_NON_CHAT_TOKENS.some((tok) => lowered.includes(tok))
+  );
 }
 
 function filterChatModels(provider: LlmBrainProvider, models: string[]): string[] {
@@ -267,6 +273,27 @@ function isPreviewLike(modelId: string): boolean {
   return lowered.includes('preview') || lowered.includes('exp') || lowered.includes('latest');
 }
 
+function parseGeminiVersionKey(modelId: string): [number, number] {
+  const match = modelId.trim().toLowerCase().match(/^gemini-(\d+)(?:\.(\d+))?/);
+  if (!match) {
+    return [0, 0];
+  }
+  const major = Number.parseInt(match[1], 10);
+  const minor = match[2] ? Number.parseInt(match[2], 10) : 0;
+  return [-major, -minor];
+}
+
+function compareSortTuples(a: number[], b: number[]): number {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) {
+      return diff;
+    }
+  }
+  return 0;
+}
+
 function pickSmartBrainPair(
   provider: LlmBrainProvider,
   liveModels: string[],
@@ -276,13 +303,15 @@ function pickSmartBrainPair(
     const preset = BRAIN_PRESETS[provider];
     return { fastModel: preset.defaultModel, deepModel: preset.defaultDeepModel };
   }
-  const sortScore = (modelId: string, lane: 'fast' | 'deep'): number => {
+  const sortKey = (modelId: string, lane: 'fast' | 'deep'): number[] => {
     const lowered = modelId.toLowerCase();
     if (lowered.includes('allam')) {
-      return 300;
+      return [3, 0, 0, 0, 0];
     }
     const tier = classifyChatModelTier(modelId);
-    const previewPen = isPreviewLike(lowered) ? 10 : 0;
+    const previewPen = isPreviewLike(lowered) ? 1 : 0;
+    const [verMajor, verMinor] = parseGeminiVersionKey(lowered);
+    const tokens = new Set(lowered.split(/[^a-z0-9]+/).filter(Boolean));
     if (lane === 'fast') {
       if (tier === 'fast') {
         const sub =
@@ -297,42 +326,52 @@ function pickSmartBrainPair(
               : lowered.includes('versatile')
                 ? 1
                 : 2;
-        return previewPen + sub;
+        return [0, previewPen, sub, verMajor, verMinor];
       }
       if (tier === 'balanced') {
-        return 100 + previewPen;
+        return [1, previewPen, 0, verMajor, verMinor];
       }
       const sub =
         lowered.includes('qwen3') || lowered.includes('27b') || lowered.includes('32b')
           ? 0
           : lowered.includes('70b') || lowered.includes('maverick') || lowered.includes('sonnet')
-            ? 2
-            : lowered.includes('gpt-oss-20b')
-              ? 6
-              : 4;
-      return 200 + sub + (previewPen ? 1 : 0);
+            ? 1
+            : lowered.includes('gpt-oss-20b') || (lowered.includes('gpt-oss') && tokens.has('20b'))
+              ? 3
+              : 2;
+      return [2, sub, previewPen, verMajor, verMinor];
     }
     if (tier === 'deep') {
-      if (lowered.includes('gpt-oss-20b')) {
-        return 60 + previewPen;
+      if (lowered.includes('gpt-oss-20b') || (lowered.includes('gpt-oss') && tokens.has('20b'))) {
+        return [0, 3, previewPen, verMajor, verMinor];
       }
       if (lowered.includes('120b') || lowered.includes('opus') || lowered.includes('ultra')) {
-        return previewPen;
+        return [0, 0, previewPen, verMajor, verMinor];
       }
-      const tokens = new Set(lowered.split(/[^a-z0-9]+/).filter(Boolean));
       if (tokens.has('pro')) {
-        return previewPen ? 40 : 1;
+        return [0, previewPen ? 2 : 0, previewPen, verMajor, verMinor];
       }
-      return 20 + previewPen;
+      if (
+        ['qwen3', 'deepseek-r1', 'qwq', '70b', 'maverick', 'sonnet'].some((sig) =>
+          lowered.includes(sig),
+        )
+      ) {
+        return [0, 1, previewPen, verMajor, verMinor];
+      }
+      return [0, 2, previewPen, verMajor, verMinor];
     }
     if (tier === 'balanced') {
-      return 100 + previewPen;
+      return [1, previewPen, 0, verMajor, verMinor];
     }
     const sub = lowered.includes('flash-lite') ? 0 : lowered.includes('flash') ? 1 : 2;
-    return 200 + previewPen + sub;
+    return [2, previewPen, sub, verMajor, verMinor];
   };
-  const fastRanked = [...unique].sort((a, b) => sortScore(a, 'fast') - sortScore(b, 'fast'));
-  const deepRanked = [...unique].sort((a, b) => sortScore(a, 'deep') - sortScore(b, 'deep'));
+  const fastRanked = [...unique].sort((a, b) =>
+    compareSortTuples(sortKey(a, 'fast'), sortKey(b, 'fast')),
+  );
+  const deepRanked = [...unique].sort((a, b) =>
+    compareSortTuples(sortKey(a, 'deep'), sortKey(b, 'deep')),
+  );
   return { fastModel: fastRanked[0], deepModel: deepRanked[0] };
 }
 
@@ -828,22 +867,20 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
   const selectedProviderRef = useRef<LlmBrainProvider>(selectedProvider);
   selectedProviderRef.current = selectedProvider;
   const autoRefreshedProfilesRef = useRef<Set<string>>(new Set());
+  const pendingSwitchProfileRef = useRef<string | null>(null);
 
   const hasLiveModels = Boolean(liveModelProviders[selectedProvider]);
   const rawAvailableBrainModels = supportedModels[selectedProvider] ?? [currentPreset.defaultModel];
   const availableBrainModels = filterChatModels(selectedProvider, rawAvailableBrainModels);
-  const modelOptions = hasLiveModels && availableBrainModels.length > 0
-    ? availableBrainModels.includes(selectedModel)
+  const modelOptions =
+    hasLiveModels && availableBrainModels.length > 0
       ? availableBrainModels
-      : availableBrainModels
-    : availableBrainModels.includes(selectedModel)
-      ? availableBrainModels
-      : [selectedModel, ...availableBrainModels].filter((m) => m.trim().length > 0);
+      : availableBrainModels.includes(selectedModel)
+        ? availableBrainModels
+        : [selectedModel, ...availableBrainModels].filter((m) => m.trim().length > 0);
   const deepModelOptions =
     hasLiveModels && availableBrainModels.length > 0
-      ? availableBrainModels.includes(selectedDeepModel)
-        ? availableBrainModels
-        : availableBrainModels
+      ? availableBrainModels
       : Array.from(
           new Set([selectedDeepModel, currentPreset.defaultDeepModel, ...availableBrainModels]),
         ).filter((m) => m.trim().length > 0);
@@ -1175,6 +1212,58 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       ? selectedBrainProfile.status === 'configured'
       : selectedBrainProfile.has_credential && selectedBrainProfile.disclosure_accepted);
 
+  const handleLiveModelsLoaded = (
+    brain: LlmBrainProvider,
+    targetProfile: ProviderProfilePublic | null,
+    rawLiveModels: string[],
+  ) => {
+    const filtered = filterChatModels(brain, rawLiveModels);
+    if (filtered.length === 0) {
+      return;
+    }
+    const preset = BRAIN_PRESETS[brain];
+    const extra = (targetProfile?.extra_config ?? {}) as Record<string, unknown>;
+    const rm = parseResponseMode(extra.response_mode);
+    const lanes = resolveInitialLaneModels(brain, targetProfile, preset);
+    const isOllama = brain === 'ollama';
+
+    const fastDead = !filtered.includes(lanes.fastModel);
+    const deepDead = !isOllama && !filtered.includes(lanes.deepModel);
+    if (!fastDead && !deepDead) {
+      return;
+    }
+    const smartPair = pickSmartBrainPair(brain, filtered);
+    const recoveredFast = fastDead ? smartPair.fastModel : lanes.fastModel;
+    const recoveredDeep = isOllama
+      ? recoveredFast
+      : deepDead
+        ? smartPair.deepModel
+        : lanes.deepModel;
+    if (selectedProviderRef.current === brain) {
+      setSelectedModel(recoveredFast);
+      setSelectedDeepModel(recoveredDeep);
+      setDeadModelNotice(
+        `Mô hình cũ không còn khả dụng, đã tự chuyển sang ${recoveredFast}.`,
+      );
+    }
+    if (targetProfile && onSaveModelOnly && (isOllama || vaultAvailable)) {
+      const nextPrimary = rm === 'deep' && !isOllama ? recoveredDeep : recoveredFast;
+      void onSaveModelOnly({
+        profileId: targetProfile.profile_id,
+        provider: brain,
+        accessMode: isOllama ? 'local' : 'byok_direct',
+        baseUrl: targetProfile.base_url,
+        modelId: nextPrimary,
+        disclosureAccepted: isOllama ? true : targetProfile.disclosure_accepted,
+        extraConfig: {
+          response_mode: rm,
+          fast_model_id: recoveredFast,
+          deep_model_id: recoveredDeep,
+        },
+      });
+    }
+  };
+
   const triggerSilentModelRefresh = (
     brain: LlmBrainProvider,
     targetProfile: ProviderProfilePublic,
@@ -1186,60 +1275,20 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
       return;
     }
     autoRefreshedProfilesRef.current.add(targetProfile.profile_id);
-    const preset = BRAIN_PRESETS[brain];
-    const extra = (targetProfile.extra_config ?? {}) as Record<string, unknown>;
-    const rm = parseResponseMode(extra.response_mode);
-    const lanes = resolveInitialLaneModels(brain, targetProfile, preset);
-    const isOllama = brain === 'ollama';
 
     void onRefreshModels(targetProfile.profile_id, brain, {
       silent: true,
       onModelsLoaded: (rawLiveModels) => {
-        const filtered = filterChatModels(brain, rawLiveModels);
-        if (filtered.length === 0) {
-          return;
-        }
-        const fastDead = !filtered.includes(lanes.fastModel);
-        const deepDead = !isOllama && !filtered.includes(lanes.deepModel);
-        if (!fastDead && !deepDead) {
-          return;
-        }
-        const smartPair = pickSmartBrainPair(brain, filtered);
-        const recoveredFast = fastDead ? smartPair.fastModel : lanes.fastModel;
-        const recoveredDeep = isOllama
-          ? recoveredFast
-          : deepDead
-            ? smartPair.deepModel
-            : lanes.deepModel;
-        if (selectedProviderRef.current === brain) {
-          setSelectedModel(recoveredFast);
-          setSelectedDeepModel(recoveredDeep);
-          setDeadModelNotice(
-            `Mô hình cũ không còn khả dụng, đã tự chuyển sang ${recoveredFast}.`,
-          );
-        }
-        if (onSaveModelOnly && (isOllama || vaultAvailable)) {
-          const nextPrimary = rm === 'deep' && !isOllama ? recoveredDeep : recoveredFast;
-          void onSaveModelOnly({
-            profileId: targetProfile.profile_id,
-            provider: brain,
-            accessMode: isOllama ? 'local' : 'byok_direct',
-            baseUrl: targetProfile.base_url,
-            modelId: nextPrimary,
-            disclosureAccepted: isOllama ? true : targetProfile.disclosure_accepted,
-            extraConfig: {
-              response_mode: rm,
-              fast_model_id: recoveredFast,
-              deep_model_id: recoveredDeep,
-            },
-          });
-        }
+        handleLiveModelsLoaded(brain, targetProfile, rawLiveModels);
       },
     });
   };
 
   useEffect(() => {
     if (activeSubTab !== 'brain' || !isSelectedProfileReady || !selectedBrainProfile) {
+      return;
+    }
+    if (pendingSwitchProfileRef.current === selectedBrainProfile.profile_id) {
       return;
     }
     triggerSilentModelRefresh(selectedProvider, selectedBrainProfile);
@@ -1289,8 +1338,10 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
         }
       }
       const nextPrimary = nextRespMode === 'deep' && !isOllama ? nextDeep : nextFast;
+      const switchingProfileId = targetProfile.profile_id;
+      pendingSwitchProfileRef.current = switchingProfileId;
       void onSaveModelOnly({
-        profileId: targetProfile.profile_id,
+        profileId: switchingProfileId,
         provider: brain,
         accessMode: isOllama ? 'local' : 'byok_direct',
         baseUrl: targetProfile.base_url,
@@ -1301,7 +1352,31 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
           fast_model_id: nextFast,
           deep_model_id: nextDeep,
         },
-      });
+      })
+        .then((savedOk) => {
+          if (pendingSwitchProfileRef.current === switchingProfileId) {
+            pendingSwitchProfileRef.current = null;
+          }
+          if (savedOk && selectedProviderRef.current === brain) {
+            triggerSilentModelRefresh(brain, {
+              ...targetProfile,
+              model_id: nextPrimary,
+              extra_config: {
+                ...nextExtra,
+                llm_active: true,
+                response_mode: nextRespMode,
+                fast_model_id: nextFast,
+                deep_model_id: nextDeep,
+              },
+            });
+          }
+        })
+        .finally(() => {
+          if (pendingSwitchProfileRef.current === switchingProfileId) {
+            pendingSwitchProfileRef.current = null;
+          }
+        });
+      return;
     }
 
     triggerSilentModelRefresh(brain, targetProfile);
@@ -1588,7 +1663,15 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                         aria-label="Làm mới danh sách mô hình"
                         disabled={(!isLocalOllama && !vaultAvailable) || isSubmitting}
                         onClick={() => {
-                          void onRefreshModels(profileId, selectedProvider);
+                          void onRefreshModels(profileId, selectedProvider, {
+                            onModelsLoaded: (rawLiveModels) => {
+                              handleLiveModelsLoaded(
+                                selectedProvider,
+                                selectedBrainProfile,
+                                rawLiveModels,
+                              );
+                            },
+                          });
                         }}
                       >
                         <IconRefresh size={14} />

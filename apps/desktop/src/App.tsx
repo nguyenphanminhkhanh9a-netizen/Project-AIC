@@ -333,6 +333,7 @@ export function App() {
 
   const currentCharacterId = character?.character_id ?? activeCharacterId;
   const providerSettings = useProviderSettings(connection);
+  const lastFailoverToastKeyRef = useRef<string | null>(null);
   const memoryState = useMemories(connection, currentCharacterId);
   const { refresh: refreshMemories } = memoryState;
   const proactiveState = useProactive(connection, currentCharacterId);
@@ -475,6 +476,11 @@ export function App() {
       return;
     }
     if (payload.action === 'llm.failover') {
+      const toastKey = `${payload.from_provider}:${payload.from_model}->${payload.to_provider}:${payload.to_model}:${payload.reason_code}`;
+      if (lastFailoverToastKeyRef.current === toastKey) {
+        return;
+      }
+      lastFailoverToastKeyRef.current = toastKey;
       const reasonLabel =
         payload.reason_code === 'quota_exceeded'
           ? 'hết hạn mức'
@@ -846,6 +852,11 @@ export function App() {
     ) ??
     providerSettings.profiles.find((profile) => profile.capability === 'llm') ??
     null;
+
+  const activeLlmProfileKey = `${activeLlmProfile?.profile_id ?? ''}:${activeLlmProfile?.model_id ?? ''}:${activeLlmProfile?.updated_at ?? ''}`;
+  useEffect(() => {
+    lastFailoverToastKeyRef.current = null;
+  }, [activeLlmProfileKey]);
 
   const lastUserMessage =
     history.find((entry) => entry.role === 'user')?.textVi?.trim() ?? null;
