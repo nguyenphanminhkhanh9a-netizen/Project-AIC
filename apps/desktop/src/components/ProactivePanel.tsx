@@ -33,6 +33,7 @@ export interface ProactivePanelProps {
   onSnoozeReminder: (reminderId: string, minutes?: number) => Promise<boolean>;
   onDeleteReminder: (reminderId: string) => Promise<boolean>;
   onEvaluateTriggers: () => Promise<ProactiveEvaluateResponse | null>;
+  scrollToRemindersNonce?: number;
 }
 
 const REPEAT_RULE_LABELS: Record<RepeatRule, string> = {
@@ -212,6 +213,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
   onSnoozeReminder,
   onDeleteReminder,
   onEvaluateTriggers,
+  scrollToRemindersNonce = 0,
 }) => {
   const [enabled, setEnabled] = useState<boolean>(settings?.enabled ?? false);
   const [inactivityEnabled, setInactivityEnabled] = useState<boolean>(
@@ -254,6 +256,22 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
   const [editTimeDraft, setEditTimeDraft] = useState('');
   const [editDateDraft, setEditDateDraft] = useState('');
   const [editValidationError, setEditValidationError] = useState<string | null>(null);
+  const remindersSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!scrollToRemindersNonce || scrollToRemindersNonce <= 0) {
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      const el = remindersSectionRef.current;
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [scrollToRemindersNonce]);
 
   useEffect(() => {
     if (editingId && !reminders.some((r) => r.id === editingId)) {
@@ -791,7 +809,7 @@ export const ProactivePanel: React.FC<ProactivePanelProps> = ({
         )}
       </form>
 
-      <div className="proactive-subsection">
+      <div className="proactive-subsection" ref={remindersSectionRef}>
         <h3 className="bh-section-heading bh-section-heading--spaced">
           <span className="bh-section-heading-text">Lời nhắc của bạn</span>
           <span className="bh-section-heading-line" aria-hidden="true" />

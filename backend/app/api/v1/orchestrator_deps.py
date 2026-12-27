@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +15,18 @@ from app.core.audio_store import EphemeralAudioStore
 from app.core.credential_store import CredentialStore, OSKeyringCredentialStore
 from app.core.session_hub import SessionHub
 from app.domain.contracts import AIAccessMode, AIAccessRouter, AICapability
+from app.domain.events import EventEnvelope, EventType
+from app.memory.salience_extractor import (
+    SALIENCE_MAX_AUTO_WRITES_PER_HOUR,
+    SelectiveSalienceMemoryExtractor,
+)
 from app.memory.service import MemoryService
 from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
 from app.orchestrator.songbook_director import SongbookDirector
+from app.proactive.contextual_generator import ContextualProactiveGenerator
 from app.proactive.service import ProactiveService
 from app.providers.byok_strategy import ByokDirectStrategy
+from app.providers.lightweight_llm import FastJsonLlmCaller, invoke_fast_json_llm
 from app.providers.llm_routing import resolve_llm_execution_plan
 from app.providers.local_strategy import LocalAccessStrategy
 from app.providers.onnx_jp_bert import (
@@ -35,7 +44,11 @@ from app.providers.stt_audio_enhancer import enhance_wav_for_stt
 from app.providers.stt_noise_filter import is_likely_assistant_self_echo
 from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager, db_manager, ensure_db_migrated
-from app.storage.repositories import ProviderProfileRepository
+from app.storage.repositories import (
+    MemoryRepository,
+    ProviderProfileRepository,
+    RelationshipProfileRepository,
+)
 from app.storage.scene_store import SceneStore
 from app.storage.songbook_store import SongbookStore
 
@@ -264,18 +277,84 @@ def get_proactive_service_from_state(
         )
         return audio_store.put(audio_bytes, mime_type=provider.mime_type)
 
+    chars_override = getattr(state, "characters_dir", None)
+    resolved_chars_dir = (
+        Path(chars_override) if chars_override is not None else resolve_characters_dir()
+    )
+    grace_seconds = float(getattr(state, "proactive_inactivity_startup_grace_seconds", 90.0))
+
+    override_caller = getattr(state, "proactive_llm_caller", None)
+    llm_transport: httpx.AsyncBaseTransport | None = getattr(
+        state,
+        "gemini_llm_transport",
+        getattr(state, "gemini_probe_transport", None),
+    )
+    custom_router = getattr(state, "ai_router", None)
+    proactive_llm_caller: FastJsonLlmCaller | None
+    if callable(override_caller):
+        proactive_llm_caller = override_caller
+    elif (custom_router is None and llm_transport is None) or bool(
+        getattr(state, "enable_pr100_llm_hooks", False)
+    ):
+        active_store = getattr(state, "credential_store", None)
+        resolved_store: CredentialStore = (
+            active_store if active_store is not None else OSKeyringCredentialStore()
+        )
+        resolve_dns = bool(getattr(state, "resolve_provider_dns", True))
+
+        async def _call_proactive_llm(
+            system_prompt: str,
+            user_prompt: str,
+        ) -> dict[str, Any] | None:
+            client = getattr(state, "provider_http_client", None)
+            http_client = (
+                client if isinstance(client, httpx.AsyncClient) and not client.is_closed else None
+            )
+            return await invoke_fast_json_llm(
+                resolved_db,
+                resolved_store,
+                system_prompt,
+                user_prompt,
+                http_client=http_client,
+                transport=llm_transport,
+                resolve_dns=resolve_dns,
+                max_tokens=320,
+                timeout_seconds=8.0,
+            )
+
+        proactive_llm_caller = _call_proactive_llm
+    else:
+        proactive_llm_caller = None
+
+    contextual_generator = (
+        ContextualProactiveGenerator(llm_caller=proactive_llm_caller)
+        if proactive_llm_caller is not None
+        else None
+    )
+
     existing = getattr(state, "proactive_service", None)
     if isinstance(existing, ProactiveService) and existing._db_manager is resolved_db:
         if resolved_hub is not None and existing._session_hub is not resolved_hub:
             existing.set_session_hub(resolved_hub)
         if existing._tts_synthesizer is None:
             existing.set_tts_synthesizer(_synthesize_proactive_tts)
+        if existing._characters_dir is None:
+            existing.set_characters_dir(resolved_chars_dir)
+        if hasattr(state, "proactive_inactivity_startup_grace_seconds"):
+            existing.set_inactivity_startup_grace_seconds(grace_seconds)
+        if callable(override_caller) or (
+            existing._contextual_generator is None and contextual_generator is not None
+        ):
+            existing.set_contextual_generator(contextual_generator)
         return existing
 
     service = ProactiveService(
         db_manager=resolved_db,
         session_hub=resolved_hub,
         tts_synthesizer=_synthesize_proactive_tts,
+        contextual_generator=contextual_generator,
+        characters_dir=resolved_chars_dir,
+        inactivity_startup_grace_seconds=grace_seconds,
     )
     state.proactive_service = service
     return service
@@ -402,6 +481,122 @@ async def build_orchestrator_from_state(
         recent_assistant_utterances = {}
         state.recent_assistant_utterances = recent_assistant_utterances
 
+    background_tasks = getattr(state, "background_tasks", None)
+    if not isinstance(background_tasks, set):
+        background_tasks = set()
+        state.background_tasks = background_tasks
+
+    override_salience = getattr(state, "salience_llm_caller", None)
+    salience_llm_caller: FastJsonLlmCaller | None
+    if callable(override_salience):
+        salience_llm_caller = override_salience
+    elif (custom_router is None and llm_transport is None) or bool(
+        getattr(state, "enable_pr100_llm_hooks", False)
+    ):
+
+        async def _call_salience_llm(
+            system_prompt: str,
+            user_prompt: str,
+        ) -> dict[str, Any] | None:
+            return await invoke_fast_json_llm(
+                resolved_db,
+                resolved_store,
+                system_prompt,
+                user_prompt,
+                http_client=provider_http_client,
+                transport=llm_transport,
+                resolve_dns=resolve_dns,
+                max_tokens=320,
+                timeout_seconds=8.0,
+            )
+
+        salience_llm_caller = _call_salience_llm
+    else:
+        salience_llm_caller = None
+
+    salience_runner = None
+    if salience_llm_caller is not None:
+        extractor = SelectiveSalienceMemoryExtractor(llm_caller=salience_llm_caller)
+
+        async def _salience_runner(
+            char_id: str,
+            user_text: str,
+            msg_ids: tuple[str, str],
+        ) -> None:
+            since_iso = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+            async with resolved_db.get_connection() as conn:
+                await ensure_db_migrated(resolved_db, conn)
+                rel = await RelationshipProfileRepository(conn).get(char_id)
+                if rel is not None and not rel.memory_enabled:
+                    return
+                mem_repo = MemoryRepository(conn)
+                recent_writes = await mem_repo.count_recent_automation_writes(char_id, since_iso)
+                if recent_writes >= SALIENCE_MAX_AUTO_WRITES_PER_HOUR:
+                    return
+                existing_mems = await mem_repo.list_by_character(
+                    char_id,
+                    status="active",
+                    limit=15,
+                )
+
+            candidates = await extractor.extract_salient(
+                character_id=char_id,
+                user_text=user_text,
+                existing_memories=existing_mems,
+                source_message_ids=msg_ids,
+            )
+            if candidates:
+                store_res = await memory_service.store_salient_candidates(
+                    character_id=char_id,
+                    user_text=user_text,
+                    candidates=candidates,
+                )
+                mutated = (
+                    store_res.created_count
+                    + store_res.deduplicated_count
+                    + store_res.superseded_count
+                    + store_res.conflict_count
+                )
+                if mutated > 0:
+                    try:
+                        active_ids = await session_hub.list_active_conversation_ids()
+                        if active_ids:
+                            placeholders = ", ".join("?" for _ in active_ids)
+                            conv_char_map: dict[str, str] = {}
+                            async with resolved_db.get_connection() as conn:
+                                cursor = await conn.execute(
+                                    f"SELECT id, character_id FROM conversations WHERE id IN ({placeholders});",
+                                    tuple(active_ids),
+                                )
+                                rows = await cursor.fetchall()
+                                for row in rows:
+                                    conv_char_map[str(row["id"])] = str(row["character_id"])
+                            for conv_id in active_ids:
+                                mapped_char = conv_char_map.get(conv_id)
+                                if mapped_char == char_id or (
+                                    mapped_char is None and char_id == "miku_nakano"
+                                ):
+                                    await session_hub.broadcast(
+                                        conv_id,
+                                        EventEnvelope.create(
+                                            event_type=EventType.MEMORY_UPDATED,
+                                            conversation_id=conv_id,
+                                            payload={
+                                                "character_id": char_id,
+                                                "created_count": store_res.created_count,
+                                            },
+                                        ),
+                                    )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        logging.getLogger("project_aic.orchestrator_deps").debug(
+                            "Non-fatal memory.updated broadcast failure",
+                            exc_info=True,
+                        )
+
+        salience_runner = _salience_runner
+
     return ConversationOrchestrator(
         db_manager=resolved_db,
         ai_router=ai_router,
@@ -420,6 +615,8 @@ async def build_orchestrator_from_state(
         audio_enhancer=enhance_wav_for_stt,
         recent_assistant_utterances=recent_assistant_utterances,
         self_echo_checker=is_likely_assistant_self_echo,
+        salience_runner=salience_runner,
+        background_tasks=background_tasks,
         lane_resolver=lambda prov, mid, extra, p_text, ctx: resolve_llm_execution_plan(
             provider=prov,
             model_id=mid,

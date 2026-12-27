@@ -468,8 +468,8 @@ class TestProactiveServiceAndWebSocketDelivery:
                 ProactiveEventRecord(
                     id="ev-earlier",
                     character_id="miku_nakano",
-                    trigger_type="reminder",
-                    dedupe_key="rem-earlier",
+                    trigger_type="inactivity",
+                    dedupe_key="inactivity-earlier",
                     decision="delivered",
                     reason_code="allowed",
                     created_at="2026-12-09T11:00:00+00:00",
@@ -633,12 +633,17 @@ class TestProactiveSchedulerLifecycleAndFaultIsolation:
             character_id: str = "miku_nakano",
             *,
             now: datetime | None = None,
+            respect_startup_grace: bool | None = None,
         ) -> EvaluateTriggersResult:
             nonlocal attempts
             attempts += 1
             if attempts == 1:
                 raise RuntimeError("Simulated transient tick failure")
-            return await original_eval(character_id, now=now)
+            return await original_eval(
+                character_id,
+                now=now,
+                respect_startup_grace=respect_startup_grace,
+            )
 
         service.evaluate_due_triggers = flaky_eval  # type: ignore[method-assign]
 

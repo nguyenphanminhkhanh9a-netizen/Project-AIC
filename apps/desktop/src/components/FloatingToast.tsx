@@ -25,6 +25,7 @@ export interface FloatingToastInput {
   subtitle?: string;
   durationMs?: number;
   action?: FloatingToastAction;
+  onClick?: () => void;
   onDismiss?: () => void;
 }
 
@@ -105,6 +106,7 @@ interface FloatingToastCardProps {
   subtitle?: string;
   durationMs: number;
   action?: FloatingToastAction;
+  onClick?: () => void;
   onDismiss: () => void;
 }
 
@@ -114,6 +116,7 @@ const FloatingToastCard: React.FC<FloatingToastCardProps> = ({
   subtitle,
   durationMs,
   action,
+  onClick,
   onDismiss,
 }) => {
   const [paused, setPaused] = useState(false);
@@ -131,12 +134,33 @@ const FloatingToastCard: React.FC<FloatingToastCardProps> = ({
   }, [paused, durationMs, onDismiss]);
 
   const isError = variant === 'error';
+  const isClickable = Boolean(onClick);
 
   return (
     <div
-      className={`floating-toast floating-toast--${variant}`}
+      className={`floating-toast floating-toast--${variant}${isClickable ? ' floating-toast--clickable' : ''}`}
       role={isError ? 'alert' : 'status'}
       aria-live={isError ? 'assertive' : 'polite'}
+      tabIndex={isClickable ? 0 : undefined}
+      onClick={
+        onClick
+          ? () => {
+              onClick();
+              onDismiss();
+            }
+          : undefined
+      }
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+                onDismiss();
+              }
+            }
+          : undefined
+      }
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
@@ -157,7 +181,8 @@ const FloatingToastCard: React.FC<FloatingToastCardProps> = ({
               type="button"
               className="floating-toast-action-btn"
               disabled={action.disabled}
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
                 void action.onClick();
               }}
             >
@@ -170,7 +195,10 @@ const FloatingToastCard: React.FC<FloatingToastCardProps> = ({
             type="button"
             className="floating-toast-close"
             aria-label="Đóng thông báo"
-            onClick={onDismiss}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss();
+            }}
           >
             <IconX size={13} />
           </button>
@@ -196,6 +224,7 @@ export const ToastViewport: React.FC = () => {
           subtitle={toast.subtitle}
           durationMs={toast.durationMs}
           action={toast.action}
+          onClick={toast.onClick}
           onDismiss={() => ctx.dismissToast(toast.id)}
         />
       ))}
@@ -210,6 +239,7 @@ export interface FloatingToastBannerProps {
   subtitle?: string;
   durationMs?: number;
   action?: FloatingToastAction;
+  onClick?: () => void;
   onDismiss: () => void;
 }
 
@@ -225,12 +255,16 @@ export const FloatingToastBanner: React.FC<FloatingToastBannerProps> = ({
   subtitle,
   durationMs,
   action,
+  onClick,
   onDismiss,
 }) => {
   const ctx = useToast();
   const resolvedDuration = durationMs ?? defaultToastDurationMs(variant);
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
+  const onClickRef = useRef(onClick);
+  onClickRef.current = onClick;
+  const hasOnClick = Boolean(onClick);
   const actionRef = useRef(action);
   actionRef.current = action;
   const actionKey = action
@@ -259,6 +293,7 @@ export const FloatingToastBanner: React.FC<FloatingToastBannerProps> = ({
       subtitle,
       durationMs: resolvedDuration,
       action: stableAction,
+      onClick: hasOnClick ? () => onClickRef.current?.() : undefined,
       onDismiss: () => onDismissRef.current(),
     });
     return () => {
@@ -273,6 +308,7 @@ export const FloatingToastBanner: React.FC<FloatingToastBannerProps> = ({
     subtitle,
     resolvedDuration,
     actionKey,
+    hasOnClick,
   ]);
 
   if (ctx) {
@@ -287,6 +323,7 @@ export const FloatingToastBanner: React.FC<FloatingToastBannerProps> = ({
         subtitle={subtitle}
         durationMs={resolvedDuration}
         action={action}
+        onClick={onClick}
         onDismiss={onDismiss}
       />
     </div>

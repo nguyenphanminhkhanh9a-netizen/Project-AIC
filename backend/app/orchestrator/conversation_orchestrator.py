@@ -18,7 +18,7 @@ import contextlib
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -45,6 +45,7 @@ from app.domain.contracts import (
 )
 from app.domain.events import EventEnvelope, EventType
 from app.domain.songbook import SongbookSettings, SongEntry
+from app.memory.salience_extractor import should_run_salience_extraction
 from app.memory.service import MemoryService
 from app.orchestrator.action_registry import (
     ActionExecutionContext,
@@ -192,6 +193,8 @@ class ConversationOrchestrator:
         proactive_service: ProactiveService | None = None,
         action_registry: AppActionRegistry | None = None,
         session_initial_outfits: dict[str, str] | None = None,
+        salience_runner: Callable[[str, str, tuple[str, str]], Awaitable[None]] | None = None,
+        background_tasks: set[asyncio.Task[Any]] | None = None,
     ) -> None:
         self._db_manager = db_manager
         self._ai_router = ai_router
@@ -232,6 +235,10 @@ class ConversationOrchestrator:
         )
         self._session_initial_outfits: dict[str, str] = (
             session_initial_outfits if session_initial_outfits is not None else {}
+        )
+        self._salience_runner = salience_runner
+        self._background_tasks: set[asyncio.Task[Any]] = (
+            background_tasks if background_tasks is not None else set()
         )
 
     def _record_recent_assistant_utterance(self, conversation_id: str, text: str) -> None:
@@ -1274,6 +1281,29 @@ class ConversationOrchestrator:
                 },
             ),
         )
+
+        if (
+            self._salience_runner is not None
+            and should_run_salience_extraction(clean_text)
+        ):
+            runner = self._salience_runner
+            msg_pair = (user_message_id, assistant_message_id)
+
+            async def _run_salience_bg() -> None:
+                try:
+                    await runner(character_id, clean_text, msg_pair)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.warning(
+                        "Background salience extraction failed for character=%s",
+                        character_id,
+                        exc_info=True,
+                    )
+
+            salience_task = asyncio.create_task(_run_salience_bg())
+            self._background_tasks.add(salience_task)
+            salience_task.add_done_callback(self._background_tasks.discard)
 
         return TurnExecutionOutcome(
             conversation_id=conversation_id,

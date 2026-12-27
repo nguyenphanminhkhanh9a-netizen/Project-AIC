@@ -16,16 +16,22 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import app.core.config as app_config
 from app.memory.extractor import (
+    ExtractedMemory,
     MemoryExtractor,
     RuleBasedMemoryExtractor,
     normalize_memory_content,
     normalize_memory_key,
+)
+from app.memory.salience_extractor import (
+    SALIENCE_MAX_AUTO_WRITES_PER_HOUR,
+    SALIENCE_MIN_CONFIDENCE,
+    SALIENCE_MIN_IMPORTANCE,
 )
 from app.memory.sensitivity_filter import SensitivityFilter, SensitivityViolationError
 from app.storage.database import DatabaseManager
@@ -171,6 +177,416 @@ class MemoryService:
                 limit=top_k,
             )
 
+    async def _persist_candidates_in_tx(
+        self,
+        *,
+        character_id: str,
+        user_text: str,
+        candidates: Sequence[ExtractedMemory],
+        profile: RelationshipProfileRecord,
+        mem_repo: MemoryRepository,
+        log_repo: MemoryChangeLogRepository,
+        forbidden_tokens: tuple[str, ...],
+        now_iso: str,
+        update_preferred_topics: bool = True,
+        max_new_creations: int | None = None,
+    ) -> TurnMemoryProcessResult:
+        """Persist validated memory candidates inside an active SQLite transaction."""
+        extracted_count = len(candidates)
+        created_count = 0
+        deduplicated_count = 0
+        superseded_count = 0
+        conflict_count = 0
+        low_confidence_count = 0
+        rejected_sensitive_count = 0
+        skipped_user_precedence_count = 0
+        new_creations_used = 0
+
+        def _can_create_new() -> bool:
+            return max_new_creations is None or new_creations_used < max_new_creations
+
+        for candidate in candidates:
+            check = self._sensitivity_filter.check_turn_input_output(
+                user_text,
+                candidate.content,
+                extra_forbidden_tokens=forbidden_tokens,
+            )
+            if not check.allowed:
+                rejected_sensitive_count += 1
+                logger.info(
+                    "Rejected sensitive memory candidate for character=%s category=%s code=%s",
+                    character_id,
+                    check.matched_category,
+                    check.reason_code,
+                )
+                continue
+
+            if update_preferred_topics and candidate.topic:
+                topic_check = self._sensitivity_filter.check_text(
+                    candidate.topic,
+                    extra_forbidden_tokens=forbidden_tokens,
+                )
+                if topic_check.allowed:
+                    profile.preferred_topics_json = _append_preferred_topic(
+                        profile.preferred_topics_json,
+                        candidate.topic,
+                    )
+
+            if await mem_repo.has_user_owned_key(character_id, candidate.memory_key):
+                skipped_user_precedence_count += 1
+                continue
+
+            existing_all = await mem_repo.list_by_key(character_id, candidate.memory_key)
+            eligible = [
+                row for row in existing_all if row.status in ("active", "low_confidence")
+            ]
+            eligible.sort(key=lambda row: 0 if row.status == "active" else 1)
+
+            cand_norm = normalize_memory_content(candidate.content)
+            matching = next(
+                (
+                    row
+                    for row in eligible
+                    if normalize_memory_content(row.content) == cand_norm
+                ),
+                None,
+            )
+
+            if matching is not None:
+                prev_snap = matching.to_snapshot_dict()
+                merged_sources = list(
+                    dict.fromkeys(
+                        [*matching.source_message_ids_json, *candidate.source_message_ids]
+                    )
+                )
+                new_conf = min(1.0, matching.confidence + DEDUP_CONFIDENCE_BOOST)
+                new_imp = max(matching.importance, candidate.importance)
+                new_status = matching.status
+
+                if (
+                    matching.status == "low_confidence"
+                    and new_conf >= ACTIVE_CONFIDENCE_THRESHOLD
+                ):
+                    other_active = [
+                        row
+                        for row in eligible
+                        if row.status == "active" and row.id != matching.id
+                    ]
+                    if not other_active:
+                        new_status = "active"
+                    elif new_conf >= SUPERSEDE_CONFIDENCE_THRESHOLD:
+                        for oa in other_active:
+                            oa_prev = oa.to_snapshot_dict()
+                            oa.status = "superseded"
+                            oa.version += 1
+                            oa.updated_by = "automation"
+                            oa.change_reason = f"superseded_by:{matching.id}"
+                            oa.updated_at = now_iso
+                            saved_oa = await mem_repo.update(oa, commit=False)
+                            await log_repo.append(
+                                MemoryChangeLogRecord(
+                                    log_id=str(uuid4()),
+                                    memory_id=oa.id,
+                                    action="supersede",
+                                    actor="automation",
+                                    version=oa.version,
+                                    reason=oa.change_reason,
+                                    previous_snapshot_json=oa_prev,
+                                    new_snapshot_json=(saved_oa or oa).to_snapshot_dict(),
+                                    created_at=now_iso,
+                                ),
+                                commit=False,
+                            )
+                            superseded_count += 1
+                        new_status = "active"
+                    else:
+                        new_status = "conflict"
+
+                matching.source_message_ids_json = merged_sources
+                matching.confidence = new_conf
+                matching.importance = new_imp
+                matching.status = new_status
+                matching.version += 1
+                matching.updated_by = "automation"
+                matching.change_reason = "deduplicated_reinforcement"
+                matching.updated_at = now_iso
+
+                saved_match = await mem_repo.update(matching, commit=False)
+                await log_repo.append(
+                    MemoryChangeLogRecord(
+                        log_id=str(uuid4()),
+                        memory_id=matching.id,
+                        action="update",
+                        actor="automation",
+                        version=matching.version,
+                        reason="deduplicated_reinforcement",
+                        previous_snapshot_json=prev_snap,
+                        new_snapshot_json=(saved_match or matching).to_snapshot_dict(),
+                        created_at=now_iso,
+                    ),
+                    commit=False,
+                )
+                deduplicated_count += 1
+
+            elif eligible:
+                if not _can_create_new():
+                    continue
+                if candidate.confidence < ACTIVE_CONFIDENCE_THRESHOLD:
+                    low_rec = MemoryRecord(
+                        id=str(uuid4()),
+                        character_id=character_id,
+                        memory_type=candidate.memory_type,
+                        memory_key=candidate.memory_key,
+                        content=candidate.content,
+                        source_message_ids_json=list(candidate.source_message_ids),
+                        confidence=candidate.confidence,
+                        importance=candidate.importance,
+                        status="low_confidence",
+                        sensitivity="non_sensitive",
+                        version=1,
+                        updated_by="automation",
+                        change_reason=candidate.change_reason,
+                        created_at=now_iso,
+                        updated_at=now_iso,
+                    )
+                    await mem_repo.create(low_rec, commit=False)
+                    await log_repo.append(
+                        MemoryChangeLogRecord(
+                            log_id=str(uuid4()),
+                            memory_id=low_rec.id,
+                            action="create",
+                            actor="automation",
+                            version=1,
+                            reason=low_rec.change_reason,
+                            previous_snapshot_json=None,
+                            new_snapshot_json=low_rec.to_snapshot_dict(),
+                            created_at=now_iso,
+                        ),
+                        commit=False,
+                    )
+                    low_confidence_count += 1
+                    new_creations_used += 1
+
+                elif candidate.confidence >= SUPERSEDE_CONFIDENCE_THRESHOLD:
+                    new_id = str(uuid4())
+                    for oa in [row for row in eligible if row.status == "active"]:
+                        oa_prev = oa.to_snapshot_dict()
+                        oa.status = "superseded"
+                        oa.version += 1
+                        oa.updated_by = "automation"
+                        oa.change_reason = f"superseded_by:{new_id}"
+                        oa.updated_at = now_iso
+                        saved_oa = await mem_repo.update(oa, commit=False)
+                        await log_repo.append(
+                            MemoryChangeLogRecord(
+                                log_id=str(uuid4()),
+                                memory_id=oa.id,
+                                action="supersede",
+                                actor="automation",
+                                version=oa.version,
+                                reason=oa.change_reason,
+                                previous_snapshot_json=oa_prev,
+                                new_snapshot_json=(saved_oa or oa).to_snapshot_dict(),
+                                created_at=now_iso,
+                            ),
+                            commit=False,
+                        )
+                        superseded_count += 1
+
+                    new_rec = MemoryRecord(
+                        id=new_id,
+                        character_id=character_id,
+                        memory_type=candidate.memory_type,
+                        memory_key=candidate.memory_key,
+                        content=candidate.content,
+                        source_message_ids_json=list(candidate.source_message_ids),
+                        confidence=candidate.confidence,
+                        importance=candidate.importance,
+                        status="active",
+                        sensitivity="non_sensitive",
+                        version=1,
+                        updated_by="automation",
+                        change_reason=candidate.change_reason,
+                        created_at=now_iso,
+                        updated_at=now_iso,
+                    )
+                    await mem_repo.create(new_rec, commit=False)
+                    await log_repo.append(
+                        MemoryChangeLogRecord(
+                            log_id=str(uuid4()),
+                            memory_id=new_rec.id,
+                            action="create",
+                            actor="automation",
+                            version=1,
+                            reason=new_rec.change_reason,
+                            previous_snapshot_json=None,
+                            new_snapshot_json=new_rec.to_snapshot_dict(),
+                            created_at=now_iso,
+                        ),
+                        commit=False,
+                    )
+                    created_count += 1
+                    new_creations_used += 1
+
+                else:
+                    conflict_rec = MemoryRecord(
+                        id=str(uuid4()),
+                        character_id=character_id,
+                        memory_type=candidate.memory_type,
+                        memory_key=candidate.memory_key,
+                        content=candidate.content,
+                        source_message_ids_json=list(candidate.source_message_ids),
+                        confidence=candidate.confidence,
+                        importance=candidate.importance,
+                        status="conflict",
+                        sensitivity="non_sensitive",
+                        version=1,
+                        updated_by="automation",
+                        change_reason="conflict_ambiguous_confidence",
+                        created_at=now_iso,
+                        updated_at=now_iso,
+                    )
+                    await mem_repo.create(conflict_rec, commit=False)
+                    await log_repo.append(
+                        MemoryChangeLogRecord(
+                            log_id=str(uuid4()),
+                            memory_id=conflict_rec.id,
+                            action="create",
+                            actor="automation",
+                            version=1,
+                            reason="conflict_ambiguous_confidence",
+                            previous_snapshot_json=None,
+                            new_snapshot_json=conflict_rec.to_snapshot_dict(),
+                            created_at=now_iso,
+                        ),
+                        commit=False,
+                    )
+                    conflict_count += 1
+                    new_creations_used += 1
+
+            else:
+                if not _can_create_new():
+                    continue
+                init_status = (
+                    "active"
+                    if candidate.confidence >= ACTIVE_CONFIDENCE_THRESHOLD
+                    else "low_confidence"
+                )
+                new_rec = MemoryRecord(
+                    id=str(uuid4()),
+                    character_id=character_id,
+                    memory_type=candidate.memory_type,
+                    memory_key=candidate.memory_key,
+                    content=candidate.content,
+                    source_message_ids_json=list(candidate.source_message_ids),
+                    confidence=candidate.confidence,
+                    importance=candidate.importance,
+                    status=init_status,
+                    sensitivity="non_sensitive",
+                    version=1,
+                    updated_by="automation",
+                    change_reason=candidate.change_reason,
+                    created_at=now_iso,
+                    updated_at=now_iso,
+                )
+                await mem_repo.create(new_rec, commit=False)
+                await log_repo.append(
+                    MemoryChangeLogRecord(
+                        log_id=str(uuid4()),
+                        memory_id=new_rec.id,
+                        action="create",
+                        actor="automation",
+                        version=1,
+                        reason=new_rec.change_reason,
+                        previous_snapshot_json=None,
+                        new_snapshot_json=new_rec.to_snapshot_dict(),
+                        created_at=now_iso,
+                    ),
+                    commit=False,
+                )
+                if init_status == "active":
+                    created_count += 1
+                else:
+                    low_confidence_count += 1
+                new_creations_used += 1
+
+        return TurnMemoryProcessResult(
+            memory_enabled=True,
+            extracted_count=extracted_count,
+            created_count=created_count,
+            deduplicated_count=deduplicated_count,
+            superseded_count=superseded_count,
+            conflict_count=conflict_count,
+            low_confidence_count=low_confidence_count,
+            rejected_sensitive_count=rejected_sensitive_count,
+            skipped_user_precedence_count=skipped_user_precedence_count,
+            bond_level=profile.bond_level,
+            bond_xp=profile.bond_xp,
+            total_turns=profile.total_turns,
+        )
+
+    async def store_salient_candidates(
+        self,
+        *,
+        character_id: str,
+        user_text: str,
+        candidates: Sequence[ExtractedMemory],
+        max_per_hour: int = SALIENCE_MAX_AUTO_WRITES_PER_HOUR,
+    ) -> TurnMemoryProcessResult:
+        """Silently persist background salience-extracted memories without advancing bond XP."""
+        if not candidates:
+            return TurnMemoryProcessResult(memory_enabled=True)
+
+        forbidden_tokens = self._resolve_forbidden_tokens()
+        eligible_candidates = [
+            c
+            for c in candidates
+            if c.importance >= SALIENCE_MIN_IMPORTANCE
+            and c.confidence >= SALIENCE_MIN_CONFIDENCE
+        ]
+        if not eligible_candidates:
+            return TurnMemoryProcessResult(memory_enabled=True)
+
+        async with (
+            self._get_lock(character_id),
+            self._db_manager.transaction() as conn,
+        ):
+            await run_migrations(conn)
+            prof_repo = RelationshipProfileRepository(conn)
+            mem_repo = MemoryRepository(conn)
+            log_repo = MemoryChangeLogRepository(conn)
+
+            profile = await prof_repo.get_or_create_default(character_id, commit=False)
+            if not profile.memory_enabled:
+                return TurnMemoryProcessResult(
+                    memory_enabled=False,
+                    bond_level=profile.bond_level,
+                    bond_xp=profile.bond_xp,
+                    total_turns=profile.total_turns,
+                )
+
+            now_dt = datetime.now(UTC)
+            now_iso = now_dt.isoformat()
+            since_iso = (now_dt - timedelta(hours=1)).isoformat()
+            recent_writes = await mem_repo.count_recent_automation_writes(
+                character_id,
+                since_iso,
+            )
+            remaining_creates = max(0, max_per_hour - recent_writes)
+
+            return await self._persist_candidates_in_tx(
+                character_id=character_id,
+                user_text=user_text,
+                candidates=eligible_candidates,
+                profile=profile,
+                mem_repo=mem_repo,
+                log_repo=log_repo,
+                forbidden_tokens=forbidden_tokens,
+                now_iso=now_iso,
+                update_preferred_topics=False,
+                max_new_creations=remaining_creates,
+            )
+
     async def process_turn(
         self,
         *,
@@ -213,330 +629,24 @@ class MemoryService:
                 source_message_ids=source_message_ids,
             )
 
-            extracted_count = len(candidates)
-            created_count = 0
-            deduplicated_count = 0
-            superseded_count = 0
-            conflict_count = 0
-            low_confidence_count = 0
-            rejected_sensitive_count = 0
-            skipped_user_precedence_count = 0
-
-            for candidate in candidates:
-                check = self._sensitivity_filter.check_turn_input_output(
-                    user_text,
-                    candidate.content,
-                    extra_forbidden_tokens=forbidden_tokens,
-                )
-                if not check.allowed:
-                    rejected_sensitive_count += 1
-                    logger.info(
-                        "Rejected sensitive memory candidate for character=%s category=%s code=%s",
-                        character_id,
-                        check.matched_category,
-                        check.reason_code,
-                    )
-                    continue
-
-                if candidate.topic:
-                    topic_check = self._sensitivity_filter.check_text(
-                        candidate.topic,
-                        extra_forbidden_tokens=forbidden_tokens,
-                    )
-                    if topic_check.allowed:
-                        profile.preferred_topics_json = _append_preferred_topic(
-                            profile.preferred_topics_json,
-                            candidate.topic,
-                        )
-
-                if await mem_repo.has_user_owned_key(character_id, candidate.memory_key):
-                    skipped_user_precedence_count += 1
-                    continue
-
-                existing_all = await mem_repo.list_by_key(character_id, candidate.memory_key)
-                eligible = [
-                    row for row in existing_all if row.status in ("active", "low_confidence")
-                ]
-                eligible.sort(key=lambda row: 0 if row.status == "active" else 1)
-
-                cand_norm = normalize_memory_content(candidate.content)
-                matching = next(
-                    (
-                        row
-                        for row in eligible
-                        if normalize_memory_content(row.content) == cand_norm
-                    ),
-                    None,
-                )
-
-                if matching is not None:
-                    prev_snap = matching.to_snapshot_dict()
-                    merged_sources = list(
-                        dict.fromkeys(
-                            [*matching.source_message_ids_json, *candidate.source_message_ids]
-                        )
-                    )
-                    new_conf = min(1.0, matching.confidence + DEDUP_CONFIDENCE_BOOST)
-                    new_imp = max(matching.importance, candidate.importance)
-                    new_status = matching.status
-
-                    if (
-                        matching.status == "low_confidence"
-                        and new_conf >= ACTIVE_CONFIDENCE_THRESHOLD
-                    ):
-                        other_active = [
-                            row
-                            for row in eligible
-                            if row.status == "active" and row.id != matching.id
-                        ]
-                        if not other_active:
-                            new_status = "active"
-                        elif new_conf >= SUPERSEDE_CONFIDENCE_THRESHOLD:
-                            for oa in other_active:
-                                oa_prev = oa.to_snapshot_dict()
-                                oa.status = "superseded"
-                                oa.version += 1
-                                oa.updated_by = "automation"
-                                oa.change_reason = f"superseded_by:{matching.id}"
-                                oa.updated_at = now_iso
-                                saved_oa = await mem_repo.update(oa, commit=False)
-                                await log_repo.append(
-                                    MemoryChangeLogRecord(
-                                        log_id=str(uuid4()),
-                                        memory_id=oa.id,
-                                        action="supersede",
-                                        actor="automation",
-                                        version=oa.version,
-                                        reason=oa.change_reason,
-                                        previous_snapshot_json=oa_prev,
-                                        new_snapshot_json=(saved_oa or oa).to_snapshot_dict(),
-                                        created_at=now_iso,
-                                    ),
-                                    commit=False,
-                                )
-                                superseded_count += 1
-                            new_status = "active"
-                        else:
-                            new_status = "conflict"
-
-                    matching.source_message_ids_json = merged_sources
-                    matching.confidence = new_conf
-                    matching.importance = new_imp
-                    matching.status = new_status
-                    matching.version += 1
-                    matching.updated_by = "automation"
-                    matching.change_reason = "deduplicated_reinforcement"
-                    matching.updated_at = now_iso
-
-                    saved_match = await mem_repo.update(matching, commit=False)
-                    await log_repo.append(
-                        MemoryChangeLogRecord(
-                            log_id=str(uuid4()),
-                            memory_id=matching.id,
-                            action="update",
-                            actor="automation",
-                            version=matching.version,
-                            reason="deduplicated_reinforcement",
-                            previous_snapshot_json=prev_snap,
-                            new_snapshot_json=(saved_match or matching).to_snapshot_dict(),
-                            created_at=now_iso,
-                        ),
-                        commit=False,
-                    )
-                    deduplicated_count += 1
-
-                elif eligible:
-                    if candidate.confidence < ACTIVE_CONFIDENCE_THRESHOLD:
-                        low_rec = MemoryRecord(
-                            id=str(uuid4()),
-                            character_id=character_id,
-                            memory_type=candidate.memory_type,
-                            memory_key=candidate.memory_key,
-                            content=candidate.content,
-                            source_message_ids_json=list(candidate.source_message_ids),
-                            confidence=candidate.confidence,
-                            importance=candidate.importance,
-                            status="low_confidence",
-                            sensitivity="non_sensitive",
-                            version=1,
-                            updated_by="automation",
-                            change_reason=candidate.change_reason,
-                            created_at=now_iso,
-                            updated_at=now_iso,
-                        )
-                        await mem_repo.create(low_rec, commit=False)
-                        await log_repo.append(
-                            MemoryChangeLogRecord(
-                                log_id=str(uuid4()),
-                                memory_id=low_rec.id,
-                                action="create",
-                                actor="automation",
-                                version=1,
-                                reason=low_rec.change_reason,
-                                previous_snapshot_json=None,
-                                new_snapshot_json=low_rec.to_snapshot_dict(),
-                                created_at=now_iso,
-                            ),
-                            commit=False,
-                        )
-                        low_confidence_count += 1
-
-                    elif candidate.confidence >= SUPERSEDE_CONFIDENCE_THRESHOLD:
-                        new_id = str(uuid4())
-                        for oa in [row for row in eligible if row.status == "active"]:
-                            oa_prev = oa.to_snapshot_dict()
-                            oa.status = "superseded"
-                            oa.version += 1
-                            oa.updated_by = "automation"
-                            oa.change_reason = f"superseded_by:{new_id}"
-                            oa.updated_at = now_iso
-                            saved_oa = await mem_repo.update(oa, commit=False)
-                            await log_repo.append(
-                                MemoryChangeLogRecord(
-                                    log_id=str(uuid4()),
-                                    memory_id=oa.id,
-                                    action="supersede",
-                                    actor="automation",
-                                    version=oa.version,
-                                    reason=oa.change_reason,
-                                    previous_snapshot_json=oa_prev,
-                                    new_snapshot_json=(saved_oa or oa).to_snapshot_dict(),
-                                    created_at=now_iso,
-                                ),
-                                commit=False,
-                            )
-                            superseded_count += 1
-
-                        new_rec = MemoryRecord(
-                            id=new_id,
-                            character_id=character_id,
-                            memory_type=candidate.memory_type,
-                            memory_key=candidate.memory_key,
-                            content=candidate.content,
-                            source_message_ids_json=list(candidate.source_message_ids),
-                            confidence=candidate.confidence,
-                            importance=candidate.importance,
-                            status="active",
-                            sensitivity="non_sensitive",
-                            version=1,
-                            updated_by="automation",
-                            change_reason=candidate.change_reason,
-                            created_at=now_iso,
-                            updated_at=now_iso,
-                        )
-                        await mem_repo.create(new_rec, commit=False)
-                        await log_repo.append(
-                            MemoryChangeLogRecord(
-                                log_id=str(uuid4()),
-                                memory_id=new_rec.id,
-                                action="create",
-                                actor="automation",
-                                version=1,
-                                reason=new_rec.change_reason,
-                                previous_snapshot_json=None,
-                                new_snapshot_json=new_rec.to_snapshot_dict(),
-                                created_at=now_iso,
-                            ),
-                            commit=False,
-                        )
-                        created_count += 1
-
-                    else:
-                        conflict_rec = MemoryRecord(
-                            id=str(uuid4()),
-                            character_id=character_id,
-                            memory_type=candidate.memory_type,
-                            memory_key=candidate.memory_key,
-                            content=candidate.content,
-                            source_message_ids_json=list(candidate.source_message_ids),
-                            confidence=candidate.confidence,
-                            importance=candidate.importance,
-                            status="conflict",
-                            sensitivity="non_sensitive",
-                            version=1,
-                            updated_by="automation",
-                            change_reason="conflict_ambiguous_confidence",
-                            created_at=now_iso,
-                            updated_at=now_iso,
-                        )
-                        await mem_repo.create(conflict_rec, commit=False)
-                        await log_repo.append(
-                            MemoryChangeLogRecord(
-                                log_id=str(uuid4()),
-                                memory_id=conflict_rec.id,
-                                action="create",
-                                actor="automation",
-                                version=1,
-                                reason="conflict_ambiguous_confidence",
-                                previous_snapshot_json=None,
-                                new_snapshot_json=conflict_rec.to_snapshot_dict(),
-                                created_at=now_iso,
-                            ),
-                            commit=False,
-                        )
-                        conflict_count += 1
-
-                else:
-                    init_status = (
-                        "active"
-                        if candidate.confidence >= ACTIVE_CONFIDENCE_THRESHOLD
-                        else "low_confidence"
-                    )
-                    new_rec = MemoryRecord(
-                        id=str(uuid4()),
-                        character_id=character_id,
-                        memory_type=candidate.memory_type,
-                        memory_key=candidate.memory_key,
-                        content=candidate.content,
-                        source_message_ids_json=list(candidate.source_message_ids),
-                        confidence=candidate.confidence,
-                        importance=candidate.importance,
-                        status=init_status,
-                        sensitivity="non_sensitive",
-                        version=1,
-                        updated_by="automation",
-                        change_reason=candidate.change_reason,
-                        created_at=now_iso,
-                        updated_at=now_iso,
-                    )
-                    await mem_repo.create(new_rec, commit=False)
-                    await log_repo.append(
-                        MemoryChangeLogRecord(
-                            log_id=str(uuid4()),
-                            memory_id=new_rec.id,
-                            action="create",
-                            actor="automation",
-                            version=1,
-                            reason=new_rec.change_reason,
-                            previous_snapshot_json=None,
-                            new_snapshot_json=new_rec.to_snapshot_dict(),
-                            created_at=now_iso,
-                        ),
-                        commit=False,
-                    )
-                    if init_status == "active":
-                        created_count += 1
-                    else:
-                        low_confidence_count += 1
+            result = await self._persist_candidates_in_tx(
+                character_id=character_id,
+                user_text=user_text,
+                candidates=candidates,
+                profile=profile,
+                mem_repo=mem_repo,
+                log_repo=log_repo,
+                forbidden_tokens=forbidden_tokens,
+                now_iso=now_iso,
+                update_preferred_topics=True,
+                max_new_creations=None,
+            )
 
             profile.version += 1
             profile.updated_at = now_iso
             await prof_repo.upsert(profile, commit=False)
 
-            return TurnMemoryProcessResult(
-                memory_enabled=True,
-                extracted_count=extracted_count,
-                created_count=created_count,
-                deduplicated_count=deduplicated_count,
-                superseded_count=superseded_count,
-                conflict_count=conflict_count,
-                low_confidence_count=low_confidence_count,
-                rejected_sensitive_count=rejected_sensitive_count,
-                skipped_user_precedence_count=skipped_user_precedence_count,
-                bond_level=profile.bond_level,
-                bond_xp=profile.bond_xp,
-                total_turns=profile.total_turns,
-            )
+            return result
 
     async def create_manual_memory(
         self,

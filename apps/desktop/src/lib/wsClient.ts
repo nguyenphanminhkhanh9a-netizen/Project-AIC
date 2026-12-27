@@ -26,6 +26,10 @@ export interface SessionWsCallbacks {
   onMusicPlay?: (payload: MusicPlayPayload, envelope: EventEnvelope) => void;
   onMusicStop?: (payload: MusicStopPayload, envelope: EventEnvelope) => void;
   onAppAction?: (payload: AppActionEventPayload, envelope: EventEnvelope) => void;
+  onMemoryUpdated?: (
+    payload: { character_id: string; created_count?: number },
+    envelope: EventEnvelope,
+  ) => void;
   onTtsAudioChunk?: (payload: TtsAudioChunkPayload, envelope: EventEnvelope) => void;
   onTtsAudioCompleted?: (payload: TtsAudioCompletedPayload, envelope: EventEnvelope) => void;
   onTurnCompleted?: (payload: TurnCompletedPayload, envelope: EventEnvelope) => void;
@@ -188,6 +192,12 @@ export class SidecarWsClient {
         case 'app.action':
           this.callbacks.onAppAction?.(
             envelope.payload as unknown as AppActionEventPayload,
+            envelope,
+          );
+          break;
+        case 'memory.updated':
+          this.callbacks.onMemoryUpdated?.(
+            envelope.payload as unknown as { character_id: string; created_count?: number },
             envelope,
           );
           break;

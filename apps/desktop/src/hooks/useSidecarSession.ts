@@ -31,6 +31,7 @@ import type {
   MusicPlayPayload,
   MusicTrigger,
   ProactiveMessagePayload,
+  ProactiveTriggerKind,
   PublicConfigResponse,
   ScenePresetId,
   SidecarConnectionInfo,
@@ -509,6 +510,7 @@ export interface DynamicGreetingPayload {
 export interface UseSidecarSessionOptions {
   enableAudioPlayback?: boolean;
   onAppAction?: (payload: AppActionEventPayload) => void;
+  onMemoryUpdated?: (payload: { character_id: string; created_count?: number }) => void;
   onProactiveDelivered?: (payload: ProactiveMessagePayload) => void;
   getDynamicGreeting?: (characterId: string) => DynamicGreetingPayload | null;
 }
@@ -517,6 +519,7 @@ export interface ToastNoticePayload {
   title: string;
   subtitle?: string;
   variant?: 'info' | 'success' | 'error';
+  onClick?: () => void;
 }
 
 export type ToastNoticeInput = string | ToastNoticePayload;
@@ -637,6 +640,8 @@ export function useSidecarSession(
   const enableAudioPlayback = options.enableAudioPlayback ?? false;
   const onAppActionRef = useRef(options.onAppAction);
   onAppActionRef.current = options.onAppAction;
+  const onMemoryUpdatedRef = useRef(options.onMemoryUpdated);
+  onMemoryUpdatedRef.current = options.onMemoryUpdated;
   const onProactiveDeliveredRef = useRef(options.onProactiveDelivered);
   onProactiveDeliveredRef.current = options.onProactiveDelivered;
   const getDynamicGreetingRef = useRef(options.getDynamicGreeting);
@@ -843,7 +848,9 @@ export function useSidecarSession(
   const isThinkingRef = useRef<boolean>(false);
   const isMicDuckedRef = useRef<boolean>(false);
   const proactiveAudioActiveRef = useRef<boolean>(false);
-  const pendingProactiveAudioRef = useRef<Array<{ turnId: string; audioId: string | null }>>([]);
+  const pendingProactiveAudioRef = useRef<
+    Array<{ turnId: string; audioId: string | null; triggerType: ProactiveTriggerKind }>
+  >([]);
   const proactiveChimeAbortRef = useRef<AbortController | null>(null);
   const proactiveChimeTimerRef = useRef<number | null>(null);
   const drainNextProactiveAudioRef = useRef<() => void>(() => {});
@@ -1202,6 +1209,30 @@ export function useSidecarSession(
       return;
     }
 
+    // PR #100: Gentle check-ins (inactivity / bedtime) skip the alarm chime completely.
+    if (nextItem.triggerType !== 'reminder') {
+      if (nextItem.audioId && apiRef.current) {
+        const queue = ensureAudioQueue();
+        if (queue) {
+          proactiveAudioActiveRef.current = true;
+          musicPlayerRef.current?.setDucked(true);
+          syncMusicDuckedState();
+          queue.enqueue({
+            turnId: nextItem.turnId,
+            chunkIndex: 0,
+            audioId: nextItem.audioId,
+            isFinal: true,
+          });
+          return;
+        }
+      }
+      proactiveAudioActiveRef.current = false;
+      musicPlayerRef.current?.setDucked(isSpeakingAudioRef.current);
+      syncMusicDuckedState();
+      drainNextProactiveAudioRef.current();
+      return;
+    }
+
     proactiveAudioActiveRef.current = true;
     musicPlayerRef.current?.setDucked(true);
     syncMusicDuckedState();
@@ -1402,7 +1433,7 @@ export function useSidecarSession(
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToastNotice(null);
-    }, 3800);
+    }, payload.onClick ? 5000 : 3800);
   }, []);
 
   const clearToastMessage = useCallback(() => {
@@ -1678,20 +1709,23 @@ export function useSidecarSession(
           const intensity = typeof payload.intensity === 'number' ? payload.intensity : 0.65;
           const activeSpeaker = characterRef.current?.display_name ?? characterDisplayName;
 
-          setActiveProactiveNotice({
-            event_id: eventId,
-            character_id:
-              payload.character_id ||
-              characterRef.current?.character_id ||
-              activeCharacterIdRef.current,
-            trigger_type: payload.trigger_type,
-            reminder_id: payload.reminder_id ?? null,
-            reply_ja: replyJa,
-            subtitle_vi: subtitleVi,
-            emotion: nextEmotion,
-            intensity,
-            audio_id: payload.audio_id ?? null,
-          });
+          // PR #100: Only scheduled/manual reminders raise the floating popup banner.
+          if (payload.trigger_type === 'reminder') {
+            setActiveProactiveNotice({
+              event_id: eventId,
+              character_id:
+                payload.character_id ||
+                characterRef.current?.character_id ||
+                activeCharacterIdRef.current,
+              trigger_type: payload.trigger_type,
+              reminder_id: payload.reminder_id ?? null,
+              reply_ja: replyJa,
+              subtitle_vi: subtitleVi,
+              emotion: nextEmotion,
+              intensity,
+              audio_id: payload.audio_id ?? null,
+            });
+          }
           setActiveEmotion(nextEmotion);
           const resolvedAsset = resolveCharacterAssetForEmotion(characterRef.current, nextEmotion);
           if (resolvedAsset) {
@@ -1732,6 +1766,7 @@ export function useSidecarSession(
             pendingProactiveAudioRef.current.push({
               turnId: `proactive-${eventId}`,
               audioId: payload.audio_id ?? null,
+              triggerType: payload.trigger_type,
             });
             if (pendingProactiveAudioRef.current.length > 3) {
               pendingProactiveAudioRef.current = pendingProactiveAudioRef.current.slice(-3);
@@ -1848,6 +1883,9 @@ export function useSidecarSession(
         },
         onAppAction: (payload) => {
           onAppActionRef.current?.(payload);
+        },
+        onMemoryUpdated: (payload) => {
+          onMemoryUpdatedRef.current?.(payload);
         },
         onErrorEvent: (code, message, nonFatal) => {
           if (nonFatal || code === 'tts_unavailable') {

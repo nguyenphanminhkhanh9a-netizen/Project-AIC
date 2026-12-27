@@ -200,6 +200,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         audio_store = getattr(app.state, "audio_store", None)
         if isinstance(audio_store, EphemeralAudioStore):
             audio_store.clear()
+        bg_tasks = getattr(app.state, "background_tasks", None)
+        if isinstance(bg_tasks, set) and bg_tasks:
+            pending = [task for task in list(bg_tasks) if isinstance(task, asyncio.Task)]
+            for task in pending:
+                if not task.done():
+                    task.cancel()
+            if pending:
+                with contextlib.suppress(TimeoutError, Exception):
+                    await asyncio.wait_for(
+                        asyncio.gather(*pending, return_exceptions=True),
+                        timeout=1.0,
+                    )
+            bg_tasks.clear()
         provider_http_client = getattr(app.state, "provider_http_client", None)
         if isinstance(provider_http_client, httpx.AsyncClient) and not provider_http_client.is_closed:
             await provider_http_client.aclose()
@@ -224,6 +237,7 @@ def create_app() -> FastAPI:
     application.state.gemini_probe_transport = None
     application.state.gemini_llm_transport = None
     application.state.audio_store = EphemeralAudioStore()
+    application.state.background_tasks = set()
     application.state.scene_store = SceneStore()
     application.state.auto_warmup_onnx_on_boot = True
     application.state.onnx_warmup_task = None

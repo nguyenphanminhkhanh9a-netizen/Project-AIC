@@ -18,6 +18,7 @@ export interface FloatingLeftDockProps {
   activeScene?: ScenePresetId;
   activeCustomSceneTitle?: string | null;
   activeCustomSceneKind?: CustomSceneKind | null;
+  hasUnreadStageNotice?: boolean;
 }
 
 const SCENE_LABELS: Record<ScenePresetId, string> = {
@@ -41,6 +42,7 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
   activeScene = 'default',
   activeCustomSceneTitle = null,
   activeCustomSceneKind = null,
+  hasUnreadStageNotice = false,
 }) => {
   const drawerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(isOpen);
@@ -199,7 +201,16 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
                   <Icon size={15} />
                 </span>
                 <span className="bh-drawer-item-copy">
-                  <span className="dock-item-label">{label}</span>
+                  <span className="dock-item-label">
+                    {label}
+                    {id === 'stage' && hasUnreadStageNotice && (
+                      <span
+                        className="messenger-reopen-dot"
+                        aria-hidden="true"
+                        data-testid="dock-stage-unread-dot"
+                      />
+                    )}
+                  </span>
                   <span className="bh-drawer-item-sub">{subtitle}</span>
                 </span>
                 <span className="bh-drawer-item-index" aria-hidden="true">{index}</span>

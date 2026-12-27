@@ -561,5 +561,9 @@ async def evaluate_proactive_triggers(
         else (character_id if character_id is not None else "miku_nakano")
     )
     now_dt = body.now if body is not None else None
-    result = await service.evaluate_due_triggers(resolved_character_id, now=now_dt)
+    result = await service.evaluate_due_triggers(
+        resolved_character_id,
+        now=now_dt,
+        respect_startup_grace=False,
+    )
     return _to_evaluate_response(result)

@@ -43,6 +43,7 @@ class EventType(str, Enum):
     MUSIC_PLAY = "music.play"
     MUSIC_STOP = "music.stop"
     APP_ACTION = "app.action"
+    MEMORY_UPDATED = "memory.updated"
     ERROR = "error"
 
 
