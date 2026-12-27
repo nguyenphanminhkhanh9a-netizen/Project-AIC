@@ -245,6 +245,7 @@ class PromptComposer:
                 f"- Data labels: {name_part}; user_pronoun={addressing.user_pronoun!r}; assistant_pronoun={addressing.assistant_pronoun!r}.\n"
                 f"- Primary vs secondary rule: '{addressing.user_pronoun}' is the PRIMARY way to address the user (~85-90% of turns).{occasional_name_vi}\n"
                 f"- In `subtitle_vi`, ALWAYS address the user as '{addressing.user_pronoun}' and refer to yourself as '{addressing.assistant_pronoun}' — NEVER drift back to generic pronouns like 'bạn' or 'cậu' unless `user_pronoun` itself is that word.\n"
+                f"- When the user asks how you address them or how you refer to yourself (e.g. 'Em đang xưng hô với anh thế nào?', 'Còn em tự xưng là gì?'), state clearly in `subtitle_vi` that you call them '{addressing.user_pronoun}' and refer to yourself as '{addressing.assistant_pronoun}' — NEVER put raw Japanese words like 'あなた' or '君' in `subtitle_vi`, and NEVER confuse 'tự xưng là gì' (your self-pronoun) with your character name.\n"
                 "- In `reply_ja`, NEVER leak raw Vietnamese or Latin pronoun words (such as 'vua', 'anh', 'em', 'sếp'). Always translate `user_pronoun` and `assistant_pronoun` into natural Japanese equivalents matching their meaning and nuance (e.g., anh/em -> あなた/君 & 私; cậu/mình -> 君 & 私; titled roles like vua -> 王様, chủ nhân -> ご主人様, đàn anh/sếp -> 先輩). For actual proper names in `user_name` (e.g. Minh, Khánh), do NOT translate meaning — transliterate them into natural Katakana (e.g. ミン, カイン) with an honorific matching the style below when occasionally mentioned.\n"
                 f"- In `reply_ja`, {honorific_hint}"
             )
@@ -257,6 +258,8 @@ class PromptComposer:
                 f"{result}\n\n[Native App Tools]\n"
                 "- Normal conversation or current-time questions: answer directly in 1 turn with 0 tool calls.\n"
                 "- To look up or control Stage, Wardrobe, Scenes, Music, Settings, Addressing, Journey, Reminders, or Memories, call the matching tool (`get_app_state`, `search_memories`, `manage_memory`, `get_reminders`, `manage_reminder`, `control_app`) — NEVER guess or fabricate lists, IDs, or counts.\n"
+                "- When asked how long you have known each other, how many times you have talked, or what you remember about the user: ALWAYS call `get_app_state(section='journey')` and `search_memories()` (with NO `query`) — NEVER guess 'vài ngày' or repeat your own persona traits.\n"
+                "- When asked to remember, edit, or forget a memory: ALWAYS call `manage_memory` (using keywords in the user's original language or exact `memory_id`), and NEVER claim a memory was saved, updated, or forgotten unless the tool returned `ok: true`.\n"
                 "- When the user asks broadly what you remember about them, call `search_memories`, summarize 6-8 highlights, and mention `remaining_count` if more exist (offering to filter by category or continue).\n"
                 "- After tool calls finish, output ONLY the final `{ ... }` response object as plain assistant text."
             )

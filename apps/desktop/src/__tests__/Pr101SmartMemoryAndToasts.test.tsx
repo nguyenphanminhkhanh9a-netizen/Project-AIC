@@ -392,4 +392,104 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
       expect(screen.getByText('14')).toBeInTheDocument();
     });
   });
+
+  it('orders MemoryPanel timeline groups strictly newest-first regardless of importance order', () => {
+    const now = new Date();
+    const makeLocalIso = (daysAgo: number, hour: number, minute: number) => {
+      const d = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() - daysAgo,
+        hour,
+        minute,
+        0,
+      );
+      return d.toISOString();
+    };
+
+    const baseMemory = {
+      character_id: 'miku_nakano',
+      memory_type: 'fact' as const,
+      memory_key: null,
+      confidence: 0.9,
+      sensitivity: 'non_sensitive' as const,
+      status: 'active' as const,
+      source_message_ids: [],
+    };
+
+    // Deliberately out-of-order (simulating backend ORDER BY importance DESC):
+    // tonight -> this_week (high importance) -> today (09:00) -> today (11:30)
+    const memories = [
+      {
+        ...baseMemory,
+        id: 'm-tonight',
+        content: 'Nhớ tối nay pha trà',
+        importance: 0.7,
+        created_at: makeLocalIso(0, 20, 30),
+        updated_at: makeLocalIso(0, 20, 30),
+      },
+      {
+        ...baseMemory,
+        id: 'm-week',
+        content: 'Ôn thi AWS tuần này',
+        importance: 0.95,
+        created_at: makeLocalIso(5, 14, 0),
+        updated_at: makeLocalIso(5, 14, 0),
+      },
+      {
+        ...baseMemory,
+        id: 'm-today-early',
+        content: 'Sáng sớm chạy bộ',
+        importance: 0.5,
+        created_at: makeLocalIso(0, 9, 0),
+        updated_at: makeLocalIso(0, 9, 0),
+      },
+      {
+        ...baseMemory,
+        id: 'm-today-late',
+        content: 'Trưa nay ăn phở',
+        importance: 0.4,
+        created_at: makeLocalIso(0, 11, 30),
+        updated_at: makeLocalIso(0, 11, 30),
+      },
+    ];
+
+    const { container } = render(
+      <MemoryPanel
+        characterName="Nakano Miku"
+        memories={memories}
+        relationshipProfile={null}
+        changelog={[]}
+        statusFilter="active"
+        typeFilter="all"
+        isLoading={false}
+        isSaving={false}
+        errorMessage={null}
+        feedbackMessage={null}
+        onStatusFilterChange={vi.fn()}
+        onTypeFilterChange={vi.fn()}
+        onCreateMemory={vi.fn().mockResolvedValue(true)}
+        onUpdateMemory={vi.fn().mockResolvedValue(true)}
+        onDeleteMemory={vi.fn().mockResolvedValue(true)}
+        onUndoChange={vi.fn().mockResolvedValue(true)}
+        onToggleMemoryEnabled={vi.fn().mockResolvedValue(true)}
+        onExportJson={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    const text = container.textContent ?? '';
+    const idxTonight = text.indexOf('Tối nay');
+    const idxToday = text.indexOf('Hôm nay');
+    const idxThisWeek = text.indexOf('Tuần này');
+    expect(idxTonight).toBeGreaterThan(-1);
+    expect(idxToday).toBeGreaterThan(idxTonight);
+    expect(idxThisWeek).toBeGreaterThan(idxToday);
+
+    // Within Hôm nay, 11:30 must come before 09:00
+    const idxLate = text.indexOf('Trưa nay ăn phở');
+    const idxEarly = text.indexOf('Sáng sớm chạy bộ');
+    expect(idxLate).toBeGreaterThan(-1);
+    expect(idxEarly).toBeGreaterThan(idxLate);
+  });
 });

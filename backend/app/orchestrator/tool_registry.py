@@ -64,7 +64,7 @@ def _resolve_tz(tz_name: str) -> ZoneInfo | Any:
 COMPANION_TOOL_DECLARATIONS: tuple[ToolDeclaration, ...] = (
     ToolDeclaration(
         name="get_app_state",
-        description="Read real app state across Stage, Wardrobe, Scenes, Music, Settings, Addressing, or Journey.",
+        description="Read live app state: 'journey' (companion_days together, total_turns, active_memory_count, preferred_topics), 'scenes' (active background & scene list), 'wardrobe' (current outfit & outfit list), 'addressing' (user_name, user_pronoun, assistant_pronoun), 'settings' (AI model, voice, quiet hours), 'music', 'stage', or 'all'.",
         parameters={
             "type": "object",
             "properties": {
@@ -87,7 +87,7 @@ COMPANION_TOOL_DECLARATIONS: tuple[ToolDeclaration, ...] = (
     ),
     ToolDeclaration(
         name="search_memories",
-        description="Search, filter, and paginate active user memories.",
+        description="List or search active user memories (stored in the user's language). For broad questions like 'what do you remember about me?', OMIT 'query' (never pass the user's pronoun or name as query) so all active memories are returned. When filtering, keep 'query' keywords in the user's original language (never translate into Japanese).",
         parameters={
             "type": "object",
             "properties": {
@@ -105,7 +105,7 @@ COMPANION_TOOL_DECLARATIONS: tuple[ToolDeclaration, ...] = (
     ),
     ToolDeclaration(
         name="manage_memory",
-        description="Create, update, or delete one specific user memory.",
+        description="Create, update, or delete one specific user memory (stored in the user's language). For update/delete, pass exact 'memory_id' or keywords from the user's message in the user's original language in 'query' (never translate 'query' into Japanese).",
         parameters={
             "type": "object",
             "properties": {
@@ -555,6 +555,27 @@ class CompanionToolRuntime(ToolRuntime):
                 return str(found[0]["id"])
         return None
 
+    async def _not_found_with_active_memories(self) -> dict[str, Any]:
+        res = await self._memory_service.search_memories(
+            self._character_id,
+            limit=15,
+            offset=0,
+        )
+        return {
+            "ok": False,
+            "error": "not_found",
+            "hint": "No memory matched that query. Call manage_memory again with exact memory_id from active_memories below, or tell the user no matching memory exists.",
+            "active_memories": [
+                {
+                    "id": str(item["id"]),
+                    "memory_type": str(item["memory_type"]),
+                    "content": str(item["content"])[:120],
+                }
+                for item in (res.get("items") or [])
+                if isinstance(item, dict) and item.get("id")
+            ],
+        }
+
     async def _exec_manage_memory(self, args: dict[str, Any]) -> dict[str, Any]:
         op = str(args.get("operation") or "").strip().lower()
         if op == "create":
@@ -605,7 +626,7 @@ class CompanionToolRuntime(ToolRuntime):
         if op == "update":
             target_id = await self._resolve_memory_target_id(args)
             if target_id is None:
-                return {"ok": False, "error": "not_found"}
+                return await self._not_found_with_active_memories()
             raw_content = args.get("content")
             content_opt = (
                 str(raw_content).strip()
@@ -630,7 +651,7 @@ class CompanionToolRuntime(ToolRuntime):
             except SensitivityViolationError:
                 return {"ok": False, "error": "sensitive_content_blocked"}
             if updated is None:
-                return {"ok": False, "error": "not_found"}
+                return await self._not_found_with_active_memories()
             self.effects.memory_mutated = True
             self.effects.emitted_app_actions.append(
                 {
@@ -656,13 +677,13 @@ class CompanionToolRuntime(ToolRuntime):
             # Strictly require a single specific target (never bulk-delete via chat tool)
             target_id = await self._resolve_memory_target_id(args)
             if target_id is None:
-                return {"ok": False, "error": "not_found"}
+                return await self._not_found_with_active_memories()
             deleted = await self._memory_service.delete_memory(
                 target_id,
                 reason="chat_tool_delete",
             )
             if deleted is None:
-                return {"ok": False, "error": "not_found"}
+                return await self._not_found_with_active_memories()
             self.effects.memory_mutated = True
             self.effects.emitted_app_actions.append(
                 {

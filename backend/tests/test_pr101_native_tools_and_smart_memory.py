@@ -1569,3 +1569,112 @@ def test_post_tool_fallback_preserves_full_tool_result_up_to_limit() -> None:
     )
     oai_huge_section = str(oai_huge_flat[-1]["content"]).split("[Tool Results]\n", 1)[1].split("\n\nReply", 1)[0]
     assert len(oai_huge_section) <= MAX_TOOL_RESULT_CHARS
+
+
+# ---------------------------------------------------------------------------
+# 9. PR #101 Round 5 regression tests (Tooling clarity, recovery, topic & meta-addressing)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_manage_memory_not_found_returns_active_memories_and_respects_pause(
+    tmp_path: Path,
+) -> None:
+    db, memory_service, conv_id = await _seed_db(tmp_path)
+    m_onion = await memory_service.create_manual_memory(
+        character_id="miku_nakano",
+        memory_type="preference",
+        content="Anh không ăn được hành",
+        importance=0.85,
+    )
+    await memory_service.create_manual_memory(
+        character_id="miku_nakano",
+        memory_type="goal",
+        content="Ôn thi AWS",
+        importance=0.9,
+    )
+    runtime = _build_runtime(db, memory_service, conv_id)
+
+    # Translated Japanese query misses, returns active_memories + hint for retry
+    miss = await runtime.execute("manage_memory", {"operation": "delete", "query": "negi"})
+    assert miss["ok"] is False
+    assert miss["error"] == "not_found"
+    assert isinstance(miss.get("hint"), str) and miss["hint"]
+    active_ids = {item["id"] for item in miss["active_memories"]}
+    assert m_onion.id in active_ids
+    assert len(miss["active_memories"]) == 2
+
+    # Retry with exact memory_id deletes it for real
+    deleted = await runtime.execute("manage_memory", {"operation": "delete", "memory_id": m_onion.id})
+    assert deleted["ok"] is True
+    assert deleted["deleted_id"] == m_onion.id
+    remaining = await memory_service.list_memories("miku_nakano", status="active")
+    assert all(r.id != m_onion.id for r in remaining)
+
+    # Paused memory must NOT leak active_memories on not_found
+    await memory_service.set_memory_enabled("miku_nakano", False)
+    paused_miss = await runtime.execute("manage_memory", {"operation": "delete", "query": "missing"})
+    assert paused_miss["ok"] is False
+    assert paused_miss["error"] == "not_found"
+    assert paused_miss["active_memories"] == []
+
+
+def test_prompt_composer_tools_and_addressing_meta_rules_no_json_token() -> None:
+    from app.domain.addressing import UserAddressingProfile
+
+    persona = PromptComposer.load_persona(_repo_characters_dir() / "miku_nakano")
+    addr = UserAddressingProfile(
+        user_name="Khánh",
+        user_pronoun="vua",
+        assistant_pronoun="em",
+        ja_honorific="auto",
+    )
+    prompt = PromptComposer.build_system_instruction(
+        persona,
+        addressing=addr,
+        tools_enabled=True,
+    )
+    assert "json" not in prompt.lower()
+    assert "get_app_state(section='journey')" in prompt
+    assert "search_memories()" in prompt
+    assert "manage_memory" in prompt
+    assert "vua" in prompt
+    assert "em" in prompt
+    assert "あなた" in prompt
+    assert "君" in prompt
+
+
+@pytest.mark.asyncio
+async def test_salience_extractor_rejects_two_char_bare_topic() -> None:
+    from app.memory.salience_extractor import SelectiveSalienceMemoryExtractor
+
+    async def fake_caller(_sys: str, _usr: str) -> dict[str, Any]:
+        return {
+            "memories": [
+                {
+                    "memory_type": "preference",
+                    "memory_key": "food_onion",
+                    "content": "Không ăn được hành",
+                    "topic": "ăn",
+                    "importance": 0.9,
+                    "confidence": 0.9,
+                },
+                {
+                    "memory_type": "goal",
+                    "memory_key": "aws_exam",
+                    "content": "Đang ôn thi chứng chỉ AWS",
+                    "topic": "AWS",
+                    "importance": 0.9,
+                    "confidence": 0.9,
+                },
+            ]
+        }
+
+    extractor = SelectiveSalienceMemoryExtractor(llm_caller=fake_caller)
+    results = await extractor.extract_salient(
+        character_id="miku_nakano",
+        user_text="Mình không ăn được hành và đang ôn thi chứng chỉ AWS.",
+    )
+    by_key = {r.memory_key: r for r in results}
+    assert by_key["food_onion"].topic is None
+    assert by_key["aws_exam"].topic == "AWS"
