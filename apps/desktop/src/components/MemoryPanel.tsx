@@ -120,14 +120,46 @@ function formatChangelogReason(reason: string): string {
       return 'xoá thủ công';
     case 'manual_create':
       return 'thêm thủ công';
+    case 'chat_action_create':
+    case 'chat_tool_create':
+      return 'thêm qua trò chuyện';
+    case 'chat_action_update':
+    case 'chat_tool_update':
+      return 'sửa qua trò chuyện';
+    case 'chat_action_delete':
+    case 'chat_tool_delete':
+      return 'xoá qua trò chuyện';
     case 'auto_extract':
     case 'extracted_from_turn':
+    case 'salience_llm_extracted':
       return 'tự ghi nhớ';
+    case 'user_undo':
+      return 'hoàn tác';
     case 'resolve_conflict':
       return 'giữ ký ức';
     default:
       return reason;
   }
+}
+
+function clipChangelogText(value: string, maxLen: number): string {
+  return value.length > maxLen ? `${value.slice(0, maxLen - 1)}…` : value;
+}
+
+function formatChangelogSnippet(entry: MemoryChangeLogPublic): string | null {
+  const prev =
+    typeof entry.previous_snapshot_json?.content === 'string'
+      ? entry.previous_snapshot_json.content.trim()
+      : '';
+  const next =
+    typeof entry.new_snapshot_json?.content === 'string'
+      ? entry.new_snapshot_json.content.trim()
+      : '';
+  if (entry.action === 'update' && prev && next && prev !== next) {
+    return `“${clipChangelogText(prev, 55)}” → “${clipChangelogText(next, 55)}”`;
+  }
+  const content = next || prev;
+  return content ? `“${clipChangelogText(content, 85)}”` : null;
 }
 
 function formatTimelineTime(iso: string): string {
@@ -764,42 +796,44 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                                   )}
                                 </p>
 
-                                <div className="mem-tl-actions">
-                                  {isConflict ? (
+                                {item.status !== 'deleted' && (
+                                  <div className="mem-tl-actions">
+                                    {isConflict ? (
+                                      <button
+                                        type="button"
+                                        className="bh-text-action bh-text-action--bright"
+                                        disabled={isSaving}
+                                        onClick={() => {
+                                          void onUpdateMemory(item.id, {
+                                            status: 'active',
+                                            reason: 'resolve_conflict',
+                                          });
+                                        }}
+                                      >
+                                        Giữ cái này
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="bh-text-action"
+                                        disabled={isSaving}
+                                        onClick={() => beginEdit(item)}
+                                      >
+                                        Sửa
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
-                                      className="bh-text-action bh-text-action--bright"
+                                      className="bh-text-action bh-text-action--danger"
                                       disabled={isSaving}
                                       onClick={() => {
-                                        void onUpdateMemory(item.id, {
-                                          status: 'active',
-                                          reason: 'resolve_conflict',
-                                        });
+                                        void onDeleteMemory(item.id);
                                       }}
                                     >
-                                      Giữ cái này
+                                      Xoá
                                     </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      className="bh-text-action"
-                                      disabled={isSaving}
-                                      onClick={() => beginEdit(item)}
-                                    >
-                                      Sửa
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="bh-text-action bh-text-action--danger"
-                                    disabled={isSaving || item.status === 'deleted'}
-                                    onClick={() => {
-                                      void onDeleteMemory(item.id);
-                                    }}
-                                  >
-                                    Xoá
-                                  </button>
-                                </div>
+                                  </div>
+                                )}
                               </div>
 
                               <div className="mem-tl-meta">
@@ -895,28 +929,46 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({
                   <p className="mem-muted-copy">Chưa có lịch sử chỉnh sửa ký ức.</p>
                 ) : (
                   <div className="mem-changelog-list">
-                    {changelog.map((entry) => (
-                      <div key={entry.log_id} className="mem-changelog-row">
-                        <div className="mem-changelog-info">
-                          <span className="mem-changelog-action">
-                            {formatChangelogAction(entry.action)} · {formatChangelogActor(entry.actor)}
-                          </span>
-                          <span className="mem-changelog-sub">
-                            {formatChangelogReason(entry.reason)} · {formatTimelineTime(entry.created_at)}
-                          </span>
+                    {changelog.map((entry) => {
+                      const snippet = formatChangelogSnippet(entry);
+                      return (
+                        <div key={entry.log_id} className="mem-changelog-row">
+                          <div className="mem-changelog-info">
+                            <span className="mem-changelog-action">
+                              {formatChangelogAction(entry.action)} ·{' '}
+                              {formatChangelogActor(entry.actor)}
+                            </span>
+                            {snippet && (
+                              <span
+                                className="mem-changelog-content"
+                                style={{
+                                  fontSize: '12.5px',
+                                  color: 'var(--text-primary)',
+                                  wordBreak: 'break-word',
+                                  lineHeight: 1.4,
+                                }}
+                              >
+                                {snippet}
+                              </span>
+                            )}
+                            <span className="mem-changelog-sub">
+                              {formatChangelogReason(entry.reason)} ·{' '}
+                              {formatTimelineTime(entry.created_at)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="bh-text-action"
+                            disabled={isSaving}
+                            onClick={() => {
+                              void onUndoChange(entry.log_id);
+                            }}
+                          >
+                            Hoàn tác
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          className="bh-text-action"
-                          disabled={isSaving}
-                          onClick={() => {
-                            void onUndoChange(entry.log_id);
-                          }}
-                        >
-                          Hoàn tác
-                        </button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

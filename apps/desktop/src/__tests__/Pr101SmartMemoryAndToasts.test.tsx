@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { MemoryPanel } from '../components/MemoryPanel';
+import { useMemories } from '../hooks/useMemories';
 import * as tauriBridge from '../lib/tauriBridge';
-import type { RelationshipProfilePublic } from '../lib/types';
+import type { MemoryChangeLogPublic, RelationshipProfilePublic } from '../lib/types';
 
 class Pr101FakeWebSocket {
   static OPEN = 1;
@@ -510,5 +511,111 @@ describe('PR #101 Smart Memory & Minimalist Toasts', () => {
     const idxEarly = text.indexOf('Sáng sớm chạy bộ');
     expect(idxEvening).toBeGreaterThan(-1);
     expect(idxEarly).toBeGreaterThan(idxEvening);
+  });
+
+  it('shows quoted changelog content with Vietnamese reasons and hides Edit/Delete on deleted memories', () => {
+    const nowIso = new Date().toISOString();
+    const deletedMemory = {
+      id: 'm-del-1',
+      character_id: 'miku_nakano',
+      memory_type: 'preference' as const,
+      memory_key: null,
+      content: 'vua thích uống trà ô long',
+      importance: 0.7,
+      confidence: 0.9,
+      sensitivity: 'non_sensitive' as const,
+      status: 'deleted' as const,
+      source_message_ids: [],
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    const changelog: MemoryChangeLogPublic[] = [
+      {
+        log_id: 'log-del-1',
+        memory_id: 'm-del-1',
+        action: 'delete',
+        actor: 'assistant',
+        version: 2,
+        reason: 'chat_action_delete',
+        previous_snapshot_json: { content: 'vua thích uống trà ô long' },
+        new_snapshot_json: null,
+        created_at: nowIso,
+      },
+      {
+        log_id: 'log-upd-1',
+        memory_id: 'm-upd-1',
+        action: 'update',
+        actor: 'assistant',
+        version: 2,
+        reason: 'chat_action_update',
+        previous_snapshot_json: { content: 'Uống trà sáng' },
+        new_snapshot_json: { content: 'Uống matcha sáng' },
+        created_at: nowIso,
+      },
+    ];
+
+    render(
+      <MemoryPanel
+        characterName="Nakano Miku"
+        memories={[deletedMemory]}
+        relationshipProfile={null}
+        changelog={changelog}
+        statusFilter="deleted"
+        typeFilter="all"
+        isLoading={false}
+        isSaving={false}
+        errorMessage={null}
+        feedbackMessage={null}
+        onStatusFilterChange={vi.fn()}
+        onTypeFilterChange={vi.fn()}
+        onCreateMemory={vi.fn().mockResolvedValue(true)}
+        onUpdateMemory={vi.fn().mockResolvedValue(true)}
+        onDeleteMemory={vi.fn().mockResolvedValue(true)}
+        onUndoChange={vi.fn().mockResolvedValue(true)}
+        onToggleMemoryEnabled={vi.fn().mockResolvedValue(true)}
+        onExportJson={vi.fn().mockResolvedValue(true)}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Sửa' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xoá' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Lịch sử chỉnh sửa & Hoàn tác/i }));
+    expect(screen.getByText('“vua thích uống trà ô long”')).toBeInTheDocument();
+    expect(screen.getByText('“Uống trà sáng” → “Uống matcha sáng”')).toBeInTheDocument();
+    expect(screen.getByText(/xoá qua trò chuyện/i)).toBeInTheDocument();
+    expect(screen.getByText(/sửa qua trò chuyện/i)).toBeInTheDocument();
+    expect(screen.queryByText(/chat_action_delete/i)).toBeNull();
+    expect(screen.queryByText(/chat_action_update/i)).toBeNull();
+  });
+
+  it('defaults useMemories statusFilter to active and avoids duplicate active list fetch', async () => {
+    const memoryUrls: string[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const urlStr = String(input);
+        const url = new URL(urlStr);
+        if (url.pathname === '/api/v1/memories') {
+          memoryUrls.push(urlStr);
+        }
+        return (baseFetch as typeof fetch)(input, init);
+      }),
+    );
+
+    const conn = {
+      host: '127.0.0.1',
+      port: 18765,
+      sessionToken: 'test-token',
+      version: '0.5.0',
+    };
+    const { result } = renderHook(() => useMemories(conn, 'miku_nakano'));
+
+    expect(result.current.statusFilter).toBe('active');
+    await waitFor(() => expect(memoryUrls.length).toBe(1));
+    expect(memoryUrls[0]).toContain('status=active');
+    expect(memoryUrls[0]).not.toContain('limit=4');
   });
 });

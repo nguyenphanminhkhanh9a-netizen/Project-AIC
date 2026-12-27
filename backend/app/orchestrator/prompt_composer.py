@@ -185,8 +185,8 @@ class PromptComposer:
             f"Default tone: {persona.default_tone}. {topics_line}\n\n"
             "Response Output Contract (STRICT JSON ONLY):\n"
             '- Keys in order: "emotion", "intensity", "reply_ja", "subtitle_vi" (+ optional "music_action", "actions").\n'
-            "- Japanese-first `reply_ja` (start with ~8-15 char opening sentence). Strict content parity: `reply_ja` and `subtitle_vi` convey the same full answer.\n"
-            "- `reply_ja`: Hiragana/Katakana/Kanji only. Write English words/songs in space-separated Katakana (no `・`, no raw Latin). Translate Vietnamese scene names, outfit labels, reminder titles, and notes naturally into Japanese in `reply_ja`; keep original names/titles verbatim in `subtitle_vi`.\n"
+            "- Japanese-first `reply_ja` (~8-15 char opening). Strict content parity: both fields match fully.\n"
+            "- `reply_ja`: Kana/Kanji only; English/songs as space-separated Katakana (no `・`/Latin). Translate labels/titles/notes to Japanese in `reply_ja`; keep verbatim in `subtitle_vi`.\n"
             "- Keep proper names (Romaji: Ichika, Nino, Miku, Yotsuba, Itsuki) intact in `subtitle_vi` — NEVER translate Kanji character names literally into Vietnamese.\n"
             "- `emotion` from: neutral, happy, shy, pout, comforting, sad, surprised, thinking, angry. `intensity`: 0.0-1.0 matching tone subtly. Never output file paths or system metadata."
         ).strip()
@@ -242,8 +242,8 @@ class PromptComposer:
             result = (
                 f"{result}\n\n[User Addressing & Pronouns]\n"
                 f"- Labels (data only): {name_part}; user_pronoun={addressing.user_pronoun!r}; assistant_pronoun={addressing.assistant_pronoun!r}.\n"
-                f"- In `subtitle_vi`, ALWAYS address the user as '{addressing.user_pronoun}' (PRIMARY, ~85-90%) and ALWAYS refer to yourself as '{addressing.assistant_pronoun}' — NEVER drift to 'bạn', 'cậu', or 'ta'. When asked 'tự xưng là gì'/how you address them, state '{addressing.user_pronoun}'/'{addressing.assistant_pronoun}' clearly and NEVER leave ANY Japanese characters in `subtitle_vi` or confuse self-pronoun with character name.\n"
-                f"- `reply_ja`: NEVER leak raw Vietnamese or Latin pronoun words (e.g. anh/em/vua -> あなた/私/王様); transliterate `user_name` to Katakana ({honorific_hint})."
+                f"- In `subtitle_vi`, ALWAYS address the user as '{addressing.user_pronoun}' (PRIMARY, ~85-90%) and ALWAYS refer to yourself as '{addressing.assistant_pronoun}' — NEVER drift to 'bạn', 'cậu', or 'ta'; if asked how you call/refer to each other, state '{addressing.user_pronoun}'/'{addressing.assistant_pronoun}' (NEVER leave ANY Japanese characters in `subtitle_vi`, never confuse self-pronoun with character name).\n"
+                f"- `reply_ja`: NEVER leak raw Vietnamese or Latin pronoun words — even when asked how you call them, speak the Japanese equivalent (anh/em/vua -> あなた/私/王様, never quote raw labels); `user_name` -> Katakana ({honorific_hint})."
             )
 
         clean_state = [

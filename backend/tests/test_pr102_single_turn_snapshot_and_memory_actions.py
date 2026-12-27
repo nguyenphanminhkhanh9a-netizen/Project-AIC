@@ -594,6 +594,7 @@ async def test_prompt_budget_under_6500_chars_and_reminder_budgeting(tmp_path: P
     assert "REMEMBER/save" in sys_txt
     assert "EDIT an existing memory" in sys_txt
     assert "FORGET/delete ONE specific memory" in sys_txt
+    assert "never quote raw labels" in sys_txt
 
 
 @pytest.mark.asyncio
@@ -649,3 +650,127 @@ async def test_resolve_memory_target_id_fallback_and_cross_character_isolation(
     )
     assert s_iso.memory_mutated is False
     assert s_iso.emitted_events == []
+
+
+@pytest.mark.asyncio
+async def test_sse_stream_error_frame_raises_quota_exceeded() -> None:
+    import httpx
+
+    from app.providers.gemini_llm import LLMProviderError
+    from app.providers.openai_compatible_llm import OpenAICompatibleLLMProvider
+
+    async def _rate_limit_handler(_request: httpx.Request) -> httpx.Response:
+        sse = (
+            'data: {"error": {"message": "Rate limit reached", "code": "rate_limit_exceeded"}}\n\n'
+            "data: [DONE]\n\n"
+        )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=sse.encode("utf-8"),
+        )
+
+    provider = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        model_id="openai/gpt-oss-20b",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_test_secret_123",
+        max_retries=0,
+        transport=httpx.MockTransport(_rate_limit_handler),
+    )
+
+    with pytest.raises(LLMProviderError) as exc_info:
+        await provider.generate_turn(
+            "Xin chào",
+            on_first_clause=lambda _clause: None,
+        )
+    assert exc_info.value.error_code == "quota_exceeded"
+    assert "nội dung rỗng" not in exc_info.value.message.lower()
+
+    async def _generic_err_handler(_request: httpx.Request) -> httpx.Response:
+        sse = 'data: {"error": {"message": "bad key gsk_test_secret_123", "type": "server_error"}}\n\n'
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=sse.encode("utf-8"),
+        )
+
+    provider_err = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        model_id="openai/gpt-oss-20b",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_test_secret_123",
+        max_retries=0,
+        transport=httpx.MockTransport(_generic_err_handler),
+    )
+    with pytest.raises(LLMProviderError) as err_info:
+        await provider_err.generate_turn(
+            "Xin chào",
+            on_first_clause=lambda _clause: None,
+        )
+    assert err_info.value.error_code == "network_error"
+    assert "gsk_test_secret_123" not in err_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_sse_stream_reasoning_only_empty_content_retries_once_low_effort() -> None:
+    import httpx
+
+    from app.providers.openai_compatible_llm import OpenAICompatibleLLMProvider
+
+    captured_requests: list[dict[str, object]] = []
+
+    async def _handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_requests.append(body)
+        if body.get("stream"):
+            sse = (
+                'data: {"choices":[{"delta":{"reasoning":"thinking deeply..."},"finish_reason":null}]}\n\n'
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+                "data: [DONE]\n\n"
+            )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=sse.encode("utf-8"),
+            )
+        reply_json = json.dumps(
+            {
+                "reply_ja": "こんにちは！",
+                "subtitle_vi": "Chào anh!",
+                "emotion": "happy",
+                "intensity": 0.5,
+            },
+            ensure_ascii=False,
+        )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"content": reply_json},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
+
+    provider = OpenAICompatibleLLMProvider(
+        provider_id="groq",
+        model_id="openai/gpt-oss-20b",
+        base_url="https://api.groq.com/openai/v1",
+        api_key="gsk_test_secret_456",
+        max_retries=0,
+        transport=httpx.MockTransport(_handler),
+    )
+
+    turn = await provider.generate_turn(
+        "Xin chào",
+        on_first_clause=lambda _clause: None,
+    )
+    assert len(captured_requests) == 2
+    assert captured_requests[0].get("stream") is True
+    assert captured_requests[1].get("stream") is None
+    assert captured_requests[1].get("reasoning_effort") == "low"
+    assert turn.text == "こんにちは！"
+    assert turn.subtitle_translations["vi-VN"] == "Chào anh!"

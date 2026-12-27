@@ -555,6 +555,19 @@ def _extract_first_choice_finish_reason(payload: Any) -> str | None:
     return reason if isinstance(reason, str) else None
 
 
+def _should_retry_empty_reasoning_output(response_json: Any, model_id: str) -> bool:
+    if _extract_first_choice_finish_reason(response_json) == "length":
+        return True
+    if not _is_reasoning_model(model_id) or not isinstance(response_json, dict):
+        return False
+    choices = response_json.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return False
+    message = choices[0].get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return str(content or "").strip() == ""
+
+
 def _parse_chat_completion_payload(payload: Any) -> AssistantTurn:
     if not isinstance(payload, dict):
         raise LLMProviderError("invalid_model_output", "Phản hồi từ AI không đúng định dạng JSON.")
@@ -874,11 +887,13 @@ class OpenAICompatibleLLMProvider:
         stream_headers = {**headers, "Accept": "text/event-stream"}
         content_parts: list[str] = []
         last_finish_reason: str | None = None
+        has_reasoning = False
 
         for attempt in range(self._max_retries + 1):
             extractor = IncrementalTurnClauseExtractor(on_first_clause)
             content_parts = []
             last_finish_reason = None
+            has_reasoning = False
             retry_transient = False
 
             try:
@@ -945,6 +960,43 @@ class OpenAICompatibleLLMProvider:
                                 continue
                             if not isinstance(chunk, dict):
                                 continue
+                            raw_err = chunk.get("error")
+                            if raw_err:
+                                if isinstance(raw_err, dict):
+                                    parts = [
+                                        str(raw_err.get(k)).strip()
+                                        for k in ("message", "code", "type")
+                                        if raw_err.get(k) is not None and str(raw_err.get(k)).strip()
+                                    ]
+                                    err_detail = (
+                                        " | ".join(parts)
+                                        if parts
+                                        else json.dumps(raw_err, ensure_ascii=False)
+                                    )
+                                else:
+                                    err_detail = str(raw_err).strip()
+                                lowered_err = err_detail.lower()
+                                if any(
+                                    tok in lowered_err
+                                    for tok in (
+                                        "rate_limit",
+                                        "rate limit",
+                                        "429",
+                                        "quota",
+                                        "too many requests",
+                                    )
+                                ):
+                                    raise LLMProviderError(
+                                        "quota_exceeded",
+                                        f"{label} đã vượt hạn mức tốc độ hoặc quota (HTTP 429).",
+                                    )
+                                raise LLMProviderError(
+                                    "network_error",
+                                    redact_secret(
+                                        f"{label} trả về lỗi trong luồng phản hồi: {err_detail[:200]}",
+                                        self._api_key,
+                                    ),
+                                )
                             choices = chunk.get("choices")
                             if not isinstance(choices, list) or not choices:
                                 continue
@@ -958,7 +1010,14 @@ class OpenAICompatibleLLMProvider:
                             if not isinstance(delta, dict):
                                 continue
 
-                            # Ignore delta.reasoning / delta.reasoning_content strictly
+                            # Track reasoning activity without exposing reasoning text to content/TTS
+                            if (
+                                isinstance(delta.get("reasoning"), str) and delta["reasoning"]
+                            ) or (
+                                isinstance(delta.get("reasoning_content"), str)
+                                and delta["reasoning_content"]
+                            ):
+                                has_reasoning = True
                             piece = delta.get("content")
                             if isinstance(piece, str) and piece:
                                 content_parts.append(piece)
@@ -995,6 +1054,7 @@ class OpenAICompatibleLLMProvider:
                 {
                     "message": {"content": "".join(content_parts)},
                     "finish_reason": last_finish_reason,
+                    "_has_reasoning": has_reasoning,
                 }
             ]
         }
@@ -1086,7 +1146,7 @@ class OpenAICompatibleLLMProvider:
         except LLMProviderError as exc:
             if (
                 exc.error_code == "invalid_model_output"
-                and _extract_first_choice_finish_reason(response_json) == "length"
+                and _should_retry_empty_reasoning_output(response_json, self._model_id)
             ):
                 retry_json = await _call_once(
                     allow_stream=False,
