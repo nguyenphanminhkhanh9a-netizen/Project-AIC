@@ -1198,13 +1198,8 @@ class MemoryService:
                     score += matched / len(tokens)
                 if score > 0.0:
                     scored.append((score, row))
-            scored.sort(
-                key=lambda item: (
-                    -item[0],
-                    -float(item[1].importance),
-                    item[1].updated_at or "",
-                )
-            )
+            scored.sort(key=lambda item: item[1].updated_at or "", reverse=True)
+            scored.sort(key=lambda item: (item[0], float(item[1].importance)), reverse=True)
             ranked = [item[1] for item in scored]
         else:
             ranked = sorted(

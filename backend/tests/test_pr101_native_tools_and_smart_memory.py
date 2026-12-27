@@ -626,14 +626,16 @@ async def test_openai_compatible_tool_calling_sse_fallback_and_cap() -> None:
     assert "tools" not in fallback_bodies[1]
     assert turn3.text == "了解。"
 
-    # MAX_TOOL_ROUNDS hard cap prevents infinite tool loop
+    # MAX_TOOL_ROUNDS hard cap prevents infinite tool loop and keeps tools with tool_choice="none"
     cap_hits = 0
+    cap_bodies: list[dict[str, Any]] = []
 
     async def loop_handler(req: httpx.Request) -> httpx.Response:
         nonlocal cap_hits
         cap_hits += 1
         body = json.loads(req.content.decode("utf-8"))
-        if "tools" in body:
+        cap_bodies.append(body)
+        if "tools" in body and body.get("tool_choice") != "none":
             return httpx.Response(
                 200,
                 json={
@@ -691,6 +693,8 @@ async def test_openai_compatible_tool_calling_sse_fallback_and_cap() -> None:
             tool_runtime=rt,
         )
     assert cap_hits == MAX_TOOL_ROUNDS + 1
+    assert "tools" in cap_bodies[-1]
+    assert cap_bodies[-1]["tool_choice"] == "none"
     assert turn4.text == "おしまい。"
 
 
@@ -894,3 +898,297 @@ async def test_orchestrator_native_tool_events_before_turn_completed(tmp_path: P
     assert EventType.TURN_COMPLETED in emitted
     assert emitted.index(EventType.APP_ACTION) < emitted.index(EventType.TURN_COMPLETED)
     assert emitted.index(EventType.MEMORY_UPDATED) < emitted.index(EventType.TURN_COMPLETED)
+
+
+# ---------------------------------------------------------------------------
+# 7. PR #101 Round 2 regression tests (Fixes 1–5)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_app_state_scenes_reads_stage_scene_pref_json(tmp_path: Path) -> None:
+    from app.api.v1.scenes import STAGE_SCENE_PREF_KEY
+    from app.storage.repositories import AppSettingRepository
+
+    db, memory_service, conv_id = await _seed_db(tmp_path)
+    async with db.get_connection() as conn:
+        await AppSettingRepository(conn).set(
+            STAGE_SCENE_PREF_KEY,
+            json.dumps(
+                {
+                    "preset_scene": "cozy_study",
+                    "custom_scene_id": "builtin_rainy_highrise",
+                    "live_motion_enabled": False,
+                },
+                ensure_ascii=False,
+            ),
+        )
+    runtime = _build_runtime(db, memory_service, conv_id)
+    res = await runtime.execute("get_app_state", {"section": "scenes"})
+    scenes = res["scenes"]
+    assert scenes["active_preset_scene"] == "cozy_study"
+    assert scenes["active_custom_scene_id"] == "builtin_rainy_highrise"
+    assert scenes["live_motion_enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_openai_tool_truncation_valid_json_and_post_tool_fallback() -> None:
+    from app.core.tool_runtime import MAX_TOOL_RESULT_CHARS
+
+    seen: list[dict[str, Any]] = []
+    call_idx = 0
+
+    async def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal call_idx
+        call_idx += 1
+        body = json.loads(req.content.decode("utf-8"))
+        seen.append(body)
+        if call_idx == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_big",
+                                        "type": "function",
+                                        "function": {"name": "ping_tool", "arguments": '{"q":"big"}'},
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+        if call_idx == 2:
+            # Return HTTP 400 to trigger post-tool fallback with round_tools=None
+            return httpx.Response(400, json={"error": {"message": "tools rejected"}})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "reply_ja": "わかったよ。",
+                                    "subtitle_vi": "Hiểu rồi.",
+                                    "emotion": "neutral",
+                                    "intensity": 0.5,
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    huge_payload = {"ok": True, "blob": "A" * (MAX_TOOL_RESULT_CHARS + 500)}
+    rt = _FakeToolRuntime(lambda _n, _a: _async_val(huge_payload))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAICompatibleLLMProvider(
+            provider_id="groq",
+            api_key="test-key",
+            model_id="llama-3.3-70b-versatile",
+            base_url=GROQ_DEFAULT_BASE_URL,
+            client=client,
+        )
+        turn = await provider.generate_turn(
+            prompt="big",
+            system_instruction="sys",
+            tool_runtime=rt,
+        )
+
+    assert turn.text == "わかったよ。"
+    # Round 2 tool message must be valid JSON marked truncated
+    tool_msgs = [m for m in seen[1]["messages"] if m.get("role") == "tool"]
+    assert len(tool_msgs) == 1
+    parsed_tool = json.loads(tool_msgs[0]["content"])
+    assert parsed_tool["truncated"] is True
+    assert isinstance(parsed_tool["preview"], str)
+    # Round 3 fallback drops tools AND strips tool_calls / role="tool"
+    assert "tools" not in seen[2]
+    assert all(m.get("role") != "tool" for m in seen[2]["messages"])
+    assert all(not m.get("tool_calls") for m in seen[2]["messages"])
+
+
+@pytest.mark.asyncio
+async def test_gemini_capped_round_none_mode_and_post_tool_fallback() -> None:
+    # A) Final capped round keeps tools with mode="NONE"
+    cap_bodies: list[dict[str, Any]] = []
+    cap_hits = 0
+
+    async def cap_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal cap_hits
+        cap_hits += 1
+        body = json.loads(req.content.decode("utf-8"))
+        cap_bodies.append(body)
+        mode = body.get("toolConfig", {}).get("functionCallingConfig", {}).get("mode")
+        if "tools" in body and mode != "NONE":
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"functionCall": {"name": "ping_tool", "args": {"q": "l"}}}
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "reply_ja": "終わり。",
+                                            "subtitle_vi": "Hết rồi.",
+                                            "emotion": "neutral",
+                                            "intensity": 0.5,
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    rt = _FakeToolRuntime(lambda _n, _a: _async_val({"ok": True}))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(cap_handler)) as client:
+        provider = GeminiLLMProvider(api_key="gem-key", model_id="gemini-2.5-flash", client=client)
+        turn = await provider.generate_turn(prompt="loop", system_instruction="sys", tool_runtime=rt)
+    assert cap_hits == MAX_TOOL_ROUNDS + 1
+    assert "tools" in cap_bodies[-1]
+    assert cap_bodies[-1]["toolConfig"]["functionCallingConfig"]["mode"] == "NONE"
+    assert turn.text == "終わり。"
+
+    # B) Post-tool fallback without tools strips functionCall / functionResponse parts
+    fb_bodies: list[dict[str, Any]] = []
+    fb_idx = 0
+
+    async def fb_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal fb_idx
+        fb_idx += 1
+        body = json.loads(req.content.decode("utf-8"))
+        fb_bodies.append(body)
+        if fb_idx == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"functionCall": {"name": "ping_tool", "args": {"q": "f"}}}
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+        if fb_idx == 2:
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": "not json"}]}}]},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "reply_ja": "了解だよ。",
+                                            "subtitle_vi": "Rõ rồi.",
+                                            "emotion": "neutral",
+                                            "intensity": 0.4,
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fb_handler)) as client:
+        provider = GeminiLLMProvider(api_key="gem-key", model_id="gemini-2.5-flash", client=client)
+        turn_fb = await provider.generate_turn(prompt="fb", system_instruction="sys", tool_runtime=rt)
+    assert turn_fb.text == "了解だよ。"
+    assert "tools" not in fb_bodies[-1]
+    assert "responseSchema" in fb_bodies[-1].get("generationConfig", {})
+    for c in fb_bodies[-1]["contents"]:
+        for part in c.get("parts", []):
+            assert "functionCall" not in part
+            assert "functionResponse" not in part
+
+
+@pytest.mark.asyncio
+async def test_control_app_rejects_invalid_args_fail_closed(tmp_path: Path) -> None:
+    db, memory_service, conv_id = await _seed_db(tmp_path)
+    runtime = _build_runtime(db, memory_service, conv_id)
+
+    bad_scene = await runtime.execute(
+        "control_app",
+        {"action": "switch_scene", "scene_id": "../bad"},
+    )
+    assert bad_scene == {"ok": False, "error": "invalid_arguments"}
+
+    bad_addr = await runtime.execute(
+        "control_app",
+        {"action": "update_addressing", "user_name": "sk-1234567890abcdef1234567890"},
+    )
+    assert bad_addr == {"ok": False, "error": "invalid_arguments"}
+
+
+@pytest.mark.asyncio
+async def test_search_memories_tie_break_newest_first(tmp_path: Path) -> None:
+    db, memory_service, conv_id = await _seed_db(tmp_path)
+    older = await memory_service.create_manual_memory(
+        character_id="miku_nakano",
+        memory_type="preference",
+        content="Thích trà matcha kiểu cũ",
+        importance=0.85,
+    )
+    newer = await memory_service.create_manual_memory(
+        character_id="miku_nakano",
+        memory_type="preference",
+        content="Thích trà matcha kiểu mới",
+        importance=0.85,
+    )
+    older_ts = (datetime.now(UTC) - timedelta(days=5)).isoformat()
+    newer_ts = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    async with db.get_connection() as conn:
+        await conn.execute(
+            "UPDATE memories SET updated_at = ? WHERE id = ?",
+            (older_ts, older.id),
+        )
+        await conn.execute(
+            "UPDATE memories SET updated_at = ? WHERE id = ?",
+            (newer_ts, newer.id),
+        )
+        await conn.commit()
+
+    runtime = _build_runtime(db, memory_service, conv_id)
+    res = await runtime.execute("search_memories", {"query": "tra matcha"})
+    assert len(res["items"]) == 2
+    assert res["items"][0]["id"] == newer.id
+    assert res["items"][1]["id"] == older.id

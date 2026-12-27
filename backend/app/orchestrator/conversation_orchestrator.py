@@ -518,13 +518,14 @@ class ConversationOrchestrator:
                     rule = await ProactiveRuleRepository(pro_conn).get(character_id)
                     if rule is not None and rule.timezone:
                         tz_name = rule.timezone
-                    try:
-                        reminders_list = await ReminderRepository(pro_conn).list_by_character(
-                            character_id,
-                            limit=50,
-                        )
-                    except Exception:  # noqa: BLE001 - reminder list load must never block chat
-                        reminders_list = []
+                    if not use_native_tools:
+                        try:
+                            reminders_list = await ReminderRepository(pro_conn).list_by_character(
+                                character_id,
+                                limit=50,
+                            )
+                        except Exception:  # noqa: BLE001 - reminder list load must never block chat
+                            reminders_list = []
             except Exception:  # noqa: BLE001 - fallback to default Vietnam timezone
                 return "Asia/Ho_Chi_Minh", []
             return tz_name, reminders_list

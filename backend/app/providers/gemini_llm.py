@@ -120,6 +120,47 @@ def _to_gemini_tools(decls: Sequence[ToolDeclaration]) -> list[dict[str, Any]]:
     ]
 
 
+def _flatten_gemini_tool_history(
+    contents: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Strip `functionCall`/`functionResponse` parts while preserving tool results as user text."""
+    flattened: list[dict[str, Any]] = []
+    summaries: list[str] = []
+    for item in contents:
+        raw_parts = item.get("parts")
+        if not isinstance(raw_parts, list):
+            flattened.append(dict(item))
+            continue
+        kept_parts: list[dict[str, Any]] = []
+        for part in raw_parts:
+            if not isinstance(part, dict):
+                continue
+            if "functionCall" in part:
+                continue
+            if "functionResponse" in part:
+                fr = part.get("functionResponse")
+                if isinstance(fr, dict):
+                    fr_name = str(fr.get("name") or "tool")
+                    fr_resp = json.dumps(fr.get("response") or {}, ensure_ascii=False)
+                    summaries.append(f"{fr_name}: {fr_resp[:800]}")
+                continue
+            kept_parts.append(part)
+        if kept_parts:
+            flattened.append({**item, "parts": kept_parts})
+
+    if summaries:
+        note = "\n\n[Tool Results]\n" + "\n".join(summaries)[:MAX_TOOL_RESULT_CHARS]
+        for idx in range(len(flattened) - 1, -1, -1):
+            if flattened[idx].get("role") == "user":
+                parts = list(flattened[idx].get("parts") or [])
+                parts.append({"text": note.strip()})
+                flattened[idx] = {**flattened[idx], "parts": parts}
+                break
+        else:
+            flattened.append({"role": "user", "parts": [{"text": note.strip()}]})
+    return flattened
+
+
 def _extract_gemini_function_call_parts(payload: Any) -> list[dict[str, Any]]:
     if not isinstance(payload, dict):
         return []
@@ -598,7 +639,13 @@ class GeminiLLMProvider:
             else None
         )
 
-        def _make_body(use_tools: bool) -> dict[str, Any]:
+        def _make_body(
+            use_tools: bool,
+            *,
+            tool_mode: str = "AUTO",
+            override_contents: list[dict[str, Any]] | None = None,
+        ) -> dict[str, Any]:
+            req_contents = override_contents if override_contents is not None else contents
             if use_tools and gemini_tools:
                 gen_cfg = {
                     k: v
@@ -606,14 +653,14 @@ class GeminiLLMProvider:
                     if k not in ("responseMimeType", "responseSchema")
                 }
                 body: dict[str, Any] = {
-                    "contents": contents,
+                    "contents": req_contents,
                     "generationConfig": gen_cfg,
                     "tools": gemini_tools,
-                    "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
+                    "toolConfig": {"functionCallingConfig": {"mode": tool_mode}},
                 }
             else:
                 body = {
-                    "contents": contents,
+                    "contents": req_contents,
                     "generationConfig": generation_config,
                 }
             if system_instruction and system_instruction.strip():
@@ -622,8 +669,18 @@ class GeminiLLMProvider:
                 }
             return body
 
-        async def _call_gemini(use_tools: bool, *, allow_stream: bool) -> tuple[dict[str, Any] | None, int]:
-            req_body = _make_body(use_tools)
+        async def _call_gemini(
+            use_tools: bool,
+            *,
+            allow_stream: bool,
+            tool_mode: str = "AUTO",
+            override_contents: list[dict[str, Any]] | None = None,
+        ) -> tuple[dict[str, Any] | None, int]:
+            req_body = _make_body(
+                use_tools,
+                tool_mode=tool_mode,
+                override_contents=override_contents,
+            )
             if allow_stream and effective_cb is not None:
                 if self._client is not None:
                     s_json = await self._send_stream_with_client(
@@ -701,17 +758,42 @@ class GeminiLLMProvider:
             return _parse_gemini_response_json(response_json)
 
         allow_tools = True
+        has_tool_history = False
         for round_idx in range(MAX_TOOL_ROUNDS + 1):
-            use_tools = allow_tools and (round_idx < MAX_TOOL_ROUNDS)
-            response_json, status_code = await _call_gemini(use_tools, allow_stream=True)
+            is_final_capped_round = round_idx == MAX_TOOL_ROUNDS
+            if allow_tools and not is_final_capped_round:
+                use_tools = True
+                tool_mode = "AUTO"
+            elif allow_tools and is_final_capped_round and has_tool_history:
+                use_tools = True
+                tool_mode = "NONE"
+            else:
+                use_tools = False
+                tool_mode = "AUTO"
+
+            response_json, status_code = await _call_gemini(
+                use_tools,
+                allow_stream=True,
+                tool_mode=tool_mode,
+            )
             if status_code == 400 and use_tools:
                 allow_tools = False
-                fb_json, _ = await _call_gemini(False, allow_stream=False)
+                fb_contents = (
+                    _flatten_gemini_tool_history(contents) if has_tool_history else contents
+                )
+                fb_json, _ = await _call_gemini(
+                    False,
+                    allow_stream=False,
+                    override_contents=fb_contents,
+                )
                 assert fb_json is not None
                 return _parse_gemini_response_json(fb_json)
 
             assert response_json is not None
-            fc_parts = _extract_gemini_function_call_parts(response_json) if use_tools else []
+            can_execute_tools = use_tools and tool_mode != "NONE"
+            fc_parts = (
+                _extract_gemini_function_call_parts(response_json) if can_execute_tools else []
+            )
             if fc_parts:
                 bounded_fc = fc_parts[:MAX_TOOL_CALLS_PER_ROUND]
                 fn_responses: list[dict[str, Any]] = []
@@ -734,6 +816,7 @@ class GeminiLLMProvider:
                     )
                 contents.append({"role": "model", "parts": bounded_fc})
                 contents.append({"role": "user", "parts": fn_responses})
+                has_tool_history = True
                 continue
 
             try:
@@ -741,7 +824,14 @@ class GeminiLLMProvider:
             except LLMProviderError as exc:
                 if exc.error_code == "invalid_model_output" and use_tools:
                     allow_tools = False
-                    fb_json, _ = await _call_gemini(False, allow_stream=False)
+                    fb_contents = (
+                        _flatten_gemini_tool_history(contents) if has_tool_history else contents
+                    )
+                    fb_json, _ = await _call_gemini(
+                        False,
+                        allow_stream=False,
+                        override_contents=fb_contents,
+                    )
                     assert fb_json is not None
                     return _parse_gemini_response_json(fb_json)
                 raise

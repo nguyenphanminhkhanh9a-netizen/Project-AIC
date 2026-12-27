@@ -580,6 +580,35 @@ def _parse_tool_call_arguments(raw_args: Any) -> dict[str, Any]:
     return {}
 
 
+def _flatten_tool_history_for_non_tool_fallback(
+    messages: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Strip `tool_calls` and `role: 'tool'` turns while preserving tool results as plain context."""
+    flattened: list[dict[str, Any]] = []
+    summaries: list[str] = []
+    for msg in messages:
+        role = msg.get("role")
+        if role == "tool":
+            raw_content = str(msg.get("content") or "").strip()
+            if raw_content:
+                summaries.append(raw_content[:800])
+            continue
+        if role == "assistant" and msg.get("tool_calls"):
+            continue
+        flattened.append(dict(msg))
+
+    if summaries:
+        note = "\n\n[Tool Results]\n" + "\n".join(summaries)[:MAX_TOOL_RESULT_CHARS]
+        for idx in range(len(flattened) - 1, -1, -1):
+            if flattened[idx].get("role") == "user":
+                existing = str(flattened[idx].get("content") or "")
+                flattened[idx] = {**flattened[idx], "content": f"{existing}{note}"}
+                break
+        else:
+            flattened.append({"role": "user", "content": note.strip()})
+    return flattened
+
+
 def _extract_first_choice_tool_calls(payload: Any) -> list[dict[str, Any]]:
     if not isinstance(payload, dict):
         return []
@@ -721,6 +750,7 @@ class OpenAICompatibleLLMProvider:
         reasoning_effort_override: str | None = None,
         stream: bool = False,
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> dict[str, Any]:
         is_gpt_oss = _is_gpt_oss_model(self._model_id)
         is_qwen3 = _is_qwen3_model(self._model_id)
@@ -745,7 +775,7 @@ class OpenAICompatibleLLMProvider:
             body["stream"] = True
         if tools:
             body["tools"] = tools
-            body["tool_choice"] = "auto"
+            body["tool_choice"] = tool_choice if tool_choice is not None else "auto"
         elif include_optional_flags:
             body["response_format"] = {"type": "json_object"}
         if include_optional_flags:
@@ -776,6 +806,7 @@ class OpenAICompatibleLLMProvider:
         retry_low_effort: bool = False,
         reasoning_effort_override: str | None = None,
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> httpx.Response:
         include_optional = True
         response: httpx.Response | None = None
@@ -791,6 +822,7 @@ class OpenAICompatibleLLMProvider:
                 retry_low_effort=retry_low_effort,
                 reasoning_effort_override=reasoning_effort_override,
                 tools=tools,
+                tool_choice=tool_choice,
             )
             try:
                 response = await client.post(
@@ -850,6 +882,7 @@ class OpenAICompatibleLLMProvider:
         retry_low_effort: bool = False,
         reasoning_effort_override: str | None = None,
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> Any:
         if self._client is not None:
             response = await self._send_with_client(
@@ -862,6 +895,7 @@ class OpenAICompatibleLLMProvider:
                 retry_low_effort=retry_low_effort,
                 reasoning_effort_override=reasoning_effort_override,
                 tools=tools,
+                tool_choice=tool_choice,
             )
         else:
             async with httpx.AsyncClient(
@@ -879,6 +913,7 @@ class OpenAICompatibleLLMProvider:
                     retry_low_effort=retry_low_effort,
                     reasoning_effort_override=reasoning_effort_override,
                     tools=tools,
+                    tool_choice=tool_choice,
                 )
 
         if response.status_code == 400 and tools:
@@ -932,6 +967,7 @@ class OpenAICompatibleLLMProvider:
         reasoning_effort_override: str | None,
         on_first_clause: Any,
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> Any:
         from app.providers.streaming_turn_parser import IncrementalTurnClauseExtractor
 
@@ -945,6 +981,7 @@ class OpenAICompatibleLLMProvider:
             reasoning_effort_override=reasoning_effort_override,
             stream=True,
             tools=tools,
+            tool_choice=tool_choice,
         )
         stream_headers = {**headers, "Accept": "text/event-stream"}
         content_parts: list[str] = []
@@ -1161,7 +1198,10 @@ class OpenAICompatibleLLMProvider:
             allow_stream: bool,
             use_fast_lane: bool,
             retry_low: bool = False,
+            tool_choice: str | None = None,
+            override_messages: list[dict[str, Any]] | None = None,
         ) -> Any:
+            req_messages = override_messages if override_messages is not None else messages
             resp_json: Any = None
             if allow_stream and effective_cb is not None:
                 if self._client is not None:
@@ -1169,12 +1209,13 @@ class OpenAICompatibleLLMProvider:
                         self._client,
                         target_url,
                         headers,
-                        messages,
+                        req_messages,
                         fast_lane=use_fast_lane,
                         deep_reasoning=deep_reasoning,
                         reasoning_effort_override=reasoning_effort_override,
                         on_first_clause=effective_cb,
                         tools=round_tools,
+                        tool_choice=tool_choice,
                     )
                 else:
                     async with httpx.AsyncClient(
@@ -1186,23 +1227,25 @@ class OpenAICompatibleLLMProvider:
                             temp_client,
                             target_url,
                             headers,
-                            messages,
+                            req_messages,
                             fast_lane=use_fast_lane,
                             deep_reasoning=deep_reasoning,
                             reasoning_effort_override=reasoning_effort_override,
                             on_first_clause=effective_cb,
                             tools=round_tools,
+                            tool_choice=tool_choice,
                         )
             if resp_json is None:
                 resp_json = await self._dispatch_chat_request(
                     target_url,
                     headers,
-                    messages,
+                    req_messages,
                     fast_lane=use_fast_lane,
                     deep_reasoning=deep_reasoning,
                     retry_low_effort=retry_low,
                     reasoning_effort_override=reasoning_effort_override,
                     tools=round_tools,
+                    tool_choice=tool_choice,
                 )
             return resp_json
 
@@ -1229,24 +1272,45 @@ class OpenAICompatibleLLMProvider:
                 raise
 
         allow_tools = True
+        has_tool_history = False
         for round_idx in range(MAX_TOOL_ROUNDS + 1):
-            use_tools = allow_tools and (round_idx < MAX_TOOL_ROUNDS)
-            round_tools = openai_tools if use_tools else None
+            is_final_capped_round = round_idx == MAX_TOOL_ROUNDS
+            if allow_tools and not is_final_capped_round:
+                round_tools: list[dict[str, Any]] | None = openai_tools
+                round_tool_choice: str | None = "auto"
+            elif allow_tools and is_final_capped_round and has_tool_history:
+                round_tools = openai_tools
+                round_tool_choice = "none"
+            else:
+                round_tools = None
+                round_tool_choice = None
+
             response_json = await _call_once(
                 round_tools=round_tools,
                 allow_stream=True,
                 use_fast_lane=fast_lane and round_idx == 0,
+                tool_choice=round_tool_choice,
             )
-            if response_json is None and use_tools:
+            if response_json is None and round_tools is not None:
                 allow_tools = False
+                fallback_msgs = (
+                    _flatten_tool_history_for_non_tool_fallback(messages)
+                    if has_tool_history
+                    else messages
+                )
                 response_json = await _call_once(
                     round_tools=None,
                     allow_stream=False,
                     use_fast_lane=fast_lane,
+                    tool_choice=None,
+                    override_messages=fallback_msgs,
                 )
                 return _parse_chat_completion_payload(response_json)
 
-            tool_calls = _extract_first_choice_tool_calls(response_json) if use_tools else []
+            can_execute_tools = round_tools is not None and round_tool_choice != "none"
+            tool_calls = (
+                _extract_first_choice_tool_calls(response_json) if can_execute_tools else []
+            )
             if tool_calls:
                 bounded_calls = tool_calls[:MAX_TOOL_CALLS_PER_ROUND]
                 normalized_calls: list[dict[str, Any]] = []
@@ -1272,7 +1336,13 @@ class OpenAICompatibleLLMProvider:
                     res_dict = await effective_tools_rt.execute(fn_name, parsed_args)
                     res_json = json.dumps(res_dict, ensure_ascii=False)
                     if len(res_json) > MAX_TOOL_RESULT_CHARS:
-                        res_json = res_json[:MAX_TOOL_RESULT_CHARS]
+                        res_json = json.dumps(
+                            {
+                                "truncated": True,
+                                "preview": res_json[: max(256, MAX_TOOL_RESULT_CHARS - 64)],
+                            },
+                            ensure_ascii=False,
+                        )
                     tool_results.append((tc_id, res_json))
 
                 messages.append(
@@ -1290,28 +1360,43 @@ class OpenAICompatibleLLMProvider:
                             "content": res_json,
                         }
                     )
+                has_tool_history = True
                 continue
 
             try:
                 return _parse_chat_completion_payload(response_json)
             except LLMProviderError as exc:
-                if exc.error_code == "invalid_model_output" and use_tools:
+                if exc.error_code == "invalid_model_output" and round_tools is not None:
                     allow_tools = False
+                    fallback_msgs = (
+                        _flatten_tool_history_for_non_tool_fallback(messages)
+                        if has_tool_history
+                        else messages
+                    )
                     fallback_json = await _call_once(
                         round_tools=None,
                         allow_stream=False,
                         use_fast_lane=fast_lane,
+                        tool_choice=None,
+                        override_messages=fallback_msgs,
                     )
                     return _parse_chat_completion_payload(fallback_json)
                 if (
                     exc.error_code == "invalid_model_output"
                     and _extract_first_choice_finish_reason(response_json) == "length"
                 ):
+                    retry_msgs = (
+                        _flatten_tool_history_for_non_tool_fallback(messages)
+                        if has_tool_history
+                        else messages
+                    )
                     retry_json = await _call_once(
                         round_tools=None,
                         allow_stream=False,
                         use_fast_lane=False,
                         retry_low=True,
+                        tool_choice=None,
+                        override_messages=retry_msgs,
                     )
                     return _parse_chat_completion_payload(retry_json)
                 raise

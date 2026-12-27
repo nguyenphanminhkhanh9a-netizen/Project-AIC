@@ -17,7 +17,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.tool_runtime import ToolDeclaration, ToolRuntime
-from app.domain.actions import AppAction
+from app.domain.actions import parse_app_actions
 from app.domain.addressing import get_user_addressing_profile
 from app.domain.songbook import SongbookSettings, SongEntry
 from app.memory.sensitivity_filter import SensitivityViolationError
@@ -343,20 +343,22 @@ class CompanionToolRuntime(ToolRuntime):
             }
 
         if want_all or section == "scenes":
+            from app.api.v1.scenes import STAGE_SCENE_PREF_KEY, _parse_stored_scene_pref
+
             active_scene = "default"
             active_custom_scene_id = None
+            live_motion_enabled = True
             async with self._db_manager.get_connection() as conn:
                 await ensure_db_migrated(self._db_manager, conn)
                 settings_repo = AppSettingRepository(conn)
-                stored_scene = await settings_repo.get("stage.active_scene")
-                stored_custom = await settings_repo.get("stage.active_custom_scene_id")
-                if stored_scene:
-                    active_scene = stored_scene
-                if stored_custom:
-                    active_custom_scene_id = stored_custom
+                raw_pref = await settings_repo.get(STAGE_SCENE_PREF_KEY)
+                active_scene, active_custom_scene_id, live_motion_enabled, _ = (
+                    _parse_stored_scene_pref(raw_pref)
+                )
             out["scenes"] = {
                 "active_preset_scene": active_scene,
                 "active_custom_scene_id": active_custom_scene_id,
+                "live_motion_enabled": live_motion_enabled,
                 "presets": [
                     {"id": sid, "label": label} for sid, label in _PRESET_SCENE_LABELS.items()
                 ],
@@ -713,8 +715,10 @@ class CompanionToolRuntime(ToolRuntime):
             return {"ok": False, "error": "invalid_operation"}
         params = {k: v for k, v in args.items() if k != "operation" and v is not None}
         action_type = f"reminder.{op}"
-        action = AppAction(type=action_type, params=params)  # type: ignore[arg-type]
-        summary = await self._action_registry.execute_actions([action], self._build_action_ctx())
+        validated = parse_app_actions([{"type": action_type, "params": params}])
+        if not validated:
+            return {"ok": False, "error": "invalid_arguments"}
+        summary = await self._action_registry.execute_actions(validated, self._build_action_ctx())
         if summary.emitted_events:
             self.effects.emitted_app_actions.extend(summary.emitted_events)
             self.effects.executed_action_types.add(action_type)
@@ -760,8 +764,10 @@ class CompanionToolRuntime(ToolRuntime):
         if mapped_type is None:
             return {"ok": False, "error": "invalid_action"}
         params = {k: v for k, v in args.items() if k != "action" and v is not None}
-        action = AppAction(type=mapped_type, params=params)  # type: ignore[arg-type]
-        summary = await self._action_registry.execute_actions([action], self._build_action_ctx())
+        validated = parse_app_actions([{"type": mapped_type, "params": params}])
+        if not validated:
+            return {"ok": False, "error": "invalid_arguments"}
+        summary = await self._action_registry.execute_actions(validated, self._build_action_ctx())
         if summary.resolved_scene_override:
             self.effects.resolved_scene_override = summary.resolved_scene_override
         if summary.outfit_overridden:
