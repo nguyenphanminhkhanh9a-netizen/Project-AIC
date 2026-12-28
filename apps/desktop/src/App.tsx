@@ -8,6 +8,7 @@ import {
 } from './components/FloatingToast';
 import { CompanionStage } from './components/CompanionStage';
 import { FloatingLeftDock } from './components/FloatingLeftDock';
+import { FramelessTitlebar } from './components/FramelessTitlebar';
 import { IconAlert, IconChatBubble, IconX } from './components/Icons';
 import { MemoryPanel } from './components/MemoryPanel';
 import { MessengerChatPanel } from './components/MessengerChatPanel';
@@ -28,6 +29,15 @@ import { useProviderSettings } from './hooks/useProviderSettings';
 import { useSidecarSession } from './hooks/useSidecarSession';
 import { useUserAddressing } from './hooks/useUserAddressing';
 import { pickDynamicGreeting } from './lib/greetings';
+import {
+  DIALOGUE_FONT_CSS_MAP,
+  readDialogueFont,
+  readStageDialogueStyle,
+  writeDialogueFont,
+  writeStageDialogueStyle,
+  type DialogueFontId,
+  type StageDialogueStyle,
+} from './lib/stageAppearance';
 import {
   BOOT_VARIANT_STORAGE_KEY,
   getBootVariantByIndex,
@@ -62,6 +72,20 @@ export function App() {
   chatCollapsedRef.current = chatCollapsed;
   const [menuOpen, setMenuOpen] = useState(false);
   const [rightPanelCollapsed, setRightPanelCollapsed] = useState(true);
+  const [dialogueStyle, setDialogueStyle] = useState<StageDialogueStyle>(() =>
+    readStageDialogueStyle(),
+  );
+  const [dialogueFont, setDialogueFont] = useState<DialogueFontId>(() =>
+    readDialogueFont(),
+  );
+  const handleChangeDialogueStyle = useCallback((nextStyle: StageDialogueStyle) => {
+    setDialogueStyle(nextStyle);
+    writeStageDialogueStyle(nextStyle);
+  }, []);
+  const handleChangeDialogueFont = useCallback((nextFont: DialogueFontId) => {
+    setDialogueFont(nextFont);
+    writeDialogueFont(nextFont);
+  }, []);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return false;
@@ -195,6 +219,8 @@ export function App() {
     turnCompletedCount,
     missingKeyError,
     spriteUrl,
+    avatarUrl,
+    characterAvatarUrls,
     history,
     journalEntries,
     conversations,
@@ -213,6 +239,8 @@ export function App() {
     refreshCharacters,
     switchCharacter,
     loadAssetThumbnail,
+    uploadCharacterAvatar,
+    resetCharacterAvatar,
     loadVnAssetBlob,
     configureVnPackPath,
     importVnPackArchive,
@@ -895,7 +923,10 @@ export function App() {
       <div
         className={`app-shell ${activeTab !== 'stage' ? 'app-shell--subpage' : ''}`}
         data-menu-pinned={isMenuPinned ? 'true' : undefined}
+        data-dialogue-font={dialogueFont}
+        style={{ '--font-dialogue': DIALOGUE_FONT_CSS_MAP[dialogueFont] } as React.CSSProperties}
       >
+        <FramelessTitlebar />
         <ToastViewport />
         <TopGlassHeader
         characterName={characterName}
@@ -1021,7 +1052,7 @@ export function App() {
         className={`stage-workspace ${
           activeTab === 'stage'
             ? chatCollapsed
-              ? 'stage-workspace--centered'
+              ? `stage-workspace--centered${dialogueStyle === 'live_stream' ? ' stage-workspace--live-stream' : ''}`
               : 'stage-workspace--messenger'
             : ''
         } ${isResizingChat ? 'stage-workspace--resizing' : ''}`}
@@ -1080,6 +1111,10 @@ export function App() {
             voiceError={voiceError}
             missingKeyError={missingKeyError}
             chatCollapsed={chatCollapsed}
+            dialogueStyle={dialogueStyle}
+            avatarUrl={avatarUrl}
+            recentMessages={history}
+            onOpenChat={() => setChatCollapsed(false)}
             onSendMessage={sendMessage}
             onToggleHandsFree={() => {
               void toggleHandsFree();
@@ -1166,6 +1201,7 @@ export function App() {
           returnFocusRef={menuButtonRef}
           characterName={characterName}
           characterSpriteUrl={spriteUrl}
+          characterAvatarUrl={avatarUrl}
           sidecarStatusText={drawerStatusText}
           isOnline={isSidecarOnline}
           activeMemoryCount={activeMemoryCount}
@@ -1277,6 +1313,9 @@ export function App() {
             onDeleteCustomScene={customSceneState.deleteScene}
             onToggleLiveSceneMotion={customSceneState.setLiveSceneMotionEnabled}
             onLoadThumbnail={loadAssetThumbnail}
+            characterAvatarUrls={characterAvatarUrls}
+            onUploadAvatar={uploadCharacterAvatar}
+            onResetAvatar={resetCharacterAvatar}
             onConfigureVnPackPath={configureVnPackPath}
             onImportVnPackArchive={importVnPackArchive}
             onSelectVnOutfit={selectVnOutfit}
@@ -1338,6 +1377,10 @@ export function App() {
             onChangeScrimOpacity={handleBackdropScrimChange}
             adaptiveLightingEnabled={adaptiveLightingEnabled}
             onToggleAdaptiveLighting={handleAdaptiveLightingChange}
+            dialogueStyle={dialogueStyle}
+            onChangeDialogueStyle={handleChangeDialogueStyle}
+            dialogueFont={dialogueFont}
+            onChangeDialogueFont={handleChangeDialogueFont}
             onOpenMemories={() => handleSelectTab('memory')}
           />
         ) : (
@@ -1345,6 +1388,7 @@ export function App() {
             characterId={currentCharacterId}
             characterDisplayName={characterName}
             spriteUrl={spriteUrl}
+            avatarUrl={avatarUrl}
             dialogueVi={dialogueVi}
             isThinking={isThinking}
             thinkingLane={thinkingLane}

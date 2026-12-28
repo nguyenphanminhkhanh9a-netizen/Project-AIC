@@ -47,6 +47,9 @@ export interface CharactersPanelProps {
   onDeleteCustomScene?: (sceneId: string) => Promise<void>;
   onToggleLiveSceneMotion?: (enabled: boolean) => void;
   onLoadThumbnail?: (characterId: string, assetId: string) => Promise<string | null>;
+  characterAvatarUrls?: Record<string, string>;
+  onUploadAvatar?: (characterId: string, file: File) => Promise<unknown>;
+  onResetAvatar?: (characterId: string) => Promise<unknown>;
   onConfigureVnPackPath?: (path: string | null) => Promise<CharacterSummary>;
   onImportVnPackArchive?: (file: File) => Promise<CharacterSummary>;
   onSelectVnOutfit?: (
@@ -155,6 +158,9 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   onDeleteCustomScene,
   onToggleLiveSceneMotion,
   onLoadThumbnail,
+  characterAvatarUrls,
+  onUploadAvatar,
+  onResetAvatar,
   onConfigureVnPackPath,
   onImportVnPackArchive,
   onSelectVnOutfit,
@@ -186,8 +192,53 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   const [statusToast, setStatusToast] = useState<StatusToastState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const [avatarBusyCharId, setAvatarBusyCharId] = useState<string | null>(null);
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarTargetCharIdRef = useRef<string | null>(null);
   const sceneFileInputRef = useRef<HTMLInputElement | null>(null);
   const scenesSectionRef = useRef<HTMLElement | null>(null);
+
+  const handleAvatarFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    const targetCharId = avatarTargetCharIdRef.current;
+    event.target.value = '';
+    avatarTargetCharIdRef.current = null;
+    if (!file || !targetCharId || !onUploadAvatar) {
+      return;
+    }
+    setAvatarBusyCharId(targetCharId);
+    setErrorMessage(null);
+    try {
+      await onUploadAvatar(targetCharId, file);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Không thể cập nhật ảnh đại diện.',
+      );
+    } finally {
+      setAvatarBusyCharId(null);
+    }
+  };
+
+  const handleResetAvatarClick = async (targetCharId: string) => {
+    if (!onResetAvatar) {
+      return;
+    }
+    setAvatarBusyCharId(targetCharId);
+    setErrorMessage(null);
+    try {
+      await onResetAvatar(targetCharId);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Không thể đặt lại ảnh đại diện.',
+      );
+    } finally {
+      setAvatarBusyCharId(null);
+    }
+  };
 
   useEffect(() => {
     if (scrollToScenesNonce > 0) {
@@ -405,14 +456,27 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
               <span className="bh-section-heading-line" aria-hidden="true" />
             </h3>
 
+            <input
+              ref={avatarFileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="sr-only"
+              aria-label="Chọn ảnh đại diện nhân vật"
+              onChange={(event) => {
+                void handleAvatarFileChange(event);
+              }}
+            />
+
             <div className="bh-char-cards-grid">
               {availableCharacters.map((pack) => {
                 const isSelected = pack.character_id === currentCharacterId;
                 const isSwitching = switchingCharacterId === pack.character_id;
+                const isAvatarBusy = avatarBusyCharId === pack.character_id;
                 const avatarAsset = resolveAvatarAssetForPack(pack);
-                const avatarUrl = avatarAsset
+                const fallbackThumb = avatarAsset
                   ? thumbnails[`${pack.character_id}:${avatarAsset.asset_id}`]
                   : undefined;
+                const cardAvatarUrl = characterAvatarUrls?.[pack.character_id] ?? fallbackThumb;
                 const initials = resolveCharacterShortKanji(pack.character_id, pack.display_name);
                 const voiceReady = isSelected && onnxVoicePackStatus === 'configured';
 
@@ -423,14 +487,43 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                     aria-label={`Thẻ nhân vật ${pack.display_name}`}
                   >
                     <div className="bh-char-portrait">
-                      {avatarUrl ? (
+                      {cardAvatarUrl ? (
                         <img
-                          src={avatarUrl}
+                          src={cardAvatarUrl}
                           alt={pack.display_name}
                           className="bh-char-portrait-img"
                         />
                       ) : (
                         <span className="bh-char-portrait-kanji">{initials}</span>
+                      )}
+                      {(onUploadAvatar || (onResetAvatar && pack.has_custom_avatar)) && (
+                        <div className="bh-char-avatar-actions">
+                          {onUploadAvatar && (
+                            <button
+                              type="button"
+                              className="bh-char-avatar-btn"
+                              disabled={avatarBusyCharId !== null}
+                              onClick={() => {
+                                avatarTargetCharIdRef.current = pack.character_id;
+                                avatarFileInputRef.current?.click();
+                              }}
+                            >
+                              {isAvatarBusy ? 'Đang lưu…' : 'Đổi ảnh'}
+                            </button>
+                          )}
+                          {onResetAvatar && pack.has_custom_avatar && (
+                            <button
+                              type="button"
+                              className="bh-char-avatar-btn bh-char-avatar-btn--reset"
+                              disabled={avatarBusyCharId !== null}
+                              onClick={() => {
+                                void handleResetAvatarClick(pack.character_id);
+                              }}
+                            >
+                              Mặc định
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
 

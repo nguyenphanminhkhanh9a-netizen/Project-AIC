@@ -151,6 +151,71 @@ export async function startCurrentWindowDragging(): Promise<void> {
   }
 }
 
+export async function minimizeMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().minimize();
+  } catch {
+    // Ignore outside native window contexts
+  }
+}
+
+export async function toggleMaximizeMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().toggleMaximize();
+  } catch {
+    // Ignore outside native window contexts
+  }
+}
+
+export async function closeMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().close();
+  } catch {
+    // Ignore outside native window contexts
+  }
+}
+
+export async function isMainWindowMaximized(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    return await getCurrentWindow().isMaximized();
+  } catch {
+    return false;
+  }
+}
+
+export async function listenMainWindowResized(
+  handler: (maximized: boolean) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    const appWindow = getCurrentWindow();
+    return await appWindow.onResized(() => {
+      void appWindow.isMaximized().then(handler).catch(() => {});
+    });
+  } catch {
+    return () => {};
+  }
+}
+
 export async function beginOverlayDrag(): Promise<OverlayGeometry> {
   if (!isTauriRuntime()) {
     return {

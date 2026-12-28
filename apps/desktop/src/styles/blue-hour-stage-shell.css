@@ -32,7 +32,7 @@
 
 .bh-menu-trigger {
   position: fixed;
-  top: 54px;
+  top: calc(54px + var(--bh-titlebar-h, 0px));
   left: 28px;
   z-index: 41;
   height: 36px;
@@ -78,13 +78,13 @@
 
 .left-dock.bh-dashboard-drawer {
   position: fixed;
-  top: 14px;
+  top: calc(14px + var(--bh-titlebar-h, 0px));
   left: 14px;
   bottom: auto;
   transform: none;
   width: 280px;
   height: auto;
-  max-height: calc(100vh - 28px);
+  max-height: calc(100vh - 28px - var(--bh-titlebar-h, 0px));
   overflow-y: auto;
   padding: 16px;
   border-radius: 10px;
@@ -413,15 +413,18 @@
 
 /* ── 3. Right Panel A2 Anchored Below Header & Standalone Trigger ────────── */
 .bh-right-panel {
-  top: 64px;
+  top: calc(64px + var(--bh-titlebar-h, 0px));
   right: 24px;
   transform: none;
   z-index: 36;
+  max-height: calc(100vh - 150px - var(--bh-titlebar-h, 0px));
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .bh-right-reopen.bh-scene-trigger {
   position: fixed;
-  top: 10px;
+  top: calc(10px + var(--bh-titlebar-h, 0px));
   right: 120px;
   transform: none;
   z-index: 42;
@@ -841,7 +844,7 @@
 .dock-panel-overlay.memory-panel,
 .dock-panel-overlay.characters-panel,
 .dock-panel-overlay.settings-byok-panel {
-  padding: 104px 56px 52px 72px;
+  padding: calc(104px + var(--bh-titlebar-h, 0px)) 56px 52px 72px;
 }
 
 .app-shell[data-menu-pinned='true'] .top-header {
@@ -851,13 +854,13 @@
 .app-shell[data-menu-pinned='true'] .dock-panel-overlay.memory-panel,
 .app-shell[data-menu-pinned='true'] .dock-panel-overlay.characters-panel,
 .app-shell[data-menu-pinned='true'] .dock-panel-overlay.settings-byok-panel {
-  padding: 78px 56px 52px 324px;
+  padding: calc(78px + var(--bh-titlebar-h, 0px)) 56px 52px 324px;
 }
 
 .proactive-notice-banner,
 .stage-workspace--messenger .proactive-notice-banner {
   position: fixed;
-  top: 56px;
+  top: calc(56px + var(--bh-titlebar-h, 0px));
   left: 50%;
   right: auto;
   transform: translateX(-50%);
@@ -871,7 +874,7 @@
 @media (max-width: 960px) {
   .proactive-notice-banner,
   .stage-workspace--messenger .proactive-notice-banner {
-    top: 102px;
+    top: calc(102px + var(--bh-titlebar-h, 0px));
     left: 50%;
     right: auto;
     transform: translateX(-50%);
@@ -889,7 +892,7 @@
   .app-shell[data-menu-pinned='true'] .dock-panel-overlay.memory-panel,
   .app-shell[data-menu-pinned='true'] .dock-panel-overlay.characters-panel,
   .app-shell[data-menu-pinned='true'] .dock-panel-overlay.settings-byok-panel {
-    padding: 104px 28px 40px 28px;
+    padding: calc(104px + var(--bh-titlebar-h, 0px)) 28px 40px 28px;
   }
   .stage-subtitle-strip.bh-film-stage--chat-open,
   .stage-workspace--messenger .character-stage-slot {
@@ -1595,6 +1598,915 @@
 @media (prefers-reduced-motion: reduce) {
   .bh-stage-character-halo,
   .bh-right-panel .bh-lighting-seg-btn {
+    transition: none;
+  }
+}
+
+/* ── 9. PR #104: Frameless Titlebar (W1), Stage Dialogue Styles, Avatar Controls & U1 Chat Bubbles ─── */
+
+.soul-degraded-banner {
+  top: calc(62px + var(--bh-titlebar-h, 0px));
+}
+
+/* Accessibility utility */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 9.1 Frameless Window Titlebar W1 (30px separate top strip) */
+.bh-titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--bh-titlebar-h, 30px);
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(8, 13, 22, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(236, 239, 244, 0.08);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bh-titlebar-drag-area {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+}
+
+.bh-titlebar-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(236, 239, 244, 0.55);
+  flex-shrink: 0;
+}
+
+.bh-titlebar-brand {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: rgba(236, 239, 244, 0.68);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bh-titlebar-drag-spacer {
+  flex: 1 1 auto;
+  height: 100%;
+}
+
+.bh-titlebar-controls {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.bh-titlebar-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 44px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgba(214, 222, 234, 0.78);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.bh-titlebar-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.bh-titlebar-btn--close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
+.bh-titlebar-btn:focus-visible {
+  outline: 1px solid var(--bh-line-bright);
+  outline-offset: -2px;
+}
+
+/* 9.2 Right Panel Dialogue Style & Font Pickers */
+.bh-lighting-seg--3col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.bh-lighting-seg--2x2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.bh-right-panel .bh-lighting-seg-btn {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  height: 28px;
+  font-size: 11px;
+  padding: 0 4px;
+}
+
+.bh-right-panel .bh-lighting-seg--3col .bh-lighting-seg-btn {
+  font-size: 10.5px;
+  padding: 0 3px;
+}
+
+.bh-right-panel .bh-lighting-seg-btn.bh-font-opt--lora {
+  font-family: var(--font-dialogue-lora);
+}
+
+.bh-right-panel .bh-lighting-seg-btn.bh-font-opt--plus_jakarta {
+  font-family: var(--font-dialogue-plus-jakarta);
+}
+
+.bh-right-panel .bh-lighting-seg-btn.bh-font-opt--lexend {
+  font-family: var(--font-dialogue-lexend);
+}
+
+.bh-right-panel .bh-lighting-seg-btn.bh-font-opt--be_vietnam {
+  font-family: var(--font-dialogue-be-vietnam);
+}
+
+/* 9.2b Dialogue Font Sync across Open-Chat Stage Subtitle & Messenger Empty State */
+.stage-subtitle-text.bh-sub-her {
+  font-family: var(--font-dialogue);
+  font-size: clamp(15.5px, 1.15vw, 18.5px);
+  font-weight: 400;
+  line-height: 1.56;
+}
+
+.messenger-empty-greeting {
+  font-family: var(--font-dialogue);
+  font-style: normal;
+}
+
+/* 9.3 Grounded Character Stage (overrides global.css:2814 & global.css:1503) & Live Stream Shift */
+.stage-workspace--centered .character-stage-slot {
+  top: var(--bh-titlebar-h, 0px);
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+
+.stage-workspace--messenger .character-stage-slot {
+  top: var(--bh-titlebar-h, 0px);
+  bottom: 0;
+}
+
+.stage-backdrop:not(.stage-backdrop--subpage) .sprite-crossfade-shell {
+  align-items: flex-end;
+}
+
+.stage-backdrop:not(.stage-backdrop--subpage) .sprite-layer {
+  top: auto;
+  bottom: 0;
+  margin: 0 auto;
+  max-height: 92vh;
+}
+
+.stage-workspace--centered .character-sprite-img,
+.stage-workspace--messenger .character-sprite-img {
+  max-height: 92vh;
+  max-width: min(560px, 50vw);
+}
+
+.stage-workspace--centered.stage-workspace--live-stream .character-stage-slot {
+  left: 0;
+  right: clamp(320px, 28vw, 480px);
+}
+
+/* Shared Subtle Japanese Subtitle Line */
+.bh-stage-ja-line {
+  font-family: var(--font-jp);
+  font-size: 12px;
+  color: rgba(181, 190, 203, 0.76);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* 9.4 Shared Stage Dialogue Primitives */
+.bh-stage-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid rgba(236, 239, 244, 0.24);
+  background: rgba(16, 24, 38, 0.9);
+  flex-shrink: 0;
+}
+
+.bh-stage-avatar--16 {
+  width: 16px;
+  height: 16px;
+}
+
+.bh-stage-avatar--18 {
+  width: 18px;
+  height: 18px;
+}
+
+.bh-stage-avatar--20 {
+  width: 20px;
+  height: 20px;
+}
+
+.bh-stage-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+.bh-stage-avatar-fallback {
+  font-family: var(--font-jp);
+  font-size: 8px;
+  color: var(--text-primary);
+}
+
+.bh-stage-name {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+
+.bh-stage-emotion {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 300;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.bh-stage-hearing-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.bh-stage-hearing-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--bh-accent-coral);
+  flex-shrink: 0;
+}
+
+.bh-stage-expand-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 0 0 8px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 400;
+  color: rgba(236, 239, 244, 0.72);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  pointer-events: auto;
+  transition: color 140ms ease;
+}
+
+.bh-stage-expand-btn:hover {
+  color: #ffffff;
+}
+
+@keyframes bhThinkDotPulse {
+  0%, 80%, 100% {
+    opacity: 0.25;
+    transform: translateY(0) scale(0.86);
+  }
+  40% {
+    opacity: 0.96;
+    transform: translateY(-2.5px) scale(1);
+  }
+}
+
+.bh-think-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+}
+
+.bh-think-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #eceff4;
+  display: inline-block;
+  animation: bhThinkDotPulse 1.15s ease-in-out infinite;
+}
+
+.bh-think-dot:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.bh-think-dot:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+@keyframes bhStageFloatIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: var(--bh-bubble-opacity, 1);
+    transform: translateY(0);
+  }
+}
+
+/* 9.5 Style 1: Capsule Pill (Default) */
+.bh-cap-wrap {
+  width: clamp(420px, 46vw, 600px);
+  max-width: calc(100vw - 48px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  pointer-events: none;
+  animation: bhStageFloatIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bh-cap-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  background: rgba(8, 13, 22, 0.62);
+  border: 1px solid rgba(236, 239, 244, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.bh-cap-pill {
+  max-width: 100%;
+  padding: 10px 22px;
+  border-radius: 26px;
+  background: rgba(8, 13, 22, 0.68);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(236, 239, 244, 0.14);
+  box-shadow: 0 8px 24px rgba(3, 6, 14, 0.3);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  pointer-events: auto;
+}
+
+.bh-cap-pill.is-single-line {
+  border-radius: 999px;
+  padding: 9px 24px;
+}
+
+.bh-cap-text {
+  margin: 0;
+  font-family: var(--font-dialogue);
+  font-size: clamp(14.5px, 1.05vw, 16px);
+  font-weight: 400;
+  line-height: 1.54;
+  color: #eef2f7;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.bh-cap-footer {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  max-width: 100%;
+  font-size: 12px;
+}
+
+/* 9.6 Style 2: Glass Card */
+.bh-glass-card {
+  width: clamp(420px, 44vw, 560px);
+  max-width: calc(100vw - 48px);
+  border-radius: 16px;
+  background: rgba(8, 13, 22, 0.74);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(236, 239, 244, 0.13);
+  box-shadow: 0 10px 28px rgba(3, 6, 14, 0.34);
+  padding: 11px 16px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  pointer-events: auto;
+  animation: bhStageFloatIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bh-glass-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.bh-glass-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.bh-glass-user-echo {
+  min-width: 0;
+  font-family: var(--font-dialogue);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bh-glass-body {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bh-glass-text {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-dialogue);
+  font-size: clamp(14.5px, 1.05vw, 16px);
+  font-weight: 400;
+  line-height: 1.56;
+  color: #eef2f7;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.bh-glass-footer {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(236, 239, 244, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 9.7 Style 3: Live Stream Dock (Right Side Viewport, Responsive) */
+.bh-live-stream-dock {
+  position: fixed;
+  left: auto;
+  right: 26px;
+  width: clamp(380px, 34vw, 520px);
+  top: calc(52px + var(--bh-titlebar-h, 0px));
+  bottom: 108px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 10px;
+  pointer-events: none;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.65) 10%,
+    #000 20%,
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.65) 10%,
+    #000 20%,
+    #000 100%
+  );
+}
+
+.bh-stream-depth--0 {
+  --bh-bubble-opacity: 1;
+  opacity: 1;
+}
+
+.bh-stream-depth--2 {
+  --bh-bubble-opacity: 0.78;
+  opacity: 0.78;
+}
+
+.bh-stream-depth--3 {
+  --bh-bubble-opacity: 0.62;
+  opacity: 0.62;
+}
+
+.bh-stream-bubble {
+  max-width: 90%;
+  min-width: 0;
+  animation: bhStageFloatIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bh-stream-bubble--user {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 9px 14px;
+  border-radius: 18px 18px 5px 18px;
+  background: linear-gradient(180deg, rgba(50, 65, 90, 0.86) 0%, rgba(31, 42, 62, 0.92) 100%);
+  border: 1px solid rgba(206, 222, 246, 0.22);
+  box-shadow: 0 4px 14px rgba(2, 6, 14, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #f4f7fc;
+}
+
+.bh-stream-user-text {
+  margin: 0;
+  font-family: var(--font-dialogue);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.48;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.bh-stream-bubble--miku {
+  align-self: flex-start;
+  padding: 11px 15px;
+  border-radius: 6px 20px 20px 20px;
+  background: rgba(9, 14, 26, 0.82);
+  border: 1px solid rgba(236, 239, 244, 0.14);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 28px rgba(3, 6, 14, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bh-stream-bubble--miku-prev {
+  background: rgba(9, 14, 26, 0.68);
+  border-color: rgba(236, 239, 244, 0.11);
+  border-radius: 6px 18px 18px 18px;
+  box-shadow: none;
+}
+
+.bh-stream-miku-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bh-stream-miku-text {
+  margin: 0;
+  font-family: var(--font-dialogue);
+  font-size: clamp(14.5px, 1.05vw, 16px);
+  font-weight: 400;
+  line-height: 1.56;
+  color: #eef2f7;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.bh-stream-bubble--miku-prev .bh-stream-miku-text {
+  font-size: 13.5px;
+  -webkit-line-clamp: 2;
+}
+
+.bh-stream-miku-footer {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(236, 239, 244, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bh-stream-bubble--miku .bh-stage-expand-btn {
+  align-self: flex-end;
+  padding: 2px 0 0;
+}
+
+.bh-stream-hearing-draft {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 58px;
+  padding: 8px 14px;
+}
+
+.bh-stream-hearing-wave .wave-bar {
+  background: #eef3fb;
+}
+
+@media (max-width: 1439px) {
+  .stage-workspace--centered.stage-workspace--live-stream .character-stage-slot {
+    left: 0;
+    right: 32vw;
+  }
+  .bh-live-stream-dock {
+    right: 20px;
+    width: clamp(340px, 40vw, 450px);
+  }
+}
+
+@media (max-width: 1180px) {
+  .stage-workspace--centered.stage-workspace--live-stream .character-stage-slot {
+    left: 0;
+    right: 35vw;
+  }
+  .bh-live-stream-dock {
+    right: 16px;
+    width: min(44vw, 400px);
+  }
+}
+
+/* 9.8 Messenger Chat Bubbles — U1 Kính Có Khối + Grouping + Copy (overrides blue-hour-chat.css) */
+.messenger-thread {
+  padding: 18px 18px 18px 14px;
+  gap: 4px;
+}
+
+.chat-bubble-row--user {
+  padding-right: 4px;
+}
+
+.chat-bubble-row--group-start {
+  margin-top: 12px;
+}
+
+.chat-bubble-row--group-start:first-child {
+  margin-top: 0;
+}
+
+.chat-bubble-row--grouped {
+  margin-top: 0;
+}
+
+.chat-bubble-avatar {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.chat-bubble-row--group-end .chat-bubble-avatar {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 20px;
+  border: 1px solid rgba(236, 239, 244, 0.2);
+}
+
+.chat-bubble-avatar-spacer {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.chat-bubble-content {
+  min-width: 0;
+  max-width: 82%;
+}
+
+.chat-bubble-content--user {
+  align-items: flex-end;
+  max-width: 82%;
+}
+
+.chat-bubble-content--assistant {
+  align-items: flex-start;
+  max-width: 86%;
+}
+
+.chat-bubble,
+.chat-bubble-text-vi,
+.chat-bubble-text-ja {
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.chat-bubble--user {
+  background: linear-gradient(180deg, rgba(50, 65, 90, 0.86) 0%, rgba(31, 42, 62, 0.92) 100%);
+  border: 1px solid rgba(206, 222, 246, 0.22);
+  box-shadow: 0 4px 14px rgba(2, 6, 14, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #f4f7fc;
+  border-radius: 18px 18px 5px 18px;
+  padding: 10px 14px;
+  text-align: left;
+  font-family: var(--font-dialogue);
+  font-style: normal;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.58;
+}
+
+.chat-bubble-row--user.chat-bubble-row--group-mid .chat-bubble--user {
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+
+.chat-bubble-row--user.chat-bubble-row--group-start:not(.chat-bubble-row--group-end) .chat-bubble--user {
+  border-bottom-right-radius: 6px;
+}
+
+.chat-bubble-row--user.chat-bubble-row--group-end:not(.chat-bubble-row--group-start) .chat-bubble--user {
+  border-top-right-radius: 6px;
+}
+
+.chat-bubble--user .chat-bubble-text-vi {
+  font-family: var(--font-dialogue);
+  font-style: normal;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.58;
+  color: #f4f7fc;
+  text-align: left;
+}
+
+.chat-bubble--assistant {
+  background: #111927;
+  border: 1px solid rgba(236, 239, 244, 0.1);
+  border-left: 1px solid rgba(236, 239, 244, 0.1);
+  box-shadow: 0 4px 14px rgba(4, 8, 16, 0.24);
+  color: #eef2f8;
+  border-radius: 18px 18px 18px 5px;
+  padding: 11px 14px;
+  text-align: left;
+  font-family: var(--font-dialogue);
+  font-style: normal;
+  font-size: 14.5px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.chat-bubble-row--assistant.chat-bubble-row--group-mid .chat-bubble--assistant {
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+
+.chat-bubble-row--assistant.chat-bubble-row--group-start:not(.chat-bubble-row--group-end) .chat-bubble--assistant {
+  border-bottom-left-radius: 6px;
+}
+
+.chat-bubble-row--assistant.chat-bubble-row--group-end:not(.chat-bubble-row--group-start) .chat-bubble--assistant {
+  border-top-left-radius: 6px;
+}
+
+.chat-bubble--assistant .chat-bubble-text-vi {
+  font-family: var(--font-dialogue);
+  font-size: 14.5px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: #eef2f8;
+}
+
+.chat-copy-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 150ms ease, color 150ms ease;
+}
+
+.chat-bubble-row:hover .chat-copy-btn,
+.chat-bubble-row:focus-within .chat-copy-btn,
+.chat-copy-btn:focus-visible {
+  opacity: 1;
+}
+
+.chat-copy-btn:hover {
+  color: var(--text-primary);
+}
+
+/* 9.9 Character Card Avatar Actions & Kimono Portrait Framing (overrides blue-hour-pages.css) */
+.bh-char-portrait {
+  position: relative;
+}
+
+.bh-char-portrait-img {
+  object-position: 50% 34%;
+}
+
+.bh-stage-avatar-img,
+.messenger-avatar-img,
+.chat-bubble-avatar-img,
+.bh-drawer-avatar img {
+  object-position: 50% 28%;
+}
+
+.bh-char-avatar-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bh-char-avatar-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(236, 239, 244, 0.24);
+  background: rgba(8, 13, 22, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 400;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.bh-char-avatar-btn:hover:not(:disabled) {
+  background: rgba(20, 29, 46, 0.92);
+  border-color: var(--bh-line-bright);
+}
+
+.bh-char-avatar-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bh-cap-wrap,
+  .bh-glass-card,
+  .bh-stream-bubble,
+  .bh-think-dot,
+  .bh-stage-bottom-fog,
+  .chat-copy-btn {
+    animation: none;
     transition: none;
   }
 }

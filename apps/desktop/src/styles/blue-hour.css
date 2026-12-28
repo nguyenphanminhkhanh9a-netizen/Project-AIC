@@ -59,6 +59,7 @@ body {
 }
 
 .app-shell {
+  --bh-titlebar-h: 30px;
   position: relative;
   width: 100%;
   height: 100%;
@@ -312,23 +313,51 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 46%;
+  height: 26%;
   pointer-events: none;
   z-index: 6;
   background: linear-gradient(
     180deg,
     transparent 0%,
-    rgba(7, 12, 22, 0.68) 46%,
-    rgba(7, 12, 22, 0.92) 78%,
-    #070c16 100%
+    rgba(7, 12, 22, 0.54) 54%,
+    rgba(7, 12, 22, 0.90) 100%
+  );
+  transition: height 320ms ease;
+}
+
+.stage-workspace--centered .bh-stage-bottom-fog {
+  height: 22%;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(7, 12, 22, 0.52) 56%,
+    rgba(7, 12, 22, 0.88) 100%
   );
 }
 
-/* Grounded full-height character standing softly into the bottom fog */
+.stage-backdrop:not(.stage-backdrop--subpage) .character-stage-slot > .vn-layered-stage,
+.stage-backdrop:not(.stage-backdrop--subpage) .character-stage-slot > .sprite-crossfade-shell {
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 84%,
+    rgba(0, 0, 0, 0.52) 94%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 84%,
+    rgba(0, 0, 0, 0.52) 94%,
+    transparent 100%
+  );
+}
+
+/* Grounded full-height character standing firmly at the bottom edge */
 .character-stage-slot {
   position: absolute;
   inset: 0;
-  bottom: -2%;
+  bottom: 0;
   z-index: 5;
   display: flex;
   align-items: flex-end;
@@ -388,7 +417,7 @@ body {
 /* ---------- 2. Floating Whisper-Quiet Transparent Top Bar ---------- */
 .top-header {
   position: fixed;
-  top: 0;
+  top: var(--bh-titlebar-h, 0px);
   left: 0;
   right: 0;
   z-index: 40;
@@ -629,7 +658,7 @@ body {
 /* Compact floating Sidecar notice (never breaks edge-to-edge sky) */
 .sidecar-banner {
   position: fixed;
-  top: 52px;
+  top: calc(52px + var(--bh-titlebar-h, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 46;
@@ -786,7 +815,7 @@ body {
   right: 24px;
   top: 50%;
   transform: translateY(-50%);
-  width: 204px;
+  width: clamp(256px, 17vw, 276px);
   border-radius: var(--radius-md);
   background: rgba(7, 11, 18, 0.68);
   backdrop-filter: var(--blur-glass);
@@ -1162,12 +1191,19 @@ body {
 }
 
 .stage-subtitle-strip.bh-film-stage--full {
-  left: 50%;
-  right: auto;
-  bottom: 36px;
-  transform: translateX(-50%);
-  width: min(680px, calc(100vw - 560px));
+  left: 0;
+  right: 0;
+  bottom: 30px;
+  transform: none;
+  width: auto;
   max-width: none;
+  pointer-events: none;
+}
+
+.stage-subtitle-strip.bh-film-stage--full .bh-vf-dock,
+.stage-subtitle-strip.bh-film-stage--full .stage-collapsed-alerts,
+.stage-subtitle-strip.bh-film-stage--full .bh-stage-expand-btn {
+  pointer-events: auto;
 }
 
 .stage-subtitle-strip.bh-film-stage--chat-open {
@@ -1258,9 +1294,10 @@ body {
 
 .stage-subtitle-text.bh-sub-her {
   margin: 0;
-  font-size: 19px;
-  font-weight: 300;
-  line-height: 1.65;
+  font-family: var(--font-dialogue);
+  font-size: clamp(15.5px, 1.15vw, 18.5px);
+  font-weight: 400;
+  line-height: 1.56;
   color: #f3f6fb;
   text-shadow: 0 2px 16px rgba(4, 8, 16, 0.88);
   display: block;
@@ -2521,7 +2558,7 @@ body {
 /* ---------- 7. Messenger Chat Panel (Blue Hour v2 Right-Edge Editorial Blend + Hover-Only JP) ---------- */
 .messenger-panel {
   position: fixed;
-  top: 56px;
+  top: calc(56px + var(--bh-titlebar-h, 0px));
   right: 0;
   bottom: 0;
   border-radius: 0;
@@ -2782,7 +2819,7 @@ body {
   max-width: none;
   border: 0;
   border-radius: 0;
-  padding: 78px 56px 52px 236px;
+  padding: calc(78px + var(--bh-titlebar-h, 0px)) 56px 52px 236px;
   background: linear-gradient(
     90deg,
     rgba(5, 8, 14, 0.24) 0%,
@@ -3431,19 +3468,22 @@ select.settings-input option {
   }
   .bh-right-panel {
     right: 14px;
-    width: 186px;
+    width: 256px;
   }
   .dock-panel-overlay.memory-panel,
   .dock-panel-overlay.characters-panel,
   .dock-panel-overlay.settings-byok-panel {
-    padding: 74px 28px 40px 176px;
+    padding: calc(74px + var(--bh-titlebar-h, 0px)) 28px 40px 176px;
   }
   .bh-memory-cols {
     grid-template-columns: 1fr;
     gap: 24px;
   }
   .stage-subtitle-strip.bh-film-stage--full {
-    width: min(620px, calc(100vw - 360px));
+    left: 0;
+    right: 0;
+    width: auto;
+    transform: none;
   }
   .stage-workspace .music-disc-idle-anchor,
   .stage-workspace .music-disc-widget,

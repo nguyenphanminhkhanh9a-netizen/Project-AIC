@@ -1,4 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DIALOGUE_FONT_OPTIONS,
+  STAGE_DIALOGUE_STYLE_OPTIONS,
+  type DialogueFontId,
+  type StageDialogueStyle,
+} from '../lib/stageAppearance';
 import type { CustomSceneEntry, ScenePresetId } from '../lib/types';
 import { IconScene } from './Icons';
 
@@ -21,6 +27,10 @@ export interface BlueHourRightPanelProps {
   onChangeScrimOpacity: (opacity: number) => void;
   adaptiveLightingEnabled?: boolean;
   onToggleAdaptiveLighting?: (enabled: boolean) => void;
+  dialogueStyle?: StageDialogueStyle;
+  onChangeDialogueStyle?: (style: StageDialogueStyle) => void;
+  dialogueFont?: DialogueFontId;
+  onChangeDialogueFont?: (font: DialogueFontId) => void;
   onOpenMemories: () => void;
 }
 
@@ -53,6 +63,10 @@ export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
   onChangeScrimOpacity,
   adaptiveLightingEnabled = true,
   onToggleAdaptiveLighting,
+  dialogueStyle = 'capsule_pill',
+  onChangeDialogueStyle,
+  dialogueFont = 'lora',
+  onChangeDialogueFont,
   onOpenMemories,
 }) => {
   const [internalCollapsed, setInternalCollapsed] = useState(defaultCollapsed);
@@ -303,6 +317,52 @@ export const BlueHourRightPanel: React.FC<BlueHourRightPanelProps> = ({
             </button>
           </div>
           <span className="bh-lighting-meta">{lightingMeta}</span>
+        </div>
+
+        <div className="bh-lighting-control">
+          <div className="bh-lighting-head">
+            <span>Kiểu lời thoại</span>
+          </div>
+          <div
+            className="bh-lighting-seg bh-lighting-seg--3col"
+            role="group"
+            aria-label="Kiểu lời thoại"
+          >
+            {STAGE_DIALOGUE_STYLE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`bh-lighting-seg-btn${dialogueStyle === opt.id ? ' is-active' : ''}`}
+                aria-pressed={dialogueStyle === opt.id}
+                onClick={() => onChangeDialogueStyle?.(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="bh-lighting-control">
+          <div className="bh-lighting-head">
+            <span>Kiểu chữ</span>
+          </div>
+          <div
+            className="bh-lighting-seg bh-lighting-seg--2x2"
+            role="group"
+            aria-label="Kiểu chữ"
+          >
+            {DIALOGUE_FONT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`bh-lighting-seg-btn bh-font-opt--${opt.id}${dialogueFont === opt.id ? ' is-active' : ''}`}
+                aria-pressed={dialogueFont === opt.id}
+                onClick={() => onChangeDialogueFont?.(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

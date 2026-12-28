@@ -7,6 +7,7 @@ in `app/resources/characters/`.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
 
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 from app.core import config as app_config
@@ -43,6 +45,10 @@ SEEN_COOLDOWN_DAYS = 30
 REJECTED_COOLDOWN_DAYS = 180
 MAX_DISCOVERY_HISTORY_ENTRIES = 300
 MAX_UNDO_HISTORY = 5
+MAX_AVATAR_UPLOAD_BYTES = 10 * 1024 * 1024
+AVATAR_MAX_DIMENSION = 512
+MAX_AVATAR_PIXELS = 25_000_000
+AVATAR_FILENAME = "avatar.webp"
 _MANIFEST_WRITE_LOCK = threading.Lock()
 _CUSTOM_ASSETS_CACHE_MAX = 16
 _CUSTOM_ASSETS_CACHE: OrderedDict[
@@ -973,3 +979,76 @@ class CustomAssetStore:
     def is_emotion_auto_discovery_enabled(self, character_id: str, emotion: str) -> bool:
         """Return True iff background auto-discovery/rotation is enabled for `(character_id, emotion)`."""
         return self.load_rotation_prefs(character_id).is_emotion_enabled(emotion)
+
+    def avatar_path(self, character_id: str) -> Path:
+        """Return the safe path for a character's custom avatar WebP file."""
+        safe_char_id = validate_safe_identifier(character_id, "character_id")
+        char_dir = self._character_dir(safe_char_id)
+        return CharacterPackLoader.safe_resolve_path(char_dir, AVATAR_FILENAME)
+
+    def resolve_custom_avatar_file(self, character_id: str) -> Path | None:
+        """Return the validated custom avatar path if present, otherwise None."""
+        try:
+            target = self.avatar_path(character_id)
+        except ValueError:
+            return None
+        if not target.is_file():
+            return None
+        if not CharacterPackLoader.validate_image_file(target):
+            return None
+        return target
+
+    def has_custom_avatar(self, character_id: str) -> bool:
+        """Return True iff a valid custom avatar exists for `character_id`."""
+        return self.resolve_custom_avatar_file(character_id) is not None
+
+    def save_custom_avatar(self, character_id: str, raw_bytes: bytes) -> Path:
+        """Validate, orient, resize (<=512px), strip EXIF, and atomically save `avatar.webp`."""
+        safe_char_id = validate_safe_identifier(character_id, "character_id")
+        if len(raw_bytes) > MAX_AVATAR_UPLOAD_BYTES:
+            raise ValueError("avatar_too_large")
+        if not raw_bytes:
+            raise ValueError("invalid_avatar_image")
+
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as raw_img:
+                if (
+                    raw_img.width <= 0
+                    or raw_img.height <= 0
+                    or (raw_img.width * raw_img.height) > MAX_AVATAR_PIXELS
+                ):
+                    raise ValueError("invalid_avatar_image")
+                img = ImageOps.exif_transpose(raw_img)
+                if img.width <= 0 or img.height <= 0:
+                    raise ValueError("invalid_avatar_image")
+                has_alpha = img.mode in ("RGBA", "LA") or (
+                    img.mode == "P" and "transparency" in img.info
+                )
+                converted = img.convert("RGBA" if has_alpha else "RGB")
+                converted.thumbnail(
+                    (AVATAR_MAX_DIMENSION, AVATAR_MAX_DIMENSION),
+                    Image.Resampling.LANCZOS,
+                )
+                out = io.BytesIO()
+                converted.save(out, format="WEBP", quality=88, method=6)
+                webp_bytes = out.getvalue()
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
+            if str(exc) == "avatar_too_large":
+                raise
+            raise ValueError("invalid_avatar_image") from exc
+
+        target = self.avatar_path(safe_char_id)
+        with _MANIFEST_WRITE_LOCK:
+            _atomic_write_bytes(target, webp_bytes)
+            if not CharacterPackLoader.validate_image_file(target):
+                target.unlink(missing_ok=True)
+                raise ValueError("invalid_avatar_image")
+        return target
+
+    def delete_custom_avatar(self, character_id: str) -> bool:
+        """Remove the custom avatar file for `character_id` (idempotent)."""
+        target = self.avatar_path(character_id)
+        with _MANIFEST_WRITE_LOCK:
+            existed = target.is_file()
+            target.unlink(missing_ok=True)
+            return existed

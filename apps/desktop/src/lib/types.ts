@@ -167,6 +167,7 @@ export interface CharacterSummary {
   active_vn_outfit?: string | null;
   vn_schedule_enabled?: boolean;
   vn_pack_folder_name?: string | null;
+  has_custom_avatar?: boolean;
 }
 
 export interface SetVnOutfitRequest {

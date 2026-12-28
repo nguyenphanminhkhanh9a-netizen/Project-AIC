@@ -167,7 +167,7 @@ class TestReleaseApiAndWebSocketAuth:
 
     def test_route_inventory_and_dependency_coverage(self) -> None:
         openapi_paths = app.openapi()["paths"]
-        assert len(openapi_paths) == 59
+        assert len(openapi_paths) == 60
         assert "/api/v1/health" in openapi_paths
 
         included_routers = [r for r in app.routes if isinstance(r, _IncludedRouter)]
@@ -181,7 +181,7 @@ class TestReleaseApiAndWebSocketAuth:
             ctx for ctx in all_contexts if not ctx.methods and ctx.dependant is None
         ]
 
-        assert len(http_contexts) == 71
+        assert len(http_contexts) == 74
         assert len(ws_contexts) == 2
         ws_paths: set[str] = set()
         for ws_ctx in ws_contexts:
@@ -249,7 +249,7 @@ class TestReleaseApiAndWebSocketAuth:
                     assert invalid_resp.json()["detail"]["error"] == "invalid_session_token"
                     checked_count += 1
 
-        assert checked_count == 70
+        assert checked_count == 73
 
     def test_public_health_endpoint_returns_200_without_auth_and_leaks_no_secrets(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -372,7 +372,14 @@ class TestTauriPackagingAndSecurityConfig:
         assert caps["windows"] == ["main", "overlay", "overlay-dismiss"]
 
         permissions = caps["permissions"]
-        assert permissions == ["core:default", "core:window:allow-start-dragging"]
+        assert permissions == [
+            "core:default",
+            "core:window:allow-start-dragging",
+            "core:window:allow-minimize",
+            "core:window:allow-toggle-maximize",
+            "core:window:allow-close",
+            "core:window:allow-is-maximized",
+        ]
 
         forbidden_prefixes = ("fs:", "shell:", "http:", "dialog:", "process:", "devtools")
         for perm in permissions:

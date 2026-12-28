@@ -30,6 +30,7 @@ from app.domain.vn_rig import VnRigManifest
 from app.orchestrator.visual_engine import EmotionVisualEngine
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import (
+    MAX_AVATAR_UPLOAD_BYTES,
     CustomAssetStore,
     validate_safe_identifier,
 )
@@ -122,6 +123,10 @@ class CharacterSummary(BaseModel):
     vn_pack_folder_name: str | None = Field(
         default=None,
         description="External VN pack folder basename only (never full host path)",
+    )
+    has_custom_avatar: bool = Field(
+        default=False,
+        description="Whether a user-uploaded custom avatar overrides the default avatar",
     )
 
 
@@ -254,6 +259,7 @@ def _load_valid_character_summaries(characters_dir: Path) -> list[CharacterSumma
                 undo_count=custom_store.get_undo_stack_count(manifest.character_id),
                 auto_rotate_all=rotation_prefs.auto_rotate_all,
                 paused_rotation_emotions=list(rotation_prefs.paused_emotions),
+                has_custom_avatar=custom_store.has_custom_avatar(manifest.character_id),
             )
         )
 
@@ -308,11 +314,17 @@ def _build_character_summary(
     vn_rig: VnRigManifest | None = None,
     pack_root: Path | None = None,
     outfit_pref: tuple[str | None, bool | None] | None = None,
+    has_custom_avatar: bool | None = None,
 ) -> CharacterSummary:
     vn_fields = _build_vn_summary_fields(
         vn_rig,
         pack_root=pack_root,
         outfit_pref=outfit_pref,
+    )
+    resolved_has_custom_avatar = (
+        has_custom_avatar
+        if has_custom_avatar is not None
+        else CustomAssetStore().has_custom_avatar(manifest.character_id)
     )
     return CharacterSummary(
         character_id=manifest.character_id,
@@ -347,6 +359,7 @@ def _build_character_summary(
         undo_count=0,
         auto_rotate_all=False,
         paused_rotation_emotions=[],
+        has_custom_avatar=resolved_has_custom_avatar,
         **vn_fields,
     )
 
@@ -1084,3 +1097,233 @@ async def get_character_vn_asset(
         media_type=media_type,
         headers={"Cache-Control": "private, no-cache"},
     )
+
+
+def _find_character_pack_dir_and_manifest(
+    characters_dir: Path,
+    character_id: str,
+) -> tuple[Path, CharacterManifest] | None:
+    """Safely find pack directory and base manifest for `character_id`."""
+    validate_safe_identifier(character_id, "character_id")
+    if not characters_dir.is_dir():
+        return None
+    for pack_dir in sorted(
+        (child for child in characters_dir.iterdir() if child.is_dir()),
+        key=lambda p: p.name,
+    ):
+        if not (pack_dir / "manifest.json").is_file():
+            continue
+        try:
+            manifest = CharacterPackLoader.load_manifest(pack_dir, verify_files=True)
+        except (OSError, ValueError, KeyError):
+            continue
+        if manifest.character_id == character_id:
+            return pack_dir, manifest
+    return None
+
+
+def _resolve_character_avatar_file(
+    characters_dir: Path,
+    character_id: str,
+) -> tuple[Path, str] | None:
+    """Resolve avatar image: custom upload -> bundled avatar_default.webp -> core default asset."""
+    custom_avatar = CustomAssetStore().resolve_custom_avatar_file(character_id)
+    if custom_avatar is not None:
+        return custom_avatar, "image/webp"
+
+    found = _find_character_pack_dir_and_manifest(characters_dir, character_id)
+    if found is None:
+        return None
+    pack_dir, manifest = found
+
+    try:
+        bundled_default = CharacterPackLoader.safe_resolve_path(
+            pack_dir,
+            "assets/avatar_default.webp",
+        )
+        if bundled_default.is_file() and CharacterPackLoader.validate_image_file(bundled_default):
+            return bundled_default, "image/webp"
+    except ValueError:
+        pass
+
+    default_asset_id = manifest.fallbacks.default_asset_id
+    target_asset = next(
+        (a for a in manifest.assets if a.asset_id == default_asset_id and a.status == "ready"),
+        None,
+    )
+    if target_asset is None:
+        target_asset = next((a for a in manifest.assets if a.status == "ready"), None)
+    if target_asset is None:
+        return None
+
+    try:
+        resolved = CharacterPackLoader.safe_resolve_path(pack_dir, target_asset.path)
+    except ValueError:
+        return None
+    if not CharacterPackLoader.validate_image_file(resolved):
+        return None
+    media_type = _ASSET_MEDIA_TYPES.get(target_asset.format.lower(), "image/webp")
+    return resolved, media_type
+
+
+async def _build_full_character_summary(
+    request: Request,
+    characters_dir: Path,
+    base_manifest: CharacterManifest,
+) -> CharacterSummary:
+    """Build complete CharacterSummary preserving VN metadata, custom assets, and avatar state."""
+    custom_store = CustomAssetStore()
+    manifest = await asyncio.to_thread(custom_store.overlay_manifest, base_manifest)
+    has_avatar = await asyncio.to_thread(custom_store.has_custom_avatar, base_manifest.character_id)
+    db = _get_db_manager(request)
+    loaded = await try_load_character_vn_rig(
+        db,
+        base_manifest.character_id,
+        verify_files=True,
+        builtin_pack_dir=characters_dir / base_manifest.character_id,
+    )
+    pack_root: Path | None = None
+    vn_rig: VnRigManifest | None = None
+    outfit_pref: tuple[str | None, bool | None] | None = None
+    if loaded is not None:
+        pack_root, vn_rig = loaded
+        async with db.get_connection() as conn:
+            await run_migrations(conn)
+            outfit_pref = await get_vn_outfit_pref(conn, base_manifest.character_id)
+    return _build_character_summary(
+        manifest,
+        vn_rig=vn_rig,
+        pack_root=pack_root,
+        outfit_pref=outfit_pref,
+        has_custom_avatar=has_avatar,
+    )
+
+
+@router.get(
+    "/{character_id}/avatar",
+    summary="Fetch static character avatar image",
+)
+async def get_character_avatar(
+    character_id: str,
+    _token: str = Depends(verify_session_token),
+) -> FileResponse:
+    """Serve static character avatar (custom upload, bundled default, or core fallback)."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+
+    resolved = await asyncio.to_thread(
+        _resolve_character_avatar_file,
+        characters_dir,
+        character_id,
+    )
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character avatar not found."},
+        )
+
+    avatar_path, media_type = resolved
+    return FileResponse(
+        path=avatar_path,
+        media_type=media_type,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.put(
+    "/{character_id}/avatar",
+    response_model=CharacterSummary,
+    summary="Upload or replace custom character avatar",
+)
+async def put_character_avatar(
+    request: Request,
+    character_id: str,
+    file: Annotated[UploadFile, File(...)],
+    _token: str = Depends(verify_session_token),
+) -> CharacterSummary:
+    """Validate, resize (<=512px WebP), and persist a custom avatar for `character_id`."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+
+    raw_bytes = await file.read(MAX_AVATAR_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > MAX_AVATAR_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail={"code": "avatar_too_large", "message": "Avatar file exceeds 10 MB limit."},
+        )
+
+    store = CustomAssetStore()
+    try:
+        await asyncio.to_thread(store.save_custom_avatar, character_id, raw_bytes)
+    except ValueError as exc:
+        if str(exc) == "avatar_too_large":
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail={"code": "avatar_too_large", "message": "Avatar file exceeds 10 MB limit."},
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "invalid_avatar_image",
+                "message": "Invalid or unsupported image file.",
+            },
+        ) from exc
+
+    return await _build_full_character_summary(request, characters_dir, base_manifest)
+
+
+@router.delete(
+    "/{character_id}/avatar",
+    response_model=CharacterSummary,
+    summary="Reset character avatar to default",
+)
+async def delete_character_avatar(
+    request: Request,
+    character_id: str,
+    _token: str = Depends(verify_session_token),
+) -> CharacterSummary:
+    """Delete custom avatar for `character_id` (idempotent) and return updated summary."""
+    try:
+        validate_safe_identifier(character_id, "character_id")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_character_id", "message": str(exc)},
+        ) from exc
+
+    characters_dir = resolve_characters_dir()
+    base_manifest = await asyncio.to_thread(_load_base_manifest, characters_dir, character_id)
+    if base_manifest is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "character_not_found", "message": "Character pack not found."},
+        )
+
+    await asyncio.to_thread(CustomAssetStore().delete_custom_avatar, character_id)
+    return await _build_full_character_summary(request, characters_dir, base_manifest)

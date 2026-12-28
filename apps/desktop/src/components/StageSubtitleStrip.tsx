@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { resolveCharacterShortName } from '../lib/characterDisplay';
-import type { LlmLane, VoicePipelineState } from '../lib/types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { resolveCharacterShortKanji, resolveCharacterShortName } from '../lib/characterDisplay';
+import type { StageDialogueStyle } from '../lib/stageAppearance';
+import type { DialogueHistoryEntry, LlmLane, VoicePipelineState } from '../lib/types';
 import { IconKeyboard, IconMic, IconMicOff, IconX } from './Icons';
 
 export interface StageSubtitleStripProps {
@@ -19,6 +20,10 @@ export interface StageSubtitleStripProps {
   voiceError?: string | null;
   missingKeyError?: string | null;
   chatCollapsed?: boolean;
+  dialogueStyle?: StageDialogueStyle;
+  avatarUrl?: string | null;
+  recentMessages?: DialogueHistoryEntry[];
+  onOpenChat?: () => void;
   onSendMessage?: (text: string) => void;
   onToggleHandsFree?: () => void;
   onCancelTurn?: () => void;
@@ -77,6 +82,10 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
   voiceError = null,
   missingKeyError = null,
   chatCollapsed = false,
+  dialogueStyle = 'capsule_pill',
+  avatarUrl = null,
+  recentMessages = [],
+  onOpenChat,
   onSendMessage,
   onToggleHandsFree,
   onCancelTurn,
@@ -95,9 +104,93 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
   textExpandedRef.current = textExpanded;
 
   const shortName = resolveCharacterShortName(characterDisplayName);
+  const shortKanji = resolveCharacterShortKanji(undefined, characterDisplayName);
   const waveActive = isSpeakingAudio || voiceState === 'hearing_speech';
   const statusText = resolveCompanionStatus(voiceState, isThinking, isSpeakingAudio, thinkingLane);
   const ringScale = 1 + Math.min(0.35, micLevel * 0.35);
+
+  const isLongDialogue = (text: string, threshold = 135, maxLines = 3) =>
+    text.trim().length > threshold || text.split('\n').length > maxLines;
+
+  const isSingleLineCapsule =
+    !isThinking && dialogueVi.trim().length < 56 && !dialogueVi.includes('\n');
+
+  const streamEntries = useMemo<DialogueHistoryEntry[]>(() => {
+    if (recentMessages && recentMessages.length > 0) {
+      return [...recentMessages.slice(0, 4)].reverse();
+    }
+    const synthetic: DialogueHistoryEntry[] = [];
+    if (lastUserMessage) {
+      synthetic.push({
+        id: 'stream-user-fallback',
+        timestamp: '',
+        role: 'user',
+        speaker: 'Bạn',
+        textJa: lastUserMessage,
+        textVi: lastUserMessage,
+        emotionLabel: '',
+      });
+    }
+    if (dialogueVi) {
+      synthetic.push({
+        id: 'stream-assistant-fallback',
+        timestamp: '',
+        role: 'assistant',
+        speaker: characterDisplayName,
+        textJa: dialogueJa,
+        textVi: dialogueVi,
+        emotionLabel,
+      });
+    }
+    return synthetic;
+  }, [recentMessages, lastUserMessage, dialogueVi, dialogueJa, emotionLabel, characterDisplayName]);
+
+  const latestAssistantStreamIdx = useMemo(() => {
+    for (let i = streamEntries.length - 1; i >= 0; i -= 1) {
+      if (streamEntries[i].role !== 'user') {
+        return i;
+      }
+    }
+    return -1;
+  }, [streamEntries]);
+
+  const renderStageAvatar = (sizePx: 16 | 18 | 20) => (
+    <span
+      className={`bh-stage-avatar bh-stage-avatar--${sizePx}`}
+      aria-hidden="true"
+    >
+      {avatarUrl ? (
+        <img src={avatarUrl} alt="" className="bh-stage-avatar-img" />
+      ) : (
+        <span className="bh-stage-avatar-fallback">{shortKanji}</span>
+      )}
+    </span>
+  );
+
+  const renderThinkingDots = () => (
+    <>
+      <span className="bh-think-dots" aria-hidden="true">
+        <span className="bh-think-dot" />
+        <span className="bh-think-dot" />
+        <span className="bh-think-dot" />
+      </span>
+      <span className="sr-only" role="status" aria-live="polite">
+        {statusText ?? 'Đang suy nghĩ…'}
+      </span>
+    </>
+  );
+
+  const renderWaveform = () => (
+    <div
+      className={`waveform stage-subtitle-wave ${waveActive ? 'waveform--speaking' : ''}`}
+      data-testid="speaking-waveform"
+      aria-hidden="true"
+    >
+      {WAVE_HEIGHTS.map((height, idx) => (
+        <span key={idx} className="wave-bar" style={{ height: `${height}px` }} />
+      ))}
+    </div>
+  );
 
   const cancelPulse = useCallback(() => {
     if (pulseTimerRef.current !== null) {
@@ -238,43 +331,235 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
         </div>
       )}
 
-      {/* Borderless Filmic State + Subtitles floating over bottom fog */}
-      <div className="bh-sub-block">
-        <div className="stage-subtitle-meta bh-sub-state">
-          <div
-            className={`waveform stage-subtitle-wave ${waveActive ? 'waveform--speaking' : ''}`}
-            data-testid="speaking-waveform"
-            aria-hidden="true"
-          >
-            {WAVE_HEIGHTS.map((height, idx) => (
-              <span key={idx} className="wave-bar" style={{ height: `${height}px` }} />
-            ))}
+      {/* Stage Dialogue: 3 selectable styles when chat collapsed; original borderless 2-line strip when chat open */}
+      {!chatCollapsed ? (
+        <div className="bh-sub-block">
+          <div className="stage-subtitle-meta bh-sub-state">
+            {renderWaveform()}
+            <span className="stage-subtitle-speaker">{shortName}</span>
+            <span className="bh-sub-dot" aria-hidden="true">·</span>
+            <span className="stage-subtitle-emotion">{emotionLabel}</span>
+            {statusText && (
+              <>
+                <span className="bh-sub-dot" aria-hidden="true">·</span>
+                <span className="stage-subtitle-status" role="status" aria-live="polite">
+                  {statusText}
+                </span>
+              </>
+            )}
           </div>
-          <span className="stage-subtitle-speaker">{shortName}</span>
-          <span className="bh-sub-dot" aria-hidden="true">·</span>
-          <span className="stage-subtitle-emotion">{emotionLabel}</span>
-          {statusText && (
-            <>
-              <span className="bh-sub-dot" aria-hidden="true">·</span>
-              <span className="stage-subtitle-status" role="status" aria-live="polite">
-                {statusText}
+
+          <p className="stage-subtitle-text bh-sub-her">{dialogueVi}</p>
+        </div>
+      ) : dialogueStyle === 'glass_card' ? (
+        (() => {
+          const showJa =
+            Boolean(dialogueJa && dialogueJa.trim().length > 0 && dialogueJa !== dialogueVi);
+          const showGlassSeeMore = isLongDialogue(dialogueVi, 135, 3) && Boolean(onOpenChat);
+          return (
+            <div className="bh-glass-card" data-dialogue-style="glass_card">
+              <div className="bh-glass-head">
+                <div className="bh-glass-identity">
+                  {renderStageAvatar(20)}
+                  <span className="stage-subtitle-speaker bh-stage-name">{shortName}</span>
+                  <span className="bh-sub-dot" aria-hidden="true">·</span>
+                  <span className="stage-subtitle-emotion bh-stage-emotion">{emotionLabel}</span>
+                  {renderWaveform()}
+                </div>
+                {voiceState === 'hearing_speech' ? (
+                  <span className="bh-stage-hearing-tag">
+                    <span className="bh-stage-hearing-dot" aria-hidden="true" />
+                    Đang nghe…
+                  </span>
+                ) : lastUserMessage ? (
+                  <span className="bh-glass-user-echo">Bạn: {lastUserMessage}</span>
+                ) : null}
+              </div>
+              <div className="bh-glass-body">
+                {isThinking ? (
+                  renderThinkingDots()
+                ) : (
+                  <p className="stage-subtitle-text bh-glass-text">{dialogueVi}</p>
+                )}
+              </div>
+              {!isThinking && (showJa || showGlassSeeMore) && (
+                <div className="bh-glass-footer">
+                  {showJa ? (
+                    <span className="bh-stage-ja-line" lang="ja">{dialogueJa}</span>
+                  ) : (
+                    <span />
+                  )}
+                  {showGlassSeeMore && (
+                    <button
+                      type="button"
+                      className="bh-stage-expand-btn"
+                      onClick={onOpenChat}
+                    >
+                      Xem thêm ›
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()
+      ) : dialogueStyle === 'live_stream' ? (
+        <div className="bh-live-stream-dock" data-dialogue-style="live_stream">
+          {streamEntries.map((item, idx) => {
+            const distFromEnd = streamEntries.length - 1 - idx;
+            const depthClass =
+              distFromEnd <= 1
+                ? 'bh-stream-depth--0'
+                : distFromEnd === 2
+                  ? 'bh-stream-depth--2'
+                  : 'bh-stream-depth--3';
+            const isUser = item.role === 'user';
+            if (isUser) {
+              return (
+                <div
+                  key={item.id}
+                  className={`bh-stream-bubble bh-stream-bubble--user ${depthClass}`}
+                >
+                  <p className="bh-stream-user-text">{item.textVi}</p>
+                </div>
+              );
+            }
+            const isLatestMiku = idx === latestAssistantStreamIdx;
+            const itemEmotion = item.emotionLabel || emotionLabel;
+            const itemShowJa =
+              isLatestMiku &&
+              Boolean(item.textJa && item.textJa.trim().length > 0 && item.textJa !== item.textVi);
+            const itemShowSeeMore = isLongDialogue(item.textVi, 170, 4) && Boolean(onOpenChat);
+            return (
+              <div
+                key={item.id}
+                className={`bh-stream-bubble bh-stream-bubble--miku ${
+                  isLatestMiku ? 'bh-stream-bubble--miku-latest' : 'bh-stream-bubble--miku-prev'
+                } ${depthClass}`}
+              >
+                <div className="bh-stream-miku-head">
+                  {renderStageAvatar(18)}
+                  <span className="bh-stage-name">{shortName}</span>
+                  <span className="bh-sub-dot" aria-hidden="true">·</span>
+                  <span className="bh-stage-emotion">{itemEmotion}</span>
+                  {isLatestMiku && renderWaveform()}
+                </div>
+                <p className="bh-stream-miku-text">{item.textVi}</p>
+                {isLatestMiku && (itemShowJa || itemShowSeeMore) ? (
+                  <div className="bh-stream-miku-footer">
+                    {itemShowJa ? (
+                      <span className="bh-stage-ja-line" lang="ja">{item.textJa}</span>
+                    ) : (
+                      <span />
+                    )}
+                    {itemShowSeeMore && (
+                      <button
+                        type="button"
+                        className="bh-stage-expand-btn"
+                        onClick={onOpenChat}
+                      >
+                        Xem thêm ›
+                      </button>
+                    )}
+                  </div>
+                ) : itemShowSeeMore ? (
+                  <button
+                    type="button"
+                    className="bh-stage-expand-btn"
+                    onClick={onOpenChat}
+                  >
+                    Xem thêm ›
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+          {isThinking && (
+            <div className="bh-stream-bubble bh-stream-bubble--miku bh-stream-bubble--thinking bh-stream-depth--0">
+              <div className="bh-stream-miku-head">
+                {renderStageAvatar(18)}
+                <span className="bh-stage-name">{shortName}</span>
+              </div>
+              {renderThinkingDots()}
+            </div>
+          )}
+          {voiceState === 'hearing_speech' && (
+            <div
+              className="bh-stream-bubble bh-stream-bubble--user bh-stream-hearing-draft bh-stream-depth--0"
+              role="status"
+              aria-label="Đang nghe giọng nói"
+            >
+              <span className="waveform waveform--speaking bh-stream-hearing-wave" aria-hidden="true">
+                {WAVE_HEIGHTS.map((height, idx) => (
+                  <span key={idx} className="wave-bar" style={{ height: `${height}px` }} />
+                ))}
               </span>
-            </>
+            </div>
           )}
         </div>
-
-        {chatCollapsed && lastUserMessage && (
-          <p className="bh-sub-you">“{lastUserMessage}”</p>
-        )}
-
-        <p className="stage-subtitle-text bh-sub-her">{dialogueVi}</p>
-
-        {chatCollapsed && dialogueJa && dialogueJa.trim().length > 0 && (
-          <p className="bh-sub-ja" lang="ja">
-            {dialogueJa}
-          </p>
-        )}
-      </div>
+      ) : (
+        (() => {
+          const showJa =
+            Boolean(dialogueJa && dialogueJa.trim().length > 0 && dialogueJa !== dialogueVi);
+          const showCapSeeMore = isLongDialogue(dialogueVi, 135, 3) && Boolean(onOpenChat);
+          return (
+            <div className="bh-cap-wrap" data-dialogue-style="capsule_pill">
+              <div className="bh-cap-identity">
+                {renderStageAvatar(16)}
+                <span className="stage-subtitle-speaker bh-stage-name">{shortName}</span>
+                <span className="bh-sub-dot" aria-hidden="true">·</span>
+                <span className="stage-subtitle-emotion bh-stage-emotion">{emotionLabel}</span>
+                {renderWaveform()}
+                {voiceState === 'hearing_speech' ? (
+                  <>
+                    <span className="bh-sub-dot" aria-hidden="true">·</span>
+                    <span className="bh-stage-hearing-tag">
+                      <span className="bh-stage-hearing-dot" aria-hidden="true" />
+                      Đang nghe…
+                    </span>
+                    <span className="sr-only" role="status" aria-live="polite">
+                      {statusText}
+                    </span>
+                  </>
+                ) : voiceState === 'transcribing' ? (
+                  <>
+                    <span className="bh-sub-dot" aria-hidden="true">·</span>
+                    <span className="bh-stage-hearing-tag" role="status" aria-live="polite">
+                      Đang nhận diện…
+                    </span>
+                  </>
+                ) : null}
+              </div>
+              <div className={`bh-cap-pill${isSingleLineCapsule ? ' is-single-line' : ''}`}>
+                {isThinking ? (
+                  renderThinkingDots()
+                ) : (
+                  <>
+                    <p className="stage-subtitle-text bh-cap-text">{dialogueVi}</p>
+                    {(showJa || showCapSeeMore) && (
+                      <div className="bh-cap-footer">
+                        {showJa && (
+                          <span className="bh-stage-ja-line" lang="ja">{dialogueJa}</span>
+                        )}
+                        {showCapSeeMore && (
+                          <button
+                            type="button"
+                            className="bh-stage-expand-btn"
+                            onClick={onOpenChat}
+                          >
+                            Xem thêm ›
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+              {lastUserMessage && <span className="sr-only">“{lastUserMessage}”</span>}
+            </div>
+          );
+        })()
+      )}
 
       {/* Voice-First Dynamic Morph Style 2 (Chat Collapsed) */}
       {chatCollapsed ? (
