@@ -796,7 +796,7 @@ body {
   right: 24px;
   top: 50%;
   transform: translateY(-50%);
-  width: clamp(244px, 16.5vw, 268px);
+  width: clamp(256px, 17vw, 276px);
   border-radius: var(--radius-md);
   background: rgba(7, 11, 18, 0.68);
   backdrop-filter: var(--blur-glass);
@@ -3449,7 +3449,7 @@ select.settings-input option {
   }
   .bh-right-panel {
     right: 14px;
-    width: 236px;
+    width: 256px;
   }
   .dock-panel-overlay.memory-panel,
   .dock-panel-overlay.characters-panel,

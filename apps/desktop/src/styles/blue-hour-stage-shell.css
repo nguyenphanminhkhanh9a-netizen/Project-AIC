@@ -417,6 +417,9 @@
   right: 24px;
   transform: none;
   z-index: 36;
+  max-height: calc(100vh - 150px - var(--bh-titlebar-h, 0px));
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .bh-right-reopen.bh-scene-trigger {
@@ -1728,6 +1731,11 @@
   padding: 0 4px;
 }
 
+.bh-right-panel .bh-lighting-seg--3col .bh-lighting-seg-btn {
+  font-size: 10.5px;
+  padding: 0 3px;
+}
+
 .bh-right-panel .bh-lighting-seg-btn.bh-font-opt--lora {
   font-family: var(--font-dialogue-lora);
 }
@@ -1757,7 +1765,36 @@
   font-style: normal;
 }
 
-/* 9.3 Character Shift for Live Stream Mode (Responsive) */
+/* 9.3 Grounded Character Stage (overrides global.css:2814 & global.css:1503) & Live Stream Shift */
+.stage-workspace--centered .character-stage-slot {
+  top: var(--bh-titlebar-h, 0px);
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+
+.stage-workspace--messenger .character-stage-slot {
+  top: var(--bh-titlebar-h, 0px);
+  bottom: 0;
+}
+
+.stage-backdrop:not(.stage-backdrop--subpage) .sprite-crossfade-shell {
+  align-items: flex-end;
+}
+
+.stage-backdrop:not(.stage-backdrop--subpage) .sprite-layer {
+  top: auto;
+  bottom: 0;
+  margin: 0 auto;
+  max-height: 92vh;
+}
+
+.stage-workspace--centered .character-sprite-img,
+.stage-workspace--messenger .character-sprite-img {
+  max-height: 92vh;
+  max-width: min(560px, 50vw);
+}
+
 .stage-workspace--centered.stage-workspace--live-stream .character-stage-slot {
   left: 0;
   right: clamp(320px, 28vw, 480px);
@@ -1912,7 +1949,7 @@
     transform: translateY(8px);
   }
   100% {
-    opacity: 1;
+    opacity: var(--bh-bubble-opacity, 1);
     transform: translateY(0);
   }
 }
@@ -2100,14 +2137,17 @@
 }
 
 .bh-stream-depth--0 {
+  --bh-bubble-opacity: 1;
   opacity: 1;
 }
 
 .bh-stream-depth--2 {
+  --bh-bubble-opacity: 0.78;
   opacity: 0.78;
 }
 
 .bh-stream-depth--3 {
+  --bh-bubble-opacity: 0.62;
   opacity: 0.62;
 }
 
@@ -2404,9 +2444,20 @@
   color: var(--text-primary);
 }
 
-/* 9.9 Character Card Avatar Actions (overrides blue-hour-pages.css) */
+/* 9.9 Character Card Avatar Actions & Kimono Portrait Framing (overrides blue-hour-pages.css) */
 .bh-char-portrait {
   position: relative;
+}
+
+.bh-char-portrait-img {
+  object-position: 50% 34%;
+}
+
+.bh-stage-avatar-img,
+.messenger-avatar-img,
+.chat-bubble-avatar-img,
+.bh-drawer-avatar img {
+  object-position: 50% 28%;
 }
 
 .bh-char-avatar-actions {
