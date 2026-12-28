@@ -57,6 +57,15 @@ export const FramelessTitlebar: React.FC = () => {
     }
   };
 
+  const handleDragAreaDoubleClick = () => {
+    const isTauriFn = getOptionalBridgeFn('isTauriRuntime');
+    if (isTauriFn && isTauriFn()) {
+      // Tauri 2 native drag.js already invokes internal_toggle_maximize on mousedown detail===2
+      return;
+    }
+    handleToggleMaximize();
+  };
+
   return (
     <div
       className="bh-titlebar"
@@ -65,14 +74,12 @@ export const FramelessTitlebar: React.FC = () => {
     >
       <div
         className="bh-titlebar-drag-area"
-        data-tauri-drag-region=""
-        onDoubleClick={handleToggleMaximize}
+        data-tauri-drag-region="deep"
+        onDoubleClick={handleDragAreaDoubleClick}
       >
-        <span className="bh-titlebar-dot" aria-hidden="true" data-tauri-drag-region="" />
-        <span className="bh-titlebar-brand" data-tauri-drag-region="">
-          Project AIC
-        </span>
-        <div className="bh-titlebar-drag-spacer" data-tauri-drag-region="" />
+        <span className="bh-titlebar-dot" aria-hidden="true" />
+        <span className="bh-titlebar-brand">Project AIC</span>
+        <div className="bh-titlebar-drag-spacer" />
       </div>
 
       <div className="bh-titlebar-controls">

@@ -313,24 +313,43 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 24%;
+  height: 26%;
   pointer-events: none;
   z-index: 6;
   background: linear-gradient(
     180deg,
     transparent 0%,
-    rgba(7, 12, 22, 0.48) 54%,
-    rgba(7, 12, 22, 0.88) 100%
+    rgba(7, 12, 22, 0.54) 54%,
+    rgba(7, 12, 22, 0.90) 100%
   );
   transition: height 320ms ease;
 }
 
 .stage-workspace--centered .bh-stage-bottom-fog {
-  height: 18%;
+  height: 22%;
   background: linear-gradient(
     180deg,
     transparent 0%,
-    rgba(7, 12, 22, 0.56) 100%
+    rgba(7, 12, 22, 0.52) 56%,
+    rgba(7, 12, 22, 0.88) 100%
+  );
+}
+
+.stage-backdrop:not(.stage-backdrop--subpage) .character-stage-slot > .vn-layered-stage,
+.stage-backdrop:not(.stage-backdrop--subpage) .character-stage-slot > .sprite-crossfade-shell {
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 84%,
+    rgba(0, 0, 0, 0.52) 94%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    #000 0%,
+    #000 84%,
+    rgba(0, 0, 0, 0.52) 94%,
+    transparent 100%
   );
 }
 

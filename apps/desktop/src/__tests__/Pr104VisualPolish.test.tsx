@@ -131,6 +131,14 @@ describe('PR #104 Visual Polish', () => {
 
     await user.click(screen.getByRole('button', { name: 'Đóng ứng dụng' }));
     expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    // Inside Tauri runtime, double-click on drag area must NOT double-toggle (native drag.js handles it)
+    const runtimeSpy = vi.spyOn(tauriBridge, 'isTauriRuntime').mockReturnValue(true);
+    fireEvent.doubleClick(dragArea);
+    expect(maxSpy).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole('button', { name: 'Phóng to cửa sổ' }));
+    expect(maxSpy).toHaveBeenCalledTimes(3);
+    runtimeSpy.mockRestore();
   });
 
   it('BlueHourRightPanel exposes Kiểu lời thoại and Kiểu chữ without Tự lưu badge and persists via stageAppearance', async () => {
@@ -469,8 +477,10 @@ describe('PR #104 Visual Polish', () => {
     const blueHourCss = readFileSync(resolve(stylesDir, 'blue-hour.css'), 'utf-8');
     const stageShellCss = readFileSync(resolve(stylesDir, 'blue-hour-stage-shell.css'), 'utf-8');
 
-    expect(blueHourCss).not.toContain('mask-image: linear-gradient(\n    180deg,\n    #000 0%');
-    expect(blueHourCss).not.toMatch(/\.vn-layered-stage[\s\S]{0,160}mask-image/);
+    expect(stageShellCss).toMatch(/\.stage-workspace--centered\s+\.character-stage-slot\s*\{[^}]*bottom:\s*0;/);
+    expect(blueHourCss).toMatch(/\.vn-layered-stage[\s\S]{0,220}mask-image:[\s\S]{0,120}#000 84%/);
+    expect(stageShellCss).toMatch(/\.bh-stream-bubble--user\s*\{[^}]*rgba\(50,\s*65,\s*90,\s*0\.86\)/);
+    expect(stageShellCss).toMatch(/\.bh-stream-hearing-wave\s+\.wave-bar\s*\{[^}]*#eef3fb/);
     expect(blueHourCss).toMatch(/\.stage-subtitle-text\.bh-sub-her\s*\{[^}]*font-family:\s*var\(--font-dialogue\)/);
     expect(stageShellCss).toMatch(/\.stage-subtitle-text\.bh-sub-her\s*\{[^}]*font-family:\s*var\(--font-dialogue\)/);
     expect(stageShellCss).toMatch(/\.bh-right-panel\s+\.bh-lighting-seg-btn\.bh-font-opt--lora/);
