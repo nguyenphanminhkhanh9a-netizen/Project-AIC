@@ -47,6 +47,7 @@ MAX_DISCOVERY_HISTORY_ENTRIES = 300
 MAX_UNDO_HISTORY = 5
 MAX_AVATAR_UPLOAD_BYTES = 10 * 1024 * 1024
 AVATAR_MAX_DIMENSION = 512
+MAX_AVATAR_PIXELS = 25_000_000
 AVATAR_FILENAME = "avatar.webp"
 _MANIFEST_WRITE_LOCK = threading.Lock()
 _CUSTOM_ASSETS_CACHE_MAX = 16
@@ -1011,6 +1012,12 @@ class CustomAssetStore:
 
         try:
             with Image.open(io.BytesIO(raw_bytes)) as raw_img:
+                if (
+                    raw_img.width <= 0
+                    or raw_img.height <= 0
+                    or (raw_img.width * raw_img.height) > MAX_AVATAR_PIXELS
+                ):
+                    raise ValueError("invalid_avatar_image")
                 img = ImageOps.exif_transpose(raw_img)
                 if img.width <= 0 or img.height <= 0:
                     raise ValueError("invalid_avatar_image")
@@ -1025,7 +1032,7 @@ class CustomAssetStore:
                 out = io.BytesIO()
                 converted.save(out, format="WEBP", quality=88, method=6)
                 webp_bytes = out.getvalue()
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
             if str(exc) == "avatar_too_large":
                 raise
             raise ValueError("invalid_avatar_image") from exc

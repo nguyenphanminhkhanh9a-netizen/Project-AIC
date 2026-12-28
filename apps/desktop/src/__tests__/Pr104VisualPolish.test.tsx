@@ -193,6 +193,32 @@ describe('PR #104 Visual Polish', () => {
     await user.click(expandBtns[0]);
     expect(onOpenChat).toHaveBeenCalledTimes(1);
 
+    // Short 2-line message must NOT show Xem thêm ›
+    rerender(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        dialogueVi={'Chào bạn.\nHôm nay ổn chứ?'}
+        chatCollapsed={true}
+        dialogueStyle="capsule_pill"
+        onOpenChat={onOpenChat}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Xem thêm ›' })).not.toBeInTheDocument();
+
+    // 4-line message exceeding 3-line clamp MUST show exactly 1 Xem thêm ›
+    rerender(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        dialogueVi={'Dòng 1\nDòng 2\nDòng 3\nDòng 4'}
+        chatCollapsed={true}
+        dialogueStyle="capsule_pill"
+        onOpenChat={onOpenChat}
+      />,
+    );
+    expect(screen.getAllByRole('button', { name: 'Xem thêm ›' })).toHaveLength(1);
+
     // Thinking state in capsule_pill shows 3 dots
     rerender(
       <StageSubtitleStrip

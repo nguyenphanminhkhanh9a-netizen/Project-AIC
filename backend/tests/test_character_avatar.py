@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from PIL import Image
 
 from app.core import config as app_config
 from app.main import create_app
+from app.storage import custom_asset_store
 from app.storage.custom_asset_store import MAX_AVATAR_UPLOAD_BYTES
 from app.storage.database import DatabaseManager
 
@@ -35,7 +37,10 @@ def _make_image_bytes(
 
 
 @pytest.fixture()
-def avatar_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def avatar_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[tuple[TestClient, Path]]:
     """Create isolated FastAPI TestClient with custom_characters_dir redirected to tmp_path."""
     monkeypatch.setattr(app_config.settings, "session_token", _TOKEN)
     monkeypatch.setattr(
@@ -44,12 +49,14 @@ def avatar_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         str(tmp_path / "characters"),
     )
     app = create_app()
-    app.state.db_manager = DatabaseManager(tmp_path / "test_avatar.db")
+    app.state.db_manager = DatabaseManager(str(tmp_path / "test_avatar.db"))
     with TestClient(app) as client:
         yield client, tmp_path
 
 
-def test_get_miku_default_avatar_and_manifest_intact(avatar_client) -> None:
+def test_get_miku_default_avatar_and_manifest_intact(
+    avatar_client: tuple[TestClient, Path],
+) -> None:
     """GET miku_nakano/avatar serves bundled Kimono WebP with no-store and 5 core assets intact."""
     client, _ = avatar_client
     bundled_path = (
@@ -80,7 +87,9 @@ def test_get_miku_default_avatar_and_manifest_intact(avatar_client) -> None:
     assert resp.content == bundled_path.read_bytes()
 
 
-def test_get_sora_avatar_falls_back_to_core_default(avatar_client) -> None:
+def test_get_sora_avatar_falls_back_to_core_default(
+    avatar_client: tuple[TestClient, Path],
+) -> None:
     """Characters without avatar_default.webp fall back cleanly to their core default asset."""
     client, _ = avatar_client
     resp = client.get("/api/v1/characters/sora_kurosaki/avatar", headers=_auth_headers())
@@ -89,7 +98,9 @@ def test_get_sora_avatar_falls_back_to_core_default(avatar_client) -> None:
     assert len(resp.content) > 0
 
 
-def test_put_avatar_resizes_to_webp_and_persists(avatar_client) -> None:
+def test_put_avatar_resizes_to_webp_and_persists(
+    avatar_client: tuple[TestClient, Path],
+) -> None:
     """PUT valid >512px PNG/JPEG resizes to <=512x512 WebP and sets has_custom_avatar=True."""
     client, _ = avatar_client
     raw_png = _make_image_bytes(fmt="PNG", size=(1024, 768), color=(40, 80, 140))
@@ -125,7 +136,9 @@ def test_put_avatar_resizes_to_webp_and_persists(avatar_client) -> None:
     assert len(manifest_data["assets"]) == 5
 
 
-def test_put_avatar_validation_errors(avatar_client) -> None:
+def test_put_avatar_validation_errors(
+    avatar_client: tuple[TestClient, Path],
+) -> None:
     """Reject corrupt files (400), >10MB payloads (413), and traversal IDs (400)."""
     client, _ = avatar_client
 
@@ -154,7 +167,9 @@ def test_put_avatar_validation_errors(avatar_client) -> None:
     assert trav_resp.json()["detail"]["code"] == "invalid_character_id"
 
 
-def test_delete_avatar_resets_and_is_idempotent(avatar_client) -> None:
+def test_delete_avatar_resets_and_is_idempotent(
+    avatar_client: tuple[TestClient, Path],
+) -> None:
     """DELETE reverts to bundled Kimono default and succeeds idempotently when called twice."""
     client, _ = avatar_client
     bundled_bytes = (
@@ -193,3 +208,33 @@ def test_delete_avatar_resets_and_is_idempotent(avatar_client) -> None:
     )
     assert del_again.status_code == 200
     assert del_again.json()["has_custom_avatar"] is False
+
+
+def test_put_avatar_rejects_excessive_pixels_and_decompression_bomb(
+    avatar_client: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject images exceeding MAX_AVATAR_PIXELS or raising DecompressionBombError with HTTP 400."""
+    client, _ = avatar_client
+    raw_png = _make_image_bytes(fmt="PNG", size=(200, 200), color=(30, 60, 90))
+
+    monkeypatch.setattr(custom_asset_store, "MAX_AVATAR_PIXELS", 10_000)
+    resp_px = client.put(
+        "/api/v1/characters/miku_nakano/avatar",
+        headers=_auth_headers(),
+        files={"file": ("huge.png", raw_png, "image/png")},
+    )
+    assert resp_px.status_code == 400
+    assert resp_px.json()["detail"]["code"] == "invalid_avatar_image"
+
+    def _raise_bomb(*_args: object, **_kwargs: object) -> Image.Image:
+        raise Image.DecompressionBombError("simulated decompression bomb")
+
+    monkeypatch.setattr(custom_asset_store.Image, "open", _raise_bomb)
+    resp_bomb = client.put(
+        "/api/v1/characters/miku_nakano/avatar",
+        headers=_auth_headers(),
+        files={"file": ("bomb.png", raw_png, "image/png")},
+    )
+    assert resp_bomb.status_code == 400
+    assert resp_bomb.json()["detail"]["code"] == "invalid_avatar_image"

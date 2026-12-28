@@ -109,8 +109,8 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
   const statusText = resolveCompanionStatus(voiceState, isThinking, isSpeakingAudio, thinkingLane);
   const ringScale = 1 + Math.min(0.35, micLevel * 0.35);
 
-  const isLongDialogue = (text: string, threshold = 135) =>
-    text.trim().length > threshold || text.includes('\n');
+  const isLongDialogue = (text: string, threshold = 135, maxLines = 3) =>
+    text.trim().length > threshold || text.split('\n').length > maxLines;
 
   const isSingleLineCapsule =
     !isThinking && dialogueVi.trim().length < 56 && !dialogueVi.includes('\n');
@@ -376,7 +376,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
             ) : (
               <>
                 <p className="stage-subtitle-text bh-glass-text">{dialogueVi}</p>
-                {isLongDialogue(dialogueVi) && onOpenChat && (
+                {isLongDialogue(dialogueVi, 135, 3) && onOpenChat && (
                   <button
                     type="button"
                     className="bh-stage-expand-btn"
@@ -415,7 +415,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
                   {isLatestMiku && renderWaveform()}
                 </div>
                 <p className="bh-stream-miku-text">{item.textVi}</p>
-                {isLongDialogue(item.textVi, 170) && onOpenChat && (
+                {isLongDialogue(item.textVi, 170, 4) && onOpenChat && (
                   <button
                     type="button"
                     className="bh-stage-expand-btn"
@@ -484,7 +484,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
             ) : (
               <>
                 <p className="stage-subtitle-text bh-cap-text">{dialogueVi}</p>
-                {isLongDialogue(dialogueVi) && onOpenChat && (
+                {isLongDialogue(dialogueVi, 135, 3) && onOpenChat && (
                   <button
                     type="button"
                     className="bh-stage-expand-btn"

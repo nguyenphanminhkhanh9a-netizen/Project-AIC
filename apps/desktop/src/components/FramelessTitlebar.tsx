@@ -58,9 +58,9 @@ export const FramelessTitlebar: React.FC = () => {
   };
 
   return (
-    <header
+    <div
       className="bh-titlebar"
-      role="banner"
+      role="region"
       aria-label="Thanh tiêu đề cửa sổ"
     >
       <div
@@ -163,6 +163,6 @@ export const FramelessTitlebar: React.FC = () => {
           </svg>
         </button>
       </div>
-    </header>
+    </div>
   );
 };

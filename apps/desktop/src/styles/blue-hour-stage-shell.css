@@ -2019,7 +2019,7 @@
 /* 9.7 Style 3: Live Stream Dock (Right Side Viewport) */
 .bh-live-stream-dock {
   position: fixed;
-  left: 55%;
+  left: max(55%, calc(100vw - 542px));
   right: 22px;
   top: calc(52px + var(--bh-titlebar-h, 0px));
   bottom: 108px;
