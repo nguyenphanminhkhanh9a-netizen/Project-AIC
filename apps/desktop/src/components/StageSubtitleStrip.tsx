@@ -352,61 +352,91 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
           <p className="stage-subtitle-text bh-sub-her">{dialogueVi}</p>
         </div>
       ) : dialogueStyle === 'glass_card' ? (
-        <div className="bh-glass-card" data-dialogue-style="glass_card">
-          <div className="bh-glass-head">
-            <div className="bh-glass-identity">
-              {renderStageAvatar(20)}
-              <span className="stage-subtitle-speaker bh-stage-name">{shortName}</span>
-              <span className="bh-sub-dot" aria-hidden="true">·</span>
-              <span className="stage-subtitle-emotion bh-stage-emotion">{emotionLabel}</span>
-              {renderWaveform()}
-            </div>
-            {voiceState === 'hearing_speech' ? (
-              <span className="bh-stage-hearing-tag">
-                <span className="bh-stage-hearing-dot" aria-hidden="true" />
-                Đang nghe…
-              </span>
-            ) : lastUserMessage ? (
-              <span className="bh-glass-user-echo">Bạn: {lastUserMessage}</span>
-            ) : null}
-          </div>
-          <div className="bh-glass-body">
-            {isThinking ? (
-              renderThinkingDots()
-            ) : (
-              <>
-                <p className="stage-subtitle-text bh-glass-text">{dialogueVi}</p>
-                {isLongDialogue(dialogueVi, 135, 3) && onOpenChat && (
-                  <button
-                    type="button"
-                    className="bh-stage-expand-btn"
-                    onClick={onOpenChat}
-                  >
-                    Xem thêm ›
-                  </button>
+        (() => {
+          const showJa =
+            Boolean(dialogueJa && dialogueJa.trim().length > 0 && dialogueJa !== dialogueVi);
+          const showGlassSeeMore = isLongDialogue(dialogueVi, 135, 3) && Boolean(onOpenChat);
+          return (
+            <div className="bh-glass-card" data-dialogue-style="glass_card">
+              <div className="bh-glass-head">
+                <div className="bh-glass-identity">
+                  {renderStageAvatar(20)}
+                  <span className="stage-subtitle-speaker bh-stage-name">{shortName}</span>
+                  <span className="bh-sub-dot" aria-hidden="true">·</span>
+                  <span className="stage-subtitle-emotion bh-stage-emotion">{emotionLabel}</span>
+                  {renderWaveform()}
+                </div>
+                {voiceState === 'hearing_speech' ? (
+                  <span className="bh-stage-hearing-tag">
+                    <span className="bh-stage-hearing-dot" aria-hidden="true" />
+                    Đang nghe…
+                  </span>
+                ) : lastUserMessage ? (
+                  <span className="bh-glass-user-echo">Bạn: {lastUserMessage}</span>
+                ) : null}
+              </div>
+              <div className="bh-glass-body">
+                {isThinking ? (
+                  renderThinkingDots()
+                ) : (
+                  <p className="stage-subtitle-text bh-glass-text">{dialogueVi}</p>
                 )}
-              </>
-            )}
-          </div>
-          {dialogueJa && dialogueJa.trim().length > 0 && dialogueJa !== dialogueVi && (
-            <span className="sr-only" lang="ja">{dialogueJa}</span>
-          )}
-        </div>
+              </div>
+              {!isThinking && (showJa || showGlassSeeMore) && (
+                <div className="bh-glass-footer">
+                  {showJa ? (
+                    <span className="bh-stage-ja-line" lang="ja">{dialogueJa}</span>
+                  ) : (
+                    <span />
+                  )}
+                  {showGlassSeeMore && (
+                    <button
+                      type="button"
+                      className="bh-stage-expand-btn"
+                      onClick={onOpenChat}
+                    >
+                      Xem thêm ›
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()
       ) : dialogueStyle === 'live_stream' ? (
         <div className="bh-live-stream-dock" data-dialogue-style="live_stream">
           {streamEntries.map((item, idx) => {
+            const distFromEnd = streamEntries.length - 1 - idx;
+            const depthClass =
+              distFromEnd <= 1
+                ? 'bh-stream-depth--0'
+                : distFromEnd === 2
+                  ? 'bh-stream-depth--2'
+                  : 'bh-stream-depth--3';
             const isUser = item.role === 'user';
             if (isUser) {
               return (
-                <div key={item.id} className="bh-stream-bubble bh-stream-bubble--user">
+                <div
+                  key={item.id}
+                  className={`bh-stream-bubble bh-stream-bubble--user ${depthClass}`}
+                >
                   <p className="bh-stream-user-text">{item.textVi}</p>
                 </div>
               );
             }
             const isLatestMiku = idx === latestAssistantStreamIdx;
             const itemEmotion = item.emotionLabel || emotionLabel;
+            const itemShowJa =
+              isLatestMiku &&
+              Boolean(item.textJa && item.textJa.trim().length > 0 && item.textJa !== item.textVi);
+            const itemShowSeeMore = isLongDialogue(item.textVi, 170, 4) && Boolean(onOpenChat);
             return (
-              <div key={item.id} className="bh-stream-bubble bh-stream-bubble--miku">
+              <div
+                key={item.id}
+                className={`bh-stream-bubble bh-stream-bubble--miku ${
+                  isLatestMiku ? 'bh-stream-bubble--miku-latest' : 'bh-stream-bubble--miku-prev'
+                } ${depthClass}`}
+              >
                 <div className="bh-stream-miku-head">
                   {renderStageAvatar(18)}
                   <span className="bh-stage-name">{shortName}</span>
@@ -415,7 +445,24 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
                   {isLatestMiku && renderWaveform()}
                 </div>
                 <p className="bh-stream-miku-text">{item.textVi}</p>
-                {isLongDialogue(item.textVi, 170, 4) && onOpenChat && (
+                {isLatestMiku && (itemShowJa || itemShowSeeMore) ? (
+                  <div className="bh-stream-miku-footer">
+                    {itemShowJa ? (
+                      <span className="bh-stage-ja-line" lang="ja">{item.textJa}</span>
+                    ) : (
+                      <span />
+                    )}
+                    {itemShowSeeMore && (
+                      <button
+                        type="button"
+                        className="bh-stage-expand-btn"
+                        onClick={onOpenChat}
+                      >
+                        Xem thêm ›
+                      </button>
+                    )}
+                  </div>
+                ) : itemShowSeeMore ? (
                   <button
                     type="button"
                     className="bh-stage-expand-btn"
@@ -423,12 +470,12 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
                   >
                     Xem thêm ›
                   </button>
-                )}
+                ) : null}
               </div>
             );
           })}
           {isThinking && (
-            <div className="bh-stream-bubble bh-stream-bubble--miku bh-stream-bubble--thinking">
+            <div className="bh-stream-bubble bh-stream-bubble--miku bh-stream-bubble--thinking bh-stream-depth--0">
               <div className="bh-stream-miku-head">
                 {renderStageAvatar(18)}
                 <span className="bh-stage-name">{shortName}</span>
@@ -438,7 +485,7 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
           )}
           {voiceState === 'hearing_speech' && (
             <div
-              className="bh-stream-bubble bh-stream-bubble--user bh-stream-hearing-draft"
+              className="bh-stream-bubble bh-stream-bubble--user bh-stream-hearing-draft bh-stream-depth--0"
               role="status"
               aria-label="Đang nghe giọng nói"
             >
@@ -451,56 +498,67 @@ export const StageSubtitleStrip: React.FC<StageSubtitleStripProps> = ({
           )}
         </div>
       ) : (
-        <div className="bh-cap-wrap" data-dialogue-style="capsule_pill">
-          <div className="bh-cap-identity">
-            {renderStageAvatar(16)}
-            <span className="stage-subtitle-speaker bh-stage-name">{shortName}</span>
-            <span className="bh-sub-dot" aria-hidden="true">·</span>
-            <span className="stage-subtitle-emotion bh-stage-emotion">{emotionLabel}</span>
-            {renderWaveform()}
-            {voiceState === 'hearing_speech' ? (
-              <>
+        (() => {
+          const showJa =
+            Boolean(dialogueJa && dialogueJa.trim().length > 0 && dialogueJa !== dialogueVi);
+          const showCapSeeMore = isLongDialogue(dialogueVi, 135, 3) && Boolean(onOpenChat);
+          return (
+            <div className="bh-cap-wrap" data-dialogue-style="capsule_pill">
+              <div className="bh-cap-identity">
+                {renderStageAvatar(16)}
+                <span className="stage-subtitle-speaker bh-stage-name">{shortName}</span>
                 <span className="bh-sub-dot" aria-hidden="true">·</span>
-                <span className="bh-stage-hearing-tag">
-                  <span className="bh-stage-hearing-dot" aria-hidden="true" />
-                  Đang nghe…
-                </span>
-                <span className="sr-only" role="status" aria-live="polite">
-                  {statusText}
-                </span>
-              </>
-            ) : voiceState === 'transcribing' ? (
-              <>
-                <span className="bh-sub-dot" aria-hidden="true">·</span>
-                <span className="bh-stage-hearing-tag" role="status" aria-live="polite">
-                  Đang nhận diện…
-                </span>
-              </>
-            ) : null}
-          </div>
-          <div className={`bh-cap-pill${isSingleLineCapsule ? ' is-single-line' : ''}`}>
-            {isThinking ? (
-              renderThinkingDots()
-            ) : (
-              <>
-                <p className="stage-subtitle-text bh-cap-text">{dialogueVi}</p>
-                {isLongDialogue(dialogueVi, 135, 3) && onOpenChat && (
-                  <button
-                    type="button"
-                    className="bh-stage-expand-btn"
-                    onClick={onOpenChat}
-                  >
-                    Xem thêm ›
-                  </button>
+                <span className="stage-subtitle-emotion bh-stage-emotion">{emotionLabel}</span>
+                {renderWaveform()}
+                {voiceState === 'hearing_speech' ? (
+                  <>
+                    <span className="bh-sub-dot" aria-hidden="true">·</span>
+                    <span className="bh-stage-hearing-tag">
+                      <span className="bh-stage-hearing-dot" aria-hidden="true" />
+                      Đang nghe…
+                    </span>
+                    <span className="sr-only" role="status" aria-live="polite">
+                      {statusText}
+                    </span>
+                  </>
+                ) : voiceState === 'transcribing' ? (
+                  <>
+                    <span className="bh-sub-dot" aria-hidden="true">·</span>
+                    <span className="bh-stage-hearing-tag" role="status" aria-live="polite">
+                      Đang nhận diện…
+                    </span>
+                  </>
+                ) : null}
+              </div>
+              <div className={`bh-cap-pill${isSingleLineCapsule ? ' is-single-line' : ''}`}>
+                {isThinking ? (
+                  renderThinkingDots()
+                ) : (
+                  <>
+                    <p className="stage-subtitle-text bh-cap-text">{dialogueVi}</p>
+                    {(showJa || showCapSeeMore) && (
+                      <div className="bh-cap-footer">
+                        {showJa && (
+                          <span className="bh-stage-ja-line" lang="ja">{dialogueJa}</span>
+                        )}
+                        {showCapSeeMore && (
+                          <button
+                            type="button"
+                            className="bh-stage-expand-btn"
+                            onClick={onOpenChat}
+                          >
+                            Xem thêm ›
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
-              </>
-            )}
-          </div>
-          {lastUserMessage && <span className="sr-only">“{lastUserMessage}”</span>}
-          {dialogueJa && dialogueJa.trim().length > 0 && dialogueJa !== dialogueVi && (
-            <span className="sr-only" lang="ja">{dialogueJa}</span>
-          )}
-        </div>
+              </div>
+              {lastUserMessage && <span className="sr-only">“{lastUserMessage}”</span>}
+            </div>
+          );
+        })()
       )}
 
       {/* Voice-First Dynamic Morph Style 2 (Chat Collapsed) */}

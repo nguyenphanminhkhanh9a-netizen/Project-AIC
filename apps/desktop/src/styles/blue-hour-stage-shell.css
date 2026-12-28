@@ -1711,39 +1711,67 @@
 
 /* 9.2 Right Panel Dialogue Style & Font Pickers */
 .bh-lighting-seg--3col {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .bh-lighting-seg--2x2 {
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.bh-right-panel .bh-lighting-seg--3col .bh-lighting-seg-btn {
-  font-size: 10px;
-  padding: 0 4px;
+.bh-right-panel .bh-lighting-seg-btn {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  height: 28px;
+  font-size: 11px;
+  padding: 0 4px;
 }
 
-.bh-font-opt--lora {
+.bh-right-panel .bh-lighting-seg-btn.bh-font-opt--lora {
   font-family: var(--font-dialogue-lora);
 }
 
-.bh-font-opt--plus_jakarta {
+.bh-right-panel .bh-lighting-seg-btn.bh-font-opt--plus_jakarta {
   font-family: var(--font-dialogue-plus-jakarta);
 }
 
-.bh-font-opt--lexend {
+.bh-right-panel .bh-lighting-seg-btn.bh-font-opt--lexend {
   font-family: var(--font-dialogue-lexend);
 }
 
-.bh-font-opt--be_vietnam {
+.bh-right-panel .bh-lighting-seg-btn.bh-font-opt--be_vietnam {
   font-family: var(--font-dialogue-be-vietnam);
 }
 
-/* 9.3 Character Shift for Live Stream Mode */
+/* 9.2b Dialogue Font Sync across Open-Chat Stage Subtitle & Messenger Empty State */
+.stage-subtitle-text.bh-sub-her {
+  font-family: var(--font-dialogue);
+  font-size: clamp(15.5px, 1.15vw, 18.5px);
+  font-weight: 400;
+  line-height: 1.56;
+}
+
+.messenger-empty-greeting {
+  font-family: var(--font-dialogue);
+  font-style: normal;
+}
+
+/* 9.3 Character Shift for Live Stream Mode (Responsive) */
 .stage-workspace--centered.stage-workspace--live-stream .character-stage-slot {
   left: 0;
-  right: clamp(260px, 30vw, 440px);
+  right: clamp(320px, 28vw, 480px);
+}
+
+/* Shared Subtle Japanese Subtitle Line */
+.bh-stage-ja-line {
+  font-family: var(--font-jp);
+  font-size: 12px;
+  color: rgba(181, 190, 203, 0.76);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* 9.4 Shared Stage Dialogue Primitives */
@@ -1891,7 +1919,8 @@
 
 /* 9.5 Style 1: Capsule Pill (Default) */
 .bh-cap-wrap {
-  width: min(560px, calc(100vw - 140px));
+  width: clamp(420px, 46vw, 600px);
+  max-width: calc(100vw - 48px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1914,7 +1943,7 @@
 
 .bh-cap-pill {
   max-width: 100%;
-  padding: 10px 20px;
+  padding: 10px 22px;
   border-radius: 26px;
   background: rgba(8, 13, 22, 0.68);
   backdrop-filter: blur(18px);
@@ -1922,21 +1951,22 @@
   border: 1px solid rgba(236, 239, 244, 0.14);
   box-shadow: 0 8px 24px rgba(3, 6, 14, 0.3);
   display: inline-flex;
-  align-items: flex-end;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 0;
   pointer-events: auto;
 }
 
 .bh-cap-pill.is-single-line {
   border-radius: 999px;
-  padding: 9px 22px;
+  padding: 9px 24px;
 }
 
 .bh-cap-text {
   margin: 0;
   font-family: var(--font-dialogue);
-  font-size: 14.5px;
+  font-size: clamp(14.5px, 1.05vw, 16px);
   font-weight: 400;
   line-height: 1.54;
   color: #eef2f7;
@@ -1946,12 +1976,24 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+.bh-cap-footer {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  max-width: 100%;
+  font-size: 12px;
 }
 
 /* 9.6 Style 2: Glass Card */
 .bh-glass-card {
-  width: min(555px, calc(100vw - 140px));
+  width: clamp(420px, 44vw, 560px);
+  max-width: calc(100vw - 48px);
   border-radius: 16px;
   background: rgba(8, 13, 22, 0.74);
   backdrop-filter: blur(18px);
@@ -2005,7 +2047,7 @@
   flex: 1 1 auto;
   min-width: 0;
   font-family: var(--font-dialogue);
-  font-size: 14.5px;
+  font-size: clamp(14.5px, 1.05vw, 16px);
   font-weight: 400;
   line-height: 1.56;
   color: #eef2f7;
@@ -2016,11 +2058,23 @@
   overflow-wrap: anywhere;
 }
 
-/* 9.7 Style 3: Live Stream Dock (Right Side Viewport) */
+.bh-glass-footer {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(236, 239, 244, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 9.7 Style 3: Live Stream Dock (Right Side Viewport, Responsive) */
 .bh-live-stream-dock {
   position: fixed;
-  left: max(55%, calc(100vw - 542px));
-  right: 22px;
+  left: auto;
+  right: 26px;
+  width: clamp(380px, 34vw, 520px);
   top: calc(52px + var(--bh-titlebar-h, 0px));
   bottom: 108px;
   display: flex;
@@ -2043,6 +2097,18 @@
     #000 20%,
     #000 100%
   );
+}
+
+.bh-stream-depth--0 {
+  opacity: 1;
+}
+
+.bh-stream-depth--2 {
+  opacity: 0.78;
+}
+
+.bh-stream-depth--3 {
+  opacity: 0.62;
 }
 
 .bh-stream-bubble {
@@ -2079,14 +2145,21 @@
   align-self: flex-start;
   padding: 11px 15px;
   border-radius: 6px 20px 20px 20px;
-  background: rgba(11, 17, 28, 0.78);
-  border: 1px solid rgba(236, 239, 244, 0.12);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 10px 28px rgba(3, 6, 14, 0.34);
+  background: rgba(9, 14, 26, 0.82);
+  border: 1px solid rgba(236, 239, 244, 0.14);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 28px rgba(3, 6, 14, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.bh-stream-bubble--miku-prev {
+  background: rgba(9, 14, 26, 0.68);
+  border-color: rgba(236, 239, 244, 0.11);
+  border-radius: 6px 18px 18px 18px;
+  box-shadow: none;
 }
 
 .bh-stream-miku-head {
@@ -2098,7 +2171,7 @@
 .bh-stream-miku-text {
   margin: 0;
   font-family: var(--font-dialogue);
-  font-size: 14px;
+  font-size: clamp(14.5px, 1.05vw, 16px);
   font-weight: 400;
   line-height: 1.56;
   color: #eef2f7;
@@ -2107,6 +2180,22 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+.bh-stream-bubble--miku-prev .bh-stream-miku-text {
+  font-size: 13.5px;
+  -webkit-line-clamp: 2;
+}
+
+.bh-stream-miku-footer {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(236, 239, 244, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
 }
 
 .bh-stream-bubble--miku .bh-stage-expand-btn {
@@ -2126,10 +2215,36 @@
   background: #080c14;
 }
 
+@media (max-width: 1439px) {
+  .stage-workspace--centered.stage-workspace--live-stream .character-stage-slot {
+    left: 0;
+    right: 32vw;
+  }
+  .bh-live-stream-dock {
+    right: 20px;
+    width: clamp(340px, 40vw, 450px);
+  }
+}
+
+@media (max-width: 1180px) {
+  .stage-workspace--centered.stage-workspace--live-stream .character-stage-slot {
+    left: 0;
+    right: 35vw;
+  }
+  .bh-live-stream-dock {
+    right: 16px;
+    width: min(44vw, 400px);
+  }
+}
+
 /* 9.8 Messenger Chat Bubbles — U1 Kính Có Khối + Grouping + Copy (overrides blue-hour-chat.css) */
 .messenger-thread {
-  padding: 18px 18px 18px 16px;
+  padding: 18px 18px 18px 14px;
   gap: 4px;
+}
+
+.chat-bubble-row--user {
+  padding-right: 4px;
 }
 
 .chat-bubble-row--group-start {
@@ -2145,14 +2260,21 @@
 }
 
 .chat-bubble-avatar {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
 }
 
+.chat-bubble-row--group-end .chat-bubble-avatar {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 20px;
+  border: 1px solid rgba(236, 239, 244, 0.2);
+}
+
 .chat-bubble-avatar-spacer {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
 }
 
@@ -2182,10 +2304,10 @@
 }
 
 .chat-bubble--user {
-  background: linear-gradient(180deg, rgba(50, 65, 90, 0.82) 0%, rgba(31, 42, 62, 0.9) 100%);
-  border: 1px solid rgba(206, 222, 246, 0.2);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 6px 18px rgba(4, 8, 16, 0.28);
-  color: #eef3fb;
+  background: linear-gradient(180deg, rgba(50, 65, 90, 0.86) 0%, rgba(31, 42, 62, 0.92) 100%);
+  border: 1px solid rgba(206, 222, 246, 0.22);
+  box-shadow: 0 4px 14px rgba(2, 6, 14, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #f4f7fc;
   border-radius: 18px 18px 5px 18px;
   padding: 10px 14px;
   text-align: left;
@@ -2193,7 +2315,7 @@
   font-style: normal;
   font-size: 14px;
   font-weight: 400;
-  line-height: 1.56;
+  line-height: 1.58;
 }
 
 .chat-bubble-row--user.chat-bubble-row--group-mid .chat-bubble--user {
@@ -2214,25 +2336,25 @@
   font-style: normal;
   font-size: 14px;
   font-weight: 400;
-  line-height: 1.56;
-  color: #eef3fb;
+  line-height: 1.58;
+  color: #f4f7fc;
   text-align: left;
 }
 
 .chat-bubble--assistant {
   background: #111927;
-  border: 1px solid rgba(236, 239, 244, 0.09);
-  border-left: 1px solid rgba(236, 239, 244, 0.09);
+  border: 1px solid rgba(236, 239, 244, 0.1);
+  border-left: 1px solid rgba(236, 239, 244, 0.1);
   box-shadow: 0 4px 14px rgba(4, 8, 16, 0.24);
-  color: #e9eef6;
+  color: #eef2f8;
   border-radius: 18px 18px 18px 5px;
   padding: 11px 14px;
   text-align: left;
   font-family: var(--font-dialogue);
   font-style: normal;
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 400;
-  line-height: 1.58;
+  line-height: 1.6;
 }
 
 .chat-bubble-row--assistant.chat-bubble-row--group-mid .chat-bubble--assistant {
@@ -2250,10 +2372,10 @@
 
 .chat-bubble--assistant .chat-bubble-text-vi {
   font-family: var(--font-dialogue);
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 400;
-  line-height: 1.58;
-  color: #e9eef6;
+  line-height: 1.6;
+  color: #eef2f8;
 }
 
 .chat-copy-btn {

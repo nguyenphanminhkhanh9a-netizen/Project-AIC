@@ -1,4 +1,6 @@
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -432,5 +434,46 @@ describe('PR #104 Visual Polish', () => {
     );
     const dockImg = dockContainer.querySelector('.bh-drawer-avatar img') as HTMLImageElement;
     expect(dockImg.src).toBe('blob:static-kimono');
+  });
+
+  it('Round 3 visual parity: renders visible JA line in capsule_pill and glass_card, removes bottom mask-image, and syncs --font-dialogue on open chat', () => {
+    const { rerender, container } = render(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        dialogueVi="Chào buổi tối."
+        dialogueJa="こんばんは。"
+        chatCollapsed={true}
+        dialogueStyle="capsule_pill"
+      />,
+    );
+    const capJa = container.querySelector('.bh-cap-footer .bh-stage-ja-line');
+    expect(capJa).toBeInTheDocument();
+    expect(capJa).toHaveTextContent('こんばんは。');
+
+    rerender(
+      <StageSubtitleStrip
+        characterDisplayName="Nakano Miku"
+        emotionLabel="Vui vẻ"
+        dialogueVi="Chào buổi tối."
+        dialogueJa="こんばんは。"
+        chatCollapsed={true}
+        dialogueStyle="glass_card"
+      />,
+    );
+    const glassJa = container.querySelector('.bh-glass-footer .bh-stage-ja-line');
+    expect(glassJa).toBeInTheDocument();
+    expect(glassJa).toHaveTextContent('こんばんは。');
+
+    const stylesDir = resolve(__dirname, '..', 'styles');
+    const blueHourCss = readFileSync(resolve(stylesDir, 'blue-hour.css'), 'utf-8');
+    const stageShellCss = readFileSync(resolve(stylesDir, 'blue-hour-stage-shell.css'), 'utf-8');
+
+    expect(blueHourCss).not.toContain('mask-image: linear-gradient(\n    180deg,\n    #000 0%');
+    expect(blueHourCss).not.toMatch(/\.vn-layered-stage[\s\S]{0,160}mask-image/);
+    expect(blueHourCss).toMatch(/\.stage-subtitle-text\.bh-sub-her\s*\{[^}]*font-family:\s*var\(--font-dialogue\)/);
+    expect(stageShellCss).toMatch(/\.stage-subtitle-text\.bh-sub-her\s*\{[^}]*font-family:\s*var\(--font-dialogue\)/);
+    expect(stageShellCss).toMatch(/\.bh-right-panel\s+\.bh-lighting-seg-btn\.bh-font-opt--lora/);
+    expect(stageShellCss).toMatch(/\.chat-bubble-row--group-end\s+\.chat-bubble-avatar\s*\{[^}]*margin-bottom:\s*20px/);
   });
 });
