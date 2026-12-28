@@ -720,7 +720,7 @@ async def test_gemini_3x_max_output_tokens_and_sse_error_frame() -> None:
         transport=httpx.MockTransport(handler_3x),
     )
     await prov3.generate_turn("Chào")
-    assert captured_bodies[0]["generationConfig"]["maxOutputTokens"] >= 1024
+    assert captured_bodies[0]["generationConfig"]["maxOutputTokens"] >= 2048
 
     prov25 = GeminiLLMProvider(
         api_key="AIzaFake",
@@ -728,7 +728,7 @@ async def test_gemini_3x_max_output_tokens_and_sse_error_frame() -> None:
         transport=httpx.MockTransport(handler_3x),
     )
     await prov25.generate_turn("Chào")
-    assert captured_bodies[1]["generationConfig"]["maxOutputTokens"] == 320
+    assert captured_bodies[1]["generationConfig"]["maxOutputTokens"] == 1536
 
     def handler_sse_err(_request: httpx.Request) -> httpx.Response:
         sse = (

@@ -39,6 +39,21 @@ OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1"
 
 OPENAI_COMPATIBLE_PROVIDERS: frozenset[str] = frozenset({"groq", "openrouter", "ollama"})
+DEFAULT_OPENAI_MAX_TOKENS = 1536
+
+
+def _resolve_openai_max_tokens(
+    base_max_tokens: int,
+    model_id: str,
+    *,
+    deep_lane: bool,
+    retry_low_effort: bool,
+) -> int:
+    if _is_reasoning_model(model_id):
+        floor = 3072 if (deep_lane or retry_low_effort) else 2048
+    else:
+        floor = 2560 if deep_lane else 1536
+    return max(base_max_tokens, floor)
 
 SUPPORTED_GROQ_MODELS: tuple[str, ...] = (
     "llama-3.3-70b-versatile",
@@ -613,7 +628,7 @@ class OpenAICompatibleLLMProvider:
         api_key: str | None = None,
         timeout_seconds: float = 25.0,
         max_retries: int = 1,
-        max_tokens: int = 320,
+        max_tokens: int = DEFAULT_OPENAI_MAX_TOKENS,
         temperature: float = 0.7,
         ollama_keep_alive: str = "15m",
         client: httpx.AsyncClient | None = None,
@@ -670,14 +685,12 @@ class OpenAICompatibleLLMProvider:
         is_qwen3 = _is_qwen3_model(self._model_id)
         is_reasoning = _is_reasoning_model(self._model_id)
 
-        if fast_lane:
-            effective_max_tokens = max(self._max_tokens, 640) if is_gpt_oss else self._max_tokens
-        elif is_gpt_oss and not deep_reasoning and not retry_low_effort:
-            effective_max_tokens = max(self._max_tokens, 896)
-        elif is_reasoning:
-            effective_max_tokens = max(self._max_tokens, 1536)
-        else:
-            effective_max_tokens = max(self._max_tokens, 768)
+        effective_max_tokens = _resolve_openai_max_tokens(
+            self._max_tokens,
+            self._model_id,
+            deep_lane=(not fast_lane and deep_reasoning),
+            retry_low_effort=retry_low_effort,
+        )
 
         body: dict[str, Any] = {
             "model": self._model_id,
@@ -689,17 +702,19 @@ class OpenAICompatibleLLMProvider:
             body["stream"] = True
         if include_optional_flags:
             body["response_format"] = {"type": "json_object"}
-            if reasoning_effort_override is not None and is_reasoning:
+            if retry_low_effort and is_reasoning:
+                body["reasoning_effort"] = "none" if is_qwen3 else "low"
+            elif reasoning_effort_override is not None and is_reasoning:
                 body["reasoning_effort"] = reasoning_effort_override
             elif fast_lane:
                 if is_qwen3:
                     body["reasoning_effort"] = "none"
                 elif is_gpt_oss:
                     body["reasoning_effort"] = "low"
-            elif is_gpt_oss and not deep_reasoning and not retry_low_effort:
+            elif is_gpt_oss and not deep_reasoning:
                 body["reasoning_effort"] = "low"
             elif is_reasoning:
-                body["reasoning_effort"] = "low" if retry_low_effort else "medium"
+                body["reasoning_effort"] = "medium"
         if self.provider_id == "ollama":
             body["keep_alive"] = self._ollama_keep_alive
         return body
@@ -1063,6 +1078,7 @@ class OpenAICompatibleLLMProvider:
         *,
         on_first_clause: Any = None,
         reasoning_effort_override: str | None = None,
+        is_deep_lane: bool | None = None,
     ) -> AssistantTurn:
         """Call `{base_url}/chat/completions` (single-turn SSE streaming)."""
         from app.providers.streaming_turn_parser import active_first_clause_callback
@@ -1071,8 +1087,12 @@ class OpenAICompatibleLLMProvider:
             raise ValueError("Prompt must not be empty.")
 
         clean_prompt = prompt.strip()
-        fast_lane = is_safe_fast_lane_prompt(clean_prompt)
-        deep_reasoning = needs_deep_reasoning(clean_prompt, context)
+        if is_deep_lane is None:
+            fast_lane = is_safe_fast_lane_prompt(clean_prompt)
+            deep_reasoning = needs_deep_reasoning(clean_prompt, context)
+        else:
+            fast_lane = not is_deep_lane
+            deep_reasoning = is_deep_lane
         target_url = f"{self._base_url}/chat/completions"
         headers = self._build_headers()
         effective_cb = (

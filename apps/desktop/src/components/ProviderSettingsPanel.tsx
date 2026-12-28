@@ -375,11 +375,23 @@ function pickSmartBrainPair(
   return { fastModel: fastRanked[0], deepModel: deepRanked[0] };
 }
 
-function formatModelOptionLabel(modelId: string): string {
+function formatModelOptionLabel(modelId: string, lane: 'fast' | 'deep' = 'deep'): string {
+  const tier = classifyChatModelTier(modelId);
+  if (lane === 'fast') {
+    if (isReasoningModelId(modelId) || tier === 'deep') {
+      return `${modelId} · Chế độ nhanh`;
+    }
+    if (MODEL_SPEED_LABELS[modelId]) {
+      return MODEL_SPEED_LABELS[modelId];
+    }
+    if (tier === 'fast') {
+      return `${modelId} · Nhanh`;
+    }
+    return modelId;
+  }
   if (MODEL_SPEED_LABELS[modelId]) {
     return MODEL_SPEED_LABELS[modelId];
   }
-  const tier = classifyChatModelTier(modelId);
   if (tier === 'fast') {
     return `${modelId} · Nhanh`;
   }
@@ -1626,6 +1638,11 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                           ? 'Mô hình dùng cố định cho chế độ suy nghĩ kỹ'
                           : 'Chọn mô hình phù hợp với tốc độ phản hồi bạn muốn'}
                     </span>
+                    {!isEditingDeepInPrimary && !isLocalOllama && isReasoningModelId(selectedModel) && (
+                      <span className="bh-setting-row-sub">
+                        Mô hình này sẽ tự hạ mức suy nghĩ để trả lời nhanh hơn.
+                      </span>
+                    )}
                     {isRefreshingModels && (
                       <span className="bh-setting-row-sub">Đang tải danh sách mô hình…</span>
                     )}
@@ -1651,7 +1668,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                     >
                       {(isEditingDeepInPrimary ? deepModelOptions : modelOptions).map((model) => (
                         <option key={model} value={model}>
-                          {formatModelOptionLabel(model)}
+                          {formatModelOptionLabel(model, isEditingDeepInPrimary ? 'deep' : 'fast')}
                         </option>
                       ))}
                     </select>
@@ -1701,7 +1718,7 @@ export const ProviderSettingsPanel: React.FC<ProviderSettingsPanelProps> = ({
                       >
                         {deepModelOptions.map((model) => (
                           <option key={model} value={model}>
-                            {formatModelOptionLabel(model)}
+                            {formatModelOptionLabel(model, 'deep')}
                           </option>
                         ))}
                       </select>

@@ -185,7 +185,9 @@ class PromptComposer:
             f"Default tone: {persona.default_tone}. {topics_line}\n\n"
             "Response Output Contract (STRICT JSON ONLY):\n"
             '- Keys in order: "emotion", "intensity", "reply_ja", "subtitle_vi" (+ optional "music_action", "actions").\n'
-            "- Japanese-first `reply_ja` (~8-15 char opening). Strict content parity: both fields match fully.\n"
+            "- Start `reply_ja` with a short, natural opening clause (~8-20 chars before the first comma or sentence break) so voice playback begins promptly, without cutting the rest of your answer short.\n"
+            "- Adaptive length (match user intent and context in any language): for casual greetings, quick check-ins, or brief remarks, reply concisely in 1-2 natural sentences; for stories, historical anecdotes, explanations, advice, step-by-step help, deep emotional support, or continuation nudges after you offered something, deliver the complete answer in this turn with a clear beginning, middle, and warm ending — NEVER merely promise to tell or explain and stop short; if the user explicitly asks for a longer or detailed response, expand freely with rich, well-paced detail.\n"
+            "- Strict content parity: `reply_ja` and `subtitle_vi` must convey the exact same complete content from start to finish (never summarize `subtitle_vi` or truncate `reply_ja`).\n"
             "- `reply_ja`: Kana/Kanji only; English/songs as space-separated Katakana (no `・`/Latin). Translate labels/titles/notes to Japanese in `reply_ja`; keep verbatim in `subtitle_vi`.\n"
             "- Keep proper names (Romaji: Ichika, Nino, Miku, Yotsuba, Itsuki) intact in `subtitle_vi` — NEVER translate Kanji character names literally into Vietnamese.\n"
             "- `emotion` from: neutral, happy, shy, pout, comforting, sad, surprised, thinking, angry. `intensity`: 0.0-1.0 matching tone subtly. Never output file paths or system metadata."

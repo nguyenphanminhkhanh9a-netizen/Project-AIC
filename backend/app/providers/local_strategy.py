@@ -185,6 +185,7 @@ class LocalAccessStrategy:
                 system_instruction=system_instruction,
                 on_first_clause=active_first_clause_callback.get(),
                 reasoning_effort_override=plan.reasoning_effort_override,
+                is_deep_lane=(plan.lane == "deep"),
             )
         except LLMProviderError as exc:
             return self._error_result(AICapability.LLM, exc.error_code, exc.message)
