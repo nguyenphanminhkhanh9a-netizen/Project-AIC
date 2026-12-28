@@ -1049,9 +1049,9 @@ class TestRound2RegressionGuards:
         }
         assert _parse_gemini_response_json(gemini_bad_action).music_action is None
 
-        # Verify GeminiLLMProvider keeps max_output_tokens=320 and non-required music_action
+        # Verify GeminiLLMProvider keeps max_output_tokens=1536 and non-required music_action
         g_provider = GeminiLLMProvider(api_key="AIzaFakeKey123")
-        assert g_provider._max_output_tokens == 320
+        assert g_provider._max_output_tokens == 1536
 
         # 3. OpenAI-compatible parser + messages + recovery
         msgs = _build_openai_messages("Bật nhạc đi", None, "System")

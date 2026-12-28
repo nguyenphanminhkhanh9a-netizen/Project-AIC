@@ -41,6 +41,30 @@ LLMErrorCode = Literal[
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _TRANSIENT_HTTP_STATUSES = frozenset({500, 502, 503, 504})
 _GEMINI_3_PLUS_RE = re.compile(r"^gemini-(?:[3-9]|\d{2,})(?:\.|-)")
+DEFAULT_GEMINI_MAX_OUTPUT_TOKENS = 1536
+
+
+def _resolve_gemini_max_output_tokens(
+    base_max_tokens: int,
+    model_id: str,
+    *,
+    is_deep_lane: bool,
+    thinking_budget: int | None,
+) -> int:
+    model_lower = model_id.strip().lower()
+    is_always_thinking = bool(_GEMINI_3_PLUS_RE.match(model_lower)) or model_lower.startswith(
+        "gemini-2.5-pro"
+    )
+    is_thinking_active = is_always_thinking or (
+        model_lower.startswith("gemini-2.5")
+        and thinking_budget is not None
+        and thinking_budget > 0
+    )
+    if is_thinking_active:
+        floor = 3072 if is_deep_lane else 2048
+    else:
+        floor = 2560 if is_deep_lane else 1536
+    return max(base_max_tokens, floor)
 
 
 def parse_rate_limit_headers(headers: httpx.Headers) -> tuple[float | None, bool]:
@@ -211,7 +235,7 @@ class GeminiLLMProvider:
         base_url: str = DEFAULT_GEMINI_BASE_URL,
         timeout_seconds: float = 30.0,
         max_retries: int = 2,
-        max_output_tokens: int = 320,
+        max_output_tokens: int = DEFAULT_GEMINI_MAX_OUTPUT_TOKENS,
         client: httpx.AsyncClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -584,16 +608,14 @@ class GeminiLLMProvider:
                 "required": ["reply_ja", "subtitle_vi", "emotion", "intensity"],
             },
             "temperature": 0.7,
-            "maxOutputTokens": self._max_output_tokens,
+            "maxOutputTokens": _resolve_gemini_max_output_tokens(
+                self._max_output_tokens,
+                self._model_id,
+                is_deep_lane=is_deep_lane,
+                thinking_budget=thinking_budget,
+            ),
         }
         model_lower = self._model_id.strip().lower()
-        if _GEMINI_3_PLUS_RE.match(model_lower):
-            min_tokens = (
-                2048
-                if (is_deep_lane or (thinking_budget is not None and thinking_budget > 0))
-                else 1024
-            )
-            generation_config["maxOutputTokens"] = max(self._max_output_tokens, min_tokens)
         is_gemini_25 = model_lower.startswith("gemini-2.5")
         has_thinking_config = False
         if thinking_budget is not None and is_gemini_25:

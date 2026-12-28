@@ -373,12 +373,13 @@ class ByokDirectStrategy:
             lane,  # type: ignore[arg-type]
         )
         shared_client = self._http_client if self._transport is None else None
+        effective_timeout = 25.0 if lane == "deep" else (18.0 if is_fallback else 20.0)
         if provider == "gemini":
             gemini_adapter = GeminiLLMProvider(
                 api_key=api_key,
                 model_id=model_id,
                 base_url=base_url,
-                timeout_seconds=18.0 if is_fallback else 20.0,
+                timeout_seconds=effective_timeout,
                 max_retries=0 if is_fallback else 1,
                 client=shared_client,
                 transport=self._transport,
@@ -396,7 +397,7 @@ class ByokDirectStrategy:
             api_key=api_key,
             model_id=model_id,
             base_url=base_url,
-            timeout_seconds=18.0 if is_fallback else 20.0,
+            timeout_seconds=effective_timeout,
             max_retries=0 if is_fallback else 1,
             client=shared_client,
             transport=self._transport,
@@ -407,6 +408,7 @@ class ByokDirectStrategy:
             system_instruction=system_instruction,
             on_first_clause=None if is_fallback else on_first_clause,
             reasoning_effort_override=cand_reasoning,
+            is_deep_lane=(lane == "deep"),
         )
 
     async def execute(self, request: AIExecutionRequest) -> AIExecutionResult:

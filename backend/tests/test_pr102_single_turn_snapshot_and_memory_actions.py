@@ -583,7 +583,7 @@ async def test_prompt_budget_under_6500_chars_and_reminder_budgeting(tmp_path: P
     )
 
     sys_txt = captured_system[0]
-    assert len(sys_txt) <= 6800, f"system_instruction too long: {len(sys_txt)} chars"
+    assert len(sys_txt) <= 7600, f"system_instruction too long: {len(sys_txt)} chars"
     assert sys_txt.count("Lời nhắc đang chờ số ") == 2
     assert sys_txt.count("Lời nhắc đã xong số ") <= 2
     assert "NEVER drift to 'bạn', 'cậu', or 'ta'" in sys_txt

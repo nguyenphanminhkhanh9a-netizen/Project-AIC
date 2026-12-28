@@ -115,7 +115,7 @@ async def test_openai_compatible_qwen3_reasoning_effort_and_400_fallback() -> No
     assert turn.emotion.label == "happy"
     assert len(captured_bodies) == 2
     assert captured_bodies[0]["reasoning_effort"] == "none"
-    assert captured_bodies[0]["max_tokens"] == 320
+    assert captured_bodies[0]["max_tokens"] == 2048
     assert "reasoning_effort" not in captured_bodies[1]
 
 
@@ -162,7 +162,7 @@ async def test_gemini_llm_thinking_budget_zero_and_400_fallback() -> None:
     assert turn.text == "大丈夫だよ。"
     assert turn.emotion.label == "comforting"
     assert len(captured_bodies) == 2
-    assert captured_bodies[0]["generationConfig"]["maxOutputTokens"] == 320
+    assert captured_bodies[0]["generationConfig"]["maxOutputTokens"] == 1536
     assert captured_bodies[0]["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
     assert "thinkingConfig" not in captured_bodies[1]["generationConfig"]
 
@@ -871,10 +871,10 @@ async def test_gpt_oss_adaptive_reasoning_lanes_and_user_message_merge() -> None
         transport=httpx.MockTransport(handler),
     )
 
-    # 1. Safe Fast-Lane greeting -> reasoning_effort="low", max_tokens=640
+    # 1. Safe Fast-Lane greeting -> reasoning_effort="low", max_tokens=2048
     await provider.generate_turn("hello")
     assert captured_bodies[0]["reasoning_effort"] == "low"
-    assert captured_bodies[0]["max_tokens"] == 640
+    assert captured_bodies[0]["max_tokens"] == 2048
 
     # 2. Accuracy Lane + consecutive user message merge after Stop button
     await provider.generate_turn(
@@ -886,7 +886,7 @@ async def test_gpt_oss_adaptive_reasoning_lanes_and_user_message_merge() -> None
     )
     second_body = captured_bodies[1]
     assert second_body["reasoning_effort"] == "medium"
-    assert second_body["max_tokens"] == 1536
+    assert second_body["max_tokens"] == 3072
     user_messages = [m for m in second_body["messages"] if m["role"] == "user"]
     assert len(user_messages) == 1
     assert user_messages[0]["content"] == (
@@ -1001,7 +1001,7 @@ async def test_partial_json_plain_text_recovery_and_length_low_effort_retry() ->
     assert call_idx == 2
     assert captured_bodies[0]["reasoning_effort"] == "medium"
     assert captured_bodies[1]["reasoning_effort"] == "low"
-    assert captured_bodies[1]["max_tokens"] == 1536
+    assert captured_bodies[1]["max_tokens"] == 3072
     assert turn_retry.text == "整理できたよ。"
     assert turn_retry.subtitle_translations["vi-VN"] == "Mình sắp xếp xong rồi."
 
@@ -1058,8 +1058,8 @@ async def test_needs_deep_reasoning_and_lightweight_casual_chat_lane() -> None:
 
     await provider.generate_turn("đổi dáng đứng nào")
     assert captured_bodies[0]["reasoning_effort"] == "low"
-    assert captured_bodies[0]["max_tokens"] == 896
+    assert captured_bodies[0]["max_tokens"] == 2048
 
     await provider.generate_turn("viết hàm python sắp xếp nhanh")
     assert captured_bodies[1]["reasoning_effort"] == "medium"
-    assert captured_bodies[1]["max_tokens"] == 1536
+    assert captured_bodies[1]["max_tokens"] == 3072

@@ -214,7 +214,7 @@ async def test_gemini_schema_invariants_and_action_parsing() -> None:
         api_key="test-key",
         transport=httpx.MockTransport(handler),
     )
-    assert provider._max_output_tokens == 320
+    assert provider._max_output_tokens == 1536
     turn = await provider.generate_turn("Đổi sang phòng học ấm đi")
     gen_cfg = captured_body["generationConfig"]
     schema = gen_cfg["responseSchema"]
