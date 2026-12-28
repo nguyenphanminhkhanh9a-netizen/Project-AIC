@@ -12,6 +12,7 @@ export interface FloatingLeftDockProps {
   returnFocusRef?: React.RefObject<HTMLButtonElement>;
   characterName?: string;
   characterSpriteUrl?: string | null;
+  characterAvatarUrl?: string | null;
   sidecarStatusText?: string;
   isOnline?: boolean;
   activeMemoryCount?: number;
@@ -36,6 +37,7 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
   returnFocusRef,
   characterName = 'Nakano Miku',
   characterSpriteUrl = null,
+  characterAvatarUrl = null,
   sidecarStatusText = 'Đã kết nối',
   isOnline = true,
   activeMemoryCount = 0,
@@ -47,6 +49,7 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
   const drawerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(isOpen);
   const shortName = resolveCharacterShortName(characterName);
+  const drawerPortraitUrl = characterAvatarUrl ?? characterSpriteUrl;
 
   useEffect(() => {
     if (pinnedMode) {
@@ -223,8 +226,8 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
           <div className="bh-drawer-companion">
             <div className="bh-drawer-companion-top">
               <div className="bh-drawer-avatar" aria-hidden="true">
-                {characterSpriteUrl ? (
-                  <img src={characterSpriteUrl} alt="" />
+                {drawerPortraitUrl ? (
+                  <img src={drawerPortraitUrl} alt="" />
                 ) : (
                   <span>{shortName.slice(0, 1).toUpperCase()}</span>
                 )}

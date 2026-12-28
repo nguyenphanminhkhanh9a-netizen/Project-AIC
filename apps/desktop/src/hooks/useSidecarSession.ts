@@ -573,6 +573,8 @@ export interface UseSidecarSessionResult {
   turnCompletedCount: number;
   missingKeyError: string | null;
   spriteUrl: string | null;
+  avatarUrl: string | null;
+  characterAvatarUrls: Record<string, string>;
   history: DialogueHistoryEntry[];
   journalEntries: DialogueHistoryEntry[];
   conversations: ConversationSummary[];
@@ -592,6 +594,8 @@ export interface UseSidecarSessionResult {
   refreshCharacters: () => Promise<void>;
   switchCharacter: (characterId: string) => Promise<void>;
   loadAssetThumbnail: (characterId: string, assetId: string) => Promise<string | null>;
+  uploadCharacterAvatar: (characterId: string, file: File) => Promise<CharacterSummary>;
+  resetCharacterAvatar: (characterId: string) => Promise<CharacterSummary>;
   loadVnAssetBlob: (characterId: string, relPath: string) => Promise<Blob>;
   configureVnPackPath: (path: string | null) => Promise<CharacterSummary>;
   importVnPackArchive: (file: File) => Promise<CharacterSummary>;
@@ -684,6 +688,8 @@ export function useSidecarSession(
   const [turnCompletedCount, setTurnCompletedCount] = useState<number>(0);
   const [missingKeyError, setMissingKeyError] = useState<string | null>(null);
   const [spriteUrl, setSpriteUrl] = useState<string | null>(null);
+  const [characterAvatarUrls, setCharacterAvatarUrls] = useState<Record<string, string>>({});
+  const [avatarVersionByChar, setAvatarVersionByChar] = useState<Record<string, number>>({});
   const [activeProactiveNotice, setActiveProactiveNotice] =
     useState<ActiveProactiveNotice | null>(null);
   const [activeMusic, setActiveMusic] = useState<ActiveMusicState | null>(null);
@@ -841,6 +847,8 @@ export function useSidecarSession(
   const characterRef = useRef<CharacterSummary | null>(null);
   const spriteUrlRef = useRef<string | null>(null);
   const allocatedBlobUrlsRef = useRef<Set<string>>(new Set());
+  const avatarBlobUrlsRef = useRef<Map<string, string>>(new Map());
+  const loadedAvatarSigRef = useRef<Map<string, string>>(new Map());
   const audioQueueRef = useRef<AudioQueuePlayer | null>(null);
   const musicPlayerRef = useRef<CompanionMusicPlayer | null>(null);
   const pendingMusicRef = useRef<MusicPlayPayload | null>(null);
@@ -2524,6 +2532,131 @@ export function useSidecarSession(
     [],
   );
 
+  // Separate static avatar lifecycle: fetched only on Main Window, never changes on emotion updates
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!enableAudioPlayback || !api || characters.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    const toFetch = characters.filter((pack) => {
+      const version = avatarVersionByChar[pack.character_id] ?? 0;
+      const sig = `${pack.character_id}:${version}`;
+      return (
+        loadedAvatarSigRef.current.get(pack.character_id) !== sig ||
+        !avatarBlobUrlsRef.current.has(pack.character_id)
+      );
+    });
+    if (toFetch.length === 0) {
+      return;
+    }
+
+    for (const pack of toFetch) {
+      const charId = pack.character_id;
+      const version = avatarVersionByChar[charId] ?? 0;
+      const sig = `${charId}:${version}`;
+      if (typeof api.fetchCharacterAvatarBlob !== 'function') {
+        continue;
+      }
+      void api
+        .fetchCharacterAvatarBlob(charId)
+        .then((blob) => {
+          if (!blob) {
+            return;
+          }
+          const nextUrl = URL.createObjectURL(blob);
+          if (cancelled || !isMountedRef.current) {
+            if (typeof URL.revokeObjectURL === 'function') {
+              URL.revokeObjectURL(nextUrl);
+            }
+            return;
+          }
+          const prevUrl = avatarBlobUrlsRef.current.get(charId);
+          avatarBlobUrlsRef.current.set(charId, nextUrl);
+          loadedAvatarSigRef.current.set(charId, sig);
+          if (prevUrl && prevUrl !== nextUrl && typeof URL.revokeObjectURL === 'function') {
+            URL.revokeObjectURL(prevUrl);
+          }
+          setCharacterAvatarUrls((prev) =>
+            prev[charId] === nextUrl ? prev : { ...prev, [charId]: nextUrl },
+          );
+        })
+        .catch(() => {
+          // Silent fallback so legacy tests without /avatar route and Overlay stay clean
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enableAudioPlayback, characters, avatarVersionByChar]);
+
+  useEffect(() => {
+    const avatarMap = avatarBlobUrlsRef.current;
+    const sigMap = loadedAvatarSigRef.current;
+    return () => {
+      if (typeof URL.revokeObjectURL === 'function') {
+        for (const url of avatarMap.values()) {
+          URL.revokeObjectURL(url);
+        }
+      }
+      avatarMap.clear();
+      sigMap.clear();
+    };
+  }, []);
+
+  const uploadCharacterAvatar = useCallback(
+    async (characterId: string, file: File): Promise<CharacterSummary> => {
+      const api = apiRef.current;
+      if (!api) {
+        throw new Error('Sidecar chưa sẵn sàng.');
+      }
+      const updated = await api.uploadCharacterAvatar(characterId, file);
+      const nextList = charactersRef.current.map((item) =>
+        item.character_id === updated.character_id ? updated : item,
+      );
+      charactersRef.current = nextList;
+      setCharacters(nextList);
+      if (characterRef.current?.character_id === updated.character_id) {
+        characterRef.current = updated;
+      }
+      setAvatarVersionByChar((prev) => ({
+        ...prev,
+        [characterId]: (prev[characterId] ?? 0) + 1,
+      }));
+      notifyPlaceholder({ title: 'Đã cập nhật ảnh đại diện.', variant: 'success' });
+      return updated;
+    },
+    [notifyPlaceholder],
+  );
+
+  const resetCharacterAvatar = useCallback(
+    async (characterId: string): Promise<CharacterSummary> => {
+      const api = apiRef.current;
+      if (!api) {
+        throw new Error('Sidecar chưa sẵn sàng.');
+      }
+      const updated = await api.resetCharacterAvatar(characterId);
+      const nextList = charactersRef.current.map((item) =>
+        item.character_id === updated.character_id ? updated : item,
+      );
+      charactersRef.current = nextList;
+      setCharacters(nextList);
+      if (characterRef.current?.character_id === updated.character_id) {
+        characterRef.current = updated;
+      }
+      setAvatarVersionByChar((prev) => ({
+        ...prev,
+        [characterId]: (prev[characterId] ?? 0) + 1,
+      }));
+      notifyPlaceholder({ title: 'Đã đặt lại ảnh mặc định.', variant: 'info' });
+      return updated;
+    },
+    [notifyPlaceholder],
+  );
+
+  const avatarUrl = characterAvatarUrls[activeCharacterId] ?? null;
+
   const applyDynamicGreeting = useCallback(
     (greeting: DynamicGreetingPayload, opts?: { force?: boolean }) => {
       const shouldForce = Boolean(opts?.force);
@@ -3457,6 +3590,8 @@ export function useSidecarSession(
     turnCompletedCount,
     missingKeyError,
     spriteUrl,
+    avatarUrl,
+    characterAvatarUrls,
     history,
     journalEntries,
     conversations,
@@ -3476,6 +3611,8 @@ export function useSidecarSession(
     refreshCharacters,
     switchCharacter,
     loadAssetThumbnail,
+    uploadCharacterAvatar,
+    resetCharacterAvatar,
     loadVnAssetBlob,
     configureVnPackPath,
     importVnPackArchive,

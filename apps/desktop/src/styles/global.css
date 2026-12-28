@@ -4981,7 +4981,7 @@ body.overlay-mode #root {
 
 .floating-toast-viewport {
   position: fixed;
-  top: 74px;
+  top: calc(74px + var(--bh-titlebar-h, 0px));
   right: 26px;
   z-index: 60;
   display: flex;

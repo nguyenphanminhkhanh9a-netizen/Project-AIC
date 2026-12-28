@@ -23,6 +23,7 @@ export interface MessengerChatPanelProps {
   characterId?: string;
   characterDisplayName: string;
   spriteUrl?: string | null;
+  avatarUrl?: string | null;
   dialogueVi: string;
   isThinking: boolean;
   thinkingLane?: LlmLane | null;
@@ -77,6 +78,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
   characterId,
   characterDisplayName,
   spriteUrl = null,
+  avatarUrl = null,
   dialogueVi,
   isThinking,
   thinkingLane = null,
@@ -112,6 +114,7 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
 
   const shortName = resolveCharacterShortName(characterDisplayName);
   const shortKanji = resolveCharacterShortKanji(characterId, characterDisplayName);
+  const effectiveAvatarUrl = avatarUrl ?? spriteUrl;
   const statusLabel =
     viewMode === 'history'
       ? 'Chọn phiên để mở & chat tiếp'
@@ -237,9 +240,9 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
         <div className="messenger-header-top">
           <div className="messenger-peer">
             <div className="messenger-avatar-wrap">
-              {spriteUrl ? (
+              {effectiveAvatarUrl ? (
                 <img
-                  src={spriteUrl}
+                  src={effectiveAvatarUrl}
                   alt={characterDisplayName}
                   className="messenger-avatar-img"
                 />
@@ -522,6 +525,13 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
               const prevDayKey =
                 idx > 0 ? getEntryLocalDateKey(chronologicalMessages[idx - 1]) : null;
               const showDivider = idx === 0 || dayKey !== prevDayKey;
+              const nextEntry =
+                idx < chronologicalMessages.length - 1 ? chronologicalMessages[idx + 1] : null;
+              const nextHasDivider = nextEntry ? getEntryLocalDateKey(nextEntry) !== dayKey : true;
+              const isFirstInGroup =
+                showDivider || idx === 0 || chronologicalMessages[idx - 1].role !== entry.role;
+              const isLastInGroup =
+                nextHasDivider || !nextEntry || nextEntry.role !== entry.role;
               return (
                 <React.Fragment key={entry.id}>
                   {showDivider && (
@@ -537,7 +547,9 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
                     entry={entry}
                     characterName={characterDisplayName}
                     characterId={characterId}
-                    avatarUrl={spriteUrl}
+                    avatarUrl={effectiveAvatarUrl}
+                    isFirstInGroup={isFirstInGroup}
+                    isLastInGroup={isLastInGroup}
                   />
                 </React.Fragment>
               );
@@ -552,8 +564,8 @@ export const MessengerChatPanel: React.FC<MessengerChatPanelProps> = ({
               aria-label={`${shortName} đang suy nghĩ`}
             >
               <div className="chat-bubble-avatar" aria-hidden="true">
-                {spriteUrl ? (
-                  <img src={spriteUrl} alt="" className="chat-bubble-avatar-img" />
+                {effectiveAvatarUrl ? (
+                  <img src={effectiveAvatarUrl} alt="" className="chat-bubble-avatar-img" />
                 ) : (
                   <span className="chat-bubble-avatar-fallback">{shortKanji}</span>
                 )}

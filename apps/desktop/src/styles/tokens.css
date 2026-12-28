@@ -91,6 +91,16 @@
   --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
   --font-jp: 'Shippori Mincho', 'Yu Mincho', 'Meiryo', serif;
 
+  /* Dialogue Fonts (selectable in Khung cảnh panel; synced across Stage + Chat) */
+  --font-dialogue-lora: 'Lora', 'Cormorant Garamond', Georgia, serif;
+  --font-dialogue-plus-jakarta: 'Plus Jakarta Sans', 'Be Vietnam Pro', system-ui, sans-serif;
+  --font-dialogue-lexend: 'Lexend', 'Be Vietnam Pro', system-ui, sans-serif;
+  --font-dialogue-be-vietnam: 'Be Vietnam Pro', 'Segoe UI', system-ui, sans-serif;
+  --font-dialogue: var(--font-dialogue-lora);
+
+  /* Frameless Titlebar Height (0px default / Overlay; 30px inside .app-shell) */
+  --bh-titlebar-h: 0px;
+
   /* Strict 2-Level Radius Scale (4px controls · 8px panels) */
   --radius-sm: 4px;
   --radius-md: 8px;

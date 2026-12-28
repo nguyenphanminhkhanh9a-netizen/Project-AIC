@@ -175,6 +175,50 @@ export class SidecarApiClient {
     return res.blob();
   }
 
+  async fetchCharacterAvatarBlob(characterId: string): Promise<Blob> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/avatar`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        'X-AIC-Session-Token': this.sessionToken,
+      },
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải ảnh đại diện');
+    }
+    return res.blob();
+  }
+
+  async uploadCharacterAvatar(characterId: string, file: File): Promise<CharacterSummary> {
+    const encodedChar = encodeURIComponent(characterId);
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/avatar`, {
+      method: 'PUT',
+      headers: {
+        'X-AIC-Session-Token': this.sessionToken,
+      },
+      body: form,
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể cập nhật ảnh đại diện');
+    }
+    return (await res.json()) as CharacterSummary;
+  }
+
+  async resetCharacterAvatar(characterId: string): Promise<CharacterSummary> {
+    const encodedChar = encodeURIComponent(characterId);
+    const res = await fetch(`${this.baseUrl}/api/v1/characters/${encodedChar}/avatar`, {
+      method: 'DELETE',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể đặt lại ảnh đại diện');
+    }
+    return (await res.json()) as CharacterSummary;
+  }
+
   buildVnAssetUrl(characterId: string, relPath: string): string {
     const encodedChar = encodeURIComponent(characterId);
     const encodedPath = encodeURIComponent(relPath);
@@ -278,7 +322,12 @@ export class SidecarApiClient {
         return new SidecarApiError(data.detail, res.status);
       }
       if (data?.detail && typeof data.detail === 'object') {
-        const errorCode = typeof data.detail.error === 'string' ? data.detail.error : null;
+        const errorCode =
+          typeof data.detail.error === 'string'
+            ? data.detail.error
+            : typeof (data.detail as { code?: unknown }).code === 'string'
+              ? ((data.detail as { code: string }).code)
+              : null;
         const category = typeof data.detail.category === 'string' ? data.detail.category : null;
         const message =
           typeof data.detail.message === 'string'
