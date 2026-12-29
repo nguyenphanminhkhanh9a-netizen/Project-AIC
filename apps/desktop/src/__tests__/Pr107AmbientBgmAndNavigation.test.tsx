@@ -903,8 +903,8 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
       await result.current.togglePause();
     });
 
-    // Turn on Songbook and resume BGM via togglePause -> onStopSongbook must be called
-    rerender({ activeMusic: activeSong, songbookIsPlaying: true });
+    // Load paused Songbook and resume BGM via togglePause -> onStopSongbook must be called
+    rerender({ activeMusic: activeSong, songbookIsPlaying: false });
     onStopSongbook.mockClear();
     resumeSpy.mockClear();
     await act(async () => {
@@ -913,7 +913,7 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
     expect(onStopSongbook).toHaveBeenCalledTimes(1);
     expect(resumeSpy).toHaveBeenCalledTimes(1);
 
-    // F11b: Songbook starts while playTrack fetch is in-flight -> must yield and NOT call playBlob
+    // F11b: Songbook starts while playTrack fetch is in-flight -> must stop cleanly and NOT call playBlob
     let resolveBlob!: (b: Blob) => void;
     fetchSpy.mockImplementationOnce(
       () =>
@@ -938,7 +938,8 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
       await pendingPlay;
     });
     expect(playBlobSpy).not.toHaveBeenCalled();
-    expect(result.current.isYieldedToSongbook).toBe(true);
+    expect(result.current.activeTrackId).toBeNull();
+    expect(result.current.isYieldedToSongbook).toBe(false);
 
     // F11c: Rapid playBlob calls on real AmbientBgmPlayer cancel the first without hanging
     vi.restoreAllMocks();
@@ -1178,7 +1179,7 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
 
     cleanup();
 
-    // 3. useAmbientBgm stays yielded when Songbook pauses, resumes ONLY when activeMusic becomes null
+    // 3. useAmbientBgm stops music BGM symmetrically when Songbook plays (never auto-resumes), keeps nature layering
     const conn: SidecarConnectionInfo = {
       host: '127.0.0.1',
       port: 18769,
@@ -1186,7 +1187,10 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
       version: '0.5.0',
     };
     const fakeBlob = new Blob(['ogg'], { type: 'audio/ogg' });
-    vi.spyOn(SidecarApiClient.prototype, 'listAmbientBgmTracks').mockResolvedValue([TRACK_MUSIC]);
+    vi.spyOn(SidecarApiClient.prototype, 'listAmbientBgmTracks').mockResolvedValue([
+      TRACK_MUSIC,
+      TRACK_NATURE,
+    ]);
     vi.spyOn(SidecarApiClient.prototype, 'getAmbientBgmPreference').mockResolvedValue({
       active_track_id: null,
       volume: 0.35,
@@ -1203,8 +1207,8 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
     });
     vi.spyOn(SidecarApiClient.prototype, 'fetchAmbientBgmAudioBlob').mockResolvedValue(fakeBlob);
     vi.spyOn(AmbientBgmPlayer.prototype, 'playBlob').mockResolvedValue('playing');
-    const yieldSpy = vi
-      .spyOn(AmbientBgmPlayer.prototype, 'yieldToSongbook')
+    const stopSpy = vi
+      .spyOn(AmbientBgmPlayer.prototype, 'stop')
       .mockResolvedValue(undefined);
     const resumeSpy = vi
       .spyOn(AmbientBgmPlayer.prototype, 'resumeFromSongbook')
@@ -1233,26 +1237,32 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
     );
 
     await waitFor(() => {
-      expect(result.current.tracks).toHaveLength(1);
+      expect(result.current.tracks).toHaveLength(2);
     });
     await act(async () => {
       await result.current.playTrack('builtin_rain_lofi_pad');
     });
 
-    // Songbook plays -> BGM yields
+    // Songbook plays -> music BGM stops completely
     rerender({ activeMusic: activeSong, songbookIsPlaying: true });
-    expect(result.current.isYieldedToSongbook).toBe(true);
-    expect(yieldSpy).toHaveBeenCalledTimes(1);
-
-    // Songbook pauses (activeMusic still non-null) -> BGM stays yielded & does NOT resume
-    rerender({ activeMusic: activeSong, songbookIsPlaying: false });
-    expect(result.current.isYieldedToSongbook).toBe(true);
-    expect(resumeSpy).not.toHaveBeenCalled();
-
-    // Songbook stops completely (activeMusic === null) -> BGM resumes
-    rerender({ activeMusic: null, songbookIsPlaying: false });
+    expect(stopSpy).toHaveBeenCalledWith(200);
+    expect(result.current.activeTrackId).toBeNull();
     expect(result.current.isYieldedToSongbook).toBe(false);
-    expect(resumeSpy).toHaveBeenCalledTimes(1);
+
+    // Songbook pauses then stops completely -> stays silent (never auto-resumes)
+    rerender({ activeMusic: activeSong, songbookIsPlaying: false });
+    rerender({ activeMusic: null, songbookIsPlaying: false });
+    expect(resumeSpy).not.toHaveBeenCalled();
+    expect(result.current.activeTrackId).toBeNull();
+
+    // Nature track keeps layering when Songbook plays
+    await act(async () => {
+      await result.current.playTrack('builtin_rain_thunder');
+    });
+    stopSpy.mockClear();
+    rerender({ activeMusic: activeSong, songbookIsPlaying: true });
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(result.current.activeTrackId).toBe('builtin_rain_thunder');
 
     // 4. MusicPanel master "Bật nhạc nền" switch
     const onStopBgm = vi.fn();

@@ -287,9 +287,6 @@ export function useAmbientBgm(
         target?.kind === 'music' &&
         isSongbookActiveRef.current
       ) {
-        activeTrackIdRef.current = trackId;
-        setActiveTrackId(trackId);
-        setIsYieldedToSongbook(true);
         return;
       }
 
@@ -317,8 +314,15 @@ export function useAmbientBgm(
           return;
         }
         if (target?.kind === 'music' && isSongbookActiveRef.current) {
-          setIsYieldedToSongbook(true);
+          activeTrackIdRef.current = null;
+          setActiveTrackId(null);
+          setIsPaused(false);
           setIsPlaying(false);
+          setIsYieldedToSongbook(false);
+          setCurrentTimeS(0);
+          setDurationS(0);
+          writeLocalString(AMBIENT_BGM_ACTIVE_KEY, null);
+          persistPref({ active_track_id: null });
           return;
         }
         const player = ensurePlayer();
@@ -367,21 +371,28 @@ export function useAmbientBgm(
     }
   }, [detachAutoplayWakeup, playTrack]);
 
+  const stopWithFade = useCallback(
+    (fadeOutMs: number) => {
+      detachAutoplayWakeup();
+      playRequestTokenRef.current += 1;
+      userStoppedOrPausedRef.current = true;
+      activeTrackIdRef.current = null;
+      setActiveTrackId(null);
+      setIsPaused(false);
+      setIsPlaying(false);
+      setIsYieldedToSongbook(false);
+      setCurrentTimeS(0);
+      setDurationS(0);
+      writeLocalString(AMBIENT_BGM_ACTIVE_KEY, null);
+      persistPref({ active_track_id: null });
+      void playerRef.current?.stop(fadeOutMs);
+    },
+    [detachAutoplayWakeup, persistPref],
+  );
+
   const stop = useCallback(() => {
-    detachAutoplayWakeup();
-    playRequestTokenRef.current += 1;
-    userStoppedOrPausedRef.current = true;
-    activeTrackIdRef.current = null;
-    setActiveTrackId(null);
-    setIsPaused(false);
-    setIsPlaying(false);
-    setIsYieldedToSongbook(false);
-    setCurrentTimeS(0);
-    setDurationS(0);
-    writeLocalString(AMBIENT_BGM_ACTIVE_KEY, null);
-    persistPref({ active_track_id: null });
-    void playerRef.current?.stop(600);
-  }, [detachAutoplayWakeup, persistPref]);
+    stopWithFade(600);
+  }, [stopWithFade]);
 
   const nextTrack = useCallback(() => {
     const list = tracksRef.current;
@@ -574,25 +585,16 @@ export function useAmbientBgm(
     playerRef.current?.setMuted(isMuted);
   }, [isMuted]);
 
-  // 2-layer Songbook coexistence: music yields & resumes only when Songbook fully stops
+  // 2-layer Songbook coexistence: music BGM stops symmetrically when Songbook plays; nature keeps layering
   useEffect(() => {
-    const current = activeTrackRef.current;
-    if (!current || current.kind !== 'music') {
-      if (!hasActiveSongbook && isYieldedRef.current) {
-        setIsYieldedToSongbook(false);
-      }
+    if (!isSongbookActive) {
       return;
     }
-
-    if (isSongbookActive && !isPausedRef.current && !isYieldedRef.current) {
-      playRequestTokenRef.current += 1;
-      setIsYieldedToSongbook(true);
-      void playerRef.current?.yieldToSongbook(300);
-    } else if (!hasActiveSongbook && isYieldedRef.current && !userStoppedOrPausedRef.current) {
-      setIsYieldedToSongbook(false);
-      void playerRef.current?.resumeFromSongbook(800);
+    const current = activeTrackRef.current;
+    if (current && current.kind === 'music') {
+      stopWithFade(200);
     }
-  }, [isSongbookActive, hasActiveSongbook]);
+  }, [isSongbookActive, stopWithFade]);
 
   // Full cleanup on unmount
   useEffect(() => {

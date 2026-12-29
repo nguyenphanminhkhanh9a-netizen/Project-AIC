@@ -280,7 +280,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
 
           <div className="settings-vault-card">
             <span>
-              Nhạc nền giai điệu tự tạm dừng khi phát Tủ nhạc. Tiếng mưa &amp; thiên nhiên vẫn giữ chạy nhẹ bên dưới.
+              Nhạc nền giai điệu tự tắt khi phát Tủ nhạc. Tiếng mưa &amp; thiên nhiên vẫn giữ chạy nhẹ bên dưới.
             </span>
           </div>
         </aside>
@@ -469,7 +469,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                   <div className="bh-hairline-copy">
                     <span className="bh-hairline-title">Tự bật lại khi mở ứng dụng</span>
                     <span className="bh-hairline-sub">
-                      Tự phát tiếp bài đang bật lần trước · đã tắt hẳn thì không tự bật
+                      Tự phát tiếp bài nhạc nền cuối cùng
                     </span>
                   </div>
                   <label className="bh-switch-label">
@@ -676,7 +676,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
               />
               <div className="bh-song-voice-tip">
                 <span>
-                  <strong>Gọi nhạc bằng giọng nói hoặc chat:</strong> nói «bật nhạc thư giãn», «mở bài sôi động» hoặc tên bài bất kỳ — {characterShortName} sẽ tự tìm trong Tủ nhạc và tạm nhường Nhạc nền.
+                  <strong>Gọi nhạc bằng giọng nói hoặc chat:</strong> nói «bật nhạc thư giãn», «mở bài sôi động» hoặc tên bài bất kỳ — {characterShortName} sẽ tự tìm trong Tủ nhạc và tự tắt Nhạc nền giai điệu.
                 </span>
               </div>
             </>
