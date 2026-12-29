@@ -22,7 +22,7 @@ from app.domain.contracts import (
     EmotionState,
 )
 from app.domain.events import EventEnvelope, EventType
-from app.domain.songbook import MusicAction, SongbookSettings, SongEntry
+from app.domain.songbook import MusicAction, SongbookSettings, SongEntry, parse_music_action
 from app.orchestrator.conversation_orchestrator import ConversationOrchestrator
 from app.orchestrator.sentence_splitter import (
     is_mid_sentence_pause_chunk,
@@ -35,7 +35,11 @@ from app.providers.gemini_llm import (
     GeminiLLMProvider,
     _normalize_emotion,
 )
-from app.providers.openai_compatible_llm import OpenAICompatibleLLMProvider
+from app.providers.openai_compatible_llm import (
+    OpenAICompatibleLLMProvider,
+    _recover_partial_or_plain_turn,
+    parse_openai_compatible_json,
+)
 from app.providers.streaming_turn_parser import IncrementalTurnClauseExtractor
 from app.storage.database import DatabaseManager
 from app.storage.migrations import run_migrations
@@ -508,4 +512,207 @@ def test_songbook_build_turn_context_defaults_music_action_null_and_preserves_co
     assert "Do NOT proactively offer comfort music on this turn." in turn2_text
     assert "If the user is accepting your previous offer for comforting music" in turn2_text
     assert "trigger=comfort_accepted" in turn2_text
+
+
+def test_parse_music_action_accepts_params_wrapper_and_remains_fail_closed() -> None:
+    wrapped = parse_music_action(
+        {"type": "play", "params": {"song_id": "song_a141c857982a"}}
+    )
+    assert wrapped == MusicAction(
+        type="play",
+        song_id="song_a141c857982a",
+        trigger="user_request",
+    )
+
+    namespaced_play = parse_music_action(
+        {"type": "music.play", "params": {"song_id": " s_2 ", "trigger": "comfort_accepted"}}
+    )
+    assert namespaced_play == MusicAction(
+        type="play",
+        song_id="s_2",
+        trigger="comfort_accepted",
+    )
+
+    namespaced_stop = parse_music_action({"type": "music.stop"})
+    assert namespaced_stop == MusicAction(type="stop", song_id=None, trigger=None)
+
+    top_level_wins = parse_music_action(
+        {
+            "type": "play",
+            "song_id": "outer_id",
+            "trigger": "comfort_accepted",
+            "params": {"song_id": "inner_id", "trigger": "user_request"},
+        }
+    )
+    assert top_level_wins == MusicAction(
+        type="play",
+        song_id="outer_id",
+        trigger="comfort_accepted",
+    )
+
+    for invalid_payload in (
+        {"type": "play", "params": {}},
+        {"type": "play", "params": {"song_id": "   "}},
+        {"type": "play", "params": "invalid"},
+        {"type": "unknown", "params": {"song_id": "s1"}},
+    ):
+        assert parse_music_action(invalid_payload) is None
+
+
+def test_openai_compatible_parses_and_recovers_params_wrapped_music_action() -> None:
+    full_json = json.dumps(
+        {
+            "emotion": "happy",
+            "intensity": 0.7,
+            "reply_ja": "うん、明るい曲を流すね。",
+            "subtitle_vi": "Vâng, em sẽ bật bài nhạc sôi động nhé.",
+            "music_action": {
+                "type": "play",
+                "params": {"song_id": "song_a141c857982a"},
+            },
+        },
+        ensure_ascii=False,
+    )
+    parsed = parse_openai_compatible_json(full_json)
+    assert parsed["music_action"] == MusicAction(
+        type="play",
+        song_id="song_a141c857982a",
+        trigger="user_request",
+    )
+
+    truncated_complete_action = (
+        '{"emotion":"happy","intensity":0.7,'
+        '"reply_ja":"うん、かけるね。","subtitle_vi":"Vâng, em bật nhé.",'
+        '"music_action":{"type":"play","params":{"song_id":"song_a141c857982a","note":"ok}"}},'
+        '"actions":[{"type":"scene.change","params":{"scene_id":"broken'
+    )
+    recovered = _recover_partial_or_plain_turn(truncated_complete_action, finish_reason="length")
+    assert recovered is not None
+    assert recovered["music_action"] == MusicAction(
+        type="play",
+        song_id="song_a141c857982a",
+        trigger="user_request",
+    )
+
+    truncated_inside_action = (
+        '{"emotion":"happy","intensity":0.7,'
+        '"reply_ja":"うん、かけるね。","subtitle_vi":"Vâng, em bật nhé.",'
+        '"music_action":{"type":"play","params":{"song_id":"song_a141'
+    )
+    recovered_unclosed = _recover_partial_or_plain_turn(
+        truncated_inside_action,
+        finish_reason="length",
+    )
+    assert recovered_unclosed is not None
+    assert recovered_unclosed["music_action"] is None
+
+
+def test_songbook_director_flat_format_directive_and_params_wrapped_end_to_end() -> None:
+    director = SongbookDirector(rng=lambda: 0.0)
+    settings = SongbookSettings(comfort_offer_enabled=True, music_volume=0.5)
+    songs = [
+        _make_song("song_a141c857982a", "upbeat", "Sunny Drive"),
+        _make_song("track_soothing", "soothing", "Night Rain"),
+    ]
+
+    ctx = director.build_turn_context(
+        conversation_id="c-r3",
+        character_id="miku_nakano",
+        user_text="Bật giúp anh một bài nhạc sôi động đi",
+        songs=songs,
+        settings=settings,
+    )
+    ctx_text = "\n".join(ctx.extra_directives)
+    assert "flat top-level fields type=play, song_id=<exact id>, trigger=user_request (NO params wrapper)" in ctx_text
+    assert "stop -> flat type=stop" in ctx_text
+    assert "{" not in ctx_text
+    assert "DEFAULT music_action=null" in ctx_text
+    assert "NEVER auto-play on exciting news, emotions, or stories" in ctx_text
+
+    parsed = parse_openai_compatible_json(
+        json.dumps(
+            {
+                "emotion": "happy",
+                "intensity": 0.75,
+                "reply_ja": "うん、明るい曲にするね。",
+                "subtitle_vi": "Vâng, em chuyển sang bài sôi động nhé.",
+                "music_action": {
+                    "type": "play",
+                    "params": {"song_id": "song_a141c857982a"},
+                },
+            },
+            ensure_ascii=False,
+        )
+    )
+    play_turn = _make_turn(
+        emotion="happy",
+        music_action=parsed["music_action"],
+    )
+    plan = director.resolve_post_llm_action(
+        conversation_id="c-r3",
+        character_id="miku_nakano",
+        user_text="Bật giúp anh một bài nhạc sôi động đi",
+        turn=play_turn,
+        songs=songs,
+        settings=settings,
+        pre_context=ctx,
+    )
+    assert plan.music_to_play is not None
+    assert plan.music_to_play.id == "song_a141c857982a"
+
+    # Unknown song_id wrapped in params is still rejected
+    unknown_parsed = parse_openai_compatible_json(
+        json.dumps(
+            {
+                "emotion": "happy",
+                "intensity": 0.5,
+                "reply_ja": "探すね。",
+                "subtitle_vi": "Để em tìm nhé.",
+                "music_action": {"type": "play", "params": {"song_id": "song_missing_999"}},
+            },
+            ensure_ascii=False,
+        )
+    )
+    missing_plan = director.resolve_post_llm_action(
+        conversation_id="c-r3",
+        character_id="miku_nakano",
+        user_text="Bật bài không tồn tại",
+        turn=_make_turn(emotion="happy", music_action=unknown_parsed["music_action"]),
+        songs=songs,
+        settings=settings,
+        pre_context=ctx,
+    )
+    assert missing_plan.music_to_play is None
+
+    # comfort_accepted with params-wrapped upbeat track is still replaced by soothing track
+    comfort_parsed = parse_openai_compatible_json(
+        json.dumps(
+            {
+                "emotion": "comforting",
+                "intensity": 0.7,
+                "reply_ja": "静かな曲にするね。",
+                "subtitle_vi": "Em bật nhạc nhẹ nhé.",
+                "music_action": {
+                    "type": "play",
+                    "params": {
+                        "song_id": "song_a141c857982a",
+                        "trigger": "comfort_accepted",
+                    },
+                },
+            },
+            ensure_ascii=False,
+        )
+    )
+    guarded_plan = director.resolve_post_llm_action(
+        conversation_id="c-r3-comfort",
+        character_id="miku_nakano",
+        user_text="Ừm bật đi",
+        turn=_make_turn(emotion="comforting", music_action=comfort_parsed["music_action"]),
+        songs=songs,
+        settings=settings,
+        pre_context=ctx,
+    )
+    assert guarded_plan.music_to_play is not None
+    assert guarded_plan.music_to_play.id == "track_soothing"
+
 

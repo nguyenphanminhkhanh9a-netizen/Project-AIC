@@ -343,7 +343,7 @@ class SongbookDirector:
             "Boundary Rule: Answer Local Music Box questions strictly using exact ids/titles above (music_action=null); answer general music questions freely (music_action=null)."
         )
         directives.append(
-            "Playback: DEFAULT music_action=null; set type=play (exact song_id, trigger=user_request) ONLY when the user explicitly asks to play/switch music in this turn (NEVER auto-play on exciting news, emotions, or stories); missing track -> music_action=null; stop -> type=stop."
+            "Playback: DEFAULT music_action=null; set flat top-level fields type=play, song_id=<exact id>, trigger=user_request (NO params wrapper) ONLY when the user explicitly asks to play/switch music in this turn (NEVER auto-play on exciting news, emotions, or stories); missing track -> music_action=null; stop -> flat type=stop."
         )
         if comfort_offer_allowed:
             directives.append(
