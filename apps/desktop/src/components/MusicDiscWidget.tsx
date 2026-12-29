@@ -335,8 +335,19 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
     return filteredBgmTracks.slice(0, 3);
   }, [ambientActiveTrack, bgmListExpanded, filteredBgmTracks]);
 
+  const renderPlayingEqBars = (activelyPlaying: boolean) => (
+    <span
+      className={`bh-music-eq-bars${activelyPlaying ? '' : ' is-paused'}`}
+      aria-hidden="true"
+    >
+      <span className="bh-music-eq-bar" />
+      <span className="bh-music-eq-bar" />
+      <span className="bh-music-eq-bar" />
+    </span>
+  );
+
   const renderQueueCard = (morphed: boolean) => {
-    const canSearch = drawerSongs.length >= 6;
+    const canSearch = drawerSongs.length > 0;
     const canExpand = !drawerLoading && filteredDrawerSongs.length > 2;
 
     return (
@@ -463,6 +474,10 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
                       type="button"
                       className={`bh-music-drawer-row ${isCurrent ? 'is-playing' : ''}`}
                       onClick={() => {
+                        if (isCurrent && playbackState.isPlaying && !playbackState.isPaused) {
+                          void onTogglePause();
+                          return;
+                        }
                         void onPlayMusicEntry?.(song);
                       }}
                     >
@@ -471,11 +486,7 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
                         aria-hidden="true"
                       >
                         {isCurrent ? (
-                          <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                            <rect x="1.5" y="4" width="2" height="6" rx="0.8" fill="currentColor" />
-                            <rect x="5" y="2" width="2" height="8" rx="0.8" fill="currentColor" />
-                            <rect x="8.5" y="5" width="2" height="5" rx="0.8" fill="currentColor" />
-                          </svg>
+                          renderPlayingEqBars(playbackState.isPlaying && !playbackState.isPaused)
                         ) : (
                           <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
                             <path d="M3 1.8l7.2 4.2L3 10.2z" fill="currentColor" />
@@ -799,7 +810,7 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
       return null;
     }
     const allBgmTracks = ambientBgm.tracks;
-    const canSearchBgm = allBgmTracks.length >= 6;
+    const canSearchBgm = allBgmTracks.length > 0;
     const canExpandBgm = filteredBgmTracks.length > 3;
     return (
       <div className="bh-music-card bh-music-card--queue">
@@ -900,11 +911,11 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
                         aria-hidden="true"
                       >
                         {isCurrent ? (
-                          <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                            <rect x="1.5" y="4" width="2" height="6" rx="0.8" fill="currentColor" />
-                            <rect x="5" y="2" width="2" height="8" rx="0.8" fill="currentColor" />
-                            <rect x="8.5" y="5" width="2" height="5" rx="0.8" fill="currentColor" />
-                          </svg>
+                          renderPlayingEqBars(
+                            ambientBgm.isPlaying &&
+                              !ambientBgm.isPaused &&
+                              !ambientBgm.isYieldedToSongbook,
+                          )
                         ) : (
                           <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
                             <path d="M3 1.8l7.2 4.2L3 10.2z" fill="currentColor" />

@@ -164,6 +164,10 @@ export function useAmbientBgm(
   activeTrackRef.current = activeTrack;
 
   const isSongbookActive = Boolean(activeMusic && songbookIsPlaying);
+  const isSongbookActiveRef = useRef(isSongbookActive);
+  isSongbookActiveRef.current = isSongbookActive;
+  const hasActiveSongbookRef = useRef(Boolean(activeMusic));
+  hasActiveSongbookRef.current = Boolean(activeMusic);
   const isLayeredWithSongbook = Boolean(
     activeTrack?.kind === 'nature' && isSongbookActive && isPlaying && !isPaused,
   );
@@ -265,8 +269,28 @@ export function useAmbientBgm(
         return;
       }
 
-      if (!opts?.fromAutoResume && target?.kind === 'music' && prevSongbookActiveRef.current) {
+      if (
+        !opts?.fromAutoResume &&
+        activeTrackIdRef.current === trackId &&
+        isPlayingRef.current &&
+        !isPausedRef.current &&
+        !isYieldedRef.current &&
+        !(target?.kind === 'music' && hasActiveSongbookRef.current)
+      ) {
+        return;
+      }
+
+      if (!opts?.fromAutoResume && target?.kind === 'music' && hasActiveSongbookRef.current) {
         onStopSongbookRef.current?.();
+      } else if (
+        opts?.fromAutoResume &&
+        target?.kind === 'music' &&
+        isSongbookActiveRef.current
+      ) {
+        activeTrackIdRef.current = trackId;
+        setActiveTrackId(trackId);
+        setIsYieldedToSongbook(true);
+        return;
       }
 
       detachAutoplayWakeup();
@@ -290,6 +314,11 @@ export function useAmbientBgm(
           activeTrackIdRef.current !== trackId ||
           userStoppedOrPausedRef.current
         ) {
+          return;
+        }
+        if (target?.kind === 'music' && isSongbookActiveRef.current) {
+          setIsYieldedToSongbook(true);
+          setIsPlaying(false);
           return;
         }
         const player = ensurePlayer();
@@ -321,7 +350,10 @@ export function useAmbientBgm(
       await playTrack(currentId);
       return;
     }
-    if (isPausedRef.current || !player.isPlaying()) {
+    if (isPausedRef.current || !player.isPlaying() || isYieldedRef.current) {
+      if (activeTrackRef.current?.kind === 'music' && hasActiveSongbookRef.current) {
+        onStopSongbookRef.current?.();
+      }
       detachAutoplayWakeup();
       userStoppedOrPausedRef.current = false;
       setIsPaused(false);
@@ -558,9 +590,10 @@ export function useAmbientBgm(
       return;
     }
 
-    if (isSongbookActive && isPlayingRef.current && !isPausedRef.current) {
+    if (isSongbookActive && !isPausedRef.current) {
+      playRequestTokenRef.current += 1;
       setIsYieldedToSongbook(true);
-      void playerRef.current?.yieldToSongbook(600);
+      void playerRef.current?.yieldToSongbook(300);
     } else if (!isSongbookActive && isYieldedRef.current && !userStoppedOrPausedRef.current) {
       setIsYieldedToSongbook(false);
       void playerRef.current?.resumeFromSongbook(800);

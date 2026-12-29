@@ -827,4 +827,283 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
     expect(container.querySelector('.bh-stage-avatar')).not.toBeNull();
     expect(container.querySelector('.bh-scene-preview-stream')).toBeNull();
   });
+
+  it('F11: prevents overlap on togglePause, in-flight fetch yield, and rapid AmbientBgmPlayer.playBlob', async () => {
+    const conn: SidecarConnectionInfo = {
+      host: '127.0.0.1',
+      port: 18767,
+      sessionToken: 'tok-f11',
+      version: '0.5.0',
+    };
+    const fakeBlob = new Blob(['ogg'], { type: 'audio/ogg' });
+    const onStopSongbook = vi.fn();
+
+    vi.spyOn(SidecarApiClient.prototype, 'listAmbientBgmTracks').mockResolvedValue([TRACK_MUSIC]);
+    vi.spyOn(SidecarApiClient.prototype, 'getAmbientBgmPreference').mockResolvedValue({
+      active_track_id: null,
+      volume: 0.35,
+      play_mode: 'loop_one',
+      auto_resume: false,
+      has_saved_preference: true,
+    });
+    vi.spyOn(SidecarApiClient.prototype, 'updateAmbientBgmPreference').mockResolvedValue({
+      active_track_id: null,
+      volume: 0.35,
+      play_mode: 'loop_one',
+      auto_resume: false,
+      has_saved_preference: true,
+    });
+
+    // F11a: togglePause() resumes music BGM -> must stop Songbook first
+    const playBlobSpy = vi
+      .spyOn(AmbientBgmPlayer.prototype, 'playBlob')
+      .mockResolvedValue('playing');
+    const resumeSpy = vi
+      .spyOn(AmbientBgmPlayer.prototype, 'resume')
+      .mockResolvedValue('playing');
+    vi.spyOn(AmbientBgmPlayer.prototype, 'hasLoadedTrack').mockReturnValue(true);
+    vi.spyOn(AmbientBgmPlayer.prototype, 'isPlaying').mockReturnValue(false);
+    vi.spyOn(AmbientBgmPlayer.prototype, 'pause').mockResolvedValue(undefined);
+    const fetchSpy = vi
+      .spyOn(SidecarApiClient.prototype, 'fetchAmbientBgmAudioBlob')
+      .mockResolvedValue(fakeBlob);
+
+    const activeSong = {
+      songId: 's1',
+      title: 'Blue Bird',
+      artist: 'Ikimonogakari',
+      mood: 'upbeat' as const,
+      durationS: 200,
+      source: 'manual' as const,
+    };
+
+    const { result, rerender } = renderHook(
+      (props: { activeMusic: typeof activeSong | null; songbookIsPlaying: boolean }) =>
+        useAmbientBgm(conn, {
+          activeMusic: props.activeMusic,
+          songbookIsPlaying: props.songbookIsPlaying,
+          isSpeakingAudio: false,
+          isMuted: false,
+          onStopSongbook,
+        }),
+      {
+        initialProps: { activeMusic: null as typeof activeSong | null, songbookIsPlaying: false },
+      },
+    );
+
+    await waitFor(() => {
+      expect(result.current.tracks).toHaveLength(1);
+    });
+
+    // Load track while Songbook is off, then pause it
+    await act(async () => {
+      await result.current.playTrack('builtin_rain_lofi_pad');
+    });
+    await act(async () => {
+      await result.current.togglePause();
+    });
+
+    // Turn on Songbook and resume BGM via togglePause -> onStopSongbook must be called
+    rerender({ activeMusic: activeSong, songbookIsPlaying: true });
+    onStopSongbook.mockClear();
+    resumeSpy.mockClear();
+    await act(async () => {
+      await result.current.togglePause();
+    });
+    expect(onStopSongbook).toHaveBeenCalledTimes(1);
+    expect(resumeSpy).toHaveBeenCalledTimes(1);
+
+    // F11b: Songbook starts while playTrack fetch is in-flight -> must yield and NOT call playBlob
+    let resolveBlob!: (b: Blob) => void;
+    fetchSpy.mockImplementationOnce(
+      () =>
+        new Promise<Blob>((resolve) => {
+          resolveBlob = resolve;
+        }),
+    );
+    playBlobSpy.mockClear();
+
+    rerender({ activeMusic: null, songbookIsPlaying: false });
+    act(() => {
+      result.current.stop();
+    });
+
+    let pendingPlay!: Promise<void>;
+    act(() => {
+      pendingPlay = result.current.playTrack('builtin_rain_lofi_pad');
+    });
+    rerender({ activeMusic: activeSong, songbookIsPlaying: true });
+    await act(async () => {
+      resolveBlob(fakeBlob);
+      await pendingPlay;
+    });
+    expect(playBlobSpy).not.toHaveBeenCalled();
+    expect(result.current.isYieldedToSongbook).toBe(true);
+
+    // F11c: Rapid playBlob calls on real AmbientBgmPlayer cancel the first without hanging
+    vi.restoreAllMocks();
+    const createdAudios: Array<{ paused: boolean; volume: number }> = [];
+    const origAudio = globalThis.Audio;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => `blob:mock-${createdAudios.length}`);
+    URL.revokeObjectURL = vi.fn();
+
+    class MockAudio {
+      src: string;
+      loop = false;
+      preload = 'auto';
+      volume = 1;
+      paused = true;
+      ended = false;
+      duration = 96;
+      currentTime = 0;
+      onplay: (() => void) | null = null;
+      onpause: (() => void) | null = null;
+      ontimeupdate: (() => void) | null = null;
+      onended: (() => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      constructor(url: string) {
+        this.src = url;
+        createdAudios.push(this);
+      }
+      async play() {
+        this.paused = false;
+        this.onplay?.();
+      }
+      pause() {
+        this.paused = true;
+        this.onpause?.();
+      }
+    }
+    globalThis.Audio = MockAudio as unknown as typeof Audio;
+
+    try {
+      const player = new AmbientBgmPlayer();
+      expect(await player.playBlob(fakeBlob, { fadeInMs: 0 })).toBe('playing');
+      const p1 = player.playBlob(fakeBlob, { fadeInMs: 0, fadeOutPreviousMs: 250 });
+      const p2 = player.playBlob(fakeBlob, { fadeInMs: 0, fadeOutPreviousMs: 250 });
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1).toBe('cancelled');
+      expect(r2).toBe('playing');
+      expect(createdAudios.filter((a) => !a.paused)).toHaveLength(1);
+      player.dispose();
+    } finally {
+      globalThis.Audio = origAudio;
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  it('F12 & F13: shows songbook search button with 2 songs and animates eq bars (active vs paused)', async () => {
+    const user = userEvent.setup();
+    const conn: SidecarConnectionInfo = {
+      host: '127.0.0.1',
+      port: 18768,
+      sessionToken: 'tok-f12',
+      version: '0.5.0',
+    };
+    const twoSongs = [
+      {
+        id: 'song-1',
+        title: 'Snowfall',
+        artist: 'Oneheart',
+        mood: 'chill' as const,
+        source: 'builtin' as const,
+        duration_s: 120,
+        file_name: 'snowfall.ogg',
+      },
+      {
+        id: 'song-2',
+        title: 'Blue Bird',
+        artist: 'Ikimonogakari',
+        mood: 'upbeat' as const,
+        source: 'builtin' as const,
+        duration_s: 200,
+        file_name: 'blue_bird.ogg',
+      },
+    ];
+    vi.spyOn(SidecarApiClient.prototype, 'getCharacterSongs').mockResolvedValue({
+      character_id: 'miku_nakano',
+      settings: {
+        comfort_suggest_enabled: false,
+        default_volume: 0.75,
+        local_folder_path: null,
+      },
+      songs: twoSongs,
+    });
+
+    const { rerender, container } = render(
+      <MusicDiscWidget
+        activeMusic={{
+          songId: 'song-1',
+          title: 'Snowfall',
+          artist: 'Oneheart',
+          mood: 'chill',
+          durationS: 120,
+          source: 'manual',
+        }}
+        playbackState={{
+          isPlaying: true,
+          isPaused: false,
+          isDucked: false,
+          currentTimeS: 10,
+          durationS: 120,
+          volume: 0.7,
+        }}
+        connection={conn}
+        ambientBgm={makeAmbientBgm()}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    const widget = screen.getByTestId('music-disc-widget');
+    await user.click(widget.querySelector('.bh-music-strip-track') as HTMLElement);
+
+    // F13: active playing eq bars (3 bars, not paused)
+    await waitFor(() => {
+      expect(container.querySelector('.bh-music-eq-bars')).not.toBeNull();
+    });
+    const eqBars = container.querySelector('.bh-music-eq-bars')!;
+    expect(eqBars.querySelectorAll('.bh-music-eq-bar')).toHaveLength(3);
+    expect(eqBars.classList.contains('is-paused')).toBe(false);
+
+    // F12: search button present with only 2 songs and filters cleanly
+    await user.click(screen.getByRole('button', { name: 'Tìm nhanh bài hát' }));
+    const searchInput = screen.getByLabelText('Tìm nhanh bài hát theo tên hoặc nghệ sĩ');
+    await user.type(searchInput, 'Blue Bird');
+    expect(container.querySelectorAll('.bh-music-drawer-li')).toHaveLength(1);
+    expect(screen.getByText('Blue Bird')).toBeInTheDocument();
+
+    // F13: paused state adds .is-paused
+    await user.clear(searchInput);
+    rerender(
+      <MusicDiscWidget
+        activeMusic={{
+          songId: 'song-1',
+          title: 'Snowfall',
+          artist: 'Oneheart',
+          mood: 'chill',
+          durationS: 120,
+          source: 'manual',
+        }}
+        playbackState={{
+          isPlaying: false,
+          isPaused: true,
+          isDucked: false,
+          currentTimeS: 10,
+          durationS: 120,
+          volume: 0.7,
+        }}
+        connection={conn}
+        ambientBgm={makeAmbientBgm()}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector('.bh-music-eq-bars.is-paused')).not.toBeNull();
+    });
+  });
 });

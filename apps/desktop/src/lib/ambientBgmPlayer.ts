@@ -46,6 +46,7 @@ export class AmbientBgmPlayer {
   private audioEl: HTMLAudioElement | null = null;
   private objectUrl: string | null = null;
   private fadeTimer: number | null = null;
+  private pendingFadeResolve: (() => void) | null = null;
   private generation = 0;
   private baseVolume = 0.35;
   private ducked = false;
@@ -59,10 +60,19 @@ export class AmbientBgmPlayer {
     this.callbacks = callbacks;
   }
 
-  private clearFadeTimer(): void {
+  private finishFadeTimerOnly(): void {
     if (this.fadeTimer !== null) {
       window.clearInterval(this.fadeTimer);
       this.fadeTimer = null;
+    }
+  }
+
+  private clearFadeTimer(): void {
+    this.finishFadeTimerOnly();
+    if (this.pendingFadeResolve !== null) {
+      const resolvePending = this.pendingFadeResolve;
+      this.pendingFadeResolve = null;
+      resolvePending();
     }
   }
 
@@ -107,7 +117,7 @@ export class AmbientBgmPlayer {
       const progress = Math.min(1, step / steps);
       audio.volume = clamp01(startVol + (target - startVol) * progress);
       if (progress >= 1) {
-        this.clearFadeTimer();
+        this.finishFadeTimerOnly();
         onDone?.();
       }
     }, FADE_TICK_MS);
@@ -256,12 +266,15 @@ export class AmbientBgmPlayer {
   ): Promise<AmbientPlayResult> {
     const fadeInMs = options?.fadeInMs ?? MANUAL_FADE_IN_MS;
     const prevFadeOutMs = options?.fadeOutPreviousMs ?? 0;
+    const gen = ++this.generation;
 
     if (prevFadeOutMs > 0 && this.audioEl && !this.audioEl.paused) {
-      await this.fadeOutAndPause(prevFadeOutMs);
+      await this.fadeOutAndPause(prevFadeOutMs, gen);
+      if (gen !== this.generation) {
+        return 'cancelled';
+      }
     }
 
-    const gen = ++this.generation;
     this.cleanupElement();
 
     const objectUrl = URL.createObjectURL(blob);
@@ -279,12 +292,30 @@ export class AmbientBgmPlayer {
     try {
       await audio.play();
       if (gen !== this.generation) {
+        if (this.audioEl !== audio) {
+          audio.pause();
+          audio.src = '';
+          try {
+            URL.revokeObjectURL(objectUrl);
+          } catch {
+            // Ignore revoke errors
+          }
+        }
         return 'cancelled';
       }
       this.startVolumeRamp(this.targetVolume(), fadeInMs, gen);
       return 'playing';
     } catch (err) {
       if (gen !== this.generation) {
+        if (this.audioEl !== audio) {
+          audio.pause();
+          audio.src = '';
+          try {
+            URL.revokeObjectURL(objectUrl);
+          } catch {
+            // Ignore revoke errors
+          }
+        }
         return 'cancelled';
       }
       if (this.isAutoplayBlockedError(err)) {
@@ -327,15 +358,22 @@ export class AmbientBgmPlayer {
     }
   }
 
-  private fadeOutAndPause(fadeOutMs: number): Promise<void> {
+  private fadeOutAndPause(fadeOutMs: number, expectedGen: number): Promise<void> {
+    this.clearFadeTimer();
     const audio = this.audioEl;
     if (!audio || audio.paused) {
       return Promise.resolve();
     }
-    const gen = this.generation;
+    if (fadeOutMs <= 0) {
+      audio.volume = 0;
+      audio.pause();
+      return Promise.resolve();
+    }
     return new Promise((resolve) => {
-      this.startVolumeRamp(0, fadeOutMs, gen, () => {
-        if (gen === this.generation && this.audioEl === audio) {
+      this.pendingFadeResolve = resolve;
+      this.startVolumeRamp(0, fadeOutMs, expectedGen, () => {
+        this.pendingFadeResolve = null;
+        if (expectedGen === this.generation && this.audioEl === audio) {
           audio.pause();
         }
         resolve();
@@ -344,7 +382,7 @@ export class AmbientBgmPlayer {
   }
 
   async pause(fadeOutMs = MANUAL_FADE_OUT_MS): Promise<void> {
-    await this.fadeOutAndPause(fadeOutMs);
+    await this.fadeOutAndPause(fadeOutMs, this.generation);
   }
 
   async resume(fadeInMs = MANUAL_FADE_IN_MS): Promise<AmbientPlayResult> {
@@ -376,7 +414,7 @@ export class AmbientBgmPlayer {
   }
 
   async yieldToSongbook(fadeOutMs = 600): Promise<void> {
-    await this.fadeOutAndPause(fadeOutMs);
+    await this.fadeOutAndPause(fadeOutMs, this.generation);
   }
 
   async resumeFromSongbook(fadeInMs = 800): Promise<AmbientPlayResult> {
@@ -384,14 +422,13 @@ export class AmbientBgmPlayer {
   }
 
   async stop(fadeOutMs = MANUAL_FADE_OUT_MS): Promise<void> {
-    const gen = this.generation;
+    const gen = ++this.generation;
     if (fadeOutMs > 0 && this.audioEl && !this.audioEl.paused) {
-      await this.fadeOutAndPause(fadeOutMs);
+      await this.fadeOutAndPause(fadeOutMs, gen);
       if (gen !== this.generation) {
         return;
       }
     }
-    this.generation += 1;
     this.cleanupElement();
     this.callbacks.onPlayStateChange?.(false);
     this.callbacks.onTimeUpdate?.(0, 0);
