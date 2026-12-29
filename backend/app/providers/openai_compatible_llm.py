@@ -391,14 +391,36 @@ def _extract_partial_json_string_field(text: str, key: str) -> str | None:
 
 
 def _recover_partial_music_action(cleaned: str) -> MusicAction | None:
-    match = re.search(r'"music_action"\s*:\s*(\{[^{}]*\})', cleaned)
-    if match is None:
+    key_match = re.search(r'"music_action"\s*:\s*\{', cleaned)
+    if key_match is None:
         return None
-    try:
-        raw_obj = json.loads(match.group(1))
-    except json.JSONDecodeError:
-        return None
-    return parse_music_action(raw_obj)
+    start_idx = key_match.end() - 1
+    depth = 0
+    in_str = False
+    escaped = False
+    for idx in range(start_idx, len(cleaned)):
+        ch = cleaned[idx]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    raw_obj = json.loads(cleaned[start_idx : idx + 1])
+                except json.JSONDecodeError:
+                    return None
+                return parse_music_action(raw_obj)
+    return None
 
 
 def _recover_partial_actions(cleaned: str) -> list[AppAction]:

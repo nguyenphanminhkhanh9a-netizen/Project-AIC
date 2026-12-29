@@ -424,6 +424,7 @@ export interface TtsAudioChunkPayload {
   chunk_index?: number;
   total_chunks?: number;
   is_final?: boolean;
+  pause_after_ms?: number;
   soul_engine_degraded?: boolean;
   soul_engine_degraded_reason?: string | null;
 }

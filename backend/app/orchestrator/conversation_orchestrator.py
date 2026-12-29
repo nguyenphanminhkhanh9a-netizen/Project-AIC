@@ -60,7 +60,10 @@ from app.orchestrator.action_registry import (
     LiveAppStateSnapshot,
 )
 from app.orchestrator.prompt_composer import PromptComposer, apply_tts_pronunciation_map
-from app.orchestrator.sentence_splitter import split_japanese_sentences
+from app.orchestrator.sentence_splitter import (
+    is_mid_sentence_pause_chunk,
+    split_japanese_sentences,
+)
 from app.orchestrator.songbook_director import (
     SongbookDirector,
     SongbookPreTurnContext,
@@ -1318,6 +1321,8 @@ class ConversationOrchestrator:
                     "total_chunks": total_chunks,
                     "is_final": total_chunks == 1,
                 }
+                if total_chunks > 1 and sentences and is_mid_sentence_pause_chunk(sentences[0]):
+                    chunk_payload["pause_after_ms"] = 0
                 if c_degraded is not None:
                     chunk_payload["soul_engine_degraded"] = c_degraded
                     chunk_payload["soul_engine_degraded_reason"] = c_degraded_reason
@@ -1393,6 +1398,8 @@ class ConversationOrchestrator:
                         "total_chunks": total_chunks,
                         "is_final": chunk_index == total_chunks - 1,
                     }
+                    if chunk_index < total_chunks - 1 and is_mid_sentence_pause_chunk(sentence_ja):
+                        loop_chunk_payload["pause_after_ms"] = 0
                     if c_degraded is not None:
                         loop_chunk_payload["soul_engine_degraded"] = c_degraded
                         loop_chunk_payload["soul_engine_degraded_reason"] = c_degraded_reason

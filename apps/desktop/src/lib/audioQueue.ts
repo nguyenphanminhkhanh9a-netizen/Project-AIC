@@ -6,6 +6,7 @@ export interface QueuedAudioChunkInput {
   chunkIndex: number;
   audioId: string;
   isFinal?: boolean;
+  pauseAfterMs?: number;
 }
 
 export interface AudioQueuePlayerOptions {
@@ -20,6 +21,7 @@ interface PendingSlot {
   turnId: string;
   chunkIndex: number;
   audioId: string;
+  pauseAfterMs?: number;
   blobUrl: string | null;
   failed: boolean;
   ready: boolean;
@@ -27,6 +29,7 @@ interface PendingSlot {
 
 const SOFT_DUCK_VOLUME = 0.22;
 const DEFAULT_INTER_CHUNK_PAUSE_MS = 160;
+const MAX_INTER_CHUNK_PAUSE_MS = 2000;
 
 /**
  * Single-Owner sequential audio queue player with eager background prefetching,
@@ -84,6 +87,7 @@ export class AudioQueuePlayer {
       turnId,
       chunkIndex: chunk.chunkIndex,
       audioId: chunk.audioId,
+      pauseAfterMs: chunk.pauseAfterMs,
       blobUrl: null,
       failed: false,
       ready: false,
@@ -231,14 +235,19 @@ export class AudioQueuePlayer {
           this.createdBlobUrls.delete(this.currentAudioUrl);
           this.currentAudioUrl = null;
         }
-        if (this.slots.size > 0 && this.interChunkPauseMs > 0) {
+        const effectivePauseMs =
+          typeof nextSlot.pauseAfterMs === 'number' && Number.isFinite(nextSlot.pauseAfterMs)
+            ? Math.max(0, Math.min(MAX_INTER_CHUNK_PAUSE_MS, Math.round(nextSlot.pauseAfterMs)))
+            : this.interChunkPauseMs;
+
+        if (this.slots.size > 0 && effectivePauseMs > 0) {
           this.pauseTimerId = window.setTimeout(() => {
             this.pauseTimerId = null;
             if (expectedGeneration !== this.generation) {
               return;
             }
             this.pumpQueue();
-          }, this.interChunkPauseMs);
+          }, effectivePauseMs);
           return;
         }
         this.pumpQueue();

@@ -1420,12 +1420,18 @@ export function useSidecarSession(
   }, [stopAudio, stopMusic, stopMuteTextLipSync]);
 
   const enqueueEphemeralAudioChunk = useCallback(
-    (turnId: string, chunkIndex: number, audioId: string, isFinal?: boolean) => {
+    (
+      turnId: string,
+      chunkIndex: number,
+      audioId: string,
+      isFinal?: boolean,
+      pauseAfterMs?: number,
+    ) => {
       if (!enableAudioPlaybackRef.current || isMutedRef.current || !apiRef.current) {
         return;
       }
       const queue = ensureAudioQueue();
-      queue?.enqueue({ turnId, chunkIndex, audioId, isFinal });
+      queue?.enqueue({ turnId, chunkIndex, audioId, isFinal, pauseAfterMs });
     },
     [ensureAudioQueue],
   );
@@ -1858,7 +1864,13 @@ export function useSidecarSession(
             }
             ttsActiveTurnsRef.current.add(turnId);
             const chunkIndex = payload.chunk_index ?? 0;
-            enqueueEphemeralAudioChunk(turnId, chunkIndex, payload.audio_id, payload.is_final);
+            enqueueEphemeralAudioChunk(
+              turnId,
+              chunkIndex,
+              payload.audio_id,
+              payload.is_final,
+              payload.pause_after_ms,
+            );
           }
         },
         onMusicPlay: (payload) => {

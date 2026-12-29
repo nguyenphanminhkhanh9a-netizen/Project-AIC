@@ -30,13 +30,19 @@ def parse_music_action(raw: Any) -> MusicAction | None:
     if not isinstance(raw_type, str):
         return None
     action_type = raw_type.strip().lower()
-    if action_type == "stop":
+    if action_type in ("stop", "music.stop"):
         return MusicAction(type="stop", song_id=None, trigger=None)
-    if action_type == "play":
+    if action_type in ("play", "music.play"):
+        raw_params = raw.get("params")
+        params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
         raw_song_id = raw.get("song_id")
+        if not isinstance(raw_song_id, str) or not raw_song_id.strip():
+            raw_song_id = params.get("song_id")
         if not isinstance(raw_song_id, str) or not raw_song_id.strip():
             return None
         raw_trigger = raw.get("trigger")
+        if not isinstance(raw_trigger, str) or not raw_trigger.strip():
+            raw_trigger = params.get("trigger")
         trigger: MusicTrigger = (
             "comfort_accepted"
             if isinstance(raw_trigger, str) and raw_trigger.strip().lower() == "comfort_accepted"
