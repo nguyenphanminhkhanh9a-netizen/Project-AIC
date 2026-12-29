@@ -450,3 +450,62 @@ async def test_orchestrator_sets_pause_after_ms_zero_only_on_non_final_mid_sente
             assert event.payload.get("pause_after_ms") == 0
         else:
             assert "pause_after_ms" not in event.payload
+
+
+def test_songbook_build_turn_context_defaults_music_action_null_and_preserves_comfort_flow() -> None:
+    director = SongbookDirector(rng=lambda: 0.0)
+    settings = SongbookSettings(comfort_offer_enabled=True, music_volume=0.4)
+    songs = [
+        _make_song("track_upbeat", "upbeat", "Sunny Pop"),
+        _make_song("track_soothing", "soothing", "Quiet Rain"),
+    ]
+
+    # Turn 1: non-empty library enforces DEFAULT music_action=null and keeps Comfort Offer rule
+    turn1_ctx = director.build_turn_context(
+        conversation_id="c-no-autoplay",
+        character_id="miku_nakano",
+        user_text="Khoan đã, anh vừa trúng thưởng cặp vé đi Nhật Bản tuần sau!",
+        songs=songs,
+        settings=settings,
+    )
+    turn1_text = "\n".join(turn1_ctx.extra_directives)
+    assert "DEFAULT music_action=null" in turn1_text
+    assert "NEVER auto-play on exciting news, emotions, or stories" in turn1_text
+    assert "Boundary Rule:" in turn1_text
+    assert turn1_ctx.comfort_offer_allowed is True
+    assert "Comfort Offer:" in turn1_text
+    assert "music_action=null" in turn1_text
+
+    # Record a comfort music offer on Turn 1
+    offer_turn = _make_turn(
+        emotion="sad",
+        text="寂しいね。静かな音楽を流そうか？",
+        subtitle_vi="Buồn thật đó. Mình bật một bản nhạc nhẹ nhé?",
+    )
+    director.resolve_post_llm_action(
+        conversation_id="c-no-autoplay",
+        character_id="miku_nakano",
+        user_text="Hôm nay anh thấy hơi buồn",
+        turn=offer_turn,
+        songs=songs,
+        settings=settings,
+        pre_context=turn1_ctx,
+    )
+
+    # Turn 2: recent_comfort_offer=True keeps trigger=comfort_accepted directive and null default
+    turn2_ctx = director.build_turn_context(
+        conversation_id="c-no-autoplay",
+        character_id="miku_nakano",
+        user_text="Ừm bật đi",
+        songs=songs,
+        settings=settings,
+    )
+    turn2_text = "\n".join(turn2_ctx.extra_directives)
+    assert "DEFAULT music_action=null" in turn2_text
+    assert "NEVER auto-play on exciting news, emotions, or stories" in turn2_text
+    assert turn2_ctx.comfort_offer_allowed is False
+    assert turn2_ctx.recent_comfort_offer is True
+    assert "Do NOT proactively offer comfort music on this turn." in turn2_text
+    assert "If the user is accepting your previous offer for comforting music" in turn2_text
+    assert "trigger=comfort_accepted" in turn2_text
+
