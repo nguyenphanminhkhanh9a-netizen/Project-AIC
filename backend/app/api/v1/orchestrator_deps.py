@@ -43,6 +43,7 @@ from app.providers.onnx_sbv2_tts import (
 from app.providers.silero_vad import SileroVadSpeechGate, get_default_silero_speech_gate
 from app.providers.stt_audio_enhancer import enhance_wav_for_stt
 from app.providers.stt_noise_filter import is_likely_assistant_self_echo
+from app.storage.ambient_bgm_store import AmbientBgmStore
 from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager, db_manager, ensure_db_migrated
 from app.storage.repositories import (
@@ -113,6 +114,16 @@ def get_songbook_store_from_state(state: Any) -> SongbookStore:
         return existing
     store = SongbookStore()
     state.songbook_store = store
+    return store
+
+
+def get_ambient_bgm_store_from_state(state: Any) -> AmbientBgmStore:
+    """Return or lazily attach a shared `AmbientBgmStore` on `app.state`."""
+    existing = getattr(state, "ambient_bgm_store", None)
+    if isinstance(existing, AmbientBgmStore):
+        return existing
+    store = AmbientBgmStore()
+    state.ambient_bgm_store = store
     return store
 
 
@@ -616,6 +627,7 @@ async def build_orchestrator_from_state(
         songbook_store=songbook_store,
         speech_gate=speech_gate,
         scene_store=scene_store,
+        ambient_bgm_store=get_ambient_bgm_store_from_state(state),
         proactive_service=proactive_service,
         session_initial_outfits=session_initial_outfits,
         audio_enhancer=enhance_wav_for_stt,

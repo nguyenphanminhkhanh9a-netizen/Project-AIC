@@ -23,6 +23,16 @@ const TAB_COPY: Record<
     description:
       'Thông tin nhân vật bên dưới được đọc trực tiếp từ GET /api/v1/characters do Python sidecar xác thực và cung cấp.',
   },
+  scenes: {
+    milestone: 'Khung cảnh sân khấu',
+    title: 'Khung cảnh',
+    description: 'Chọn nền mặc định, thêm hình nền tĩnh/động và cân chỉnh ánh sáng sân khấu.',
+  },
+  music: {
+    milestone: 'Âm thanh nền & Tủ nhạc',
+    title: 'Âm nhạc',
+    description: 'Quản lý nhạc nền không khí và tủ nhạc cá nhân của nhân vật.',
+  },
 };
 
 export const DockPlaceholderPanel: React.FC<DockPlaceholderPanelProps> = ({

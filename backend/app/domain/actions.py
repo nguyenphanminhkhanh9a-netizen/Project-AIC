@@ -16,6 +16,9 @@ AppActionType = Literal[
     "music.play",
     "music.stop",
     "music.volume",
+    "bgm.set",
+    "bgm.stop",
+    "bgm.volume",
     "profile.update_addressing",
     "reminder.create",
     "reminder.update",
@@ -32,6 +35,9 @@ ALLOWED_APP_ACTION_TYPES: frozenset[str] = frozenset(
         "music.play",
         "music.stop",
         "music.volume",
+        "bgm.set",
+        "bgm.stop",
+        "bgm.volume",
         "profile.update_addressing",
         "reminder.create",
         "reminder.update",
@@ -51,6 +57,9 @@ _SETTER_ACTION_TYPES: frozenset[str] = frozenset(
         "scene.switch",
         "outfit.switch",
         "music.volume",
+        "bgm.set",
+        "bgm.stop",
+        "bgm.volume",
         "profile.update_addressing",
     }
 )
@@ -144,6 +153,31 @@ def _validate_single_action(item: Any) -> AppAction | None:
         if vol > 1.0:
             return None
         return AppAction(type="music.volume", params={"volume": round(vol, 4)})
+
+    if action_type == "bgm.set":
+        raw_track = params.get("track_id")
+        if not isinstance(raw_track, str):
+            return None
+        track_id = raw_track.strip()
+        if not _SAFE_ID_RE.match(track_id):
+            return None
+        return AppAction(type="bgm.set", params={"track_id": track_id})
+
+    if action_type == "bgm.stop":
+        return AppAction(type="bgm.stop", params={})
+
+    if action_type == "bgm.volume":
+        raw_vol = params.get("volume")
+        if isinstance(raw_vol, bool) or not isinstance(raw_vol, (int, float)):
+            return None
+        vol = float(raw_vol)
+        if not math.isfinite(vol) or vol < 0.0:
+            return None
+        if 1.0 < vol <= 100.0:
+            vol = vol / 100.0
+        if vol > 1.0:
+            return None
+        return AppAction(type="bgm.volume", params={"volume": round(vol, 4)})
 
     if action_type == "profile.update_addressing":
         clean_params: dict[str, Any] = {}

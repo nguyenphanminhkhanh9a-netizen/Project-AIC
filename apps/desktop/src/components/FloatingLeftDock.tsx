@@ -1,7 +1,14 @@
 import React, { useEffect, useRef } from 'react';
 import { resolveCharacterShortName } from '../lib/characterDisplay';
 import type { CustomSceneKind, DockTabId, ScenePresetId } from '../lib/types';
-import { IconMemory, IconSettings, IconStage, IconUser } from './Icons';
+import {
+  IconMemory,
+  IconMusicNote,
+  IconScene,
+  IconSettings,
+  IconStage,
+  IconUser,
+} from './Icons';
 
 export interface FloatingLeftDockProps {
   activeTab: DockTabId;
@@ -129,15 +136,29 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
     {
       id: 'character',
       label: 'Nhân vật',
-      subtitle: 'Trang phục, cảnh & nhạc',
+      subtitle: 'Người đồng hành & trang phục',
       index: '03',
       Icon: IconUser,
+    },
+    {
+      id: 'scenes',
+      label: 'Khung cảnh',
+      subtitle: 'Cảnh nền, ánh sáng & hiển thị',
+      index: '04',
+      Icon: IconScene,
+    },
+    {
+      id: 'music',
+      label: 'Âm nhạc',
+      subtitle: 'Nhạc nền & tủ nhạc',
+      index: '05',
+      Icon: IconMusicNote,
     },
     {
       id: 'settings',
       label: 'Cài đặt',
       subtitle: 'Bộ não, giọng nói & nhắc nhở',
-      index: '04',
+      index: '06',
       Icon: IconSettings,
     },
   ];
@@ -192,32 +213,36 @@ export const FloatingLeftDock: React.FC<FloatingLeftDockProps> = ({
           {navItems.map(({ id, label, subtitle, index, Icon }) => {
             const isActive = id === activeTab;
             return (
-              <button
-                key={id}
-                type="button"
-                className={`dock-item bh-drawer-item ${isActive ? 'dock-item--active' : ''}`}
-                aria-label={label}
-                aria-current={isActive ? 'page' : undefined}
-                onClick={() => handleSelect(id)}
-              >
-                <span className="bh-drawer-item-icon" aria-hidden="true">
-                  <Icon size={15} />
-                </span>
-                <span className="bh-drawer-item-copy">
-                  <span className="dock-item-label">
-                    {label}
-                    {id === 'stage' && hasUnreadStageNotice && (
-                      <span
-                        className="messenger-reopen-dot"
-                        aria-hidden="true"
-                        data-testid="dock-stage-unread-dot"
-                      />
-                    )}
+              <React.Fragment key={id}>
+                {id === 'settings' && (
+                  <div className="bh-drawer-divider" aria-hidden="true" />
+                )}
+                <button
+                  type="button"
+                  className={`dock-item bh-drawer-item ${isActive ? 'dock-item--active' : ''}`}
+                  aria-label={label}
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => handleSelect(id)}
+                >
+                  <span className="bh-drawer-item-icon" aria-hidden="true">
+                    <Icon size={15} />
                   </span>
-                  <span className="bh-drawer-item-sub">{subtitle}</span>
-                </span>
-                <span className="bh-drawer-item-index" aria-hidden="true">{index}</span>
-              </button>
+                  <span className="bh-drawer-item-copy">
+                    <span className="dock-item-label">
+                      {label}
+                      {id === 'stage' && hasUnreadStageNotice && (
+                        <span
+                          className="messenger-reopen-dot"
+                          aria-hidden="true"
+                          data-testid="dock-stage-unread-dot"
+                        />
+                      )}
+                    </span>
+                    <span className="bh-drawer-item-sub">{subtitle}</span>
+                  </span>
+                  <span className="bh-drawer-item-index" aria-hidden="true">{index}</span>
+                </button>
+              </React.Fragment>
             );
           })}
         </nav>

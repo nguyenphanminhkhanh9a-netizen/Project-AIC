@@ -1,0 +1,104 @@
+{
+  "schema_version": "1.0",
+  "tracks": [
+    {
+      "track_id": "builtin_rain_lofi_pad",
+      "title": "Mưa phố đêm",
+      "subtitle": "Rhodes trầm · tiếng mưa nhẹ",
+      "kind": "music",
+      "mime_type": "audio/ogg",
+      "file_name": "rain_lofi_pad.ogg",
+      "duration_s": 96.0,
+      "file_size_bytes": 1270720,
+      "is_builtin": true
+    },
+    {
+      "track_id": "builtin_midnight_ambient",
+      "title": "Đêm không ngủ",
+      "subtitle": "Pad trầm sâu · không lời",
+      "kind": "music",
+      "mime_type": "audio/ogg",
+      "file_name": "midnight_ambient.ogg",
+      "duration_s": 96.0,
+      "file_size_bytes": 1236225,
+      "is_builtin": true
+    },
+    {
+      "track_id": "builtin_winter_snowfall",
+      "title": "Tuyết đêm",
+      "subtitle": "Arpeggio chậm · vang nhẹ",
+      "kind": "music",
+      "mime_type": "audio/ogg",
+      "file_name": "winter_snowfall.ogg",
+      "duration_s": 96.0,
+      "file_size_bytes": 1162995,
+      "is_builtin": true
+    },
+    {
+      "track_id": "builtin_hollow_drift",
+      "title": "Khoảng lặng",
+      "subtitle": "Dàn dây chậm · tĩnh lặng",
+      "kind": "music",
+      "mime_type": "audio/ogg",
+      "file_name": "hollow_drift.ogg",
+      "duration_s": 96.0,
+      "file_size_bytes": 1120678,
+      "is_builtin": true
+    },
+    {
+      "track_id": "builtin_dream_guitar",
+      "title": "Guitar mờ sương",
+      "subtitle": "Guitar băng từ mờ · tối trầm",
+      "kind": "music",
+      "mime_type": "audio/ogg",
+      "file_name": "dream_guitar.ogg",
+      "duration_s": 96.0,
+      "file_size_bytes": 1114672,
+      "is_builtin": true
+    },
+    {
+      "track_id": "builtin_way_out_drift",
+      "title": "Lối ra giữa đêm",
+      "subtitle": "Ambient trôi chậm",
+      "kind": "music",
+      "mime_type": "audio/ogg",
+      "file_name": "way_out_drift.ogg",
+      "duration_s": 96.0,
+      "file_size_bytes": 1138686,
+      "is_builtin": true
+    },
+    {
+      "track_id": "builtin_cold_desolation",
+      "title": "Đêm lạnh",
+      "subtitle": "Ambient chậm · hơi lạnh",
+      "kind": "music",
+      "mime_type": "audio/ogg",
+      "file_name": "cold_desolation.ogg",
+      "duration_s": 96.0,
+      "file_size_bytes": 1262715,
+      "is_builtin": true
+    },
+    {
+      "track_id": "builtin_numb_haze",
+      "title": "Trống rỗng",
+      "subtitle": "Chậm + vang · không lời",
+      "kind": "music",
+      "mime_type": "audio/ogg",
+      "file_name": "numb_haze.ogg",
+      "duration_s": 96.0,
+      "file_size_bytes": 1126419,
+      "is_builtin": true
+    },
+    {
+      "track_id": "builtin_rain_thunder",
+      "title": "Mưa đêm & Sấm xa",
+      "subtitle": "Tiếng mưa cửa kính & sấm xa",
+      "kind": "nature",
+      "mime_type": "audio/ogg",
+      "file_name": "rain_thunder.ogg",
+      "duration_s": 64.0,
+      "file_size_bytes": 902985,
+      "is_builtin": true
+    }
+  ]
+}

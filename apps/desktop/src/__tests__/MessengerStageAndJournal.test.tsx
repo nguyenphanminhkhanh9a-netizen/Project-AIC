@@ -386,9 +386,8 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
     expect(onSendMessage).toHaveBeenCalledWith('Hôm nay trời đẹp quá');
   });
 
-  it('renders consolidated Tâm trạng hiện tại (Bond Lv + 4 emotion buttons) and Cảnh nền Sân khấu inside CharactersPanel', async () => {
+  it('renders consolidated Tâm trạng hiện tại (Bond Lv + 4 emotion buttons) inside CharactersPanel without scenes section', async () => {
     const onSelectEmotion = vi.fn();
-    const onSelectScene = vi.fn();
     const user = userEvent.setup();
 
     render(
@@ -405,7 +404,6 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
           dialogueVi: '…',
         }}
         activeAssetId="miku_core_neutral"
-        activeScene="default"
         relationshipProfile={{
           character_id: 'miku_nakano',
           bond_level: 6,
@@ -419,7 +417,6 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
         onnxVoicePackStatus="unconfigured"
         onPreviewAsset={vi.fn()}
         onSelectEmotion={onSelectEmotion}
-        onSelectScene={onSelectScene}
         onOpenSettings={vi.fn()}
         onBackToStage={vi.fn()}
       />,
@@ -431,9 +428,7 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
 
     await user.click(within(charPanel).getAllByRole('button', { name: /vui vẻ/i })[0]);
     expect(onSelectEmotion).toHaveBeenCalledWith('happy');
-
-    await user.click(screen.getByRole('button', { name: /hoàng hôn/i }));
-    expect(onSelectScene).toHaveBeenCalledWith('sunset_warm');
+    expect(document.querySelector('#bh-scenes-section')).toBeNull();
   });
 
   it('switches conversation from Lịch sử while verifying 4-tab Dock (no Nhật ký tab) and syncing Overlay conversationId', async () => {
@@ -706,6 +701,8 @@ describe('Messenger Stage Redesign & Unified Journal (PR #38)', () => {
       'Trang chủ',
       'Ký ức',
       'Nhân vật',
+      'Khung cảnh',
+      'Âm nhạc',
       'Cài đặt',
     ]);
     expect(within(dock).queryByRole('button', { name: 'Nhật ký' })).toBeNull();

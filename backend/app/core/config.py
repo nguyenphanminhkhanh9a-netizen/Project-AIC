@@ -83,6 +83,10 @@ class Settings(BaseSettings):
         default=None,
         description="Optional override path for runtime custom scene backgrounds",
     )
+    custom_ambient_bgm_dir: str | None = Field(
+        default=None,
+        description="Optional override path for runtime user-uploaded ambient BGM tracks",
+    )
 
     # Database Storage: Local SQLite database file (Section 3.5 / Architecture Section 9)
     database_path: str = Field(
