@@ -48,7 +48,7 @@ const PRESET_SCENES: Array<{ id: ScenePresetId; label: string }> = [
 ];
 
 const SAMPLE_SUBTITLE_TEXT =
-  'Ngoài cửa sổ mưa vẫn rơi đều nhỉ… chữ đọc thế này đã dịu mắt chưa?';
+  'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt.';
 
 export const ScenesPanel: React.FC<ScenesPanelProps> = ({
   characterId,
@@ -184,7 +184,7 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
         <div className="bh-scene-preview-glass">
           <div className="bh-scene-preview-glass-head">
             <span>{characterShortName.toLowerCase()} · bình tĩnh</span>
-            <span>Bạn: Hôm nay trời dịu quá</span>
+            <span>Bạn: Lorem ipsum dolor sit amet</span>
           </div>
           <p className="bh-scene-preview-glass-text" style={{ fontFamily: previewFontCss }}>
             {SAMPLE_SUBTITLE_TEXT}
@@ -195,7 +195,7 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
     if (dialogueStyle === 'live_stream') {
       return (
         <div className="bh-scene-preview-stream">
-          <div className="bh-scene-preview-stream-user">Hôm nay trời dịu quá</div>
+          <div className="bh-scene-preview-stream-user">Lorem ipsum dolor sit amet</div>
           <div className="bh-scene-preview-stream-miku" style={{ fontFamily: previewFontCss }}>
             {SAMPLE_SUBTITLE_TEXT}
           </div>

@@ -9,7 +9,14 @@ import type {
   SongEntry,
 } from '../lib/types';
 import { FloatingToastBanner } from './FloatingToast';
-import { IconArrowLeft } from './Icons';
+import {
+  IconArrowLeft,
+  IconPause,
+  IconPlay,
+  IconSkipBack,
+  IconSkipForward,
+  IconVolume,
+} from './Icons';
 import { SongbookSection } from './SongbookSection';
 
 export interface MusicPanelProps {
@@ -33,6 +40,8 @@ export interface MusicPanelProps {
   bgmIsUploading?: boolean;
   onPlayBgmTrack: (trackId: string) => void | Promise<void>;
   onToggleBgmPause: () => void | Promise<void>;
+  onPrevBgmTrack?: () => void;
+  onNextBgmTrack?: () => void;
   onStopBgm: () => void;
   onBgmVolumeChange: (volume: number) => void;
   onBgmPlayModeChange: (mode: AmbientBgmPlayMode) => void;
@@ -82,6 +91,8 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
   bgmIsUploading = false,
   onPlayBgmTrack,
   onToggleBgmPause,
+  onPrevBgmTrack,
+  onNextBgmTrack,
   onStopBgm,
   onBgmVolumeChange,
   onBgmPlayModeChange,
@@ -236,7 +247,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
           </div>
 
           <div className="bh-audio-layers-card" aria-label="Trạng thái 2 lớp âm thanh">
-            <span className="bh-audio-layers-kicker">TRẠNG THÁI ĐANG PHÁT</span>
+            <span className="bh-audio-layers-kicker">ĐANG PHÁT</span>
 
             <div className="bh-audio-layer-item">
               <div className="bh-audio-layer-top">
@@ -294,53 +305,89 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                   </span>
                 </h3>
 
-                <div className="bh-hairline-row">
-                  <div className="bh-hairline-copy">
-                    <span className="bh-hairline-title">
-                      {bgmActiveTrack ? bgmActiveTrack.title : 'Chưa chọn bài nhạc nền'}
+                <div className="bh-bgm-nowbar" role="region" aria-label="Thanh phát nhạc nền">
+                  <div className="bh-bgm-nowbar-info">
+                    <span
+                      className={`bh-music-vinyl-shell bh-music-vinyl-shell--sm ${
+                        bgmActiveTrack && bgmIsPlaying && !bgmIsPaused && !bgmIsYieldedToSongbook
+                          ? 'is-playing'
+                          : 'is-paused'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      <span className="bh-music-vinyl-rotor">
+                        <span className="bh-music-vinyl-label">
+                          <span className="bh-music-vinyl-spindle" />
+                        </span>
+                      </span>
+                      <span className="bh-music-vinyl-sheen" />
                     </span>
-                    <span className="bh-hairline-sub">
-                      {!bgmActiveTrack
-                        ? 'Chọn một bài ở danh sách bên dưới để bắt đầu phát'
-                        : bgmIsYieldedToSongbook
-                          ? 'Tự tạm dừng vì Tủ nhạc đang phát — sẽ tự bật lại khi Tủ nhạc dừng'
-                          : bgmIsLayeredWithSongbook
-                            ? 'Âm thanh thiên nhiên — đang chạy nhẹ song song với Tủ nhạc'
-                            : bgmActiveTrack.subtitle || 'Nhạc nền không khí'}
-                    </span>
-                  </div>
-                  {bgmActiveTrack && (
-                    <div className="bh-bgm-now-actions">
-                      <button
-                        type="button"
-                        className="bh-pill-outline"
-                        onClick={() => void onToggleBgmPause()}
-                      >
-                        {bgmIsPaused ? 'Tiếp tục' : 'Tạm dừng'}
-                      </button>
-                      <button
-                        type="button"
-                        className="bh-pill-subtle"
-                        onClick={onStopBgm}
-                      >
-                        Tắt
-                      </button>
+                    <div className="bh-bgm-nowbar-copy">
+                      <span className="bh-bgm-nowbar-title">
+                        {bgmActiveTrack ? bgmActiveTrack.title : 'Chưa chọn nhạc nền'}
+                      </span>
+                      <span className="bh-bgm-nowbar-sub">
+                        {!bgmActiveTrack
+                          ? 'Chọn một bài bên dưới để bắt đầu'
+                          : bgmIsYieldedToSongbook
+                            ? 'Tự tạm dừng vì Tủ nhạc đang phát'
+                            : bgmIsLayeredWithSongbook
+                              ? 'Âm thanh thiên nhiên · chạy song song'
+                              : bgmActiveTrack.subtitle || 'Nhạc nền không khí'}
+                      </span>
                     </div>
-                  )}
-                </div>
-
-                <div className="bh-hairline-row">
-                  <div className="bh-hairline-copy">
-                    <span className="bh-hairline-title">Âm lượng nhạc nền</span>
-                    <span className="bh-hairline-sub">
-                      Tự giảm còn 28% khi {characterShortName} nói và 18% khi nghe micro
-                    </span>
                   </div>
-                  <div className="bh-song-volume-inline">
+
+                  <div className="bh-bgm-nowbar-transport">
+                    <button
+                      type="button"
+                      className="bh-bgm-nowbar-skip"
+                      aria-label="Bài nhạc nền trước"
+                      disabled={!bgmActiveTrack || bgmTracks.length <= 1 || !onPrevBgmTrack}
+                      onClick={() => onPrevBgmTrack?.()}
+                    >
+                      <IconSkipBack size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="bh-bgm-nowbar-play"
+                      aria-label={
+                        bgmActiveTrack && bgmIsPlaying && !bgmIsPaused
+                          ? 'Tạm dừng nhạc nền'
+                          : 'Phát nhạc nền'
+                      }
+                      disabled={!bgmActiveTrack && bgmTracks.length === 0}
+                      onClick={() => {
+                        if (bgmActiveTrack) {
+                          void onToggleBgmPause();
+                        } else if (bgmTracks[0]) {
+                          void onPlayBgmTrack(bgmTracks[0].track_id);
+                        }
+                      }}
+                    >
+                      {bgmActiveTrack && bgmIsPlaying && !bgmIsPaused ? (
+                        <IconPause size={15} />
+                      ) : (
+                        <IconPlay size={15} />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="bh-bgm-nowbar-skip"
+                      aria-label="Bài nhạc nền tiếp"
+                      disabled={!bgmActiveTrack || bgmTracks.length <= 1 || !onNextBgmTrack}
+                      onClick={() => onNextBgmTrack?.()}
+                    >
+                      <IconSkipForward size={14} />
+                    </button>
+                  </div>
+
+                  <div className="bh-bgm-nowbar-right">
+                    <IconVolume size={14} />
                     <input
                       type="range"
                       aria-label="Âm lượng nhạc nền"
-                      className="bh-mono-range"
+                      className="bh-mono-range bh-bgm-nowbar-vol"
                       min={0}
                       max={100}
                       step={5}
@@ -348,6 +395,15 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                       onChange={(e) => onBgmVolumeChange(Number(e.target.value) / 100)}
                     />
                     <span className="bh-song-volume-pct">{bgmVolPct}%</span>
+                    <span className="bh-bgm-nowbar-sep" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="bh-bgm-nowbar-stop"
+                      disabled={!bgmActiveTrack}
+                      onClick={onStopBgm}
+                    >
+                      Tắt
+                    </button>
                   </div>
                 </div>
 
@@ -382,7 +438,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                   <div className="bh-hairline-copy">
                     <span className="bh-hairline-title">Tự bật lại khi mở ứng dụng</span>
                     <span className="bh-hairline-sub">
-                      Nhớ bài nhạc nền cuối cùng và tự phát lại lần sau
+                      Nhớ bài nhạc nền cuối cùng · tự giảm âm lượng khi {characterShortName} nói hoặc nghe micro
                     </span>
                   </div>
                   <label className="bh-switch-label">
@@ -535,7 +591,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                         void handleUploadSubmit(e);
                       }}
                     >
-                      <div className="bh-song-upload-row">
+                      <div className="bh-song-upload-file-row">
                         <input
                           type="file"
                           className="songbook-file-input"
@@ -543,6 +599,8 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                           accept=".mp3,.ogg,.wav,.flac,audio/mpeg,audio/ogg,audio/wav,audio/flac"
                           onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
                         />
+                      </div>
+                      <div className="bh-song-upload-row">
                         <input
                           type="text"
                           className="bh-line-input"

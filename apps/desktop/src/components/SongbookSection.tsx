@@ -507,7 +507,7 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
 
         {uploadOpen && (
           <form className="bh-song-upload-form" onSubmit={(e) => void handleUpload(e)}>
-            <div className="bh-song-upload-row">
+            <div className="bh-song-upload-file-row">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -516,42 +516,63 @@ export const SongbookSection: React.FC<SongbookSectionProps> = ({
                 className="songbook-file-input"
                 onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
               />
-              <input
-                type="text"
-                className="bh-line-input"
-                placeholder="Tên bài nhạc (để trống tự đọc từ thẻ)"
-                value={titleInput}
-                onChange={(e) => setTitleInput(e.target.value)}
-              />
             </div>
-            <div className="bh-song-upload-row">
-              <input
-                type="text"
-                className="bh-line-input"
-                placeholder="Nghệ sĩ (tuỳ chọn)"
-                value={artistInput}
-                onChange={(e) => setArtistInput(e.target.value)}
-              />
-              <select
-                className="bh-song-mood-select"
-                aria-label="Tâm trạng bài nhạc"
-                value={moodInput}
-                onChange={(e) => setMoodInput(e.target.value)}
+            <div className="bh-song-upload-grid">
+              <label className="bh-song-field">
+                <span className="bh-song-field-label">Tên bài nhạc</span>
+                <input
+                  type="text"
+                  className="bh-line-input"
+                  placeholder="Để trống tự đọc từ tệp âm thanh"
+                  value={titleInput}
+                  onChange={(e) => setTitleInput(e.target.value)}
+                />
+              </label>
+              <label className="bh-song-field">
+                <span className="bh-song-field-label">Nghệ sĩ (tuỳ chọn)</span>
+                <input
+                  type="text"
+                  className="bh-line-input"
+                  placeholder="Ví dụ: nghệ sĩ hoặc tác giả"
+                  value={artistInput}
+                  onChange={(e) => setArtistInput(e.target.value)}
+                />
+              </label>
+              <label className="bh-song-field">
+                <span className="bh-song-field-label">Tâm trạng bài nhạc</span>
+                <select
+                  className="bh-song-mood-select"
+                  aria-label="Tâm trạng bài nhạc"
+                  value={moodInput}
+                  onChange={(e) => setMoodInput(e.target.value)}
+                >
+                  <option value="">Tự phân loại sóng âm</option>
+                  {MOOD_OPTIONS.map((m) => (
+                    <option key={m} value={m}>
+                      {MOOD_LABELS_VI[m]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="bh-song-field">
+                <span className="bh-song-field-label">Tên gọi phụ</span>
+                <input
+                  type="text"
+                  className="bh-line-input"
+                  placeholder="Cách nhau bởi dấu phẩy"
+                  value={aliasesInput}
+                  onChange={(e) => setAliasesInput(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="bh-song-upload-actions">
+              <button
+                type="button"
+                className="bh-pill-subtle"
+                onClick={() => setUploadOpen(false)}
               >
-                <option value="">Tự phân loại sóng âm</option>
-                {MOOD_OPTIONS.map((m) => (
-                  <option key={m} value={m}>
-                    {MOOD_LABELS_VI[m]}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                className="bh-line-input"
-                placeholder="Tên gọi phụ (cách nhau dấu phẩy)"
-                value={aliasesInput}
-                onChange={(e) => setAliasesInput(e.target.value)}
-              />
+                Huỷ
+              </button>
               <button
                 type="submit"
                 className="bh-pill-primary"

@@ -477,4 +477,236 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
     });
     expect(result.current.isDucked).toBe(false);
   });
+
+  it('R3-2: renders Lorem ipsum sample copy across all 3 dialogue styles in ScenesPanel', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ScenesPanel
+        characterId="miku_nakano"
+        characterDisplayName="Nakano Miku"
+        characterShortName="Miku"
+        activeScene="default"
+        customScenes={[]}
+        activeCustomSceneId={null}
+        customSceneThumbUrls={{}}
+        liveSceneMotionEnabled={true}
+        scrimOpacity={0.15}
+        adaptiveLightingEnabled={true}
+        dialogueStyle="capsule_pill"
+        dialogueFont="lora"
+        onSelectScene={vi.fn()}
+        onSelectCustomScene={vi.fn()}
+        onUploadCustomScene={vi.fn()}
+        onDeleteCustomScene={vi.fn(async () => {})}
+        onToggleLiveSceneMotion={vi.fn()}
+        onChangeScrimOpacity={vi.fn()}
+        onToggleAdaptiveLighting={vi.fn()}
+        onChangeDialogueStyle={vi.fn()}
+        onChangeDialogueFont={vi.fn()}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Lorem ipsum dolor sit amet, consectetur adipiscing elit/)).toBeInTheDocument();
+
+    rerender(
+      <ScenesPanel
+        characterId="miku_nakano"
+        characterDisplayName="Nakano Miku"
+        characterShortName="Miku"
+        activeScene="default"
+        customScenes={[]}
+        activeCustomSceneId={null}
+        customSceneThumbUrls={{}}
+        liveSceneMotionEnabled={true}
+        scrimOpacity={0.15}
+        adaptiveLightingEnabled={true}
+        dialogueStyle="glass_card"
+        dialogueFont="lora"
+        onSelectScene={vi.fn()}
+        onSelectCustomScene={vi.fn()}
+        onUploadCustomScene={vi.fn()}
+        onDeleteCustomScene={vi.fn(async () => {})}
+        onToggleLiveSceneMotion={vi.fn()}
+        onChangeScrimOpacity={vi.fn()}
+        onToggleAdaptiveLighting={vi.fn()}
+        onChangeDialogueStyle={vi.fn()}
+        onChangeDialogueFont={vi.fn()}
+        onBackToStage={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Bạn: Lorem ipsum dolor sit amet')).toBeInTheDocument();
+
+    rerender(
+      <ScenesPanel
+        characterId="miku_nakano"
+        characterDisplayName="Nakano Miku"
+        characterShortName="Miku"
+        activeScene="default"
+        customScenes={[]}
+        activeCustomSceneId={null}
+        customSceneThumbUrls={{}}
+        liveSceneMotionEnabled={true}
+        scrimOpacity={0.15}
+        adaptiveLightingEnabled={true}
+        dialogueStyle="live_stream"
+        dialogueFont="lora"
+        onSelectScene={vi.fn()}
+        onSelectCustomScene={vi.fn()}
+        onUploadCustomScene={vi.fn()}
+        onDeleteCustomScene={vi.fn(async () => {})}
+        onToggleLiveSceneMotion={vi.fn()}
+        onChangeScrimOpacity={vi.fn()}
+        onToggleAdaptiveLighting={vi.fn()}
+        onChangeDialogueStyle={vi.fn()}
+        onChangeDialogueFont={vi.fn()}
+        onBackToStage={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Lorem ipsum dolor sit amet')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ẩn nhân vật' }));
+    expect(screen.getByRole('button', { name: 'Hiện nhân vật' })).toBeInTheDocument();
+  });
+
+  it('R3-3: renders PA 1 3-zone now-playing bar with prev/pause/next and Tắt button (no 4th square button)', async () => {
+    const user = userEvent.setup();
+    const onPrevBgmTrack = vi.fn();
+    const onToggleBgmPause = vi.fn(async () => {});
+    const onNextBgmTrack = vi.fn();
+    const onStopBgm = vi.fn();
+
+    render(
+      <MusicPanel
+        characterId="miku_nakano"
+        characterShortName="Miku"
+        connection={null}
+        activeMusic={null}
+        bgmTracks={[TRACK_MUSIC, TRACK_NATURE]}
+        bgmActiveTrack={TRACK_MUSIC}
+        bgmIsPlaying={true}
+        bgmIsPaused={false}
+        bgmIsYieldedToSongbook={false}
+        bgmIsLayeredWithSongbook={false}
+        bgmVolume={0.35}
+        bgmPlayMode="loop_one"
+        bgmAutoResume={true}
+        onPlayBgmTrack={vi.fn(async () => {})}
+        onToggleBgmPause={onToggleBgmPause}
+        onPrevBgmTrack={onPrevBgmTrack}
+        onNextBgmTrack={onNextBgmTrack}
+        onStopBgm={onStopBgm}
+        onBgmVolumeChange={vi.fn()}
+        onBgmPlayModeChange={vi.fn()}
+        onBgmAutoResumeChange={vi.fn()}
+        onUploadBgmTrack={vi.fn(async () => TRACK_CUSTOM)}
+        onUpdateBgmTrack={vi.fn(async () => TRACK_CUSTOM)}
+        onDeleteBgmTrack={vi.fn(async () => {})}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    const nowBar = screen.getByRole('region', { name: 'Thanh phát nhạc nền' });
+    const transport = nowBar.querySelector('.bh-bgm-nowbar-transport');
+    expect(transport).not.toBeNull();
+    expect(transport!.querySelectorAll('button')).toHaveLength(3);
+
+    await user.click(within(nowBar).getByRole('button', { name: 'Bài nhạc nền trước' }));
+    expect(onPrevBgmTrack).toHaveBeenCalledTimes(1);
+
+    await user.click(within(nowBar).getByRole('button', { name: 'Tạm dừng nhạc nền' }));
+    expect(onToggleBgmPause).toHaveBeenCalledTimes(1);
+
+    await user.click(within(nowBar).getByRole('button', { name: 'Bài nhạc nền tiếp' }));
+    expect(onNextBgmTrack).toHaveBeenCalledTimes(1);
+
+    await user.click(within(nowBar).getByRole('button', { name: 'Tắt' }));
+    expect(onStopBgm).toHaveBeenCalledTimes(1);
+  });
+
+  it('R3-5: MusicDiscWidget collapses 9 ambient tracks to 3 with search/expand and nests tabs & layer bars inside cards', async () => {
+    const user = userEvent.setup();
+    const nineTracks: AmbientBgmTrack[] = Array.from({ length: 9 }, (_, i) => ({
+      ...TRACK_MUSIC,
+      track_id: `builtin_track_${i + 1}`,
+      title: i === 8 ? 'Mưa & sấm xa' : `Giai điệu đêm ${i + 1}`,
+      kind: i === 8 ? 'nature' : 'music',
+    }));
+
+    const ambient = makeAmbientBgm({
+      tracks: nineTracks,
+      activeTrackId: nineTracks[0].track_id,
+      activeTrack: nineTracks[0],
+      isPlaying: true,
+      volume: 0.35,
+    });
+
+    const { rerender } = render(
+      <MusicDiscWidget
+        activeMusic={null}
+        playbackState={{
+          isPlaying: false,
+          isPaused: false,
+          isDucked: false,
+          currentTimeS: 0,
+          durationS: 0,
+          volume: 0.7,
+        }}
+        ambientBgm={ambient}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByTestId('music-disc-collapsed-badge'));
+    const drawer = screen.getByTestId('music-quick-drawer');
+    const queueCard = drawer.querySelector('.bh-music-card--queue')!;
+    expect(queueCard.querySelector('.bh-music-source-tabs')).not.toBeNull();
+    expect(queueCard.querySelectorAll('.bh-music-drawer-li')).toHaveLength(3);
+
+    await user.click(screen.getByRole('button', { name: /Xem thêm 6 bài/i }));
+    expect(queueCard.querySelectorAll('.bh-music-drawer-li')).toHaveLength(9);
+
+    await user.click(screen.getByRole('button', { name: 'Tìm nhanh nhạc nền' }));
+    const searchInput = screen.getByLabelText('Tìm nhanh nhạc nền theo tên');
+    await user.type(searchInput, 'sấm xa');
+    expect(queueCard.querySelectorAll('.bh-music-drawer-li')).toHaveLength(1);
+    expect(within(queueCard as HTMLElement).getByText('Mưa & sấm xa')).toBeInTheDocument();
+
+    // Verify layer bar sits INSIDE .bh-music-card--player for layered & yielded states
+    rerender(
+      <MusicDiscWidget
+        activeMusic={{
+          songId: 's1',
+          title: 'Blue Bird',
+          artist: 'Ikimonogakari',
+          mood: 'upbeat',
+          durationS: 200,
+          source: 'manual',
+        }}
+        playbackState={{
+          isPlaying: true,
+          isPaused: false,
+          isDucked: false,
+          currentTimeS: 10,
+          durationS: 200,
+          volume: 0.7,
+        }}
+        ambientBgm={makeAmbientBgm({
+          tracks: nineTracks,
+          activeTrackId: nineTracks[8].track_id,
+          activeTrack: nineTracks[8],
+          isPlaying: true,
+          isLayeredWithSongbook: true,
+          volume: 0.3,
+        })}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+    const widget = screen.getByTestId('music-disc-widget');
+    await user.click(widget.querySelector('.bh-music-strip-track') as HTMLElement);
+    const playerCard = screen.getByTestId('music-quick-drawer').querySelector('.bh-music-card--player')!;
+    expect(playerCard.querySelector('.bh-music-layer-bar')).not.toBeNull();
+    expect(within(playerCard as HTMLElement).getByText('Chạy nền: Mưa & sấm xa · 30%')).toBeInTheDocument();
+  });
 });

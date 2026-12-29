@@ -1905,25 +1905,25 @@ body {
 }
 
 .bh-music-source-tabs {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 12px;
-  background: rgba(9, 14, 24, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  margin: 0 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.025);
+  flex-shrink: 0;
 }
 
 .bh-music-source-tab {
-  flex: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   padding: 6px 10px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-sans);
@@ -1944,15 +1944,15 @@ body {
 }
 
 .bh-music-source-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--text-muted);
+  background: #eceff4;
   flex-shrink: 0;
 }
 
-.bh-music-source-dot.is-playing {
-  background: var(--status-online);
+.bh-music-source-dot--dim {
+  background: rgba(236, 239, 244, 0.36);
 }
 
 .bh-music-layer-bar {
@@ -1960,13 +1960,28 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(9, 14, 24, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  margin-top: 2px;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 0;
+  background: transparent;
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 400;
+}
+
+.bh-music-layer-bar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.bh-music-layer-bar-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bh-music-layer-btn {
@@ -2547,22 +2562,23 @@ body {
   color: var(--text-secondary);
 }
 
-.bh-music-card--player .bh-music-strip-vol {
-  width: 82px;
-}
-
 .bh-music-player-controls {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
 }
 
 .bh-music-vol-group {
-  justify-self: start;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  justify-self: start;
+  min-width: 0;
+}
+
+.bh-music-card--player .bh-music-strip-vol {
+  width: 56px;
 }
 
 .bh-music-transport {
@@ -2570,6 +2586,13 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 14px;
+}
+
+.bh-music-vol-pct-wrap {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .bh-music-play-primary {

@@ -1397,6 +1397,8 @@ export function App() {
             bgmIsUploading={ambientBgm.isUploading}
             onPlayBgmTrack={ambientBgm.playTrack}
             onToggleBgmPause={ambientBgm.togglePause}
+            onPrevBgmTrack={ambientBgm.prevTrack}
+            onNextBgmTrack={ambientBgm.nextTrack}
             onStopBgm={ambientBgm.stop}
             onBgmVolumeChange={ambientBgm.setVolume}
             onBgmPlayModeChange={ambientBgm.setPlayMode}

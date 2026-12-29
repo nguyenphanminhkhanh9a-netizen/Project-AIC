@@ -83,11 +83,15 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
   const [listExpanded, setListExpanded] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [bgmListExpanded, setBgmListExpanded] = useState(false);
+  const [bgmSearchOpen, setBgmSearchOpen] = useState(false);
+  const [bgmSearchQuery, setBgmSearchQuery] = useState('');
   const [fadeTop, setFadeTop] = useState(false);
   const [fadeBottom, setFadeBottom] = useState(false);
 
   const drawerRootRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const bgmSearchInputRef = useRef<HTMLInputElement | null>(null);
   const scrollListRef = useRef<HTMLUListElement | null>(null);
   const activeSongRowRef = useRef<HTMLLIElement | null>(null);
   const prevSongIdRef = useRef<string | null>(activeMusic?.songId ?? null);
@@ -177,6 +181,9 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
       setListExpanded(false);
       setSearchOpen(false);
       setSearchQuery('');
+      setBgmListExpanded(false);
+      setBgmSearchOpen(false);
+      setBgmSearchQuery('');
       setFadeTop(false);
       setFadeBottom(false);
       return;
@@ -205,6 +212,18 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
       searchInputRef.current?.focus();
     }
   }, [searchOpen]);
+
+  useEffect(() => {
+    if (bgmSearchOpen) {
+      bgmSearchInputRef.current?.focus();
+    }
+  }, [bgmSearchOpen]);
+
+  useEffect(() => {
+    setBgmListExpanded(false);
+    setBgmSearchOpen(false);
+    setBgmSearchQuery('');
+  }, [drawerSourceTab]);
 
   const moodTabs = useMemo(() => {
     const tabs: Array<{ id: 'all' | MusicMood; label: string }> = [
@@ -288,6 +307,34 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
     }
   };
 
+  const filteredBgmTracks = useMemo(() => {
+    const allTracks = ambientBgm?.tracks ?? [];
+    const q = bgmSearchQuery.trim().toLowerCase();
+    if (!q) {
+      return allTracks;
+    }
+    return allTracks.filter((track) => {
+      const haystack = `${track.title} ${track.subtitle ?? ''}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [ambientBgm?.tracks, bgmSearchQuery]);
+
+  const visibleBgmTracks = useMemo(() => {
+    if (bgmListExpanded || filteredBgmTracks.length <= 3) {
+      return filteredBgmTracks;
+    }
+    const activeIdx = ambientActiveTrack
+      ? filteredBgmTracks.findIndex((t) => t.track_id === ambientActiveTrack.track_id)
+      : -1;
+    if (activeIdx >= 3) {
+      return [
+        filteredBgmTracks[activeIdx],
+        ...filteredBgmTracks.filter((_, i) => i !== activeIdx).slice(0, 2),
+      ];
+    }
+    return filteredBgmTracks.slice(0, 3);
+  }, [ambientActiveTrack, bgmListExpanded, filteredBgmTracks]);
+
   const renderQueueCard = (morphed: boolean) => {
     const canSearch = drawerSongs.length >= 6;
     const canExpand = !drawerLoading && filteredDrawerSongs.length > 2;
@@ -295,7 +342,7 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
     return (
       <div className="bh-music-card bh-music-card--queue">
         <div className="bh-music-card-head">
-          <span className="bh-music-drawer-title">Hộp nhạc</span>
+          <span className="bh-music-drawer-title">{ambientBgm ? 'Âm nhạc' : 'Hộp nhạc'}</span>
           <div className="bh-music-head-actions">
             <span className="bh-music-count">{filteredDrawerSongs.length} bài</span>
             {canSearch && (
@@ -331,6 +378,8 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
             )}
           </div>
         </div>
+
+        {renderSourceTabs()}
 
         {canSearch && searchOpen && (
           <div className="bh-music-search-bar">
@@ -650,14 +699,65 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
             {onVolumeChange && <span className="bh-music-vol-pct">{volumePct}%</span>}
           </div>
         </div>
+
+        {renderSecondaryLayerBar('songbook')}
       </aside>
     );
+  };
+
+  const renderSecondaryLayerBar = (mode: 'songbook' | 'ambient') => {
+    if (!ambientBgm) {
+      return null;
+    }
+    if (mode === 'songbook') {
+      const layeredTrack = ambientBgm.isLayeredWithSongbook ? ambientBgm.activeTrack : null;
+      if (layeredTrack) {
+        return (
+          <div className="bh-music-layer-bar" role="status">
+            <span className="bh-music-layer-bar-left">
+              <span className="bh-music-source-dot" aria-hidden="true" />
+              <span className="bh-music-layer-bar-text">
+                Chạy nền: {layeredTrack.title} · {ambientVolumePct}%
+              </span>
+            </span>
+            <button
+              type="button"
+              className="bh-music-layer-btn"
+              onClick={ambientBgm.stop}
+            >
+              {layeredTrack.kind === 'nature' ? 'Tắt mưa' : 'Tắt nền'}
+            </button>
+          </div>
+        );
+      }
+    }
+    if (ambientBgm.isYieldedToSongbook && ambientActiveTrack && activeMusic) {
+      return (
+        <div className="bh-music-layer-bar" role="status">
+          <span className="bh-music-layer-bar-left">
+            <span className="bh-music-source-dot bh-music-source-dot--dim" aria-hidden="true" />
+            <span className="bh-music-layer-bar-text">
+              Tạm nhường: {ambientActiveTrack.title}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="bh-music-layer-btn"
+            onClick={onStop}
+          >
+            Dừng Tủ nhạc
+          </button>
+        </div>
+      );
+    }
+    return null;
   };
 
   const renderSourceTabs = () => {
     if (!ambientBgm) {
       return null;
     }
+    const ambientDim = ambientBgm.isPaused || ambientBgm.isYieldedToSongbook;
     return (
       <div className="bh-music-source-tabs" role="tablist" aria-label="Nguồn âm thanh">
         <button
@@ -667,13 +767,13 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
           className={`bh-music-source-tab ${drawerSourceTab === 'ambient' ? 'is-active' : ''}`}
           onClick={() => setDrawerSourceTab('ambient')}
         >
-          <span>Nhạc nền</span>
           {ambientIsRunning && (
             <span
-              className={`bh-music-source-dot ${ambientBgm.isPlaying ? 'is-playing' : ''}`}
+              className={`bh-music-source-dot ${ambientDim ? 'bh-music-source-dot--dim' : ''}`.trim()}
               aria-hidden="true"
             />
           )}
+          <span>Nhạc nền</span>
         </button>
         <button
           type="button"
@@ -682,13 +782,13 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
           className={`bh-music-source-tab ${drawerSourceTab === 'songbook' ? 'is-active' : ''}`}
           onClick={() => setDrawerSourceTab('songbook')}
         >
-          <span>Tủ nhạc</span>
           {activeMusic && (
             <span
-              className={`bh-music-source-dot ${playbackState.isPlaying ? 'is-playing' : ''}`}
+              className={`bh-music-source-dot ${!playbackState.isPlaying ? 'bh-music-source-dot--dim' : ''}`.trim()}
               aria-hidden="true"
             />
           )}
+          <span>Tủ nhạc</span>
         </button>
       </div>
     );
@@ -698,13 +798,36 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
     if (!ambientBgm) {
       return null;
     }
-    const bgmTracks = ambientBgm.tracks;
+    const allBgmTracks = ambientBgm.tracks;
+    const canSearchBgm = allBgmTracks.length >= 6;
+    const canExpandBgm = filteredBgmTracks.length > 3;
     return (
       <div className="bh-music-card bh-music-card--queue">
         <div className="bh-music-card-head">
-          <span className="bh-music-drawer-title">Nhạc nền</span>
+          <span className="bh-music-drawer-title">Âm nhạc</span>
           <div className="bh-music-head-actions">
-            <span className="bh-music-count">{bgmTracks.length} bài</span>
+            <span className="bh-music-count">{filteredBgmTracks.length} bài</span>
+            {canSearchBgm && (
+              <button
+                type="button"
+                className={`bh-music-icon-circle ${bgmSearchOpen ? 'is-active' : ''}`}
+                aria-label="Tìm nhanh nhạc nền"
+                aria-expanded={bgmSearchOpen}
+                onClick={() => {
+                  setBgmSearchOpen((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setBgmListExpanded(true);
+                    } else {
+                      setBgmSearchQuery('');
+                    }
+                    return next;
+                  });
+                }}
+              >
+                <IconSearch size={12} />
+              </button>
+            )}
             {!morphed && (
               <button
                 type="button"
@@ -718,27 +841,45 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
           </div>
         </div>
 
-        {ambientBgm.isYieldedToSongbook && activeMusic && (
-          <div className="bh-music-layer-bar" role="status">
-            <span>tạm nhường Tủ nhạc</span>
-            <button
-              type="button"
-              className="bh-music-layer-btn"
-              onClick={onStop}
-            >
-              Dừng Tủ nhạc
-            </button>
+        {renderSourceTabs()}
+
+        {canSearchBgm && bgmSearchOpen && (
+          <div className="bh-music-search-bar">
+            <IconSearch size={12} className="bh-music-search-icon" />
+            <input
+              ref={bgmSearchInputRef}
+              type="search"
+              className="bh-music-search-input"
+              aria-label="Tìm nhanh nhạc nền theo tên"
+              placeholder="Tìm tên nhạc nền…"
+              value={bgmSearchQuery}
+              onChange={(e) => setBgmSearchQuery(e.target.value)}
+            />
+            {bgmSearchQuery.length > 0 && (
+              <button
+                type="button"
+                className="bh-music-search-clear"
+                aria-label="Xoá từ khoá tìm nhạc nền"
+                onClick={() => setBgmSearchQuery('')}
+              >
+                <IconX size={11} />
+              </button>
+            )}
           </div>
         )}
 
-        {bgmTracks.length === 0 ? (
+        {visibleBgmTracks.length === 0 ? (
           <p className="music-quick-drawer-empty">
-            Chưa có bài nhạc nền nào. Hãy mở tab Âm nhạc để thêm bài mới.
+            {bgmSearchQuery.trim()
+              ? `Không tìm thấy bài phù hợp với "${bgmSearchQuery.trim()}".`
+              : 'Chưa có bài nhạc nền nào. Hãy mở tab Âm nhạc để thêm bài mới.'}
           </p>
         ) : (
           <div className="bh-music-scroll-wrap">
-            <ul className="bh-music-drawer-list is-expanded">
-              {bgmTracks.map((track) => {
+            <ul
+              className={`bh-music-drawer-list ${bgmListExpanded ? 'is-expanded' : ''}`.trim()}
+            >
+              {visibleBgmTracks.map((track) => {
                 const isCurrent = ambientActiveTrack?.track_id === track.track_id;
                 const kindLabel = track.kind === 'nature' ? 'Âm tự nhiên' : 'Nhạc không lời';
                 const durationLabel =
@@ -784,6 +925,27 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
               })}
             </ul>
           </div>
+        )}
+
+        {canExpandBgm && (
+          <button
+            type="button"
+            className="bh-music-expand-bar"
+            aria-expanded={bgmListExpanded}
+            onClick={() => setBgmListExpanded((prev) => !prev)}
+          >
+            {bgmListExpanded ? (
+              <>
+                <span>Thu gọn</span>
+                <IconChevronDown size={13} />
+              </>
+            ) : (
+              <>
+                <span>Xem thêm {filteredBgmTracks.length - 3} bài</span>
+                <IconChevronUp size={13} />
+              </>
+            )}
+          </button>
         )}
       </div>
     );
@@ -968,6 +1130,8 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
             <span className="bh-music-vol-pct">{ambientVolumePct}%</span>
           </div>
         </div>
+
+        {renderSecondaryLayerBar('ambient')}
       </aside>
     );
   };
@@ -977,8 +1141,6 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
       return null;
     }
     const showAmbientTab = Boolean(ambientBgm) && drawerSourceTab === 'ambient';
-    const layeredTrack =
-      ambientBgm && ambientBgm.isLayeredWithSongbook ? ambientBgm.activeTrack : null;
     return (
       <div
         className={`bh-music-drawer music-quick-drawer ${
@@ -988,7 +1150,6 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
         aria-label="Chọn bài nhạc phát nhanh"
         data-testid="music-quick-drawer"
       >
-        {renderSourceTabs()}
         {showAmbientTab ? (
           <>
             {renderAmbientQueueCard(morphed)}
@@ -996,35 +1157,6 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
           </>
         ) : (
           <>
-            {layeredTrack && ambientBgm && (
-              <div className="bh-music-layer-bar" role="status">
-                <span>
-                  Chạy nền: {layeredTrack.title} · {ambientVolumePct}%
-                </span>
-                <button
-                  type="button"
-                  className="bh-music-layer-btn"
-                  onClick={ambientBgm.stop}
-                >
-                  {layeredTrack.kind === 'nature' ? 'Tắt mưa' : 'Tắt nền'}
-                </button>
-              </div>
-            )}
-            {ambientBgm &&
-              ambientBgm.isYieldedToSongbook &&
-              ambientActiveTrack &&
-              activeMusic && (
-                <div className="bh-music-layer-bar" role="status">
-                  <span>Tạm nhường: {ambientActiveTrack.title}</span>
-                  <button
-                    type="button"
-                    className="bh-music-layer-btn"
-                    onClick={onStop}
-                  >
-                    Dừng Tủ nhạc
-                  </button>
-                </div>
-              )}
             {renderQueueCard(morphed)}
             {morphed && activeMusic && renderPlayerCard()}
           </>
