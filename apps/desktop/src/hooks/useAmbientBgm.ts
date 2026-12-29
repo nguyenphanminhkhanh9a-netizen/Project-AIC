@@ -480,7 +480,6 @@ export function useAmbientBgm(
     if (hydratedConnKeyRef.current === connKey) {
       return;
     }
-    hydratedConnKeyRef.current = connKey;
     let cancelled = false;
 
     const listPromise =
@@ -496,6 +495,7 @@ export function useAmbientBgm(
       if (cancelled || !loadedTracks) {
         return;
       }
+      hydratedConnKeyRef.current = connKey;
       setTracks(loadedTracks);
       tracksRef.current = loadedTracks;
 

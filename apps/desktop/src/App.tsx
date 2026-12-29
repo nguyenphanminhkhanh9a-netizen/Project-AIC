@@ -1361,6 +1361,7 @@ export function App() {
             dialogueStyle={dialogueStyle}
             dialogueFont={dialogueFont}
             spriteUrl={spriteUrl}
+            characterAvatarUrl={avatarUrl}
             activeVnState={activeVnState}
             preferVnLayered={character?.render_mode === 'vn_layered' && !vnRigFailed}
             loadVnAssetBlob={loadVnAssetBlob}

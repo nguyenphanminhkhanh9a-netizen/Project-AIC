@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -708,5 +708,123 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
     const playerCard = screen.getByTestId('music-quick-drawer').querySelector('.bh-music-card--player')!;
     expect(playerCard.querySelector('.bh-music-layer-bar')).not.toBeNull();
     expect(within(playerCard as HTMLElement).getByText('Chạy nền: Mưa & sấm xa · 30%')).toBeInTheDocument();
+  });
+
+  it('F8: useAmbientBgm hydrates all 9 tracks cleanly under React.StrictMode without duplicate fetch', async () => {
+    const conn: SidecarConnectionInfo = {
+      host: '127.0.0.1',
+      port: 18766,
+      sessionToken: 'tok-strict',
+      version: '0.5.0',
+    };
+    const nineTracks: AmbientBgmTrack[] = Array.from({ length: 9 }, (_, i) => ({
+      ...TRACK_MUSIC,
+      track_id: `builtin_strict_${i + 1}`,
+      title: `Track ${i + 1}`,
+      kind: i === 8 ? 'nature' : 'music',
+    }));
+    const listSpy = vi
+      .spyOn(SidecarApiClient.prototype, 'listAmbientBgmTracks')
+      .mockImplementation(
+        () => new Promise((resolve) => setTimeout(() => resolve(nineTracks), 10)),
+      );
+    vi.spyOn(SidecarApiClient.prototype, 'getAmbientBgmPreference').mockResolvedValue({
+      active_track_id: null,
+      volume: 0.35,
+      play_mode: 'loop_one',
+      auto_resume: false,
+      has_saved_preference: true,
+    });
+
+    const { result, rerender } = renderHook(
+      () =>
+        useAmbientBgm(conn, {
+          activeMusic: null,
+          songbookIsPlaying: false,
+          isSpeakingAudio: false,
+          isMuted: false,
+        }),
+      { wrapper: React.StrictMode },
+    );
+
+    await waitFor(() => {
+      expect(result.current.tracks).toHaveLength(9);
+    });
+    const callsAfterHydrate = listSpy.mock.calls.length;
+    rerender();
+    await waitFor(() => {
+      expect(result.current.tracks).toHaveLength(9);
+    });
+    expect(listSpy.mock.calls.length).toBe(callsAfterHydrate);
+  });
+
+  it('F9 & F10: ScenesPanel applies adaptive lighting SVG filter and uses real stage dialogue classes', () => {
+    const baseProps = {
+      characterId: 'miku_nakano',
+      characterDisplayName: 'Nakano Miku',
+      characterShortName: 'Miku',
+      activeScene: 'default' as const,
+      customScenes: [],
+      activeCustomSceneId: null,
+      customSceneThumbUrls: {},
+      liveSceneMotionEnabled: true,
+      scrimOpacity: 0.1,
+      spriteUrl: 'blob:miku',
+      characterAvatarUrl: 'blob:miku-avatar',
+      dialogueFont: 'lora' as const,
+      onSelectScene: vi.fn(),
+      onSelectCustomScene: vi.fn(),
+      onUploadCustomScene: vi.fn(),
+      onDeleteCustomScene: vi.fn(async () => {}),
+      onToggleLiveSceneMotion: vi.fn(),
+      onChangeScrimOpacity: vi.fn(),
+      onToggleAdaptiveLighting: vi.fn(),
+      onChangeDialogueStyle: vi.fn(),
+      onChangeDialogueFont: vi.fn(),
+      onBackToStage: vi.fn(),
+    };
+
+    const { container, rerender } = render(
+      <ScenesPanel {...baseProps} adaptiveLightingEnabled={true} dialogueStyle="capsule_pill" />,
+    );
+
+    // F9: SVG filter & auto lighting attribute present
+    expect(container.querySelector('svg.bh-lighting-svg-defs')).not.toBeNull();
+    const filterEl = container.querySelector('filter[id^="bh-scenes-preview-lighting-"]');
+    expect(filterEl).not.toBeNull();
+    expect(container.querySelector('[data-adaptive-lighting="auto"]')).not.toBeNull();
+
+    // F10: capsule_pill uses real stage classes & zero legacy classes
+    expect(container.querySelector('.bh-cap-wrap')).not.toBeNull();
+    expect(container.querySelector('.bh-cap-identity')).not.toBeNull();
+    expect(container.querySelector('.bh-cap-pill')).not.toBeNull();
+    expect(container.querySelector('.bh-cap-text')).not.toBeNull();
+    expect(container.querySelector('.bh-stage-avatar')).not.toBeNull();
+    expect(container.querySelector('.bh-scene-preview-sub-pill')).toBeNull();
+
+    // F9 off + F10 glass_card
+    rerender(
+      <ScenesPanel {...baseProps} adaptiveLightingEnabled={false} dialogueStyle="glass_card" />,
+    );
+    expect(container.querySelector('svg.bh-lighting-svg-defs')).toBeNull();
+    expect(container.querySelector('[data-adaptive-lighting="off"]')).not.toBeNull();
+    expect(container.querySelector('.bh-glass-card')).not.toBeNull();
+    expect(container.querySelector('.bh-glass-head')).not.toBeNull();
+    expect(container.querySelector('.bh-glass-identity')).not.toBeNull();
+    expect(container.querySelector('.bh-glass-user-echo')).not.toBeNull();
+    expect(container.querySelector('.bh-glass-text')).not.toBeNull();
+    expect(container.querySelector('.bh-stage-avatar')).not.toBeNull();
+    expect(container.querySelector('.bh-scene-preview-glass')).toBeNull();
+
+    // F10 live_stream
+    rerender(
+      <ScenesPanel {...baseProps} adaptiveLightingEnabled={false} dialogueStyle="live_stream" />,
+    );
+    expect(container.querySelector('.bh-live-stream-dock')).not.toBeNull();
+    expect(container.querySelector('.bh-stream-bubble--user')).not.toBeNull();
+    expect(container.querySelector('.bh-stream-bubble--miku-latest')).not.toBeNull();
+    expect(container.querySelector('.bh-stream-miku-head')).not.toBeNull();
+    expect(container.querySelector('.bh-stage-avatar')).not.toBeNull();
+    expect(container.querySelector('.bh-scene-preview-stream')).toBeNull();
   });
 });

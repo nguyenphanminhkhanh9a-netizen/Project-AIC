@@ -1,4 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { resolveCharacterShortKanji } from '../lib/characterDisplay';
+import {
+  analyzeImageElementLuminance,
+  computeAdaptiveLightingProfile,
+  DEFAULT_OUTFIT_METRICS,
+  type OutfitLuminanceMetrics,
+} from '../lib/sceneLighting';
 import {
   DIALOGUE_FONT_CSS_MAP,
   DIALOGUE_FONT_OPTIONS,
@@ -7,6 +14,7 @@ import {
   type StageDialogueStyle,
 } from '../lib/stageAppearance';
 import type { CustomSceneEntry, ScenePresetId, VnRenderState } from '../lib/types';
+import { BlueHourSceneBackdrop } from './BlueHourSceneBackdrop';
 import { FloatingToastBanner } from './FloatingToast';
 import { IconArrowLeft } from './Icons';
 import { VnLayeredSprite } from './VnLayeredSprite';
@@ -26,6 +34,7 @@ export interface ScenesPanelProps {
   dialogueStyle: StageDialogueStyle;
   dialogueFont: DialogueFontId;
   spriteUrl?: string | null;
+  characterAvatarUrl?: string | null;
   activeVnState?: VnRenderState | null;
   preferVnLayered?: boolean;
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
@@ -65,6 +74,7 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
   dialogueStyle,
   dialogueFont,
   spriteUrl = null,
+  characterAvatarUrl = null,
   activeVnState = null,
   preferVnLayered = false,
   loadVnAssetBlob,
@@ -80,6 +90,10 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
   onBackToStage,
 }) => {
   const [showPreviewCharacter, setShowPreviewCharacter] = useState(true);
+  const [outfitMetrics, setOutfitMetrics] = useState<OutfitLuminanceMetrics | null>(null);
+  const lastLightingSourceRef = useRef<{ img: HTMLImageElement; cacheKey: string } | null>(null);
+  const rawId = useId();
+  const lightingFilterId = `bh-scenes-preview-lighting-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [statusToast, setStatusToast] = useState<{
     variant: 'info' | 'success';
     title: string;
@@ -136,6 +150,62 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
 
   const scrimPercent = Math.round(scrimOpacity * 100);
   const previewFontCss = DIALOGUE_FONT_CSS_MAP[dialogueFont];
+  const shortKanji = resolveCharacterShortKanji(characterId, characterDisplayName);
+
+  const updateMetricsIfChanged = useCallback((next: OutfitLuminanceMetrics) => {
+    setOutfitMetrics((prev) => {
+      if (
+        prev &&
+        prev.isMeasured === next.isMeasured &&
+        Math.abs(prev.highlightShare - next.highlightShare) < 0.001 &&
+        Math.abs(prev.darkShare - next.darkShare) < 0.001 &&
+        Math.abs(prev.p85Luminance - next.p85Luminance) < 0.001
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleLightingSourceReady = useCallback(
+    (img: HTMLImageElement, cacheKey: string) => {
+      lastLightingSourceRef.current = { img, cacheKey };
+      if (!adaptiveLightingEnabled) {
+        return;
+      }
+      const next = analyzeImageElementLuminance(img, cacheKey);
+      updateMetricsIfChanged(next);
+    },
+    [adaptiveLightingEnabled, updateMetricsIfChanged],
+  );
+
+  useEffect(() => {
+    if (!adaptiveLightingEnabled) {
+      return;
+    }
+    const last = lastLightingSourceRef.current;
+    if (last && last.img.isConnected && last.img.complete && last.img.naturalWidth > 0) {
+      const next = analyzeImageElementLuminance(last.img, last.cacheKey);
+      updateMetricsIfChanged(next);
+    }
+  }, [adaptiveLightingEnabled, updateMetricsIfChanged]);
+
+  useEffect(() => {
+    if (!activeVnState && !spriteUrl) {
+      lastLightingSourceRef.current = null;
+      setOutfitMetrics(null);
+    }
+  }, [activeVnState, spriteUrl]);
+
+  const lightingProfile = useMemo(
+    () =>
+      computeAdaptiveLightingProfile(activeScene, outfitMetrics ?? DEFAULT_OUTFIT_METRICS, {
+        backdropLuminance: activeCustomEntry ? activeCustomEntry.luminance : null,
+        lightDirectionOverride: activeCustomEntry ? 'ambient' : null,
+      }),
+    [activeScene, outfitMetrics, activeCustomEntry],
+  );
+  const isLightingActive = adaptiveLightingEnabled && lightingProfile.strength > 0.001;
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -178,34 +248,65 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
     }
   };
 
+  const renderPreviewAvatar = (sizePx: 16 | 18 | 20) => (
+    <span className={`bh-stage-avatar bh-stage-avatar--${sizePx}`} aria-hidden="true">
+      {characterAvatarUrl ? (
+        <img src={characterAvatarUrl} alt="" className="bh-stage-avatar-img" />
+      ) : (
+        <span className="bh-stage-avatar-fallback">{shortKanji}</span>
+      )}
+    </span>
+  );
+
   const renderSampleSubtitle = () => {
     if (dialogueStyle === 'glass_card') {
       return (
-        <div className="bh-scene-preview-glass">
-          <div className="bh-scene-preview-glass-head">
-            <span>{characterShortName.toLowerCase()} · bình tĩnh</span>
-            <span>Bạn: Lorem ipsum dolor sit amet</span>
+        <div className="bh-glass-card" data-dialogue-style="glass_card">
+          <div className="bh-glass-head">
+            <div className="bh-glass-identity">
+              {renderPreviewAvatar(20)}
+              <span className="stage-subtitle-speaker bh-stage-name">{characterShortName}</span>
+              <span className="bh-sub-dot" aria-hidden="true">·</span>
+              <span className="stage-subtitle-emotion bh-stage-emotion">bình tĩnh</span>
+            </div>
+            <span className="bh-glass-user-echo">Bạn: Lorem ipsum dolor sit amet</span>
           </div>
-          <p className="bh-scene-preview-glass-text" style={{ fontFamily: previewFontCss }}>
-            {SAMPLE_SUBTITLE_TEXT}
-          </p>
+          <div className="bh-glass-body">
+            <p className="stage-subtitle-text bh-glass-text">{SAMPLE_SUBTITLE_TEXT}</p>
+          </div>
         </div>
       );
     }
     if (dialogueStyle === 'live_stream') {
       return (
-        <div className="bh-scene-preview-stream">
-          <div className="bh-scene-preview-stream-user">Lorem ipsum dolor sit amet</div>
-          <div className="bh-scene-preview-stream-miku" style={{ fontFamily: previewFontCss }}>
-            {SAMPLE_SUBTITLE_TEXT}
+        <div className="bh-live-stream-dock" data-dialogue-style="live_stream">
+          <div className="bh-stream-bubble bh-stream-bubble--user bh-stream-depth--0">
+            <p className="bh-stream-user-text">Lorem ipsum dolor sit amet</p>
+          </div>
+          <div className="bh-stream-bubble bh-stream-bubble--miku bh-stream-bubble--miku-latest bh-stream-depth--0">
+            <div className="bh-stream-miku-head">
+              {renderPreviewAvatar(18)}
+              <span className="bh-stage-name">{characterShortName}</span>
+              <span className="bh-sub-dot" aria-hidden="true">·</span>
+              <span className="bh-stage-emotion">bình tĩnh</span>
+            </div>
+            <p className="bh-stream-miku-text">{SAMPLE_SUBTITLE_TEXT}</p>
           </div>
         </div>
       );
     }
     return (
-      <span className="bh-scene-preview-sub-pill" style={{ fontFamily: previewFontCss }}>
-        {SAMPLE_SUBTITLE_TEXT}
-      </span>
+      <div className="bh-cap-wrap" data-dialogue-style="capsule_pill">
+        <div className="bh-cap-identity">
+          {renderPreviewAvatar(16)}
+          <span className="stage-subtitle-speaker bh-stage-name">{characterShortName}</span>
+          <span className="bh-sub-dot" aria-hidden="true">·</span>
+          <span className="stage-subtitle-emotion bh-stage-emotion">bình tĩnh</span>
+        </div>
+        <div className="bh-cap-pill">
+          <p className="stage-subtitle-text bh-cap-text">{SAMPLE_SUBTITLE_TEXT}</p>
+        </div>
+      </div>
     );
   };
 
@@ -258,19 +359,88 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
 
           <div className="bh-preview-frame">
             <div className={`bh-preview-viewport stage-scene--${activeScene}`}>
-              {activeCustomThumb && (
-                <img
-                  className="bh-preview-custom-bg"
-                  src={activeCustomThumb}
-                  alt=""
-                  aria-hidden="true"
-                />
+              {!activeCustomEntry ? (
+                <BlueHourSceneBackdrop sceneId={activeScene} />
+              ) : (
+                activeCustomThumb && (
+                  <img
+                    className="bh-preview-custom-bg"
+                    src={activeCustomThumb}
+                    alt=""
+                    aria-hidden="true"
+                  />
+                )
               )}
               <div
                 className="bh-scene-preview-scrim"
                 style={{ opacity: scrimOpacity }}
                 aria-hidden="true"
               />
+
+              {isLightingActive && (
+                <svg
+                  className="bh-lighting-svg-defs"
+                  width="0"
+                  height="0"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <defs>
+                    <filter
+                      id={lightingFilterId}
+                      x="-12%"
+                      y="-12%"
+                      width="124%"
+                      height="124%"
+                      colorInterpolationFilters="sRGB"
+                    >
+                      <feComponentTransfer in="SourceGraphic" result="graded">
+                        <feFuncR type="table" tableValues={lightingProfile.tableR} />
+                        <feFuncG type="table" tableValues={lightingProfile.tableG} />
+                        <feFuncB type="table" tableValues={lightingProfile.tableB} />
+                        <feFuncA type="identity" />
+                      </feComponentTransfer>
+                      <feOffset
+                        in="SourceAlpha"
+                        dx={lightingProfile.rimDx}
+                        dy={lightingProfile.rimDy}
+                        result="shiftedAlpha"
+                      />
+                      <feComposite
+                        in="SourceAlpha"
+                        in2="shiftedAlpha"
+                        operator="out"
+                        result="rimEdge"
+                      />
+                      <feGaussianBlur
+                        in="rimEdge"
+                        stdDeviation={lightingProfile.rimBlur}
+                        result="rimSoft"
+                      />
+                      <feFlood
+                        floodColor={lightingProfile.rimColor}
+                        floodOpacity={lightingProfile.rimOpacity}
+                        result="rimTint"
+                      />
+                      <feComposite
+                        in="rimTint"
+                        in2="rimSoft"
+                        operator="in"
+                        result="coloredRim"
+                      />
+                      <feBlend in="graded" in2="coloredRim" mode="screen" result="withRim" />
+                      <feDropShadow
+                        in="withRim"
+                        dx="0"
+                        dy="6"
+                        stdDeviation="8"
+                        floodColor={lightingProfile.dropShadowColor}
+                        floodOpacity={lightingProfile.dropShadowOpacity}
+                      />
+                    </filter>
+                  </defs>
+                </svg>
+              )}
 
               <span className="bh-scene-preview-tag">
                 {activeTitle} · {activeKindLabel}
@@ -292,30 +462,64 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
               </div>
 
               {showPreviewCharacter && (
-                preferVnLayered && activeVnState && loadVnAssetBlob ? (
-                  <div className="bh-scene-preview-wide-vn">
-                    <VnLayeredSprite
-                      characterId={characterId}
-                      characterName={characterDisplayName}
-                      emotionLabel="Bình tĩnh"
-                      vnState={activeVnState}
-                      isSpeaking={false}
-                      mouthLevel={0}
-                      className="vn-live-preview-layered"
-                      loadVnAssetBlob={loadVnAssetBlob}
-                    />
-                  </div>
-                ) : spriteUrl ? (
-                  <img
-                    src={spriteUrl}
-                    alt={characterDisplayName}
-                    className="bh-scene-preview-wide-sprite"
-                    draggable={false}
+                <>
+                  <div
+                    className={`bh-stage-character-halo ${isLightingActive ? 'is-active' : ''}`}
+                    aria-hidden="true"
+                    style={{
+                      background: lightingProfile.haloBackground,
+                      opacity: isLightingActive ? lightingProfile.haloOpacity : 0,
+                    }}
                   />
-                ) : null
+                  {preferVnLayered && activeVnState && loadVnAssetBlob ? (
+                    <div
+                      className={`bh-scene-preview-wide-vn${isLightingActive ? ' has-adaptive-lighting' : ''}`}
+                      data-adaptive-lighting={isLightingActive ? 'auto' : 'off'}
+                      style={
+                        isLightingActive
+                          ? ({ '--bh-preview-lighting-filter': `url(#${lightingFilterId})` } as React.CSSProperties)
+                          : undefined
+                      }
+                    >
+                      <VnLayeredSprite
+                        characterId={characterId}
+                        characterName={characterDisplayName}
+                        emotionLabel="Bình tĩnh"
+                        vnState={activeVnState}
+                        isSpeaking={false}
+                        mouthLevel={0}
+                        className="vn-live-preview-layered"
+                        loadVnAssetBlob={loadVnAssetBlob}
+                        onLightingSourceReady={handleLightingSourceReady}
+                      />
+                    </div>
+                  ) : spriteUrl ? (
+                    <div
+                      className={`bh-scene-preview-wide-sprite-wrap${isLightingActive ? ' has-adaptive-lighting' : ''}`}
+                      data-adaptive-lighting={isLightingActive ? 'auto' : 'off'}
+                      style={
+                        isLightingActive
+                          ? ({ '--bh-preview-lighting-filter': `url(#${lightingFilterId})` } as React.CSSProperties)
+                          : undefined
+                      }
+                    >
+                      <img
+                        src={spriteUrl}
+                        alt={characterDisplayName}
+                        className="bh-scene-preview-wide-sprite"
+                        draggable={false}
+                        onLoad={(e) => handleLightingSourceReady(e.currentTarget, spriteUrl)}
+                      />
+                    </div>
+                  ) : null}
+                </>
               )}
 
-              <div className="bh-scene-preview-sub" data-dialogue-style={dialogueStyle}>
+              <div
+                className={`bh-scene-preview-sub${dialogueStyle === 'live_stream' ? ' bh-scene-preview-sub--stream' : ''}`}
+                data-dialogue-style={dialogueStyle}
+                style={{ '--font-dialogue': previewFontCss } as React.CSSProperties}
+              >
                 {renderSampleSubtitle()}
               </div>
             </div>
