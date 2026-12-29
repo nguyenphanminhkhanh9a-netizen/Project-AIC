@@ -12,7 +12,9 @@ import { FramelessTitlebar } from './components/FramelessTitlebar';
 import { IconAlert, IconChatBubble, IconX } from './components/Icons';
 import { MemoryPanel } from './components/MemoryPanel';
 import { MessengerChatPanel } from './components/MessengerChatPanel';
+import { MusicPanel } from './components/MusicPanel';
 import { ProviderSettingsPanel, type SettingsSubTabId } from './components/ProviderSettingsPanel';
+import { ScenesPanel } from './components/ScenesPanel';
 import { SidecarStatusBanner } from './components/SidecarStatusBanner';
 import { AddressingSetupModal } from './components/AddressingSetupModal';
 import { SoulEngineSetupModal } from './components/SoulEngineSetupModal';
@@ -20,6 +22,7 @@ import { StageSubtitleStrip } from './components/StageSubtitleStrip';
 import { StartupBootCurtain } from './components/StartupBootCurtain';
 import { TopGlassHeader } from './components/TopGlassHeader';
 import { useAppUpdater } from './hooks/useAppUpdater';
+import { useAmbientBgm } from './hooks/useAmbientBgm';
 import { useAudioOutputRoute } from './hooks/useAudioOutputRoute';
 import { useCustomScenes } from './hooks/useCustomScenes';
 import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
@@ -58,6 +61,7 @@ import type {
   DockTabId,
   OverlayState,
   ProactiveMessagePayload,
+  ScenePresetId,
 } from './lib/types';
 
 export function App() {
@@ -302,8 +306,14 @@ export function App() {
   const customSceneState = useCustomScenes(connection, {
     onHydratePresetScene: hydrateActiveScene,
   });
+  const ambientBgm = useAmbientBgm(connection, {
+    activeMusic,
+    songbookIsPlaying: musicPlaybackState.isPlaying,
+    isSpeakingAudio,
+    isMuted,
+    onStopSongbook: () => stopMusic(260),
+  });
   const { selectCustomScene, persistPresetScene } = customSceneState;
-  const [scrollToScenesNonce, setScrollToScenesNonce] = useState(0);
   const [scrollToRemindersNonce, setScrollToRemindersNonce] = useState(0);
 
   const handleSelectPresetScene = useCallback(
@@ -327,14 +337,18 @@ export function App() {
   const handleUserSpeechActiveChange = useCallback(
     (active: boolean) => {
       userSpeechActiveRef.current = active;
-      setMusicMicDucked(active && shouldDuckMusicOnMicRef.current);
+      const shouldDuck = active && shouldDuckMusicOnMicRef.current;
+      setMusicMicDucked(shouldDuck);
+      ambientBgm.setMicDucked(shouldDuck);
     },
-    [setMusicMicDucked],
+    [ambientBgm, setMusicMicDucked],
   );
 
   useEffect(() => {
-    setMusicMicDucked(userSpeechActiveRef.current && audioOutput.shouldDuckMusicOnMic);
-  }, [audioOutput.shouldDuckMusicOnMic, setMusicMicDucked]);
+    const shouldDuck = userSpeechActiveRef.current && audioOutput.shouldDuckMusicOnMic;
+    setMusicMicDucked(shouldDuck);
+    ambientBgm.setMicDucked(shouldDuck);
+  }, [ambientBgm, audioOutput.shouldDuckMusicOnMic, setMusicMicDucked]);
 
   const {
     handsFreeEnabled,
@@ -346,7 +360,7 @@ export function App() {
   } = useHandsFreeVoice({
     isSpeakingAudio,
     isThinking,
-    isMusicPlaying: musicPlaybackState.isPlaying,
+    isMusicPlaying: musicPlaybackState.isPlaying || ambientBgm.isPlaying,
     effectiveOutputRoute: audioOutput.effectiveOutputRoute,
     smartBargeInEnabled: audioOutput.preferences.smartBargeInEnabled,
     echoGuardEnabled: !audioOutput.preferences.smartBargeInEnabled,
@@ -422,6 +436,21 @@ export function App() {
     if (payload.action === 'music.volume') {
       setMusicVolume(payload.volume);
       notifyPlaceholder('Đã chỉnh âm lượng nhạc');
+      return;
+    }
+    if (payload.action === 'bgm.set') {
+      ambientBgm.applyRemoteAction(payload);
+      notifyPlaceholder('Đã đổi nhạc nền');
+      return;
+    }
+    if (payload.action === 'bgm.stop') {
+      ambientBgm.applyRemoteAction(payload);
+      notifyPlaceholder('Đã tắt nhạc nền');
+      return;
+    }
+    if (payload.action === 'bgm.volume') {
+      ambientBgm.applyRemoteAction(payload);
+      notifyPlaceholder('Đã chỉnh âm lượng nhạc nền');
       return;
     }
     if (payload.action === 'profile.update_addressing') {
@@ -815,8 +844,7 @@ export function App() {
 
   const handleOpenSceneManager = useCallback(() => {
     setRightPanelCollapsed(true);
-    handleSelectTab('character');
-    setScrollToScenesNonce((n) => n + 1);
+    handleSelectTab('scenes');
   }, [handleSelectTab]);
 
   useEffect(() => {
@@ -1083,6 +1111,7 @@ export function App() {
           liveSceneMotionEnabled={customSceneState.liveSceneMotionEnabled}
           activeMusic={activeTab === 'stage' ? activeMusic : null}
           musicPlaybackState={musicPlaybackState}
+          ambientBgm={ambientBgm}
           connection={connection}
           showMusicWidget={activeTab === 'stage'}
           onPlayMusicEntry={(song) => playMusicEntry(song, 'manual')}
@@ -1295,23 +1324,11 @@ export function App() {
             activeEmotion={activeEmotion}
             activePreset={activePreset}
             activeAssetId={activeAssetId}
-            activeScene={activeScene}
-            customScenes={customSceneState.customScenes}
-            activeCustomSceneId={customSceneState.activeCustomSceneId}
-            customSceneThumbUrls={customSceneState.thumbUrls}
-            liveSceneMotionEnabled={customSceneState.liveSceneMotionEnabled}
-            isUploadingScene={customSceneState.isUploading}
-            scrollToScenesNonce={scrollToScenesNonce}
             relationshipProfile={memoryState.relationshipProfile}
             onnxVoicePackStatus={onnxVoicePackStatus}
             onPreviewAsset={previewAsset}
             onSelectEmotion={selectEmotion}
             onSwitchCharacter={switchCharacter}
-            onSelectScene={handleSelectPresetScene}
-            onSelectCustomScene={handleSelectCustomScene}
-            onUploadCustomScene={customSceneState.uploadScene}
-            onDeleteCustomScene={customSceneState.deleteScene}
-            onToggleLiveSceneMotion={customSceneState.setLiveSceneMotionEnabled}
             onLoadThumbnail={loadAssetThumbnail}
             characterAvatarUrls={characterAvatarUrls}
             onUploadAvatar={uploadCharacterAvatar}
@@ -1325,12 +1342,68 @@ export function App() {
             mouthLevel={mouthLevel}
             loadVnAssetBlob={loadVnAssetBlob}
             onCycleVnVariant={cycleVnVariant}
+            onOpenSettings={() => handleSelectTab('settings')}
+            onBackToStage={() => handleSelectTab('stage')}
+          />
+        ) : activeTab === 'scenes' ? (
+          <ScenesPanel
+            characterId={currentCharacterId}
+            characterDisplayName={characterName}
+            characterShortName={characterName === 'Nakano Miku' ? 'Miku' : characterName.split(' ')[0] || characterName}
+            activeScene={activeScene}
+            customScenes={customSceneState.customScenes}
+            activeCustomSceneId={customSceneState.activeCustomSceneId}
+            customSceneThumbUrls={customSceneState.thumbUrls}
+            liveSceneMotionEnabled={customSceneState.liveSceneMotionEnabled}
+            isUploadingScene={customSceneState.isUploading}
+            scrimOpacity={backdropScrim}
+            adaptiveLightingEnabled={adaptiveLightingEnabled}
+            dialogueStyle={dialogueStyle}
+            dialogueFont={dialogueFont}
+            spriteUrl={spriteUrl}
+            activeVnState={activeVnState}
+            preferVnLayered={character?.render_mode === 'vn_layered' && !vnRigFailed}
+            loadVnAssetBlob={loadVnAssetBlob}
+            onSelectScene={handleSelectPresetScene}
+            onSelectCustomScene={handleSelectCustomScene}
+            onUploadCustomScene={customSceneState.uploadScene}
+            onDeleteCustomScene={customSceneState.deleteScene}
+            onToggleLiveSceneMotion={customSceneState.setLiveSceneMotionEnabled}
+            onChangeScrimOpacity={handleBackdropScrimChange}
+            onToggleAdaptiveLighting={handleAdaptiveLightingChange}
+            onChangeDialogueStyle={handleChangeDialogueStyle}
+            onChangeDialogueFont={handleChangeDialogueFont}
+            onBackToStage={() => handleSelectTab('stage')}
+          />
+        ) : activeTab === 'music' ? (
+          <MusicPanel
+            characterId={currentCharacterId}
+            characterShortName={characterName === 'Nakano Miku' ? 'Miku' : characterName.split(' ')[0] || characterName}
             connection={connection}
             activeMusic={activeMusic}
+            songbookPlaybackState={musicPlaybackState}
             onPlayMusicEntry={(song) => playMusicEntry(song, 'manual')}
             onStopMusic={() => stopMusic(260)}
             onMusicVolumeSync={setMusicVolume}
-            onOpenSettings={() => handleSelectTab('settings')}
+            bgmTracks={ambientBgm.tracks}
+            bgmActiveTrack={ambientBgm.activeTrack}
+            bgmIsPlaying={ambientBgm.isPlaying}
+            bgmIsPaused={ambientBgm.isPaused}
+            bgmIsYieldedToSongbook={ambientBgm.isYieldedToSongbook}
+            bgmIsLayeredWithSongbook={ambientBgm.isLayeredWithSongbook}
+            bgmVolume={ambientBgm.volume}
+            bgmPlayMode={ambientBgm.playMode}
+            bgmAutoResume={ambientBgm.autoResume}
+            bgmIsUploading={ambientBgm.isUploading}
+            onPlayBgmTrack={ambientBgm.playTrack}
+            onToggleBgmPause={ambientBgm.togglePause}
+            onStopBgm={ambientBgm.stop}
+            onBgmVolumeChange={ambientBgm.setVolume}
+            onBgmPlayModeChange={ambientBgm.setPlayMode}
+            onBgmAutoResumeChange={ambientBgm.setAutoResume}
+            onUploadBgmTrack={ambientBgm.uploadTrack}
+            onUpdateBgmTrack={ambientBgm.updateTrack}
+            onDeleteBgmTrack={ambientBgm.deleteTrack}
             onBackToStage={() => handleSelectTab('stage')}
           />
         ) : activeTab === 'memory' ? (

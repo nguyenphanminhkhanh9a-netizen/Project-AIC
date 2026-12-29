@@ -75,6 +75,7 @@ from app.orchestrator.visual_engine import (
     detect_explicit_pose_change_request,
 )
 from app.proactive.service import ProactiveService
+from app.storage.ambient_bgm_store import AmbientBgmStore, AmbientBgmTrack
 from app.storage.character_pack import CharacterPackLoader
 from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import DatabaseManager, ensure_db_migrated
@@ -204,6 +205,7 @@ class ConversationOrchestrator:
         recent_assistant_utterances: dict[str, tuple[str, float]] | None = None,
         self_echo_checker: Callable[[str, str | None, str | None], bool] | None = None,
         scene_store: SceneStore | None = None,
+        ambient_bgm_store: AmbientBgmStore | None = None,
         proactive_service: ProactiveService | None = None,
         action_registry: AppActionRegistry | None = None,
         session_initial_outfits: dict[str, str] | None = None,
@@ -243,6 +245,7 @@ class ConversationOrchestrator:
         )
         self._self_echo_checker = self_echo_checker
         self._scene_store = scene_store
+        self._ambient_bgm_store = ambient_bgm_store
         self._proactive_service = proactive_service
         self._action_registry = (
             action_registry if action_registry is not None else AppActionRegistry()
@@ -605,6 +608,18 @@ class ConversationOrchestrator:
                 )
                 return []
 
+        async def _load_ambient_bgm_safe() -> list[AmbientBgmTrack]:
+            if self._ambient_bgm_store is None:
+                return []
+            try:
+                return await asyncio.to_thread(self._ambient_bgm_store.list_tracks)
+            except Exception as exc:  # noqa: BLE001 - ambient bgm list load must never block chat
+                logger.warning(
+                    "Non-fatal ambient BGM load failure (%s)",
+                    type(exc).__name__,
+                )
+                return []
+
         async def _load_scene_and_proactive_safe() -> tuple[
             str,
             str | None,
@@ -612,7 +627,13 @@ class ConversationOrchestrator:
             ProactiveRuleRecord | None,
             str,
             list[ReminderRecord],
+            str | None,
+            float,
         ]:
+            from app.api.v1.ambient_bgm import (
+                AMBIENT_BGM_PREF_KEY,
+                parse_stored_ambient_bgm_pref,
+            )
             from app.api.v1.scenes import STAGE_SCENE_PREF_KEY, _parse_stored_scene_pref
 
             active_preset = "default"
@@ -621,12 +642,19 @@ class ConversationOrchestrator:
             rule_obj: ProactiveRuleRecord | None = None
             tz_name = "Asia/Ho_Chi_Minh"
             reminders_list: list[ReminderRecord] = []
+            active_bgm_id: str | None = None
+            bgm_volume = 0.35
             try:
                 async with self._db_manager.get_connection() as pro_conn:
-                    raw_pref = await AppSettingRepository(pro_conn).get(STAGE_SCENE_PREF_KEY)
+                    settings_repo = AppSettingRepository(pro_conn)
+                    raw_pref = await settings_repo.get(STAGE_SCENE_PREF_KEY)
                     active_preset, active_custom_id, live_motion, _ = _parse_stored_scene_pref(
                         raw_pref
                     )
+                    raw_bgm_pref = await settings_repo.get(AMBIENT_BGM_PREF_KEY)
+                    parsed_bgm = parse_stored_ambient_bgm_pref(raw_bgm_pref)
+                    active_bgm_id = parsed_bgm.active_track_id
+                    bgm_volume = parsed_bgm.volume
                     rule_obj = await ProactiveRuleRepository(pro_conn).get(character_id)
                     if rule_obj is not None and rule_obj.timezone:
                         tz_name = rule_obj.timezone
@@ -638,8 +666,17 @@ class ConversationOrchestrator:
                     except Exception:  # noqa: BLE001 - reminder list load must never block chat
                         reminders_list = []
             except Exception:  # noqa: BLE001 - fallback to defaults
-                return "default", None, True, None, "Asia/Ho_Chi_Minh", []
-            return active_preset, active_custom_id, live_motion, rule_obj, tz_name, reminders_list
+                return "default", None, True, None, "Asia/Ho_Chi_Minh", [], None, 0.35
+            return (
+                active_preset,
+                active_custom_id,
+                live_motion,
+                rule_obj,
+                tz_name,
+                reminders_list,
+                active_bgm_id,
+                bgm_volume,
+            )
 
         (
             (
@@ -663,6 +700,8 @@ class ConversationOrchestrator:
                 proactive_rule,
                 proactive_tz,
                 recent_reminders,
+                active_bgm_id,
+                ambient_bgm_volume,
             ),
         ) = await asyncio.gather(
             _load_memories_and_journey_safe(),
@@ -672,6 +711,7 @@ class ConversationOrchestrator:
             _load_custom_scenes_safe(),
             _load_scene_and_proactive_safe(),
         )
+        ambient_bgm_tracks = await _load_ambient_bgm_safe()
 
         active_tts_profile: ProviderProfileRecord | None = next(
             (
@@ -748,6 +788,11 @@ class ConversationOrchestrator:
             outfit_auto_sched = bool(getattr(sched, "enabled", False)) if sched is not None else False
 
         active_llm_extra = (active_llm_profile.extra_config_json or {}) if active_llm_profile else {}
+        active_bgm_entry = (
+            next((t for t in ambient_bgm_tracks if t.track_id == active_bgm_id), None)
+            if active_bgm_id
+            else None
+        )
         live_snapshot = LiveAppStateSnapshot(
             character_name=persona.display_name,
             installed_character_names=tuple(installed_names),
@@ -775,6 +820,8 @@ class ConversationOrchestrator:
             timezone_name=proactive_tz,
             music_track_count=len(songs),
             music_volume_pct=round(float(songbook_settings.music_volume) * 100),
+            ambient_bgm_title=active_bgm_entry.title if active_bgm_entry else None,
+            ambient_bgm_volume_pct=round(float(ambient_bgm_volume) * 100),
             llm_provider=active_llm_profile.provider if active_llm_profile else None,
             llm_model_id=active_llm_profile.model_id if active_llm_profile else None,
             response_mode=str(active_llm_extra.get("response_mode", "auto")),
@@ -799,6 +846,7 @@ class ConversationOrchestrator:
             initial_outfit_id=self._session_initial_outfits.get(character_id),
             timezone_name=proactive_tz,
             reminders=prompt_reminders,
+            ambient_bgm_tracks=ambient_bgm_tracks,
         )
         system_instruction = self._prompt_composer.build_system_instruction(
             persona,
@@ -1067,6 +1115,7 @@ class ConversationOrchestrator:
                         conversation_id=conversation_id,
                         turn_id=resolved_turn_id,
                         scene_store=self._scene_store,
+                        ambient_bgm_store=self._ambient_bgm_store,
                         songbook_store=self._songbook_store,
                         proactive_service=self._proactive_service,
                         memory_service=self._memory_service,

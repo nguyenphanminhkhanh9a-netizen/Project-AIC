@@ -208,7 +208,7 @@ export interface EventEnvelope<TPayload = Record<string, unknown>> {
   payload: TPayload;
 }
 
-export type DockTabId = 'stage' | 'memory' | 'character' | 'settings';
+export type DockTabId = 'stage' | 'memory' | 'character' | 'scenes' | 'music' | 'settings';
 
 export type EmotionKey =
   | 'neutral'
@@ -1014,6 +1014,52 @@ export interface UserAddressingUpdateRequest {
   has_configured?: boolean | null;
 }
 
+export type AmbientBgmKind = 'music' | 'nature';
+export type AmbientBgmPlayMode = 'loop_one' | 'sequence';
+
+export interface AmbientBgmTrack {
+  track_id: string;
+  title: string;
+  subtitle: string;
+  kind: AmbientBgmKind;
+  mime_type: string;
+  file_name: string;
+  duration_s: number | null;
+  file_size_bytes: number;
+  is_builtin: boolean;
+  created_at: string | null;
+}
+
+export interface AmbientBgmListResponse {
+  tracks: AmbientBgmTrack[];
+}
+
+export interface AmbientBgmPreference {
+  active_track_id: string | null;
+  volume: number;
+  play_mode: AmbientBgmPlayMode;
+  auto_resume: boolean;
+  has_saved_preference: boolean;
+}
+
+export interface AmbientBgmPreferenceUpdate {
+  active_track_id?: string | null;
+  volume?: number | null;
+  play_mode?: AmbientBgmPlayMode | null;
+  auto_resume?: boolean | null;
+}
+
+export interface AmbientBgmPlaybackState {
+  isPlaying: boolean;
+  isPaused: boolean;
+  isDucked: boolean;
+  isYieldedToSongbook: boolean;
+  isLayeredWithSongbook: boolean;
+  currentTimeS: number;
+  durationS: number;
+  volume: number;
+}
+
 export type AppActionEventPayload =
   | {
       action: 'scene.switch';
@@ -1031,6 +1077,20 @@ export type AppActionEventPayload =
   | {
       action: 'music.volume';
       character_id: string;
+      volume: number;
+    }
+  | {
+      action: 'bgm.set';
+      track_id: string;
+      title: string;
+      kind: AmbientBgmKind;
+      audio_url: string;
+    }
+  | {
+      action: 'bgm.stop';
+    }
+  | {
+      action: 'bgm.volume';
       volume: number;
     }
   | {

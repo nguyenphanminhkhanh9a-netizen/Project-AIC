@@ -1,5 +1,10 @@
 import type {
   ActiveCharacterResponse,
+  AmbientBgmKind,
+  AmbientBgmListResponse,
+  AmbientBgmPreference,
+  AmbientBgmPreferenceUpdate,
+  AmbientBgmTrack,
   CharacterJournalResponse,
   CharactersListResponse,
   CharacterSummary,
@@ -1379,6 +1384,121 @@ export class SidecarApiClient {
       throw await this.buildApiError(res, 'Không thể lưu cấu hình hình nền');
     }
     return (await res.json()) as ScenePreferenceResponse;
+  }
+
+  async listAmbientBgmTracks(): Promise<AmbientBgmTrack[]> {
+    const res = await fetch(`${this.baseUrl}/api/v1/ambient-bgm`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải danh sách nhạc nền');
+    }
+    const data = (await res.json()) as AmbientBgmListResponse;
+    return Array.isArray(data.tracks) ? data.tracks : [];
+  }
+
+  async getAmbientBgmPreference(): Promise<AmbientBgmPreference> {
+    const res = await fetch(`${this.baseUrl}/api/v1/ambient-bgm/preference`, {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể đọc cấu hình nhạc nền');
+    }
+    return (await res.json()) as AmbientBgmPreference;
+  }
+
+  async updateAmbientBgmPreference(
+    patch: AmbientBgmPreferenceUpdate,
+  ): Promise<AmbientBgmPreference> {
+    const res = await fetch(`${this.baseUrl}/api/v1/ambient-bgm/preference`, {
+      method: 'PUT',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể lưu cấu hình nhạc nền');
+    }
+    return (await res.json()) as AmbientBgmPreference;
+  }
+
+  async uploadAmbientBgmTrack(
+    file: File,
+    options?: {
+      title?: string;
+      kind?: AmbientBgmKind;
+      durationS?: number | null;
+    },
+  ): Promise<AmbientBgmTrack> {
+    const form = new FormData();
+    form.append('file', file);
+    if (options?.title?.trim()) {
+      form.append('title', options.title.trim());
+    }
+    if (options?.kind) {
+      form.append('kind', options.kind);
+    }
+    if (options?.durationS != null && Number.isFinite(options.durationS) && options.durationS > 0) {
+      form.append('duration_s', String(options.durationS));
+    }
+    const res = await fetch(`${this.baseUrl}/api/v1/ambient-bgm/upload`, {
+      method: 'POST',
+      headers: this.authHeaders(),
+      body: form,
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể thêm nhạc nền mới');
+    }
+    return (await res.json()) as AmbientBgmTrack;
+  }
+
+  async updateAmbientBgmTrack(
+    trackId: string,
+    patch: { title?: string; kind?: AmbientBgmKind },
+  ): Promise<AmbientBgmTrack> {
+    const encodedId = encodeURIComponent(trackId);
+    const res = await fetch(`${this.baseUrl}/api/v1/ambient-bgm/${encodedId}`, {
+      method: 'PATCH',
+      headers: {
+        ...this.authHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể cập nhật nhạc nền');
+    }
+    return (await res.json()) as AmbientBgmTrack;
+  }
+
+  async deleteAmbientBgmTrack(trackId: string): Promise<void> {
+    const encodedId = encodeURIComponent(trackId);
+    const res = await fetch(`${this.baseUrl}/api/v1/ambient-bgm/${encodedId}`, {
+      method: 'DELETE',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể xoá nhạc nền');
+    }
+  }
+
+  getAmbientBgmAudioUrl(trackId: string): string {
+    return `${this.baseUrl}/api/v1/ambient-bgm/${encodeURIComponent(trackId)}/audio`;
+  }
+
+  async fetchAmbientBgmAudioBlob(trackId: string): Promise<Blob> {
+    const res = await fetch(this.getAmbientBgmAudioUrl(trackId), {
+      method: 'GET',
+      headers: this.authHeaders(),
+    });
+    if (!res.ok) {
+      throw await this.buildApiError(res, 'Không thể tải tệp âm thanh nhạc nền');
+    }
+    return res.blob();
   }
 
   async getUserAddressing(): Promise<UserAddressingProfile> {

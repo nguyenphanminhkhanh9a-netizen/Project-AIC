@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from app.api.v1.ambient_bgm import router as ambient_bgm_router
 from app.api.v1.audio import router as audio_router
 from app.api.v1.characters import router as characters_router
 from app.api.v1.config import router as config_router
@@ -27,6 +28,7 @@ api_v1_router.include_router(proactive_router, prefix="/proactive", tags=["proac
 api_v1_router.include_router(profile_router, prefix="/profile", tags=["profile"])
 api_v1_router.include_router(providers_router, prefix="/providers", tags=["providers"])
 api_v1_router.include_router(scenes_router, prefix="/scenes", tags=["scenes"])
+api_v1_router.include_router(ambient_bgm_router, prefix="/ambient-bgm", tags=["ambient-bgm"])
 api_v1_router.include_router(audio_router, prefix="/audio", tags=["audio"])
 api_v1_router.include_router(ws_router, prefix="/ws", tags=["websocket"])
 api_v1_router.include_router(voice_stream_router, prefix="/ws", tags=["websocket"])

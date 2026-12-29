@@ -567,6 +567,7 @@ class GeminiLLMProvider:
                                 "scene_id": {"type": "STRING", "nullable": True},
                                 "outfit_id": {"type": "STRING", "nullable": True},
                                 "song_id": {"type": "STRING", "nullable": True},
+                                "track_id": {"type": "STRING", "nullable": True},
                                 "trigger": {
                                     "type": "STRING",
                                     "enum": ["user_request", "comfort_accepted"],

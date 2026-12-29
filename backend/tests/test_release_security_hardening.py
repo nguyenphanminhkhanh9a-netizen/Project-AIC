@@ -62,6 +62,7 @@ _PATH_PARAM_REPLACEMENTS: dict[str, str] = {
     "{audio_id}": "release-probe-audio",
     "{song_id}": "release-probe-song",
     "{scene_id}": "release-probe-scene",
+    "{track_id}": "builtin_rain_lofi_pad",
 }
 
 _SENSITIVE_RESPONSE_KEYS = frozenset(
@@ -82,6 +83,7 @@ _BINARY_SUFFIXES = frozenset(
         ".dll",
         ".mp4",
         ".webm",
+        ".ogg",
     }
 )
 
@@ -167,7 +169,7 @@ class TestReleaseApiAndWebSocketAuth:
 
     def test_route_inventory_and_dependency_coverage(self) -> None:
         openapi_paths = app.openapi()["paths"]
-        assert len(openapi_paths) == 60
+        assert len(openapi_paths) == 65
         assert "/api/v1/health" in openapi_paths
 
         included_routers = [r for r in app.routes if isinstance(r, _IncludedRouter)]
@@ -181,7 +183,7 @@ class TestReleaseApiAndWebSocketAuth:
             ctx for ctx in all_contexts if not ctx.methods and ctx.dependant is None
         ]
 
-        assert len(http_contexts) == 74
+        assert len(http_contexts) == 81
         assert len(ws_contexts) == 2
         ws_paths: set[str] = set()
         for ws_ctx in ws_contexts:
@@ -249,7 +251,7 @@ class TestReleaseApiAndWebSocketAuth:
                     assert invalid_resp.json()["detail"]["error"] == "invalid_session_token"
                     checked_count += 1
 
-        assert checked_count == 73
+        assert checked_count == 80
 
     def test_public_health_endpoint_returns_200_without_auth_and_leaks_no_secrets(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

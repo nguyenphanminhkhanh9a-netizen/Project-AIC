@@ -2057,6 +2057,282 @@
   cursor: pointer;
 }
 
+/* ---------- 5. Balanced Characters & Scenes Panels (PR #107) ---------- */
+.characters-panel--balanced .char-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  gap: 32px;
+  align-items: start;
+}
+
+.scenes-panel--balanced .bh-scenes-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr);
+  gap: 24px;
+  align-items: start;
+  margin-bottom: 28px;
+}
+
+.bh-scenes-hero-right {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.scenes-panel--balanced .bh-preview-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 260px;
+  overflow: hidden;
+}
+
+.bh-scene-preview-scrim {
+  position: absolute;
+  inset: 0;
+  background: #04070e;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.bh-scene-preview-tag {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 13, 24, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.scenes-panel--balanced .bh-scene-preview-top-right {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scenes-panel--balanced .bh-scene-preview-top-right .bh-preview-sync-pill {
+  position: static;
+  top: auto;
+  right: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.scenes-panel--balanced .bh-scene-preview-char-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(8, 13, 24, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 400;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.bh-scene-preview-char-btn:hover {
+  background: rgba(18, 28, 46, 0.86);
+  border-color: var(--bh-line-bright);
+}
+
+.bh-scene-preview-wide-vn,
+.bh-scene-preview-wide-sprite {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  max-height: 92%;
+  max-width: 100%;
+  object-fit: contain;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.bh-scene-preview-sub {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.bh-scene-preview-sub-pill {
+  display: inline-block;
+  max-width: 92%;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(8, 13, 24, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.bh-scene-preview-glass {
+  width: min(92%, 480px);
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(8, 13, 24, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--text-primary);
+}
+
+.bh-scene-preview-glass-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.bh-scene-preview-glass-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.bh-scene-preview-stream {
+  width: min(92%, 460px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bh-scene-preview-stream-user {
+  align-self: flex-end;
+  padding: 5px 10px;
+  border-radius: 10px 10px 2px 10px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.bh-scene-preview-stream-miku {
+  align-self: flex-start;
+  padding: 7px 12px;
+  border-radius: 10px 10px 10px 2px;
+  background: rgba(8, 13, 24, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.bh-scene-ctrl-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--bh-line);
+}
+
+.bh-scene-ctrl-block:last-child {
+  border-bottom: 0;
+}
+
+.bh-scene-ctrl-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scenes-panel--balanced .bh-lighting-seg {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.scenes-panel--balanced .bh-lighting-seg--3col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.scenes-panel--balanced .bh-lighting-seg--2x2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.scenes-panel--balanced .bh-lighting-seg-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--bh-line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.scenes-panel--balanced .bh-lighting-seg-btn:hover {
+  border-color: var(--bh-line-strong);
+  color: var(--text-primary);
+}
+
+.scenes-panel--balanced .bh-lighting-seg-btn.is-active {
+  background: var(--bh-active-bg);
+  border-color: var(--bh-line-bright);
+  color: var(--text-primary);
+}
+
+.bh-scenes-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 1160px) {
+  .characters-panel--balanced .char-grid,
+  .scenes-panel--balanced .bh-scenes-hero {
+    grid-template-columns: 1fr;
+  }
+
+  .bh-scenes-gallery-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .bh-scenes-gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* ---------- 4. Responsive Safety ---------- */
 @media (max-width: 1320px) {
   .bh-preview-frame.is-rail-open {

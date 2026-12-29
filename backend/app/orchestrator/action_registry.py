@@ -20,6 +20,12 @@ from app.domain.songbook import MusicAction, SongbookSettingsUpdate
 from app.memory.sensitivity_filter import SensitivityFilter, SensitivityViolationError
 from app.memory.service import MemoryService
 from app.proactive.service import ProactiveService
+from app.storage.ambient_bgm_store import (
+    AmbientBgmNotFoundError,
+    AmbientBgmStore,
+    AmbientBgmTrack,
+    AmbientBgmValidationError,
+)
 from app.storage.database import DatabaseManager, ensure_db_migrated
 from app.storage.repositories import AppSettingRepository, ReminderRecord
 from app.storage.scene_store import (
@@ -159,6 +165,8 @@ class LiveAppStateSnapshot:
     timezone_name: str = "Asia/Ho_Chi_Minh"
     music_track_count: int = 0
     music_volume_pct: int = 35
+    ambient_bgm_title: str | None = None
+    ambient_bgm_volume_pct: int = 35
     llm_provider: str | None = None
     llm_model_id: str | None = None
     response_mode: str = "auto"
@@ -174,6 +182,7 @@ class ActionExecutionContext:
     conversation_id: str
     turn_id: str
     scene_store: SceneStore | None = None
+    ambient_bgm_store: AmbientBgmStore | None = None
     songbook_store: SongbookStore | None = None
     proactive_service: ProactiveService | None = None
     memory_service: MemoryService | None = None
@@ -219,6 +228,9 @@ class AppActionRegistry:
             self.register("scene.switch", self._handle_scene_switch)
             self.register("outfit.switch", self._handle_outfit_switch)
             self.register("music.volume", self._handle_music_volume)
+            self.register("bgm.set", self._handle_bgm_set)
+            self.register("bgm.stop", self._handle_bgm_stop)
+            self.register("bgm.volume", self._handle_bgm_volume)
             self.register("profile.update_addressing", self._handle_update_addressing)
             self.register("reminder.create", self._handle_create_reminder)
             self.register("reminder.update", self._handle_update_reminder)
@@ -278,6 +290,12 @@ class AppActionRegistry:
         resp_mode = _clean_prompt_label(snapshot.response_mode, max_len=20) or "auto"
         tts_on = "ON" if snapshot.tts_enabled else "OFF"
         vol_pct = max(0, min(100, int(snapshot.music_volume_pct)))
+        bgm_part = ""
+        if snapshot.ambient_bgm_title:
+            safe_bgm = _clean_prompt_label(snapshot.ambient_bgm_title, max_len=48)
+            if safe_bgm:
+                bgm_vol = max(0, min(100, int(snapshot.ambient_bgm_volume_pct)))
+                bgm_part = f', bgm="{safe_bgm}" (vol {bgm_vol}%)'
 
         return [
             (
@@ -296,7 +314,7 @@ class AppActionRegistry:
                 f"bedtime={bed_on} ({bed_t}), idle={inact_on} ({int(snapshot.inactivity_minutes)}m)."
             ),
             (
-                f"Music/AI: {int(snapshot.music_track_count)} tracks (vol {vol_pct}%), "
+                f"Music/AI: {int(snapshot.music_track_count)} tracks (vol {vol_pct}%){bgm_part}, "
                 f"ai={llm_part} ({resp_mode}), tts={tts_on}."
             ),
         ]
@@ -340,6 +358,7 @@ class AppActionRegistry:
         timezone_name: str = "Asia/Ho_Chi_Minh",
         now_utc: datetime | None = None,
         reminders: Sequence[ReminderRecord] = (),
+        ambient_bgm_tracks: Sequence[AmbientBgmTrack] = (),
     ) -> list[str]:
         """Build safe ground-truth action directives for `PromptComposer`."""
         scene_items = [
@@ -396,6 +415,18 @@ class AppActionRegistry:
             lines.append(outfit_rule)
 
         lines.append('`music.volume`: {"type":"music.volume","params":{"volume":0.6}} (0.0-1.0).')
+        if ambient_bgm_tracks:
+            bgm_items = [
+                f"{t.track_id} ({_clean_prompt_label(t.title, max_len=36) or t.track_id},{t.kind})"
+                for t in list(ambient_bgm_tracks)[:16]
+            ]
+            lines.append(
+                f'`bgm.set` ambient background tracks (ids: {", ".join(bgm_items)}): '
+                '{"type":"bgm.set","params":{"track_id":"<id>"}}. '
+                "Use for ambient/background/rain/nature audio; use `music.play` for user Songbook songs."
+            )
+            lines.append('`bgm.stop`: {"type":"bgm.stop","params":{}}.')
+            lines.append('`bgm.volume`: {"type":"bgm.volume","params":{"volume":0.35}} (0.0-1.0).')
         lines.append(
             '`profile.update_addressing`: Format: {"type":"profile.update_addressing","params":{"user_name":"Minh","user_pronoun":"anh","assistant_pronoun":"em"}}. Always split pronoun and proper name cleanly (explicit requests only).'
         )
@@ -620,6 +651,110 @@ class AppActionRegistry:
         return {
             "action": "music.volume",
             "character_id": ctx.character_id,
+            "volume": vol,
+        }
+
+    async def _handle_bgm_set(
+        self,
+        action: AppAction,
+        ctx: ActionExecutionContext,
+        summary: ActionExecutionSummary,
+    ) -> dict[str, Any] | None:
+        from app.api.v1.ambient_bgm import AMBIENT_BGM_PREF_KEY, parse_stored_ambient_bgm_pref
+
+        _ = summary
+        if ctx.ambient_bgm_store is None:
+            return None
+        track_id = str(action.params.get("track_id", "")).strip()
+        if not track_id:
+            return None
+        try:
+            entry, _ = await asyncio.to_thread(ctx.ambient_bgm_store.resolve_audio_path, track_id)
+        except (AmbientBgmNotFoundError, AmbientBgmValidationError):
+            return None
+
+        async with ctx.db_manager.get_connection() as conn:
+            await ensure_db_migrated(ctx.db_manager, conn)
+            repo = AppSettingRepository(conn)
+            current = parse_stored_ambient_bgm_pref(await repo.get(AMBIENT_BGM_PREF_KEY))
+            await repo.set(
+                AMBIENT_BGM_PREF_KEY,
+                json.dumps(
+                    {
+                        "active_track_id": entry.track_id,
+                        "volume": current.volume,
+                        "play_mode": current.play_mode,
+                        "auto_resume": current.auto_resume,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        return {
+            "action": "bgm.set",
+            "track_id": entry.track_id,
+            "title": entry.title,
+            "kind": entry.kind,
+            "audio_url": f"/api/v1/ambient-bgm/{entry.track_id}/audio",
+        }
+
+    async def _handle_bgm_stop(
+        self,
+        action: AppAction,
+        ctx: ActionExecutionContext,
+        summary: ActionExecutionSummary,
+    ) -> dict[str, Any] | None:
+        from app.api.v1.ambient_bgm import AMBIENT_BGM_PREF_KEY, parse_stored_ambient_bgm_pref
+
+        _ = action, summary
+        async with ctx.db_manager.get_connection() as conn:
+            await ensure_db_migrated(ctx.db_manager, conn)
+            repo = AppSettingRepository(conn)
+            current = parse_stored_ambient_bgm_pref(await repo.get(AMBIENT_BGM_PREF_KEY))
+            await repo.set(
+                AMBIENT_BGM_PREF_KEY,
+                json.dumps(
+                    {
+                        "active_track_id": None,
+                        "volume": current.volume,
+                        "play_mode": current.play_mode,
+                        "auto_resume": current.auto_resume,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        return {"action": "bgm.stop"}
+
+    async def _handle_bgm_volume(
+        self,
+        action: AppAction,
+        ctx: ActionExecutionContext,
+        summary: ActionExecutionSummary,
+    ) -> dict[str, Any] | None:
+        from app.api.v1.ambient_bgm import AMBIENT_BGM_PREF_KEY, parse_stored_ambient_bgm_pref
+
+        _ = summary
+        raw_vol = action.params.get("volume")
+        if isinstance(raw_vol, bool) or not isinstance(raw_vol, (int, float)):
+            return None
+        vol = round(max(0.0, min(1.0, float(raw_vol))), 2)
+        async with ctx.db_manager.get_connection() as conn:
+            await ensure_db_migrated(ctx.db_manager, conn)
+            repo = AppSettingRepository(conn)
+            current = parse_stored_ambient_bgm_pref(await repo.get(AMBIENT_BGM_PREF_KEY))
+            await repo.set(
+                AMBIENT_BGM_PREF_KEY,
+                json.dumps(
+                    {
+                        "active_track_id": current.active_track_id,
+                        "volume": vol,
+                        "play_mode": current.play_mode,
+                        "auto_resume": current.auto_resume,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        return {
+            "action": "bgm.volume",
             "volume": vol,
         }
 

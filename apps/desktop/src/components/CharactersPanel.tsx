@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { resolveCharacterShortKanji, resolveCharacterShortName } from '../lib/characterDisplay';
 import type {
   ActiveMusicState,
@@ -16,7 +16,6 @@ import type {
 } from '../lib/types';
 import { FloatingToastBanner } from './FloatingToast';
 import { IconArrowLeft } from './Icons';
-import { SongbookSection } from './SongbookSection';
 import { VnLivePreviewCard } from './VnLivePreviewCard';
 import { VnModPackSection } from './VnModPackSection';
 
@@ -115,12 +114,6 @@ const EMOTION_LABELS_PREVIEW: Record<string, string> = {
   angry: 'Tức giận',
 };
 
-const SCENE_OPTIONS: Array<{ id: ScenePresetId; label: string }> = [
-  { id: 'default', label: 'Giờ xanh' },
-  { id: 'cozy_study', label: 'Sương mù' },
-  { id: 'sunset_warm', label: 'Hoàng hôn' },
-];
-
 function isVariantAsset(asset: CharacterAssetSummary): boolean {
   return asset.tags.includes('variant') || /_v\d+$/.test(asset.asset_id);
 }
@@ -146,17 +139,9 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   customScenes = [],
   activeCustomSceneId = null,
   customSceneThumbUrls = {},
-  liveSceneMotionEnabled = true,
-  isUploadingScene = false,
-  scrollToScenesNonce = 0,
   onnxVoicePackStatus,
   onSelectEmotion,
   onSwitchCharacter,
-  onSelectScene,
-  onSelectCustomScene,
-  onUploadCustomScene,
-  onDeleteCustomScene,
-  onToggleLiveSceneMotion,
   onLoadThumbnail,
   characterAvatarUrls,
   onUploadAvatar,
@@ -170,11 +155,6 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   mouthLevel = 0,
   loadVnAssetBlob,
   onCycleVnVariant,
-  connection = null,
-  activeMusic = null,
-  onPlayMusicEntry,
-  onStopMusic,
-  onMusicVolumeSync,
   onOpenSettings,
   onBackToStage,
 }) => {
@@ -195,8 +175,6 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
   const [avatarBusyCharId, setAvatarBusyCharId] = useState<string | null>(null);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
   const avatarTargetCharIdRef = useRef<string | null>(null);
-  const sceneFileInputRef = useRef<HTMLInputElement | null>(null);
-  const scenesSectionRef = useRef<HTMLElement | null>(null);
 
   const handleAvatarFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -240,12 +218,6 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     }
   };
 
-  useEffect(() => {
-    if (scrollToScenesNonce > 0) {
-      scenesSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-    }
-  }, [scrollToScenesNonce]);
-
   const activeCustomSceneEntry = useMemo(
     () =>
       activeCustomSceneId
@@ -257,70 +229,10 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
     ? (customSceneThumbUrls[activeCustomSceneEntry.scene_id] ?? null)
     : null;
 
-  const handleSceneFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file || !onUploadCustomScene) {
-      return;
-    }
-    try {
-      setErrorMessage(null);
-      const created = await onUploadCustomScene(file);
-      setStatusToast({
-        variant: 'success',
-        title: 'Đã thêm hình nền mới.',
-        subtitle: created.title,
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message.trim()
-          ? err.message
-          : 'Không thể thêm hình nền này. Vui lòng thử tệp khác.';
-      setErrorMessage(msg);
-    }
-  };
-
-  const handleDeleteSceneClick = async (entry: CustomSceneEntry) => {
-    if (!onDeleteCustomScene) {
-      return;
-    }
-    try {
-      setErrorMessage(null);
-      await onDeleteCustomScene(entry.scene_id);
-      setStatusToast({
-        variant: 'info',
-        title: 'Đã xoá hình nền.',
-        subtitle: entry.title,
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message.trim()
-          ? err.message
-          : 'Không thể xoá hình nền này.';
-      setErrorMessage(msg);
-    }
-  };
-
   useEffect(() => {
     setStatusToast(null);
     setErrorMessage(null);
   }, [character?.character_id]);
-
-  const handleSongbookNotify = useCallback(
-    (notice: { variant: 'info' | 'success' | 'error'; title: string; subtitle?: string }) => {
-      if (notice.variant === 'error') {
-        setErrorMessage(notice.subtitle ?? notice.title);
-      } else {
-        setErrorMessage(null);
-        setStatusToast({
-          variant: notice.variant,
-          title: notice.title,
-          subtitle: notice.subtitle,
-        });
-      }
-    },
-    [],
-  );
 
   const dynamicEmotionList = useMemo(() => {
     const seen = new Set<string>(EMOTION_SLOTS);
@@ -409,14 +321,14 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
 
   return (
     <section
-      className="dock-panel-overlay characters-panel"
+      className="dock-panel-overlay characters-panel characters-panel--balanced"
       aria-label="Hồ sơ nhân vật"
     >
       <header className="bh-page-head">
         <div className="bh-page-head-copy">
           <h2 className="bh-page-title">Nhân vật</h2>
           <p className="bh-page-sub">
-            Chọn người đồng hành, thử biểu cảm, đổi trang phục, khung cảnh và hộp nhạc.
+            Chọn người đồng hành, đổi trang phục và thử biểu cảm trực tiếp cho {currentShortName}.
           </p>
         </div>
         <div className="bh-page-head-actions">
@@ -565,6 +477,47 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
           </section>
 
           {character ? (
+            <VnModPackSection
+              character={character}
+              onConfigureVnPackPath={onConfigureVnPackPath}
+              onImportVnPackArchive={onImportVnPackArchive}
+              onSelectVnOutfit={onSelectVnOutfit}
+              onNotify={(notice) => {
+                if (notice.variant === 'error') {
+                  setErrorMessage(notice.subtitle ?? notice.title);
+                } else {
+                  setErrorMessage(null);
+                  setStatusToast({
+                    variant: 'success',
+                    title: notice.title,
+                    subtitle: notice.subtitle,
+                  });
+                }
+              }}
+            />
+          ) : (
+            <p className="mem-muted-copy">Đang tải dữ liệu gói nhân vật từ Backend sidecar…</p>
+          )}
+        </div>
+
+        <div className="char-right-col">
+          <VnLivePreviewCard
+            character={character}
+            activeEmotion={activeEmotion}
+            emotionLabel={EMOTION_LABELS_PREVIEW[activeEmotion] ?? activeEmotion}
+            activeScene={activeScene}
+            activeCustomScene={activeCustomSceneEntry}
+            customSceneThumbUrl={activeCustomSceneThumbUrl}
+            activeVnState={activeVnState}
+            spriteUrl={spriteUrl}
+            isSpeaking={isSpeaking}
+            mouthLevel={mouthLevel}
+            loadVnAssetBlob={loadVnAssetBlob}
+            onCycleVnVariant={onCycleVnVariant}
+            onBackToStage={onBackToStage}
+          />
+
+          {character && (
             <section className="bh-char-section" aria-label="Thử biểu cảm">
               <h3 className="bh-section-heading">
                 <span className="bh-section-heading-text">Thử biểu cảm</span>
@@ -593,185 +546,7 @@ export const CharactersPanel: React.FC<CharactersPanelProps> = ({
                 })}
               </div>
             </section>
-          ) : (
-            <p className="mem-muted-copy">Đang tải dữ liệu gói nhân vật từ Backend sidecar…</p>
           )}
-
-          {character && onSelectScene && (
-            <section
-              ref={scenesSectionRef}
-              id="bh-scenes-section"
-              className="bh-char-section"
-              aria-label="Khung cảnh nền"
-            >
-              <h3 className="bh-section-heading">
-                <span className="bh-section-heading-text">Khung cảnh nền</span>
-                <span className="bh-section-heading-line" aria-hidden="true" />
-              </h3>
-
-              <div className="bh-scene-swatches">
-                {SCENE_OPTIONS.map((sceneOpt) => {
-                  const isActiveScene = !activeCustomSceneId && activeScene === sceneOpt.id;
-                  return (
-                    <button
-                      key={sceneOpt.id}
-                      type="button"
-                      className={`bh-scene-card stage-scene--${sceneOpt.id} ${
-                        isActiveScene ? 'is-active' : ''
-                      }`}
-                      aria-pressed={isActiveScene}
-                      onClick={() => onSelectScene(sceneOpt.id)}
-                    >
-                      <span className="bh-scene-card-label">{sceneOpt.label}</span>
-                    </button>
-                  );
-                })}
-
-                {customScenes.map((entry) => {
-                  const isActiveCustom = activeCustomSceneId === entry.scene_id;
-                  const thumbUrl = customSceneThumbUrls[entry.scene_id] ?? null;
-                  return (
-                    <div key={entry.scene_id} className="bh-scene-card-wrap">
-                      <button
-                        type="button"
-                        className={`bh-scene-card bh-scene-card--custom ${
-                          isActiveCustom ? 'is-active' : ''
-                        }`}
-                        aria-pressed={isActiveCustom}
-                        onClick={() => onSelectCustomScene?.(entry.scene_id)}
-                      >
-                        {thumbUrl && (
-                          <img
-                            className="bh-scene-card-img"
-                            src={thumbUrl}
-                            alt=""
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="bh-scene-card-scrim" aria-hidden="true" />
-                        {entry.kind === 'video' && (
-                          <span className="bh-scene-video-badge">ĐỘNG</span>
-                        )}
-                        <span className="bh-scene-card-label">{entry.title}</span>
-                      </button>
-                      {onDeleteCustomScene && !entry.is_builtin && (
-                        <button
-                          type="button"
-                          className="bh-scene-delete-btn"
-                          aria-label={`Xoá hình nền ${entry.title}`}
-                          title={`Xoá ${entry.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleDeleteSceneClick(entry);
-                          }}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {onUploadCustomScene && (
-                  <>
-                    <button
-                      type="button"
-                      className="bh-scene-card bh-scene-add-card"
-                      disabled={isUploadingScene}
-                      onClick={() => sceneFileInputRef.current?.click()}
-                    >
-                      <span className="bh-scene-add-plus" aria-hidden="true">+</span>
-                      <span className="bh-scene-add-title">
-                        {isUploadingScene ? 'Đang thêm hình nền…' : 'Thêm hình nền'}
-                      </span>
-                      <span className="bh-scene-add-sub">Ảnh · Video MP4/WebM</span>
-                    </button>
-                    <input
-                      ref={sceneFileInputRef}
-                      type="file"
-                      accept=".png,.jpg,.jpeg,.webp,.mp4,.webm,image/png,image/jpeg,image/webp,video/mp4,video/webm"
-                      hidden
-                      aria-label="Chọn tệp hình nền"
-                      onChange={(e) => {
-                        void handleSceneFileChange(e);
-                      }}
-                    />
-                  </>
-                )}
-              </div>
-
-              {onToggleLiveSceneMotion && (
-                <div className="bh-scene-motion-row">
-                  <div className="bh-scene-motion-copy">
-                    <span className="bh-scene-motion-title">Phát hình nền động</span>
-                    <span className="bh-scene-motion-sub">
-                      Tắt để đứng yên khung hình như ảnh tĩnh, giúp nhẹ máy hơn
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={liveSceneMotionEnabled}
-                    aria-label="Phát hình nền động"
-                    className={`bh-switch-btn ${liveSceneMotionEnabled ? 'is-on' : ''}`}
-                    onClick={() => onToggleLiveSceneMotion(!liveSceneMotionEnabled)}
-                  >
-                    <span className="bh-switch-thumb" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
-        </div>
-
-        <div className="char-right-col">
-          <VnLivePreviewCard
-            character={character}
-            activeEmotion={activeEmotion}
-            emotionLabel={EMOTION_LABELS_PREVIEW[activeEmotion] ?? activeEmotion}
-            activeScene={activeScene}
-            activeCustomScene={activeCustomSceneEntry}
-            customSceneThumbUrl={activeCustomSceneThumbUrl}
-            activeVnState={activeVnState}
-            spriteUrl={spriteUrl}
-            isSpeaking={isSpeaking}
-            mouthLevel={mouthLevel}
-            loadVnAssetBlob={loadVnAssetBlob}
-            onCycleVnVariant={onCycleVnVariant}
-            onBackToStage={onBackToStage}
-          />
-
-          {character && (
-            <VnModPackSection
-              character={character}
-              onConfigureVnPackPath={onConfigureVnPackPath}
-              onImportVnPackArchive={onImportVnPackArchive}
-              onSelectVnOutfit={onSelectVnOutfit}
-              onNotify={(notice) => {
-                if (notice.variant === 'error') {
-                  setErrorMessage(notice.subtitle ?? notice.title);
-                } else {
-                  setErrorMessage(null);
-                  setStatusToast({
-                    variant: 'success',
-                    title: notice.title,
-                    subtitle: notice.subtitle,
-                  });
-                }
-              }}
-            />
-          )}
-
-          <SongbookSection
-            characterId={currentCharacterId}
-            characterShortName={currentShortName}
-            connection={connection}
-            activeMusic={activeMusic}
-            onPlayMusicEntry={onPlayMusicEntry}
-            onStopMusic={onStopMusic}
-            onMusicVolumeSync={onMusicVolumeSync}
-            onNotify={handleSongbookNotify}
-          />
         </div>
       </div>
     </section>

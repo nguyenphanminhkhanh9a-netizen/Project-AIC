@@ -36,6 +36,7 @@ from app.providers.onnx_sbv2_tts import (
     inspect_onnx_voice_pack,
     is_japanese_phonemizer_installed,
 )
+from app.storage.ambient_bgm_store import AmbientBgmStore
 from app.storage.custom_asset_store import CustomAssetStore
 from app.storage.database import db_manager
 from app.storage.migrations import run_migrations
@@ -241,6 +242,7 @@ def create_app() -> FastAPI:
     application.state.audio_store = EphemeralAudioStore()
     application.state.background_tasks = set()
     application.state.scene_store = SceneStore()
+    application.state.ambient_bgm_store = AmbientBgmStore()
     application.state.auto_warmup_onnx_on_boot = True
     application.state.onnx_warmup_task = None
     application.state.onnx_tts_cache = {}

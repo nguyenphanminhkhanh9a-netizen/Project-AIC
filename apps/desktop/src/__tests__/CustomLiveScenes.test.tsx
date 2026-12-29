@@ -3,9 +3,9 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BlueHourRightPanel } from '../components/BlueHourRightPanel';
-import { CharactersPanel } from '../components/CharactersPanel';
 import { CompanionStage } from '../components/CompanionStage';
 import { FloatingLeftDock } from '../components/FloatingLeftDock';
+import { ScenesPanel } from '../components/ScenesPanel';
 import { ACTIVE_CUSTOM_SCENE_KEY, ACTIVE_SCENE_PRESET_KEY, useCustomScenes } from '../hooks/useCustomScenes';
 import { useSidecarSession } from '../hooks/useSidecarSession';
 import * as tauriBridge from '../lib/tauriBridge';
@@ -111,7 +111,7 @@ describe('PR #87 Custom Static & Live Scenes', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders custom scenes, video badge, upload tile, live preview bg, and delete fallback in CharactersPanel', async () => {
+  it('renders custom scenes, video badge, upload tile, live preview bg, and delete fallback in ScenesPanel', async () => {
     const user = userEvent.setup();
     const onSelectScene = vi.fn();
     const onSelectCustomScene = vi.fn();
@@ -120,21 +120,28 @@ describe('PR #87 Custom Static & Live Scenes', () => {
     const onToggleLiveSceneMotion = vi.fn();
 
     render(
-      <CharactersPanel
-        character={MOCK_CHARACTER}
-        activeEmotion="neutral"
+      <ScenesPanel
+        characterId={MOCK_CHARACTER.character_id}
+        characterDisplayName={MOCK_CHARACTER.display_name}
+        characterShortName="Miku"
         activeScene="default"
         customScenes={[VIDEO_SCENE]}
         activeCustomSceneId={VIDEO_SCENE.scene_id}
         customSceneThumbUrls={{ [VIDEO_SCENE.scene_id]: 'blob:thumb-video' }}
         liveSceneMotionEnabled={true}
-        onnxVoicePackStatus="unconfigured"
+        scrimOpacity={0.1}
+        adaptiveLightingEnabled={true}
+        dialogueStyle="capsule_pill"
+        dialogueFont="be_vietnam"
         onSelectScene={onSelectScene}
         onSelectCustomScene={onSelectCustomScene}
         onUploadCustomScene={onUploadCustomScene}
         onDeleteCustomScene={onDeleteCustomScene}
         onToggleLiveSceneMotion={onToggleLiveSceneMotion}
-        onOpenSettings={vi.fn()}
+        onChangeScrimOpacity={vi.fn()}
+        onToggleAdaptiveLighting={vi.fn()}
+        onChangeDialogueStyle={vi.fn()}
+        onChangeDialogueFont={vi.fn()}
         onBackToStage={vi.fn()}
       />,
     );
@@ -151,7 +158,7 @@ describe('PR #87 Custom Static & Live Scenes', () => {
     expect(document.querySelector('.bh-preview-custom-bg')).toHaveAttribute('src', 'blob:thumb-video');
 
     // Toggle live motion switch
-    const motionSwitch = within(section).getByRole('switch', { name: 'Phát hình nền động' });
+    const motionSwitch = screen.getByRole('switch', { name: 'Phát hình nền động' });
     expect(motionSwitch).toHaveAttribute('aria-checked', 'true');
     await user.click(motionSwitch);
     expect(onToggleLiveSceneMotion).toHaveBeenCalledWith(false);
@@ -421,9 +428,10 @@ describe('PR #87 Custom Static & Live Scenes', () => {
     };
 
     render(
-      <CharactersPanel
-        character={MOCK_CHARACTER}
-        activeEmotion="neutral"
+      <ScenesPanel
+        characterId={MOCK_CHARACTER.character_id}
+        characterDisplayName={MOCK_CHARACTER.display_name}
+        characterShortName="Miku"
         activeScene="default"
         customScenes={[BUILTIN_SCENE, USER_SCENE]}
         activeCustomSceneId={BUILTIN_SCENE.scene_id}
@@ -432,11 +440,19 @@ describe('PR #87 Custom Static & Live Scenes', () => {
           [USER_SCENE.scene_id]: 'blob:thumb-user',
         }}
         liveSceneMotionEnabled={true}
-        onnxVoicePackStatus="unconfigured"
+        scrimOpacity={0.1}
+        adaptiveLightingEnabled={true}
+        dialogueStyle="capsule_pill"
+        dialogueFont="be_vietnam"
         onSelectScene={vi.fn()}
         onSelectCustomScene={vi.fn()}
+        onUploadCustomScene={vi.fn(async () => BRIGHT_IMAGE_SCENE)}
         onDeleteCustomScene={vi.fn(async () => {})}
-        onOpenSettings={vi.fn()}
+        onToggleLiveSceneMotion={vi.fn()}
+        onChangeScrimOpacity={vi.fn()}
+        onToggleAdaptiveLighting={vi.fn()}
+        onChangeDialogueStyle={vi.fn()}
+        onChangeDialogueFont={vi.fn()}
         onBackToStage={vi.fn()}
       />,
     );

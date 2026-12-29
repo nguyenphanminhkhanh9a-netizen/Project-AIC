@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { UseAmbientBgmResult } from '../hooks/useAmbientBgm';
 import { resolveCharacterFullKanji } from '../lib/characterDisplay';
 import {
   analyzeImageElementLuminance,
@@ -50,6 +51,7 @@ interface CompanionStageProps {
   liveSceneMotionEnabled?: boolean;
   activeMusic?: ActiveMusicState | null;
   musicPlaybackState?: MusicPlaybackState;
+  ambientBgm?: UseAmbientBgmResult;
   connection?: SidecarConnectionInfo | null;
   showMusicWidget?: boolean;
   onPlayMusicEntry?: (song: SongEntry) => void | Promise<void>;
@@ -87,6 +89,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
   liveSceneMotionEnabled = true,
   activeMusic = null,
   musicPlaybackState,
+  ambientBgm,
   connection = null,
   showMusicWidget = false,
   onPlayMusicEntry,
@@ -291,6 +294,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
         <MusicDiscWidget
           activeMusic={activeMusic}
           playbackState={musicPlaybackState}
+          ambientBgm={ambientBgm}
           characterId={characterId}
           characterName={characterName}
           connection={connection}
