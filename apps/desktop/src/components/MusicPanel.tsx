@@ -409,6 +409,37 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
 
                 <div className="bh-hairline-row">
                   <div className="bh-hairline-copy">
+                    <span className="bh-hairline-title">Bật nhạc nền</span>
+                    <span className="bh-hairline-sub">
+                      {bgmActiveTrack
+                        ? 'Đang bật · gạt tắt để dừng hẳn và không tự phát lại'
+                        : 'Đã tắt hẳn · gạt bật để phát ngay nhạc nền mặc định'}
+                    </span>
+                  </div>
+                  <label className="bh-switch-label">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={Boolean(bgmActiveTrack)}
+                      aria-label="Bật nhạc nền"
+                      className="bh-switch-input"
+                      checked={Boolean(bgmActiveTrack)}
+                      disabled={!bgmActiveTrack && bgmTracks.length === 0}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          if (bgmTracks[0]) {
+                            void onPlayBgmTrack(bgmTracks[0].track_id);
+                          }
+                        } else {
+                          onStopBgm();
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <div className="bh-hairline-row">
+                  <div className="bh-hairline-copy">
                     <span className="bh-hairline-title">Chế độ phát</span>
                     <span className="bh-hairline-sub">
                       Nhỏ dần 3 giây cuối bài rồi mới lặp hoặc chuyển bài kế
@@ -438,7 +469,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
                   <div className="bh-hairline-copy">
                     <span className="bh-hairline-title">Tự bật lại khi mở ứng dụng</span>
                     <span className="bh-hairline-sub">
-                      Nhớ bài nhạc nền cuối cùng · tự giảm âm lượng khi {characterShortName} nói hoặc nghe micro
+                      Tự phát tiếp bài đang bật lần trước · đã tắt hẳn thì không tự bật
                     </span>
                   </div>
                   <label className="bh-switch-label">

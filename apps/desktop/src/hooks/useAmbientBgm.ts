@@ -146,7 +146,6 @@ export function useAmbientBgm(
   const onStopSongbookRef = useRef(onStopSongbook);
   onStopSongbookRef.current = onStopSongbook;
   const userStoppedOrPausedRef = useRef(false);
-  const prevSongbookActiveRef = useRef(false);
   const autoplayDetachRef = useRef<(() => void) | null>(null);
   const prefSaveChainRef = useRef<Promise<void>>(Promise.resolve());
   const hydratedConnKeyRef = useRef<string | null>(null);
@@ -163,11 +162,12 @@ export function useAmbientBgm(
   const activeTrackRef = useRef<AmbientBgmTrack | null>(activeTrack);
   activeTrackRef.current = activeTrack;
 
+  const hasActiveSongbook = Boolean(activeMusic);
   const isSongbookActive = Boolean(activeMusic && songbookIsPlaying);
   const isSongbookActiveRef = useRef(isSongbookActive);
   isSongbookActiveRef.current = isSongbookActive;
-  const hasActiveSongbookRef = useRef(Boolean(activeMusic));
-  hasActiveSongbookRef.current = Boolean(activeMusic);
+  const hasActiveSongbookRef = useRef(hasActiveSongbook);
+  hasActiveSongbookRef.current = hasActiveSongbook;
   const isLayeredWithSongbook = Boolean(
     activeTrack?.kind === 'nature' && isSongbookActive && isPlaying && !isPaused,
   );
@@ -574,31 +574,25 @@ export function useAmbientBgm(
     playerRef.current?.setMuted(isMuted);
   }, [isMuted]);
 
-  // 2-layer Songbook coexistence: music yields & resumes; nature layers continuously
+  // 2-layer Songbook coexistence: music yields & resumes only when Songbook fully stops
   useEffect(() => {
-    const wasActive = prevSongbookActiveRef.current;
-    prevSongbookActiveRef.current = isSongbookActive;
-    if (wasActive === isSongbookActive) {
-      return;
-    }
-
     const current = activeTrackRef.current;
     if (!current || current.kind !== 'music') {
-      if (!isSongbookActive && isYieldedRef.current) {
+      if (!hasActiveSongbook && isYieldedRef.current) {
         setIsYieldedToSongbook(false);
       }
       return;
     }
 
-    if (isSongbookActive && !isPausedRef.current) {
+    if (isSongbookActive && !isPausedRef.current && !isYieldedRef.current) {
       playRequestTokenRef.current += 1;
       setIsYieldedToSongbook(true);
       void playerRef.current?.yieldToSongbook(300);
-    } else if (!isSongbookActive && isYieldedRef.current && !userStoppedOrPausedRef.current) {
+    } else if (!hasActiveSongbook && isYieldedRef.current && !userStoppedOrPausedRef.current) {
       setIsYieldedToSongbook(false);
       void playerRef.current?.resumeFromSongbook(800);
     }
-  }, [isSongbookActive]);
+  }, [isSongbookActive, hasActiveSongbook]);
 
   // Full cleanup on unmount
   useEffect(() => {

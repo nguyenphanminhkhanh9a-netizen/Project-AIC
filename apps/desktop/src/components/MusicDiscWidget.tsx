@@ -474,7 +474,7 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
                       type="button"
                       className={`bh-music-drawer-row ${isCurrent ? 'is-playing' : ''}`}
                       onClick={() => {
-                        if (isCurrent && playbackState.isPlaying && !playbackState.isPaused) {
+                        if (isCurrent) {
                           void onTogglePause();
                           return;
                         }
@@ -903,6 +903,10 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
                       type="button"
                       className={`bh-music-drawer-row ${isCurrent ? 'is-playing' : ''}`}
                       onClick={() => {
+                        if (isCurrent) {
+                          void ambientBgm.togglePause();
+                          return;
+                        }
                         void ambientBgm.playTrack(track.track_id);
                       }}
                     >
@@ -1152,6 +1156,19 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
       return null;
     }
     const showAmbientTab = Boolean(ambientBgm) && drawerSourceTab === 'ambient';
+    const bottomPlayer = !morphed
+      ? null
+      : showAmbientTab
+        ? ambientActiveTrack
+          ? renderAmbientPlayerCard()
+          : activeMusic
+            ? renderPlayerCard()
+            : null
+        : activeMusic
+          ? renderPlayerCard()
+          : ambientActiveTrack
+            ? renderAmbientPlayerCard()
+            : null;
     return (
       <div
         className={`bh-music-drawer music-quick-drawer ${
@@ -1161,17 +1178,8 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
         aria-label="Chọn bài nhạc phát nhanh"
         data-testid="music-quick-drawer"
       >
-        {showAmbientTab ? (
-          <>
-            {renderAmbientQueueCard(morphed)}
-            {morphed && ambientActiveTrack && renderAmbientPlayerCard()}
-          </>
-        ) : (
-          <>
-            {renderQueueCard(morphed)}
-            {morphed && activeMusic && renderPlayerCard()}
-          </>
-        )}
+        {showAmbientTab ? renderAmbientQueueCard(morphed) : renderQueueCard(morphed)}
+        {bottomPlayer}
       </div>
     );
   };

@@ -1106,4 +1106,220 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
       expect(container.querySelector('.bh-music-eq-bars.is-paused')).not.toBeNull();
     });
   });
+
+  it('Round 6: keeps bottom player on tab switch, pauses on current BGM row click, resumes BGM only on full Songbook stop, and toggles master BGM switch', async () => {
+    const user = userEvent.setup();
+    const toggleBgmPause = vi.fn(async () => {});
+    const playBgmTrack = vi.fn(async () => {});
+
+    // 1. MusicDiscWidget keeps Songbook bottom player visible on Nhạc nền tab when BGM is null
+    const { rerender: rerenderWidget } = render(
+      <MusicDiscWidget
+        activeMusic={{
+          songId: 'song-1',
+          title: 'Snowfall',
+          artist: 'Oneheart',
+          mood: 'chill',
+          durationS: 120,
+          source: 'manual',
+        }}
+        playbackState={{
+          isPlaying: true,
+          isPaused: false,
+          isDucked: false,
+          currentTimeS: 10,
+          durationS: 120,
+          volume: 0.7,
+        }}
+        ambientBgm={makeAmbientBgm({
+          tracks: [TRACK_MUSIC, TRACK_NATURE],
+          activeTrackId: null,
+          activeTrack: null,
+          togglePause: toggleBgmPause,
+          playTrack: playBgmTrack,
+        })}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    const widget = screen.getByTestId('music-disc-widget');
+    await user.click(widget.querySelector('.bh-music-strip-track') as HTMLElement);
+    await user.click(screen.getByRole('tab', { name: 'Nhạc nền' }));
+    expect(screen.getByTestId('music-disc-widget')).toBeInTheDocument();
+
+    // 2. Clicking current BGM row calls togglePause() instead of playTrack()
+    rerenderWidget(
+      <MusicDiscWidget
+        activeMusic={null}
+        playbackState={{
+          isPlaying: false,
+          isPaused: false,
+          isDucked: false,
+          currentTimeS: 0,
+          durationS: 0,
+          volume: 0.7,
+        }}
+        ambientBgm={makeAmbientBgm({
+          tracks: [TRACK_MUSIC, TRACK_NATURE],
+          activeTrackId: TRACK_MUSIC.track_id,
+          activeTrack: TRACK_MUSIC,
+          isPlaying: true,
+          togglePause: toggleBgmPause,
+          playTrack: playBgmTrack,
+        })}
+        onTogglePause={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /Mưa phố đêm/i }));
+    expect(toggleBgmPause).toHaveBeenCalledTimes(1);
+    expect(playBgmTrack).not.toHaveBeenCalled();
+
+    cleanup();
+
+    // 3. useAmbientBgm stays yielded when Songbook pauses, resumes ONLY when activeMusic becomes null
+    const conn: SidecarConnectionInfo = {
+      host: '127.0.0.1',
+      port: 18769,
+      sessionToken: 'tok-r6',
+      version: '0.5.0',
+    };
+    const fakeBlob = new Blob(['ogg'], { type: 'audio/ogg' });
+    vi.spyOn(SidecarApiClient.prototype, 'listAmbientBgmTracks').mockResolvedValue([TRACK_MUSIC]);
+    vi.spyOn(SidecarApiClient.prototype, 'getAmbientBgmPreference').mockResolvedValue({
+      active_track_id: null,
+      volume: 0.35,
+      play_mode: 'loop_one',
+      auto_resume: false,
+      has_saved_preference: true,
+    });
+    vi.spyOn(SidecarApiClient.prototype, 'updateAmbientBgmPreference').mockResolvedValue({
+      active_track_id: null,
+      volume: 0.35,
+      play_mode: 'loop_one',
+      auto_resume: false,
+      has_saved_preference: true,
+    });
+    vi.spyOn(SidecarApiClient.prototype, 'fetchAmbientBgmAudioBlob').mockResolvedValue(fakeBlob);
+    vi.spyOn(AmbientBgmPlayer.prototype, 'playBlob').mockResolvedValue('playing');
+    const yieldSpy = vi
+      .spyOn(AmbientBgmPlayer.prototype, 'yieldToSongbook')
+      .mockResolvedValue(undefined);
+    const resumeSpy = vi
+      .spyOn(AmbientBgmPlayer.prototype, 'resumeFromSongbook')
+      .mockResolvedValue('playing');
+
+    const activeSong = {
+      songId: 's1',
+      title: 'Blue Bird',
+      artist: 'Ikimonogakari',
+      mood: 'upbeat' as const,
+      durationS: 200,
+      source: 'manual' as const,
+    };
+
+    const { result, rerender } = renderHook(
+      (props: { activeMusic: typeof activeSong | null; songbookIsPlaying: boolean }) =>
+        useAmbientBgm(conn, {
+          activeMusic: props.activeMusic,
+          songbookIsPlaying: props.songbookIsPlaying,
+          isSpeakingAudio: false,
+          isMuted: false,
+        }),
+      {
+        initialProps: { activeMusic: null as typeof activeSong | null, songbookIsPlaying: false },
+      },
+    );
+
+    await waitFor(() => {
+      expect(result.current.tracks).toHaveLength(1);
+    });
+    await act(async () => {
+      await result.current.playTrack('builtin_rain_lofi_pad');
+    });
+
+    // Songbook plays -> BGM yields
+    rerender({ activeMusic: activeSong, songbookIsPlaying: true });
+    expect(result.current.isYieldedToSongbook).toBe(true);
+    expect(yieldSpy).toHaveBeenCalledTimes(1);
+
+    // Songbook pauses (activeMusic still non-null) -> BGM stays yielded & does NOT resume
+    rerender({ activeMusic: activeSong, songbookIsPlaying: false });
+    expect(result.current.isYieldedToSongbook).toBe(true);
+    expect(resumeSpy).not.toHaveBeenCalled();
+
+    // Songbook stops completely (activeMusic === null) -> BGM resumes
+    rerender({ activeMusic: null, songbookIsPlaying: false });
+    expect(result.current.isYieldedToSongbook).toBe(false);
+    expect(resumeSpy).toHaveBeenCalledTimes(1);
+
+    // 4. MusicPanel master "Bật nhạc nền" switch
+    const onStopBgm = vi.fn();
+    const onPlayPanelBgm = vi.fn(async () => {});
+    const { rerender: rerenderPanel } = render(
+      <MusicPanel
+        characterId="miku_nakano"
+        characterShortName="Miku"
+        connection={null}
+        activeMusic={null}
+        bgmTracks={[TRACK_MUSIC, TRACK_NATURE]}
+        bgmActiveTrack={TRACK_MUSIC}
+        bgmIsPlaying={true}
+        bgmIsPaused={false}
+        bgmIsYieldedToSongbook={false}
+        bgmIsLayeredWithSongbook={false}
+        bgmVolume={0.35}
+        bgmPlayMode="loop_one"
+        bgmAutoResume={true}
+        onPlayBgmTrack={onPlayPanelBgm}
+        onToggleBgmPause={vi.fn(async () => {})}
+        onStopBgm={onStopBgm}
+        onBgmVolumeChange={vi.fn()}
+        onBgmPlayModeChange={vi.fn()}
+        onBgmAutoResumeChange={vi.fn()}
+        onUploadBgmTrack={vi.fn(async () => TRACK_CUSTOM)}
+        onUpdateBgmTrack={vi.fn(async () => TRACK_CUSTOM)}
+        onDeleteBgmTrack={vi.fn(async () => {})}
+        onBackToStage={vi.fn()}
+      />,
+    );
+
+    const masterSwitch = screen.getByRole('switch', { name: 'Bật nhạc nền' });
+    expect(masterSwitch).toHaveAttribute('aria-checked', 'true');
+    await user.click(masterSwitch);
+    expect(onStopBgm).toHaveBeenCalledTimes(1);
+
+    rerenderPanel(
+      <MusicPanel
+        characterId="miku_nakano"
+        characterShortName="Miku"
+        connection={null}
+        activeMusic={null}
+        bgmTracks={[TRACK_MUSIC, TRACK_NATURE]}
+        bgmActiveTrack={null}
+        bgmIsPlaying={false}
+        bgmIsPaused={false}
+        bgmIsYieldedToSongbook={false}
+        bgmIsLayeredWithSongbook={false}
+        bgmVolume={0.35}
+        bgmPlayMode="loop_one"
+        bgmAutoResume={true}
+        onPlayBgmTrack={onPlayPanelBgm}
+        onToggleBgmPause={vi.fn(async () => {})}
+        onStopBgm={onStopBgm}
+        onBgmVolumeChange={vi.fn()}
+        onBgmPlayModeChange={vi.fn()}
+        onBgmAutoResumeChange={vi.fn()}
+        onUploadBgmTrack={vi.fn(async () => TRACK_CUSTOM)}
+        onUpdateBgmTrack={vi.fn(async () => TRACK_CUSTOM)}
+        onDeleteBgmTrack={vi.fn(async () => {})}
+        onBackToStage={vi.fn()}
+      />,
+    );
+    const masterSwitchOff = screen.getByRole('switch', { name: 'Bật nhạc nền' });
+    expect(masterSwitchOff).toHaveAttribute('aria-checked', 'false');
+    await user.click(masterSwitchOff);
+    expect(onPlayPanelBgm).toHaveBeenCalledWith(TRACK_MUSIC.track_id);
+  });
 });
