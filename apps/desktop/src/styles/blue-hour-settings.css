@@ -1592,9 +1592,10 @@
 }
 
 .bh-bgm-mode-btn.is-active {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(236, 239, 244, 0.24);
-  color: var(--text-primary);
+  background: var(--bh-invert-bg);
+  border-color: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  font-weight: 500;
 }
 
 .bh-bgm-col-head {
@@ -1626,6 +1627,11 @@
 
 .bh-bgm-row.is-playing {
   background: rgba(255, 255, 255, 0.05);
+}
+
+.music-panel .bh-song-list {
+  max-height: none;
+  overflow-y: visible;
 }
 
 .bh-bgm-kind-label {

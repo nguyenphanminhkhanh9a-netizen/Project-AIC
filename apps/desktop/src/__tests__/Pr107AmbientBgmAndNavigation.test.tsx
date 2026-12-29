@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -7,8 +7,10 @@ import { FloatingLeftDock } from '../components/FloatingLeftDock';
 import { MusicDiscWidget } from '../components/MusicDiscWidget';
 import { MusicPanel } from '../components/MusicPanel';
 import { ScenesPanel } from '../components/ScenesPanel';
-import type { UseAmbientBgmResult } from '../hooks/useAmbientBgm';
-import type { AmbientBgmTrack, CharacterSummary } from '../lib/types';
+import { useAmbientBgm, type UseAmbientBgmResult } from '../hooks/useAmbientBgm';
+import { AmbientBgmPlayer } from '../lib/ambientBgmPlayer';
+import { SidecarApiClient } from '../lib/apiClient';
+import type { AmbientBgmTrack, CharacterSummary, SidecarConnectionInfo } from '../lib/types';
 
 const MOCK_CHARACTER: CharacterSummary = {
   character_id: 'miku_nakano',
@@ -338,5 +340,141 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
     await user.click(widget.querySelector('.bh-music-strip-track') as HTMLElement);
     expect(screen.getByRole('tab', { name: 'Tủ nhạc' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText(/Chạy nền: Mưa & sấm xa · 30%/)).toBeInTheDocument();
+  });
+
+  it('F6: shows yielded status bar on Tủ nhạc tab and tonearm + duration on ambient player card', async () => {
+    const user = userEvent.setup();
+    const onStopSongbook = vi.fn();
+    const yieldedAmbient = makeAmbientBgm({
+      activeTrackId: TRACK_MUSIC.track_id,
+      activeTrack: TRACK_MUSIC,
+      isPlaying: false,
+      isPaused: false,
+      isYieldedToSongbook: true,
+      currentTimeS: 12,
+      durationS: 96,
+      volume: 0.35,
+    });
+
+    render(
+      <MusicDiscWidget
+        activeMusic={{
+          songId: 's1',
+          title: 'Blue Bird',
+          artist: 'Ikimonogakari',
+          mood: 'upbeat',
+          durationS: 200,
+          source: 'manual',
+        }}
+        playbackState={{
+          isPlaying: true,
+          isPaused: false,
+          isDucked: false,
+          currentTimeS: 20,
+          durationS: 200,
+          volume: 0.7,
+        }}
+        ambientBgm={yieldedAmbient}
+        onTogglePause={vi.fn()}
+        onStop={onStopSongbook}
+      />,
+    );
+
+    const widget = screen.getByTestId('music-disc-widget');
+    await user.click(widget.querySelector('.bh-music-strip-track') as HTMLElement);
+    expect(screen.getByRole('tab', { name: 'Tủ nhạc' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Tạm nhường: Mưa phố đêm')).toBeInTheDocument();
+
+    const stopBtn = screen.getByRole('button', { name: 'Dừng Tủ nhạc' });
+    await user.click(stopBtn);
+    expect(onStopSongbook).toHaveBeenCalledTimes(1);
+
+    // Switch to Nhạc nền tab and verify tonearm + read-only duration
+    await user.click(screen.getByRole('tab', { name: 'Nhạc nền' }));
+    const ambientCard = screen.getByTestId('music-disc-ambient-player');
+    expect(ambientCard.querySelector('.bh-music-tonearm')).not.toBeNull();
+    expect(within(ambientCard).getByText('00:12')).toBeInTheDocument();
+    expect(within(ambientCard).getByText('01:36')).toBeInTheDocument();
+  });
+
+  it('F1 & F2: useAmbientBgm syncs activeTrackIdRef on playTrack/stop and exposes isMicDucked in isDucked', async () => {
+    const conn: SidecarConnectionInfo = {
+      host: '127.0.0.1',
+      port: 18765,
+      sessionToken: 'tok',
+      version: '0.5.0',
+    };
+    const fakeBlob = new Blob(['ogg'], { type: 'audio/ogg' });
+    vi.spyOn(SidecarApiClient.prototype, 'listAmbientBgmTracks').mockResolvedValue([TRACK_MUSIC]);
+    vi.spyOn(SidecarApiClient.prototype, 'getAmbientBgmPreference').mockResolvedValue({
+      active_track_id: null,
+      volume: 0.35,
+      play_mode: 'loop_one',
+      auto_resume: false,
+      has_saved_preference: true,
+    });
+    vi.spyOn(SidecarApiClient.prototype, 'updateAmbientBgmPreference').mockResolvedValue({
+      active_track_id: null,
+      volume: 0.35,
+      play_mode: 'loop_one',
+      auto_resume: false,
+      has_saved_preference: true,
+    });
+    const fetchBlobSpy = vi
+      .spyOn(SidecarApiClient.prototype, 'fetchAmbientBgmAudioBlob')
+      .mockResolvedValue(fakeBlob);
+    const playBlobSpy = vi
+      .spyOn(AmbientBgmPlayer.prototype, 'playBlob')
+      .mockResolvedValue('playing');
+
+    const { result } = renderHook(() =>
+      useAmbientBgm(conn, {
+        activeMusic: null,
+        songbookIsPlaying: false,
+        isSpeakingAudio: false,
+        isMuted: false,
+      }),
+    );
+
+    // F1a: immediate microtask resolution still calls playBlob
+    await act(async () => {
+      await result.current.playTrack('builtin_rain_lofi_pad');
+    });
+    expect(fetchBlobSpy).toHaveBeenCalledWith('builtin_rain_lofi_pad');
+    expect(playBlobSpy).toHaveBeenCalledTimes(1);
+
+    // F1b: stop() while fetch is pending cancels playback
+    let resolvePendingBlob!: (b: Blob) => void;
+    fetchBlobSpy.mockImplementationOnce(
+      () =>
+        new Promise<Blob>((resolve) => {
+          resolvePendingBlob = resolve;
+        }),
+    );
+    playBlobSpy.mockClear();
+
+    let pendingPlay!: Promise<void>;
+    act(() => {
+      pendingPlay = result.current.playTrack('builtin_rain_lofi_pad');
+    });
+    act(() => {
+      result.current.stop();
+    });
+    await act(async () => {
+      resolvePendingBlob(fakeBlob);
+      await pendingPlay;
+    });
+    expect(playBlobSpy).not.toHaveBeenCalled();
+
+    // F2: isDucked reflects mic ducking when isSpeakingAudio is false
+    expect(result.current.isDucked).toBe(false);
+    act(() => {
+      result.current.setMicDucked(true);
+    });
+    expect(result.current.isDucked).toBe(true);
+    act(() => {
+      result.current.setMicDucked(false);
+    });
+    expect(result.current.isDucked).toBe(false);
   });
 });

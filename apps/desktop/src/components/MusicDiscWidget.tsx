@@ -799,6 +799,18 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
       : ambientBgm.isDucked
         ? `${kindLabel} · Giảm nhẹ khi nói`
         : `${kindLabel} · ${ambientBgm.isPlaying ? 'Đang phát' : 'Tạm dừng'}`;
+    const effectiveBgmDuration =
+      ambientBgm.durationS > 0
+        ? ambientBgm.durationS
+        : (ambientActiveTrack.duration_s ?? 0);
+    const clampedBgmCurrent =
+      effectiveBgmDuration > 0
+        ? Math.max(0, Math.min(ambientBgm.currentTimeS, effectiveBgmDuration))
+        : 0;
+    const bgmSeekPct =
+      effectiveBgmDuration > 0
+        ? Math.max(0, Math.min(100, (clampedBgmCurrent / effectiveBgmDuration) * 100))
+        : 0;
 
     return (
       <aside
@@ -819,6 +831,41 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
               </span>
               <span className="bh-music-vinyl-sheen" />
             </span>
+            <svg
+              className="bh-music-tonearm"
+              width="52"
+              height="52"
+              viewBox="0 0 52 52"
+              aria-hidden="true"
+            >
+              <g className="bh-music-tonearm-pivot">
+                <circle
+                  cx="46"
+                  cy="7.5"
+                  r="3"
+                  fill="#18253a"
+                  stroke="rgba(236, 239, 244, 0.72)"
+                  strokeWidth="1"
+                />
+                <path
+                  d="M46 10.5 L43 27.5 L37.5 34.5"
+                  fill="none"
+                  stroke="rgba(236, 239, 244, 0.88)"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <rect
+                  x="35"
+                  y="33.3"
+                  width="4.2"
+                  height="2.4"
+                  rx="0.8"
+                  transform="rotate(-48 37 34.5)"
+                  fill="#f4f7fc"
+                />
+              </g>
+            </svg>
           </span>
 
           <div className="bh-music-player-meta">
@@ -847,6 +894,24 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
             >
               <IconChevronDown size={15} />
             </button>
+          </div>
+        </div>
+
+        <div className="bh-music-seek-block">
+          <input
+            type="range"
+            className="bh-music-seek-range"
+            aria-label="Tiến độ nhạc nền"
+            min={0}
+            max={effectiveBgmDuration > 0 ? Math.ceil(effectiveBgmDuration) : 100}
+            value={Math.floor(clampedBgmCurrent)}
+            disabled
+            style={{ '--seek-pct': `${bgmSeekPct}%` } as React.CSSProperties}
+            onChange={() => {}}
+          />
+          <div className="bh-music-seek-times">
+            <span>{formatMusicTime(clampedBgmCurrent, '00:00')}</span>
+            <span>{effectiveBgmDuration > 0 ? formatMusicTime(effectiveBgmDuration) : '--:--'}</span>
           </div>
         </div>
 
@@ -945,6 +1010,21 @@ export const MusicDiscWidget: React.FC<MusicDiscWidgetProps> = ({
                 </button>
               </div>
             )}
+            {ambientBgm &&
+              ambientBgm.isYieldedToSongbook &&
+              ambientActiveTrack &&
+              activeMusic && (
+                <div className="bh-music-layer-bar" role="status">
+                  <span>Tạm nhường: {ambientActiveTrack.title}</span>
+                  <button
+                    type="button"
+                    className="bh-music-layer-btn"
+                    onClick={onStop}
+                  >
+                    Dừng Tủ nhạc
+                  </button>
+                </div>
+              )}
             {renderQueueCard(morphed)}
             {morphed && activeMusic && renderPlayerCard()}
           </>

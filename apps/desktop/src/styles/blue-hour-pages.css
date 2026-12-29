@@ -2059,17 +2059,34 @@
 
 /* ---------- 5. Balanced Characters & Scenes Panels (PR #107) ---------- */
 .characters-panel--balanced .char-grid {
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 410px);
   gap: 32px;
   align-items: start;
+}
+
+.characters-panel--balanced .char-right-col {
+  position: sticky;
+  top: 0;
 }
 
 .scenes-panel--balanced .bh-scenes-hero {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr);
   gap: 24px;
-  align-items: start;
+  align-items: stretch;
   margin-bottom: 28px;
+}
+
+.scenes-panel--balanced .bh-preview-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.scenes-panel--balanced .bh-preview-frame {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .bh-scenes-hero-right {
@@ -2081,9 +2098,11 @@
 
 .scenes-panel--balanced .bh-preview-viewport {
   position: relative;
+  flex: 1 1 auto;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  min-height: 260px;
+  height: auto;
+  min-height: 356px;
+  aspect-ratio: auto;
   overflow: hidden;
 }
 
@@ -2156,17 +2175,72 @@
   border-color: var(--bh-line-bright);
 }
 
-.bh-scene-preview-wide-vn,
+.bh-scene-preview-wide-vn {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  height: 94%;
+  max-height: 94%;
+  max-width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 2;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 74%,
+    rgba(0, 0, 0, 0.48) 90%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 74%,
+    rgba(0, 0, 0, 0.48) 90%,
+    transparent 100%
+  );
+}
+
+.bh-scene-preview-wide-vn .vn-live-preview-layered,
+.bh-scene-preview-wide-vn .vn-layered-shell,
+.bh-scene-preview-wide-vn .vn-layered-layer--body {
+  height: 100%;
+  max-height: 100%;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+
 .bh-scene-preview-wide-sprite {
   position: absolute;
   left: 50%;
   bottom: 0;
   transform: translateX(-50%);
-  max-height: 92%;
+  height: 94%;
+  max-height: 94%;
   max-width: 100%;
+  width: auto;
   object-fit: contain;
+  object-position: bottom center;
   z-index: 2;
   pointer-events: none;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 74%,
+    rgba(0, 0, 0, 0.48) 90%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 74%,
+    rgba(0, 0, 0, 0.48) 90%,
+    transparent 100%
+  );
 }
 
 .bh-scene-preview-sub {
@@ -2271,7 +2345,11 @@
 .scenes-panel--balanced .bh-lighting-seg {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bh-line-strong);
+  background: rgba(255, 255, 255, 0.02);
 }
 
 .scenes-panel--balanced .bh-lighting-seg--3col {
@@ -2285,29 +2363,29 @@
 .scenes-panel--balanced .bh-lighting-seg-btn {
   appearance: none;
   -webkit-appearance: none;
-  height: 32px;
+  height: 30px;
   padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--bh-line);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-secondary);
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 1px);
+  background: transparent;
+  color: var(--text-muted);
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 400;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .scenes-panel--balanced .bh-lighting-seg-btn:hover {
-  border-color: var(--bh-line-strong);
   color: var(--text-primary);
+  background: var(--bh-hover-bg);
 }
 
 .scenes-panel--balanced .bh-lighting-seg-btn.is-active {
-  background: var(--bh-active-bg);
-  border-color: var(--bh-line-bright);
-  color: var(--text-primary);
+  background: var(--bh-invert-bg);
+  color: var(--bh-invert-ink);
+  font-weight: 500;
 }
 
 .bh-scenes-gallery-grid {
@@ -2320,6 +2398,16 @@
   .characters-panel--balanced .char-grid,
   .scenes-panel--balanced .bh-scenes-hero {
     grid-template-columns: 1fr;
+  }
+
+  .characters-panel--balanced .char-right-col {
+    position: static;
+  }
+
+  .scenes-panel--balanced .bh-preview-viewport {
+    flex: none;
+    aspect-ratio: 16 / 9;
+    min-height: 260px;
   }
 
   .bh-scenes-gallery-grid {

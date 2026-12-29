@@ -114,6 +114,7 @@ export function useAmbientBgm(
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isYieldedToSongbook, setIsYieldedToSongbook] = useState(false);
+  const [isMicDucked, setIsMicDucked] = useState(false);
   const [currentTimeS, setCurrentTimeS] = useState(0);
   const [durationS, setDurationS] = useState(0);
   const [volume, setVolumeState] = useState<number>(() =>
@@ -129,6 +130,9 @@ export function useAmbientBgm(
   tracksRef.current = tracks;
   const activeTrackIdRef = useRef<string | null>(activeTrackId);
   activeTrackIdRef.current = activeTrackId;
+  const volumeRef = useRef<number>(volume);
+  volumeRef.current = volume;
+  const playRequestTokenRef = useRef<number>(0);
   const playModeRef = useRef<AmbientBgmPlayMode>(playMode);
   playModeRef.current = playMode;
   const isMutedRef = useRef(isMuted);
@@ -247,11 +251,11 @@ export function useAmbientBgm(
           void playerRef.current?.replayCurrent(AMBIENT_CYCLE_FADE_IN_MS);
         },
       });
-      playerRef.current.setVolume(volume);
+      playerRef.current.setVolume(volumeRef.current);
       playerRef.current.setMuted(isMutedRef.current);
     }
     return playerRef.current;
-  }, [volume]);
+  }, []);
 
   const playTrack = useCallback(
     async (trackId: string, opts?: { fromAutoResume?: boolean; fadeInMs?: number }) => {
@@ -266,7 +270,9 @@ export function useAmbientBgm(
       }
 
       detachAutoplayWakeup();
+      const requestToken = ++playRequestTokenRef.current;
       userStoppedOrPausedRef.current = false;
+      activeTrackIdRef.current = trackId;
       setActiveTrackId(trackId);
       setIsPaused(false);
       setIsYieldedToSongbook(false);
@@ -279,7 +285,11 @@ export function useAmbientBgm(
 
       try {
         const blob = await client.fetchAmbientBgmAudioBlob(trackId);
-        if (activeTrackIdRef.current !== trackId || userStoppedOrPausedRef.current) {
+        if (
+          playRequestTokenRef.current !== requestToken ||
+          activeTrackIdRef.current !== trackId ||
+          userStoppedOrPausedRef.current
+        ) {
           return;
         }
         const player = ensurePlayer();
@@ -327,7 +337,9 @@ export function useAmbientBgm(
 
   const stop = useCallback(() => {
     detachAutoplayWakeup();
+    playRequestTokenRef.current += 1;
     userStoppedOrPausedRef.current = true;
+    activeTrackIdRef.current = null;
     setActiveTrackId(null);
     setIsPaused(false);
     setIsPlaying(false);
@@ -362,6 +374,7 @@ export function useAmbientBgm(
   const setVolume = useCallback(
     (nextVol: number) => {
       const clamped = Number.isFinite(nextVol) ? Math.max(0, Math.min(1, nextVol)) : 0.35;
+      volumeRef.current = clamped;
       setVolumeState(clamped);
       playerRef.current?.setVolume(clamped);
       writeLocalString(AMBIENT_BGM_VOLUME_KEY, String(clamped));
@@ -389,6 +402,7 @@ export function useAmbientBgm(
   );
 
   const setMicDucked = useCallback((ducked: boolean) => {
+    setIsMicDucked(ducked);
     playerRef.current?.setMicDucked(ducked);
   }, []);
 
@@ -492,12 +506,14 @@ export function useAmbientBgm(
         resolvedTrackId = pref.active_track_id;
         resolvedAutoResume = pref.auto_resume;
         setVolumeState(pref.volume);
+        volumeRef.current = pref.volume;
         playerRef.current?.setVolume(pref.volume);
         writeLocalString(AMBIENT_BGM_VOLUME_KEY, String(pref.volume));
         setPlayModeState(pref.play_mode);
         writeLocalString(AMBIENT_BGM_MODE_KEY, pref.play_mode);
         setAutoResumeState(pref.auto_resume);
         writeLocalString(AMBIENT_BGM_AUTO_RESUME_KEY, String(pref.auto_resume));
+        activeTrackIdRef.current = resolvedTrackId;
         setActiveTrackId(resolvedTrackId);
         writeLocalString(AMBIENT_BGM_ACTIVE_KEY, resolvedTrackId);
       }
@@ -568,7 +584,7 @@ export function useAmbientBgm(
     isPaused,
     isYieldedToSongbook,
     isLayeredWithSongbook,
-    isDucked: isSpeakingAudio,
+    isDucked: isSpeakingAudio || isMicDucked,
     currentTimeS,
     durationS,
     volume,

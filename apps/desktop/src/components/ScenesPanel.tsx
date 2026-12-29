@@ -301,6 +301,7 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
                       vnState={activeVnState}
                       isSpeaking={false}
                       mouthLevel={0}
+                      className="vn-live-preview-layered"
                       loadVnAssetBlob={loadVnAssetBlob}
                     />
                   </div>
