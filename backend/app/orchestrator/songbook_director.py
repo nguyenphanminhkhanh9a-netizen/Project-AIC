@@ -85,6 +85,8 @@ _UPBEAT_REQUEST_CUES = (
     "happy song",
 )
 
+_COMFORT_GUARD_EMOTIONS: frozenset[str] = frozenset({"comforting", "sad"})
+
 _MUSIC_OFFER_TERMS = (
     "nhạc",
     "bài hát",
@@ -250,7 +252,7 @@ class SongbookDirector:
 
     @staticmethod
     def _looks_like_comfort_music_offer(turn: AssistantTurn) -> bool:
-        if turn.emotion.label.strip().lower() != "comforting":
+        if turn.emotion.label.strip().lower() not in _COMFORT_GUARD_EMOTIONS:
             return False
         sub_vi = turn.subtitle_translations.get("vi-VN", "")
         combined = f"{turn.text} {sub_vi}".lower()
@@ -410,7 +412,7 @@ class SongbookDirector:
                     else (action.trigger or "user_request")
                 )
                 needs_comfort_guard = resolved_trigger == "comfort_accepted" or (
-                    turn.emotion.label.strip().lower() == "comforting"
+                    turn.emotion.label.strip().lower() in _COMFORT_GUARD_EMOTIONS
                     and not _user_asked_upbeat(user_text)
                 )
                 if needs_comfort_guard and picked.mood == "upbeat":

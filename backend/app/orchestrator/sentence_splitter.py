@@ -11,6 +11,20 @@ from __future__ import annotations
 import re
 
 _SENTENCE_SPLIT_RE = re.compile(r"([^\n。！？!?]+(?:[。！？!?]+[」』）\)]*|\n+|$))")
+_TRAILING_CLOSING_CHARS = frozenset("」』）)\"'”’")
+_MID_SENTENCE_PAUSE_CHARS = frozenset("、…・,;—–")
+
+
+def is_mid_sentence_pause_chunk(chunk: str) -> bool:
+    """Return True when `chunk` ends with a mid-sentence pause punctuation mark."""
+    if not isinstance(chunk, str):
+        return False
+    cleaned = chunk.strip()
+    while cleaned and cleaned[-1] in _TRAILING_CLOSING_CHARS:
+        cleaned = cleaned[:-1].rstrip()
+    if not cleaned:
+        return False
+    return cleaned[-1] in _MID_SENTENCE_PAUSE_CHARS
 
 
 def _split_first_clause(

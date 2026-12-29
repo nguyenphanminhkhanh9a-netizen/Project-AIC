@@ -27,7 +27,17 @@ from app.domain.songbook import parse_music_action
 from app.providers.gemini import DEFAULT_GEMINI_BASE_URL
 
 ALLOWED_EMOTIONS: frozenset[str] = frozenset(
-    {"neutral", "happy", "shy", "pout", "comforting"}
+    {
+        "neutral",
+        "happy",
+        "shy",
+        "pout",
+        "comforting",
+        "sad",
+        "surprised",
+        "thinking",
+        "angry",
+    }
 )
 
 LLMErrorCode = Literal[
