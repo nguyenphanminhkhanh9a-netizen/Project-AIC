@@ -8,7 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -437,7 +437,7 @@ def test_build_seamless_loop_filtergraph_uses_shortest_overlay() -> None:
 
 
 def test_resolve_ytdlp_command_priority(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _fake_which(ytdlp_path: str | None, uvx_path: str | None):
+    def _fake_which(ytdlp_path: str | None, uvx_path: str | None) -> Callable[[str], str | None]:
         def _which(name: str) -> str | None:
             if name == "yt-dlp":
                 return ytdlp_path
