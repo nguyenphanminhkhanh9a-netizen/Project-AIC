@@ -141,51 +141,53 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
 
   return (
     <div className="sprite-crossfade-shell miku-breathe">
-      {previousUrl && (
-        <img
-          src={previousUrl}
-          alt=""
-          aria-hidden="true"
-          draggable={draggable}
-          style={durationStyle}
-          className={`${className} sprite-layer sprite-layer-outgoing ${
-            fadingIn ? 'is-fading-out' : ''
-          }`}
-        />
-      )}
-      {currentUrl && (
-        <img
-          ref={incomingImgRef}
-          src={currentUrl}
-          alt={alt}
-          draggable={draggable}
-          style={durationStyle}
-          onLoad={(e) => {
-            if (lastReportedUrlRef.current !== currentUrl) {
-              lastReportedUrlRef.current = currentUrl;
-              visualReadyCbRef.current?.(currentUrl);
-            }
-            const img = e.currentTarget;
-            if (
-              img.complete &&
-              img.naturalWidth > 0 &&
-              lastReportedLightingUrlRef.current !== currentUrl
-            ) {
-              lastReportedLightingUrlRef.current = currentUrl;
-              lightingSourceReadyCbRef.current?.(img, currentUrl);
-            }
-          }}
-          onError={() => {
-            if (lastReportedUrlRef.current !== currentUrl) {
-              lastReportedUrlRef.current = currentUrl;
-              visualReadyCbRef.current?.(currentUrl);
-            }
-          }}
-          className={`${className} sprite-layer sprite-layer-incoming ${
-            previousUrl && !fadingIn ? 'is-entering' : 'is-visible'
-          }`}
-        />
-      )}
+      <div className="sprite-crossfade-art">
+        {previousUrl && (
+          <img
+            src={previousUrl}
+            alt=""
+            aria-hidden="true"
+            draggable={draggable}
+            style={durationStyle}
+            className={`${className} sprite-layer sprite-layer-outgoing ${
+              fadingIn ? 'is-fading-out' : ''
+            }`}
+          />
+        )}
+        {currentUrl && (
+          <img
+            ref={incomingImgRef}
+            src={currentUrl}
+            alt={alt}
+            draggable={draggable}
+            style={durationStyle}
+            onLoad={(e) => {
+              if (lastReportedUrlRef.current !== currentUrl) {
+                lastReportedUrlRef.current = currentUrl;
+                visualReadyCbRef.current?.(currentUrl);
+              }
+              const img = e.currentTarget;
+              if (
+                img.complete &&
+                img.naturalWidth > 0 &&
+                lastReportedLightingUrlRef.current !== currentUrl
+              ) {
+                lastReportedLightingUrlRef.current = currentUrl;
+                lightingSourceReadyCbRef.current?.(img, currentUrl);
+              }
+            }}
+            onError={() => {
+              if (lastReportedUrlRef.current !== currentUrl) {
+                lastReportedUrlRef.current = currentUrl;
+                visualReadyCbRef.current?.(currentUrl);
+              }
+            }}
+            className={`${className} sprite-layer sprite-layer-incoming ${
+              previousUrl && !fadingIn ? 'is-entering' : 'is-visible'
+            }`}
+          />
+        )}
+      </div>
     </div>
   );
 };

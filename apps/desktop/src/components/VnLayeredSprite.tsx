@@ -702,49 +702,51 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
         data-vn-decayed={isCurrent && decayedToNeutral ? 'true' : 'false'}
         aria-hidden={!isCurrent}
       >
-        {bodySrc && (
-          <img
-            ref={isCurrent ? currentBodyImgRef : undefined}
-            src={bodySrc}
-            alt={isCurrent ? `${characterName} (${emotionLabel})` : ''}
-            draggable={draggable}
-            className="vn-layered-layer vn-layered-layer--body"
-            data-vn-layer="body"
-            onLoad={
-              isCurrent
-                ? (e) => {
-                    scheduleAtomicVisualReady(e.currentTarget);
-                  }
-                : undefined
-            }
-            onError={isCurrent ? reportCurrentVisualReady : undefined}
-            style={{ zIndex: 1 }}
-          />
-        )}
-        {eyeSrc && (
-          <img
-            src={eyeSrc}
-            alt=""
-            aria-hidden="true"
-            draggable={draggable}
-            className="vn-layered-layer vn-layered-layer--eye"
-            data-vn-layer="eye"
-            data-eye-frame={eyeIdx}
-            style={toPercentStyle(state.eye_rect, state.canvas, 2)}
-          />
-        )}
-        {mouthSrc && (
-          <img
-            src={mouthSrc}
-            alt=""
-            aria-hidden="true"
-            draggable={draggable}
-            className="vn-layered-layer vn-layered-layer--mouth"
-            data-vn-layer="mouth"
-            data-mouth-frame={mouthIdx}
-            style={toPercentStyle(state.mouth_rect, state.canvas, 3)}
-          />
-        )}
+        <div className="vn-layered-art">
+          {bodySrc && (
+            <img
+              ref={isCurrent ? currentBodyImgRef : undefined}
+              src={bodySrc}
+              alt={isCurrent ? `${characterName} (${emotionLabel})` : ''}
+              draggable={draggable}
+              className="vn-layered-layer vn-layered-layer--body"
+              data-vn-layer="body"
+              onLoad={
+                isCurrent
+                  ? (e) => {
+                      scheduleAtomicVisualReady(e.currentTarget);
+                    }
+                  : undefined
+              }
+              onError={isCurrent ? reportCurrentVisualReady : undefined}
+              style={{ zIndex: 1 }}
+            />
+          )}
+          {eyeSrc && (
+            <img
+              src={eyeSrc}
+              alt=""
+              aria-hidden="true"
+              draggable={draggable}
+              className="vn-layered-layer vn-layered-layer--eye"
+              data-vn-layer="eye"
+              data-eye-frame={eyeIdx}
+              style={toPercentStyle(state.eye_rect, state.canvas, 2)}
+            />
+          )}
+          {mouthSrc && (
+            <img
+              src={mouthSrc}
+              alt=""
+              aria-hidden="true"
+              draggable={draggable}
+              className="vn-layered-layer vn-layered-layer--mouth"
+              data-vn-layer="mouth"
+              data-mouth-frame={mouthIdx}
+              style={toPercentStyle(state.mouth_rect, state.canvas, 3)}
+            />
+          )}
+        </div>
       </div>
     );
   };

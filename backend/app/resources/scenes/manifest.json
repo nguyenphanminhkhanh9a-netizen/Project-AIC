@@ -13,7 +13,7 @@
       "width": 1920,
       "height": 1080,
       "duration_s": 18.0,
-      "file_size_bytes": 5328099,
+      "file_size_bytes": 2447485,
       "created_at": "2026-12-30T11:06:12.410363+00:00",
       "is_builtin": true
     },
@@ -29,7 +29,7 @@
       "width": 1920,
       "height": 1080,
       "duration_s": 18.0,
-      "file_size_bytes": 4756982,
+      "file_size_bytes": 1521688,
       "created_at": "2026-12-30T11:06:31.686753+00:00",
       "is_builtin": true
     },
@@ -44,8 +44,8 @@
       "luminance": 0.261,
       "width": 1920,
       "height": 1080,
-      "duration_s": 18.018,
-      "file_size_bytes": 8503781,
+      "duration_s": 6.707,
+      "file_size_bytes": 1611513,
       "created_at": "2026-12-30T11:06:52.223635+00:00",
       "is_builtin": true
     }

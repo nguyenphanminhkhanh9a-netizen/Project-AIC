@@ -122,6 +122,8 @@ body {
   object-fit: cover;
   object-position: center;
   display: block;
+  transform: translateZ(0);
+  backface-visibility: hidden;
 }
 
 .bh-scene-art {

@@ -1,9 +1,13 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AnimatedCharacterSprite } from '../components/AnimatedCharacterSprite';
 import { BlueHourRightPanel } from '../components/BlueHourRightPanel';
 import { CharacterOverlay } from '../components/CharacterOverlay';
 import { CompanionStage } from '../components/CompanionStage';
+import { VnLayeredSprite } from '../components/VnLayeredSprite';
 import {
   analyzeImageElementLuminance,
   analyzeOutfitLuminanceFromImageData,
@@ -11,6 +15,7 @@ import {
   computeAdaptiveLightingProfile,
   DEFAULT_OUTFIT_METRICS,
 } from '../lib/sceneLighting';
+import type { VnRenderState } from '../lib/types';
 
 function makeRgbaBuffer(
   pixels: Array<[number, number, number, number]>,
@@ -325,5 +330,128 @@ describe('Adaptive Scene Lighting (PR #84)', () => {
     expect(getImageData).toHaveBeenCalledTimes(1);
     const slot = container.querySelector('.character-stage-slot') as HTMLElement;
     expect(slot.dataset.outfitTone).toBe('dark');
+  });
+
+  it('9. isolates static lighting filters onto .vn-layered-art / .sprite-crossfade-art away from 60fps breathing shells', async () => {
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    let blobIdx = 0;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => {
+        blobIdx += 1;
+        return `blob:vn-art-test-${blobIdx}`;
+      }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+
+    try {
+      const vnState: VnRenderState = {
+        render_mode: 'vn_layered',
+        outfit_id: 'school',
+        pose_id: 'front',
+        variant_id: 'v1',
+        emotion: 'neutral',
+        intensity: 0.4,
+        motion: 'none',
+        blink: false,
+        idle_decay_seconds: 25,
+        canvas: { width: 1000, height: 1500 },
+        eye_rect: { x: 250, y: 300, w: 500, h: 150 },
+        mouth_rect: { x: 400, y: 600, w: 200, h: 150 },
+        body_path: 'outfits/school/poses/front/body.png',
+        eye_paths: ['outfits/school/poses/front/eyes/open.png'],
+        mouth_paths: ['outfits/school/poses/front/mouths/closed.png'],
+      };
+      const loadVnAssetBlob = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+
+      const { container: vnContainer } = render(
+        <VnLayeredSprite
+          vnState={vnState}
+          characterId="miku_nakano"
+          characterName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          isSpeaking={false}
+          mouthLevel={0}
+          loadVnAssetBlob={loadVnAssetBlob}
+        />,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const vnShell = vnContainer.querySelector('.vn-layered-shell--current.vn-breathe');
+      expect(vnShell).not.toBeNull();
+      const vnArt = vnShell!.querySelector(':scope > .vn-layered-art');
+      expect(vnArt).not.toBeNull();
+      expect(vnArt!.querySelector('[data-vn-layer="body"]')).not.toBeNull();
+      expect(vnArt!.querySelector('[data-vn-layer="eye"]')).not.toBeNull();
+      expect(vnArt!.querySelector('[data-vn-layer="mouth"]')).not.toBeNull();
+
+      const { container: spriteContainer } = render(
+        <AnimatedCharacterSprite
+          spriteUrl="blob:http://localhost/miku-art"
+          alt="Nakano Miku"
+        />,
+      );
+      const spriteShell = spriteContainer.querySelector('.sprite-crossfade-shell.miku-breathe');
+      expect(spriteShell).not.toBeNull();
+      const spriteArt = spriteShell!.querySelector(':scope > .sprite-crossfade-art');
+      expect(spriteArt).not.toBeNull();
+      expect(spriteArt!.querySelector('img.sprite-layer')).not.toBeNull();
+
+      const stylesDir = path.resolve(__dirname, '../styles');
+      const stageShellCss = fs.readFileSync(path.join(stylesDir, 'blue-hour-stage-shell.css'), 'utf-8');
+      const pagesCss = fs.readFileSync(path.join(stylesDir, 'blue-hour-pages.css'), 'utf-8');
+      const blueHourCss = fs.readFileSync(path.join(stylesDir, 'blue-hour.css'), 'utf-8');
+
+      expect(stageShellCss).toMatch(
+        /\.character-stage-slot\.has-adaptive-lighting\s*>\s*\.vn-layered-stage\s+\.vn-layered-art[\s\S]*?\.character-stage-slot\.has-adaptive-lighting\s*>\s*\.sprite-crossfade-shell\s+\.sprite-crossfade-art\s*\{[^}]*filter:\s*var\(--bh-stage-lighting-filter,\s*none\)/,
+      );
+      expect(stageShellCss).not.toMatch(
+        /\.character-stage-slot\.has-adaptive-lighting\s*>\s*\.vn-layered-stage\s*,/,
+      );
+      expect(stageShellCss).not.toMatch(
+        /\.character-stage-slot\.has-adaptive-lighting\s*>\s*\.sprite-crossfade-shell\s*\{/,
+      );
+      expect(stageShellCss).toMatch(
+        /\.character-stage-slot\[data-adaptive-lighting='off'\]\s*>\s*\.vn-layered-stage\s+\.vn-layered-art\s*\{[^}]*filter:\s*drop-shadow/,
+      );
+
+      expect(pagesCss).toMatch(
+        /\.bh-scene-preview-wide-vn\.has-adaptive-lighting\s*>\s*\.vn-layered-stage\s+\.vn-layered-art[\s\S]*?filter:\s*var\(--bh-preview-lighting-filter,\s*none\)/,
+      );
+      expect(pagesCss).not.toMatch(
+        /\.bh-scene-preview-wide-vn\.has-adaptive-lighting\s*>\s*\.vn-layered-stage\s*,/,
+      );
+      expect(pagesCss).toMatch(
+        /\.bh-scene-preview-wide-vn\[data-adaptive-lighting='off'\]\s*>\s*\.vn-layered-stage\s+\.vn-layered-art[\s\S]*?filter:\s*drop-shadow/,
+      );
+      expect(pagesCss).toMatch(
+        /\.bh-preview-custom-bg\s*\{[^}]*transform:\s*translateZ\(0\);[^}]*backface-visibility:\s*hidden;/,
+      );
+      expect(blueHourCss).toMatch(
+        /\.bh-custom-scene-media\s*\{[^}]*transform:\s*translateZ\(0\);[^}]*backface-visibility:\s*hidden;/,
+      );
+      expect(blueHourCss).toMatch(/\.vn-layered-stage[\s\S]{0,220}mask-image:[\s\S]{0,120}#000 84%/);
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalCreateObjectUrl,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalRevokeObjectUrl,
+      });
+    }
   });
 });

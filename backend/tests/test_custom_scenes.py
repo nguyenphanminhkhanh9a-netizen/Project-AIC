@@ -510,13 +510,20 @@ def test_render_seamless_loop_and_cli_quality_and_url_margin(
         fade_s=2.5,
     )
     render_cmd = recorded_cmds[-1]
+    assert "-tune" not in render_cmd
+    assert "-profile:v" in render_cmd and render_cmd[render_cmd.index("-profile:v") + 1] == "high"
+    assert "-level:v" in render_cmd and render_cmd[render_cmd.index("-level:v") + 1] == "4.1"
     assert "-crf" in render_cmd and render_cmd[render_cmd.index("-crf") + 1] == "16"
     assert "-preset" in render_cmd and render_cmd[render_cmd.index("-preset") + 1] == "slow"
-    assert "-tune" in render_cmd and render_cmd[render_cmd.index("-tune") + 1] == "grain"
     assert "-x264-params" in render_cmd
-    assert render_cmd[render_cmd.index("-x264-params") + 1] == "aq-mode=3:aq-strength=0.9:deblock=-1,-1"
+    assert (
+        render_cmd[render_cmd.index("-x264-params") + 1]
+        == "ref=4:aq-mode=2:aq-strength=0.8:deblock=-1,-1:keyint=600:min-keyint=600:scenecut=0"
+    )
     assert "-bf" in render_cmd and render_cmd[render_cmd.index("-bf") + 1] == "2"
-    assert "-g" in render_cmd and render_cmd[render_cmd.index("-g") + 1] == "48"
+    assert "-g" in render_cmd and render_cmd[render_cmd.index("-g") + 1] == "600"
+    assert "-keyint_min" in render_cmd and render_cmd[render_cmd.index("-keyint_min") + 1] == "600"
+    assert "-sc_threshold" in render_cmd and render_cmd[render_cmd.index("-sc_threshold") + 1] == "0"
     assert "-pix_fmt" in render_cmd and render_cmd[render_cmd.index("-pix_fmt") + 1] == "yuv420p"
     assert "-movflags" in render_cmd and render_cmd[render_cmd.index("-movflags") + 1] == "+faststart"
     fg = render_cmd[render_cmd.index("-filter_complex") + 1]
