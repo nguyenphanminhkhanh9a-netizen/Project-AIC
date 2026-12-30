@@ -700,4 +700,248 @@ describe('PR #87 Custom Static & Live Scenes', () => {
     URL.revokeObjectURL = origRevoke;
     vi.unstubAllGlobals();
   });
+
+  it('sets autoplay when shouldPlayCustomVideo is true and retries play() once via pointerdown/keydown wakeup with unmount cleanup', async () => {
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+
+    // 1. When play() resolves, autoplay attribute is present and play() is called once
+    const { container, rerender, unmount } = render(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="Bình tĩnh"
+        scene="default"
+        activeCustomScene={VIDEO_SCENE}
+        customSceneMediaUrl="blob:video-mp4"
+        customSceneThumbUrl="blob:thumb-video"
+        liveSceneMotionEnabled={true}
+        subpageActive={false}
+        adaptiveLightingEnabled={true}
+      />,
+    );
+
+    const videoEl = container.querySelector('video.bh-custom-scene-media') as HTMLVideoElement;
+    expect(videoEl).not.toBeNull();
+    expect(videoEl).toHaveAttribute('autoplay');
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // When motion disabled, autoplay attribute is removed
+    rerender(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="Bình tĩnh"
+        scene="default"
+        activeCustomScene={VIDEO_SCENE}
+        customSceneMediaUrl="blob:video-mp4"
+        customSceneThumbUrl="blob:thumb-video"
+        liveSceneMotionEnabled={false}
+        subpageActive={false}
+        adaptiveLightingEnabled={true}
+      />,
+    );
+    expect(videoEl).not.toHaveAttribute('autoplay');
+    unmount();
+
+    // 2. When play() rejects, 1-shot pointerdown retries play() once
+    playSpy.mockReset();
+    playSpy
+      .mockRejectedValueOnce(new Error('Autoplay blocked'))
+      .mockResolvedValue(undefined);
+
+    const mountPointer = render(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="Bình tĩnh"
+        scene="default"
+        activeCustomScene={VIDEO_SCENE}
+        customSceneMediaUrl="blob:video-mp4"
+        customSceneThumbUrl="blob:thumb-video"
+        liveSceneMotionEnabled={true}
+        subpageActive={false}
+        adaptiveLightingEnabled={true}
+      />,
+    );
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    playSpy.mockClear();
+    fireEvent.pointerDown(window);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // 1-shot: second pointerdown / keydown does not re-invoke play()
+    fireEvent.pointerDown(window);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    mountPointer.unmount();
+
+    // 3. When play() rejects, 1-shot keydown retries play(), and unmount cleans up pending listeners
+    playSpy.mockReset();
+    playSpy
+      .mockRejectedValueOnce(new Error('Autoplay blocked'))
+      .mockResolvedValue(undefined);
+
+    const mountKey = render(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="Bình tĩnh"
+        scene="default"
+        activeCustomScene={VIDEO_SCENE}
+        customSceneMediaUrl="blob:video-mp4"
+        customSceneThumbUrl="blob:thumb-video"
+        liveSceneMotionEnabled={true}
+        subpageActive={false}
+        adaptiveLightingEnabled={true}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    playSpy.mockClear();
+    fireEvent.keyDown(window, { key: ' ' });
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    mountKey.unmount();
+
+    // 4. Unmounting before user interaction removes wakeup listeners cleanly
+    playSpy.mockReset();
+    playSpy.mockRejectedValue(new Error('Autoplay blocked'));
+
+    const mountCleanup = render(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:miku"
+        emotionLabel="Bình tĩnh"
+        scene="default"
+        activeCustomScene={VIDEO_SCENE}
+        customSceneMediaUrl="blob:video-mp4"
+        customSceneThumbUrl="blob:thumb-video"
+        liveSceneMotionEnabled={true}
+        subpageActive={false}
+        adaptiveLightingEnabled={true}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    playSpy.mockClear();
+    mountCleanup.unmount();
+    fireEvent.pointerDown(window);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(playSpy).not.toHaveBeenCalled();
+  });
+
+  it('renders <video class="bh-preview-custom-bg"> in ScenesPanel when activeCustomSceneMediaUrl is provided, syncs play/pause, and falls back to <img>', () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+
+    const baseProps = {
+      characterId: MOCK_CHARACTER.character_id,
+      characterDisplayName: MOCK_CHARACTER.display_name,
+      characterShortName: 'Miku',
+      activeScene: 'default' as const,
+      customScenes: [VIDEO_SCENE, BRIGHT_IMAGE_SCENE],
+      customSceneThumbUrls: {
+        [VIDEO_SCENE.scene_id]: 'blob:thumb-video',
+        [BRIGHT_IMAGE_SCENE.scene_id]: 'blob:thumb-bright',
+      },
+      scrimOpacity: 0.1,
+      adaptiveLightingEnabled: true,
+      dialogueStyle: 'capsule_pill' as const,
+      dialogueFont: 'be_vietnam' as const,
+      onSelectScene: vi.fn(),
+      onSelectCustomScene: vi.fn(),
+      onUploadCustomScene: vi.fn(async () => BRIGHT_IMAGE_SCENE),
+      onDeleteCustomScene: vi.fn(async () => {}),
+      onToggleLiveSceneMotion: vi.fn(),
+      onChangeScrimOpacity: vi.fn(),
+      onToggleAdaptiveLighting: vi.fn(),
+      onChangeDialogueStyle: vi.fn(),
+      onChangeDialogueFont: vi.fn(),
+      onBackToStage: vi.fn(),
+    };
+
+    const { container, rerender } = render(
+      <ScenesPanel
+        {...baseProps}
+        activeCustomSceneId={VIDEO_SCENE.scene_id}
+        activeCustomSceneMediaUrl="blob:preview-video"
+        liveSceneMotionEnabled={true}
+      />,
+    );
+
+    const previewVideo = container.querySelector('video.bh-preview-custom-bg') as HTMLVideoElement;
+    expect(previewVideo).not.toBeNull();
+    expect(previewVideo).toHaveAttribute('src', 'blob:preview-video');
+    expect(previewVideo).toHaveAttribute('autoplay');
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Toggling liveSceneMotionEnabled to false pauses preview video
+    pauseSpy.mockClear();
+    rerender(
+      <ScenesPanel
+        {...baseProps}
+        activeCustomSceneId={VIDEO_SCENE.scene_id}
+        activeCustomSceneMediaUrl="blob:preview-video"
+        liveSceneMotionEnabled={false}
+      />,
+    );
+    expect(previewVideo).not.toHaveAttribute('autoplay');
+    expect(pauseSpy).toHaveBeenCalled();
+
+    // Toggling liveSceneMotionEnabled back to true resumes playback
+    playSpy.mockClear();
+    rerender(
+      <ScenesPanel
+        {...baseProps}
+        activeCustomSceneId={VIDEO_SCENE.scene_id}
+        activeCustomSceneMediaUrl="blob:preview-video"
+        liveSceneMotionEnabled={true}
+      />,
+    );
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // Fallback to <img> when activeCustomSceneMediaUrl is null
+    rerender(
+      <ScenesPanel
+        {...baseProps}
+        activeCustomSceneId={VIDEO_SCENE.scene_id}
+        activeCustomSceneMediaUrl={null}
+        liveSceneMotionEnabled={true}
+      />,
+    );
+    expect(container.querySelector('video.bh-preview-custom-bg')).toBeNull();
+    const fallbackImgNull = container.querySelector('img.bh-preview-custom-bg');
+    expect(fallbackImgNull).not.toBeNull();
+    expect(fallbackImgNull).toHaveAttribute('src', 'blob:thumb-video');
+
+    // Fallback to <img> when activeCustomSceneMediaUrl is omitted
+    rerender(
+      <ScenesPanel
+        {...baseProps}
+        activeCustomSceneId={VIDEO_SCENE.scene_id}
+        liveSceneMotionEnabled={true}
+      />,
+    );
+    expect(container.querySelector('video.bh-preview-custom-bg')).toBeNull();
+    expect(container.querySelector('img.bh-preview-custom-bg')).toHaveAttribute('src', 'blob:thumb-video');
+
+    // Fallback to <img> when active scene kind === 'image', even if activeCustomSceneMediaUrl is passed
+    rerender(
+      <ScenesPanel
+        {...baseProps}
+        activeCustomSceneId={BRIGHT_IMAGE_SCENE.scene_id}
+        activeCustomSceneMediaUrl="blob:preview-image"
+        liveSceneMotionEnabled={true}
+      />,
+    );
+    expect(container.querySelector('video.bh-preview-custom-bg')).toBeNull();
+    expect(container.querySelector('img.bh-preview-custom-bg')).toHaveAttribute('src', 'blob:thumb-bright');
+  });
 });

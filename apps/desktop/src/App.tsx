@@ -1354,6 +1354,7 @@ export function App() {
             customScenes={customSceneState.customScenes}
             activeCustomSceneId={customSceneState.activeCustomSceneId}
             customSceneThumbUrls={customSceneState.thumbUrls}
+            activeCustomSceneMediaUrl={customSceneState.activeMediaUrl}
             liveSceneMotionEnabled={customSceneState.liveSceneMotionEnabled}
             isUploadingScene={customSceneState.isUploading}
             scrimOpacity={backdropScrim}

@@ -59,12 +59,15 @@ def format_timestamp_seconds(seconds: float) -> str:
 
 
 def resolve_ytdlp_command() -> list[str] | None:
-    """Locate `yt-dlp` binary or `python -m yt_dlp`."""
+    """Locate `yt-dlp` binary, `python -m yt_dlp`, or `uvx yt-dlp`."""
     exe = shutil.which("yt-dlp")
     if exe:
         return [exe]
     if importlib.util.find_spec("yt_dlp") is not None:
         return [sys.executable, "-m", "yt_dlp"]
+    uvx_exe = shutil.which("uvx")
+    if uvx_exe:
+        return [uvx_exe, "yt-dlp"]
     return None
 
 
@@ -92,7 +95,7 @@ def build_seamless_loop_filtergraph(duration_s: float, fade_s: float) -> str:
         f"[v1]trim=start={dur}:end={tail_end},setpts=PTS-STARTPTS[tail];"
         f"[v2]trim=start=0:end={fade},setpts=PTS-STARTPTS,format=rgba,"
         f"fade=t=in:st=0:d={fade}:alpha=1[head];"
-        f"[tail][head]overlay=eof_action=pass,format=yuv420p[blend];"
+        f"[tail][head]overlay=shortest=1:eof_action=pass,format=yuv420p[blend];"
         f"[main]format=yuv420p[main_fmt];"
         f"[main_fmt][blend]concat=n=2:v=1:a=0,format=yuv420p[outv]"
     )
@@ -145,6 +148,7 @@ def _render_seamless_loop(
     start_offset_s: float,
     duration_s: float,
     fade_s: float,
+    crf: int = 16,
 ) -> None:
     filtergraph = build_seamless_loop_filtergraph(duration_s, fade_s)
     cmd = [
@@ -165,9 +169,17 @@ def _render_seamless_loop(
         "-c:v",
         "libx264",
         "-crf",
-        "23",
+        str(int(crf)),
         "-preset",
-        "medium",
+        "slow",
+        "-tune",
+        "grain",
+        "-x264-params",
+        "aq-mode=3:aq-strength=0.9:deblock=-1,-1",
+        "-bf",
+        "2",
+        "-g",
+        "48",
         "-pix_fmt",
         "yuv420p",
         "-movflags",
@@ -189,7 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--title", required=True, help="Tên hiển thị của hình nền.")
     parser.add_argument("--start", default="00:01:00", help="Mốc bắt đầu (HH:MM:SS).")
     parser.add_argument("--duration", type=float, default=18.0, help="Độ dài vòng lặp (giây).")
-    parser.add_argument("--fade", type=float, default=2.0, help="Độ dài chuyển mờ (giây).")
+    parser.add_argument("--fade", type=float, default=2.5, help="Độ dài chuyển mờ (giây).")
+    parser.add_argument("--crf", type=int, default=16, help="Chất lượng H.264 CRF (mặc định 16).")
     parser.add_argument("--scenes-dir", help="Thư mục scenes đích (mặc định data/scenes).")
     parser.add_argument("--ffmpeg", help="Đường dẫn tới ffmpeg.exe.")
     args = parser.parse_args(argv)
@@ -207,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     with TemporaryDirectory(prefix="aic_live_scene_") as tmp:
         tmp_dir = Path(tmp)
         if args.url:
-            end_s = start_s + duration_s + fade_s + 2.0
+            end_s = start_s + duration_s + fade_s + 3.5
             clip_path = _download_section(
                 args.url,
                 tmp_dir,
@@ -231,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
             start_offset_s=render_offset_s,
             duration_s=duration_s,
             fade_s=fade_s,
+            crf=args.crf,
         )
 
         store = SceneStore(scenes_dir, ffmpeg_path=ffmpeg_path)

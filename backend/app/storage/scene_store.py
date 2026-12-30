@@ -43,6 +43,13 @@ DEFAULT_WINDOWS_FFMPEG_PATH = Path(
 )
 
 CustomSceneKind = Literal["image", "video"]
+_LEGACY_BUILTIN_FINGERPRINTS: frozenset[tuple[str, CustomSceneKind, int]] = frozenset(
+    {
+        ("đêm mưa cao tầng", "video", 893385),
+        ("2 giờ sáng", "video", 666160),
+        ("mưa đêm new york", "video", 1856109),
+    }
+)
 ALLOWED_MIME_TYPES: frozenset[str] = frozenset(
     {
         "image/png",
@@ -418,6 +425,8 @@ class SceneStore:
                 (entry.title.strip().lower(), entry.kind, entry.file_size_bytes)
                 for entry in builtins
             }
+            if builtins:
+                builtin_fingerprints |= _LEGACY_BUILTIN_FINGERPRINTS
             user_scenes = self._read_manifest_locked().scenes
             deduped_user = [
                 entry.model_copy(update={"is_builtin": False})

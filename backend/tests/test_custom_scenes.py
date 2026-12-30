@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
+import json
+import shutil
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -16,9 +21,14 @@ from app.storage import scene_store as scene_store_mod
 from app.storage.database import DatabaseManager
 from app.storage.scene_store import SceneStore
 from scripts.import_live_scene_loop import (
+    _render_seamless_loop,
     build_seamless_loop_filtergraph,
     format_timestamp_seconds,
     parse_timestamp_seconds,
+    resolve_ytdlp_command,
+)
+from scripts.import_live_scene_loop import (
+    main as import_live_scene_main,
 )
 
 
@@ -416,3 +426,222 @@ def test_scene_preference_persistence_validation_and_delete_auto_clear(
 def _write_bytes(path: Path, data: bytes) -> Path:
     path.write_bytes(data)
     return path
+
+
+def test_build_seamless_loop_filtergraph_uses_shortest_overlay() -> None:
+    graph = build_seamless_loop_filtergraph(duration_s=18.0, fade_s=2.5)
+    assert "overlay=shortest=1:eof_action=pass,format=yuv420p[blend]" in graph
+    assert "trim=start=2.500:end=18.000" in graph
+    assert "trim=start=18.000:end=20.500" in graph
+    assert "fade=t=in:st=0:d=2.500:alpha=1" in graph
+
+
+def test_resolve_ytdlp_command_priority(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _fake_which(ytdlp_path: str | None, uvx_path: str | None):
+        def _which(name: str) -> str | None:
+            if name == "yt-dlp":
+                return ytdlp_path
+            if name == "uvx":
+                return uvx_path
+            return None
+
+        return _which
+
+    # 1. Binary yt-dlp wins over python module and uvx
+    monkeypatch.setattr(shutil, "which", _fake_which("C:/bin/yt-dlp.exe", "C:/bin/uvx.exe"))
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object() if name == "yt_dlp" else None)
+    assert resolve_ytdlp_command() == ["C:/bin/yt-dlp.exe"]
+
+    # 2. python -m yt_dlp wins over uvx when yt-dlp binary is missing
+    monkeypatch.setattr(shutil, "which", _fake_which(None, "C:/bin/uvx.exe"))
+    assert resolve_ytdlp_command() == [sys.executable, "-m", "yt_dlp"]
+
+    # 3. uvx fallback returns [uvx_exe, "yt-dlp"]
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
+    assert resolve_ytdlp_command() == ["C:/bin/uvx.exe", "yt-dlp"]
+
+    # 4. None when nothing is available
+    monkeypatch.setattr(shutil, "which", _fake_which(None, None))
+    assert resolve_ytdlp_command() is None
+
+
+def test_render_seamless_loop_and_cli_quality_and_url_margin(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded_cmds: list[list[str]] = []
+    fake_ffmpeg = tmp_path / "ffmpeg.exe"
+    fake_ffmpeg.write_bytes(b"fake-ffmpeg")
+    fake_input = tmp_path / "source.mp4"
+    fake_input.write_bytes(_make_fake_mp4_bytes(256))
+
+    def _fake_run(
+        cmd: list[str],
+        *,
+        check: bool = False,
+        timeout: int | None = None,
+        capture_output: bool = False,
+    ) -> subprocess.CompletedProcess[bytes]:
+        del check, timeout, capture_output
+        recorded_cmds.append(list(cmd))
+        if cmd[0] == "yt-dlp":
+            out_idx = cmd.index("-o") + 1
+            out_dir = Path(cmd[out_idx]).parent
+            (out_dir / "clip.mp4").write_bytes(_make_fake_mp4_bytes(256))
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+        if cmd[0] == str(fake_ffmpeg):
+            if "-frames:v" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, b"", b"")
+            Path(cmd[-1]).write_bytes(_make_fake_mp4_bytes(512))
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+        raise AssertionError(f"Unexpected subprocess command: {cmd}")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr("scripts.import_live_scene_loop.resolve_ytdlp_command", lambda: ["yt-dlp"])
+
+    # Direct _render_seamless_loop defaults (crf=16) and x264 quality flags
+    direct_out = tmp_path / "direct_loop.mp4"
+    _render_seamless_loop(
+        fake_input,
+        direct_out,
+        ffmpeg_path=fake_ffmpeg,
+        start_offset_s=0.0,
+        duration_s=18.0,
+        fade_s=2.5,
+    )
+    render_cmd = recorded_cmds[-1]
+    assert "-crf" in render_cmd and render_cmd[render_cmd.index("-crf") + 1] == "16"
+    assert "-preset" in render_cmd and render_cmd[render_cmd.index("-preset") + 1] == "slow"
+    assert "-tune" in render_cmd and render_cmd[render_cmd.index("-tune") + 1] == "grain"
+    assert "-x264-params" in render_cmd
+    assert render_cmd[render_cmd.index("-x264-params") + 1] == "aq-mode=3:aq-strength=0.9:deblock=-1,-1"
+    assert "-bf" in render_cmd and render_cmd[render_cmd.index("-bf") + 1] == "2"
+    assert "-g" in render_cmd and render_cmd[render_cmd.index("-g") + 1] == "48"
+    assert "-pix_fmt" in render_cmd and render_cmd[render_cmd.index("-pix_fmt") + 1] == "yuv420p"
+    assert "-movflags" in render_cmd and render_cmd[render_cmd.index("-movflags") + 1] == "+faststart"
+    fg = render_cmd[render_cmd.index("-filter_complex") + 1]
+    assert "overlay=shortest=1:eof_action=pass,format=yuv420p[blend]" in fg
+
+    # CLI main() with --url exercises default --duration 18.0, --fade 2.5, --crf 16, and +3.5s margin
+    recorded_cmds.clear()
+    scenes_dir = tmp_path / "scenes_default"
+    rc = import_live_scene_main(
+        [
+            "--url",
+            "https://www.youtube.com/watch?v=9xhK0Ka4of0",
+            "--title",
+            "Đêm mưa thử",
+            "--start",
+            "00:01:00",
+            "--scenes-dir",
+            str(scenes_dir),
+            "--ffmpeg",
+            str(fake_ffmpeg),
+        ]
+    )
+    assert rc == 0
+    yt_cmd = next(c for c in recorded_cmds if c[0] == "yt-dlp")
+    # start=60s, end=60 + 18.0 + 2.5 + 3.5 = 84.0s -> 00:01:24
+    assert yt_cmd[yt_cmd.index("--download-sections") + 1] == "*00:01:00-00:01:24"
+
+    ff_cmd = next(c for c in recorded_cmds if c[0] == str(fake_ffmpeg) and "-filter_complex" in c)
+    assert ff_cmd[ff_cmd.index("-crf") + 1] == "16"
+    assert "fade=t=in:st=0:d=2.500:alpha=1" in ff_cmd[ff_cmd.index("-filter_complex") + 1]
+
+    # CLI overrides --crf and --fade
+    recorded_cmds.clear()
+    rc2 = import_live_scene_main(
+        [
+            "--url",
+            "https://www.youtube.com/watch?v=9xhK0Ka4of0",
+            "--title",
+            "Đêm mưa custom",
+            "--start",
+            "00:01:00",
+            "--fade",
+            "3.5",
+            "--crf",
+            "18",
+            "--scenes-dir",
+            str(scenes_dir),
+            "--ffmpeg",
+            str(fake_ffmpeg),
+        ]
+    )
+    assert rc2 == 0
+    yt_cmd2 = next(c for c in recorded_cmds if c[0] == "yt-dlp")
+    # start=60s, end=60 + 18.0 + 3.5 + 3.5 = 85.0s -> 00:01:25
+    assert yt_cmd2[yt_cmd2.index("--download-sections") + 1] == "*00:01:00-00:01:25"
+    ff_cmd2 = next(c for c in recorded_cmds if c[0] == str(fake_ffmpeg) and "-filter_complex" in c)
+    assert ff_cmd2[ff_cmd2.index("-crf") + 1] == "18"
+    assert "fade=t=in:st=0:d=3.500:alpha=1" in ff_cmd2[ff_cmd2.index("-filter_complex") + 1]
+
+
+@pytest.mark.parametrize(
+    ("title", "legacy_size"),
+    [
+        ("Đêm mưa cao tầng", 893385),
+        ("  2 GIỜ SÁNG  ", 666160),
+        ("mưa đêm new york", 1856109),
+    ],
+)
+def test_legacy_builtin_fingerprints_dedup_hides_only_when_builtins_present(
+    tmp_path: Path,
+    title: str,
+    legacy_size: int,
+) -> None:
+    mp4_bytes = _make_fake_mp4_bytes(extra_len=legacy_size - 28)
+    assert len(mp4_bytes) == legacy_size
+    src_file = _write_bytes(tmp_path / "legacy.mp4", mp4_bytes)
+
+    # 1. Built-ins present -> legacy user scene is hidden in list_scenes(), file preserved on disk
+    store_with_builtins = SceneStore(
+        tmp_path / "user_with_builtins",
+        include_builtins=True,
+        disable_ffmpeg_probe=True,
+    )
+    saved_entry = store_with_builtins.save_scene_from_file(
+        src_file,
+        original_filename="legacy.mp4",
+        title=title,
+    )
+    listed = store_with_builtins.list_scenes()
+    assert len(listed) == 3
+    assert all(item.is_builtin for item in listed)
+    assert all(item.scene_id != saved_entry.scene_id for item in listed)
+    assert (store_with_builtins.root_dir / saved_entry.scene_id / "media.mp4").is_file()
+
+    # 2. include_builtins=False -> legacy user scene is NOT hidden
+    store_no_builtins = SceneStore(
+        tmp_path / "user_no_builtins",
+        include_builtins=False,
+        disable_ffmpeg_probe=True,
+    )
+    saved_no_builtins = store_no_builtins.save_scene_from_file(
+        src_file,
+        original_filename="legacy.mp4",
+        title=title,
+    )
+    assert [item.scene_id for item in store_no_builtins.list_scenes()] == [saved_no_builtins.scene_id]
+
+    # 3. builtins empty -> legacy user scene is NOT hidden
+    empty_builtin_dir = tmp_path / "empty_builtins"
+    empty_builtin_dir.mkdir(parents=True, exist_ok=True)
+    (empty_builtin_dir / "manifest.json").write_text(
+        json.dumps({"schema_version": "1.0", "scenes": []}),
+        encoding="utf-8",
+    )
+    store_empty_builtins = SceneStore(
+        tmp_path / "user_empty_builtins",
+        builtin_scenes_dir=empty_builtin_dir,
+        include_builtins=True,
+        disable_ffmpeg_probe=True,
+    )
+    saved_empty_builtins = store_empty_builtins.save_scene_from_file(
+        src_file,
+        original_filename="legacy.mp4",
+        title=title,
+    )
+    assert [item.scene_id for item in store_empty_builtins.list_scenes()] == [
+        saved_empty_builtins.scene_id
+    ]
