@@ -22,6 +22,22 @@ export interface AnimatedCharacterSpriteProps {
 
 const MAX_BAKED_ENTRIES = 16;
 
+const isValidOffDomRawImg = (
+  img: HTMLImageElement | null | undefined,
+  rawUrl: string,
+  liveDomImg?: HTMLImageElement | null,
+): img is HTMLImageElement =>
+  Boolean(
+    img &&
+      img !== liveDomImg &&
+      !img.isConnected &&
+      img.complete &&
+      img.naturalWidth > 0 &&
+      img.dataset?.isBaked !== 'true' &&
+      (!img.getAttribute || img.getAttribute('src') === rawUrl) &&
+      (!rawUrl.startsWith('blob:') || img.src === rawUrl),
+  );
+
 function safeRevokeUrl(url: string): void {
   if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
     URL.revokeObjectURL(url);
@@ -59,7 +75,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   const bakedCacheRef = useRef<Map<string, string>>(new Map());
   const mountedRef = useRef(true);
   const lastReportedUrlRef = useRef<string | null>(null);
-  const lastReportedLightingUrlRef = useRef<string | null>(null);
+  const lastReportedLightingRef = useRef<{ url: string; isOffDom: boolean } | null>(null);
 
   const timerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -190,24 +206,29 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
       visualReadyCbRef.current?.(currentUrl);
     };
     const imgEl = incomingImgRef.current;
-    const rawImg =
-      rawImgRef.current?.src === currentUrl
+    const offDomImg =
+      rawImgRef.current?.src === currentUrl &&
+      isValidOffDomRawImg(rawImgRef.current.img, currentUrl, imgEl)
         ? rawImgRef.current.img
-        : imgEl &&
-            imgEl.dataset.isBaked !== 'true' &&
-            imgEl.getAttribute('src') === currentUrl
-          ? imgEl
-          : null;
+        : null;
     if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
       reportReady();
-      if (
-        rawImg &&
-        rawImg.complete &&
-        rawImg.naturalWidth > 0 &&
-        lastReportedLightingUrlRef.current !== currentUrl
+      if (offDomImg) {
+        if (
+          !lastReportedLightingRef.current ||
+          lastReportedLightingRef.current.url !== currentUrl ||
+          !lastReportedLightingRef.current.isOffDom
+        ) {
+          lastReportedLightingRef.current = { url: currentUrl, isOffDom: true };
+          lightingSourceReadyCbRef.current?.(offDomImg, currentUrl);
+        }
+      } else if (
+        imgEl.dataset.isBaked !== 'true' &&
+        imgEl.getAttribute('src') === currentUrl &&
+        lastReportedLightingRef.current?.url !== currentUrl
       ) {
-        lastReportedLightingUrlRef.current = currentUrl;
-        lightingSourceReadyCbRef.current?.(rawImg, currentUrl);
+        lastReportedLightingRef.current = { url: currentUrl, isOffDom: false };
+        lightingSourceReadyCbRef.current?.(imgEl, currentUrl);
       }
       return;
     }
@@ -215,7 +236,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
     return () => {
       window.clearTimeout(fallbackTimer);
     };
-  }, [currentUrl]);
+  }, [currentUrl, enableBakedLighting]);
 
   useEffect(() => {
     if (!enableBakedLighting || !currentUrl) {
@@ -226,25 +247,19 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
     const cacheKey = `${currentUrl}|${lightingKey}|static`;
 
     const resolveRawImage = async (): Promise<HTMLImageElement | null> => {
-      if (rawImgRef.current?.src === currentUrl) {
-        const stored = rawImgRef.current.img;
-        if (stored.complete && stored.naturalWidth > 0) {
-          return stored;
-        }
-      }
-      const domImg = incomingImgRef.current;
       if (
-        domImg &&
-        domImg.dataset.isBaked !== 'true' &&
-        domImg.getAttribute('src') === currentUrl &&
-        domImg.complete &&
-        domImg.naturalWidth > 0
+        rawImgRef.current?.src === currentUrl &&
+        isValidOffDomRawImg(rawImgRef.current.img, currentUrl, incomingImgRef.current)
       ) {
-        rawImgRef.current = { src: currentUrl, img: domImg };
-        return domImg;
+        return rawImgRef.current.img;
       }
       const loaded = await loadRawImageElement(currentUrl);
-      if (loaded && !cancelled && mountedRef.current) {
+      if (
+        loaded &&
+        !cancelled &&
+        mountedRef.current &&
+        isValidOffDomRawImg(loaded, currentUrl, incomingImgRef.current)
+      ) {
         rawImgRef.current = { src: currentUrl, img: loaded };
       }
       return loaded;
@@ -254,15 +269,21 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
     if (existing) {
       cache.delete(cacheKey);
       cache.set(cacheKey, existing);
-      if (lastReportedLightingUrlRef.current !== currentUrl) {
+      if (
+        !lastReportedLightingRef.current ||
+        lastReportedLightingRef.current.url !== currentUrl ||
+        !lastReportedLightingRef.current.isOffDom
+      ) {
         void resolveRawImage().then((rawImg) => {
           if (
             !cancelled &&
             mountedRef.current &&
             rawImg &&
-            lastReportedLightingUrlRef.current !== currentUrl
+            (!lastReportedLightingRef.current ||
+              lastReportedLightingRef.current.url !== currentUrl ||
+              !lastReportedLightingRef.current.isOffDom)
           ) {
-            lastReportedLightingUrlRef.current = currentUrl;
+            lastReportedLightingRef.current = { url: currentUrl, isOffDom: true };
             lightingSourceReadyCbRef.current?.(rawImg, currentUrl);
           }
         });
@@ -276,8 +297,12 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
       if (cancelled || !mountedRef.current || !rawImg) {
         return;
       }
-      if (lastReportedLightingUrlRef.current !== currentUrl) {
-        lastReportedLightingUrlRef.current = currentUrl;
+      if (
+        !lastReportedLightingRef.current ||
+        lastReportedLightingRef.current.url !== currentUrl ||
+        !lastReportedLightingRef.current.isOffDom
+      ) {
+        lastReportedLightingRef.current = { url: currentUrl, isOffDom: true };
         lightingSourceReadyCbRef.current?.(rawImg, currentUrl);
       }
       const bakedUrl = await bakeLightingBitmap(rawImg, {
@@ -362,12 +387,16 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
               }
               const img = e.currentTarget;
               const isBaked = Boolean(bakedCurrentUrl) || img.dataset.isBaked === 'true';
-              if (!isBaked && img.complete && img.naturalWidth > 0) {
-                rawImgRef.current = { src: currentUrl, img };
-                if (lastReportedLightingUrlRef.current !== currentUrl) {
-                  lastReportedLightingUrlRef.current = currentUrl;
-                  lightingSourceReadyCbRef.current?.(img, currentUrl);
-                }
+              if (
+                !isBaked &&
+                img.dataset.isBaked !== 'true' &&
+                img.getAttribute('src') === currentUrl &&
+                img.complete &&
+                img.naturalWidth > 0 &&
+                lastReportedLightingRef.current?.url !== currentUrl
+              ) {
+                lastReportedLightingRef.current = { url: currentUrl, isOffDom: false };
+                lightingSourceReadyCbRef.current?.(img, currentUrl);
               }
             }}
             onError={() => {

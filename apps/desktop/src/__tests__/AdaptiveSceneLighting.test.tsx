@@ -885,4 +885,440 @@ describe('Adaptive Scene Lighting (PR #84)', () => {
     expect(rootDefault).not.toHaveClass('overlay-root--hidden');
     expect(rootDefault).toHaveAttribute('data-overlay-visible', 'true');
   });
+
+  it('14. pose switch and lighting change never double-bake a baked DOM <img> or emit baked source to onLightingSourceReady', async () => {
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    const blobToUrl = new WeakMap<Blob, string>();
+    const urlByRelPath: Record<string, string> = {
+      'outfits/school/poses/front/body.png': 'blob:raw-a-body',
+      'outfits/school/poses/front/eyes/open.png': 'blob:raw-a-eye',
+      'outfits/school/poses/front/mouths/closed.png': 'blob:raw-a-mouth',
+      'outfits/school/poses/side/body.png': 'blob:raw-b-body',
+      'outfits/school/poses/side/eyes/open.png': 'blob:raw-b-eye',
+      'outfits/school/poses/side/mouths/closed.png': 'blob:raw-b-mouth',
+    };
+    let extraUrlIdx = 0;
+
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((blob: Blob) => {
+        const mapped = blobToUrl.get(blob);
+        if (mapped) {
+          return mapped;
+        }
+        extraUrlIdx += 1;
+        return `blob:raw-extra-${extraUrlIdx}`;
+      }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+
+    const rawImagesByUrl = new Map<string, HTMLImageElement>();
+    const makeFakeOffDomImg = (url: string): HTMLImageElement =>
+      ({
+        src: url,
+        isConnected: false,
+        complete: true,
+        naturalWidth: 960,
+        naturalHeight: 1440,
+        dataset: {},
+        getAttribute: (attr: string) => (attr === 'src' ? url : null),
+      }) as unknown as HTMLImageElement;
+
+    for (const rawUrl of Object.values(urlByRelPath)) {
+      rawImagesByUrl.set(rawUrl, makeFakeOffDomImg(rawUrl));
+    }
+
+    const nightProfile = computeAdaptiveLightingProfile('default', DEFAULT_OUTFIT_METRICS);
+    const sunsetProfile = computeAdaptiveLightingProfile('sunset_warm', DEFAULT_OUTFIT_METRICS);
+
+    let resolvePoseANightBody!: (url: string | null) => void;
+    const poseANightBodyPromise = new Promise<string | null>((resolve) => {
+      resolvePoseANightBody = resolve;
+    });
+    let deferredPoseANightBodyUsed = false;
+
+    const loadRawSpy = vi
+      .mocked(sceneLightingBaker.loadRawImageElement)
+      .mockImplementation(async (url: string) => rawImagesByUrl.get(url) ?? null);
+
+    const bakeSpy = vi
+      .mocked(sceneLightingBaker.bakeLightingBitmap)
+      .mockImplementation(async (img, opts) => {
+        if (
+          !deferredPoseANightBodyUsed &&
+          img.src === 'blob:raw-a-body' &&
+          opts.includeRimAndShadow &&
+          opts.profile === nightProfile
+        ) {
+          deferredPoseANightBodyUsed = true;
+          return poseANightBodyPromise;
+        }
+        const isSunset = opts.profile === sunsetProfile;
+        if (img.src === 'blob:raw-a-body') {
+          return isSunset ? 'blob:baked-a-sunset' : 'blob:baked-a-night';
+        }
+        if (img.src === 'blob:raw-a-eye') {
+          return isSunset ? 'blob:baked-a-eye-sunset' : 'blob:baked-a-eye-night';
+        }
+        if (img.src === 'blob:raw-a-mouth') {
+          return isSunset ? 'blob:baked-a-mouth-sunset' : 'blob:baked-a-mouth-night';
+        }
+        if (img.src === 'blob:raw-b-body') {
+          return isSunset ? 'blob:baked-b-sunset' : 'blob:baked-b-night';
+        }
+        if (img.src === 'blob:raw-b-eye') {
+          return isSunset ? 'blob:baked-b-eye-sunset' : 'blob:baked-b-eye-night';
+        }
+        if (img.src === 'blob:raw-b-mouth') {
+          return isSunset ? 'blob:baked-b-mouth-sunset' : 'blob:baked-b-mouth-night';
+        }
+        return null;
+      });
+
+    const poseA: VnRenderState = {
+      render_mode: 'vn_layered',
+      outfit_id: 'school',
+      pose_id: 'front',
+      variant_id: 'v1',
+      emotion: 'neutral',
+      intensity: 0.4,
+      motion: 'none',
+      blink: false,
+      idle_decay_seconds: 25,
+      canvas: { width: 960, height: 1440 },
+      eye_rect: { x: 240, y: 288, w: 480, h: 144 },
+      mouth_rect: { x: 384, y: 576, w: 192, h: 144 },
+      body_path: 'outfits/school/poses/front/body.png',
+      eye_paths: ['outfits/school/poses/front/eyes/open.png'],
+      mouth_paths: ['outfits/school/poses/front/mouths/closed.png'],
+    };
+
+    const poseB: VnRenderState = {
+      ...poseA,
+      pose_id: 'side',
+      body_path: 'outfits/school/poses/side/body.png',
+      eye_paths: ['outfits/school/poses/side/eyes/open.png'],
+      mouth_paths: ['outfits/school/poses/side/mouths/closed.png'],
+    };
+
+    const loadVnAssetBlob = vi.fn(async (_characterId: string, relPath: string) => {
+      const blob = new Blob(['png'], { type: 'image/png' });
+      const mappedUrl = urlByRelPath[relPath];
+      if (mappedUrl) {
+        blobToUrl.set(blob, mappedUrl);
+      }
+      return blob;
+    });
+    const onLightingSourceReady = vi.fn();
+
+    const flushMicrotasks = async (steps = 6) => {
+      for (let i = 0; i < steps; i += 1) {
+        await act(async () => {
+          await Promise.resolve();
+        });
+      }
+    };
+
+    try {
+      const { container, rerender, unmount } = render(
+        <VnLayeredSprite
+          vnState={poseA}
+          characterId="miku_nakano"
+          characterName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          isSpeaking={false}
+          mouthLevel={0}
+          loadVnAssetBlob={loadVnAssetBlob}
+          lightingProfile={nightProfile}
+          adaptiveLightingActive={true}
+          enableBakedLighting={true}
+          onLightingSourceReady={onLightingSourceReady}
+        />,
+      );
+
+      await flushMicrotasks();
+
+      const poseABodyImg = container.querySelector(
+        '.vn-layered-shell--current [data-vn-layer="body"]',
+      ) as HTMLImageElement;
+      expect(poseABodyImg).not.toBeNull();
+      expect(poseABodyImg.getAttribute('src')).toBe('blob:raw-a-body');
+      expect(poseABodyImg.dataset.isBaked).toBe('false');
+
+      Object.defineProperty(poseABodyImg, 'complete', { configurable: true, value: true });
+      Object.defineProperty(poseABodyImg, 'naturalWidth', { configurable: true, value: 960 });
+      Object.defineProperty(poseABodyImg, 'naturalHeight', { configurable: true, value: 1440 });
+      fireEvent.load(poseABodyImg);
+
+      resolvePoseANightBody('blob:baked-a-night');
+      await flushMicrotasks();
+
+      expect(poseABodyImg.getAttribute('src')).toBe('blob:baked-a-night');
+      expect(poseABodyImg.dataset.isBaked).toBe('true');
+
+      rerender(
+        <VnLayeredSprite
+          vnState={poseB}
+          characterId="miku_nakano"
+          characterName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          isSpeaking={false}
+          mouthLevel={0}
+          loadVnAssetBlob={loadVnAssetBlob}
+          lightingProfile={nightProfile}
+          adaptiveLightingActive={true}
+          enableBakedLighting={true}
+          onLightingSourceReady={onLightingSourceReady}
+        />,
+      );
+
+      await flushMicrotasks();
+
+      const poseBBodyImg = container.querySelector(
+        '.vn-layered-shell--current [data-vn-layer="body"]',
+      ) as HTMLImageElement;
+      expect(poseBBodyImg).not.toBeNull();
+      Object.defineProperty(poseBBodyImg, 'complete', { configurable: true, value: true });
+      Object.defineProperty(poseBBodyImg, 'naturalWidth', { configurable: true, value: 960 });
+      Object.defineProperty(poseBBodyImg, 'naturalHeight', { configurable: true, value: 1440 });
+      fireEvent.load(poseBBodyImg);
+      await flushMicrotasks();
+
+      rerender(
+        <VnLayeredSprite
+          vnState={poseA}
+          characterId="miku_nakano"
+          characterName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          isSpeaking={false}
+          mouthLevel={0}
+          loadVnAssetBlob={loadVnAssetBlob}
+          lightingProfile={sunsetProfile}
+          adaptiveLightingActive={true}
+          enableBakedLighting={true}
+          onLightingSourceReady={onLightingSourceReady}
+        />,
+      );
+
+      await flushMicrotasks();
+
+      const poseASunsetBodyImg = container.querySelector(
+        '.vn-layered-shell--current [data-vn-layer="body"]',
+      ) as HTMLImageElement;
+      expect(poseASunsetBodyImg.getAttribute('src')).toBe('blob:baked-a-sunset');
+      expect(poseASunsetBodyImg.dataset.isBaked).toBe('true');
+
+      const poseABodyBakeCalls = bakeSpy.mock.calls.filter(
+        ([img, opts]) => opts.includeRimAndShadow && img.src.includes('-a-'),
+      );
+      expect(poseABodyBakeCalls.length).toBeGreaterThanOrEqual(2);
+      for (const [img] of poseABodyBakeCalls) {
+        expect(img).toBe(rawImagesByUrl.get('blob:raw-a-body'));
+        expect(img.src).toBe('blob:raw-a-body');
+        expect(img.dataset?.isBaked).not.toBe('true');
+        expect(img).not.toBe(poseABodyImg);
+        expect(img).not.toBe(poseASunsetBodyImg);
+      }
+
+      for (const [img] of bakeSpy.mock.calls) {
+        expect(img.src).toMatch(/^blob:raw-/);
+        expect(img.src).not.toContain('blob:baked-');
+        expect(img.dataset?.isBaked).not.toBe('true');
+        expect(img.isConnected).toBe(false);
+      }
+
+      expect(onLightingSourceReady).toHaveBeenCalled();
+      for (const [img] of onLightingSourceReady.mock.calls) {
+        expect(img.dataset?.isBaked).not.toBe('true');
+        expect(img.src).toMatch(/^blob:raw-/);
+        expect(img.src).not.toMatch(/^blob:baked-/);
+        expect(img.isConnected).toBe(false);
+      }
+
+      expect(() => unmount()).not.toThrow();
+    } finally {
+      const actualBaker = await vi.importActual<typeof import('../lib/sceneLightingBaker')>(
+        '../lib/sceneLightingBaker',
+      );
+      loadRawSpy.mockImplementation(actualBaker.loadRawImageElement);
+      bakeSpy.mockImplementation(actualBaker.bakeLightingBitmap);
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalCreateObjectUrl,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalRevokeObjectUrl,
+      });
+    }
+  });
+
+  it('15. toggling adaptiveLightingEnabled false -> true analyzes outfit luminance from off-DOM image (isConnected === false)', async () => {
+    const getImageData = vi.fn(() => ({
+      data: makeRgbaBuffer(
+        Array.from({ length: 16 }, (): [number, number, number, number] => [24, 28, 36, 255]),
+      ),
+    }));
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+      getImageData,
+    } as unknown as CanvasRenderingContext2D);
+
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    const blobToUrl = new WeakMap<Blob, string>();
+    const urlByRelPath: Record<string, string> = {
+      'outfits/school/poses/front/body.png': 'blob:raw-f2-body',
+      'outfits/school/poses/front/eyes/open.png': 'blob:raw-f2-eye',
+      'outfits/school/poses/front/mouths/closed.png': 'blob:raw-f2-mouth',
+    };
+    let extraUrlIdx = 0;
+
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((blob: Blob) => {
+        const mapped = blobToUrl.get(blob);
+        if (mapped) {
+          return mapped;
+        }
+        extraUrlIdx += 1;
+        return `blob:raw-f2-extra-${extraUrlIdx}`;
+      }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+
+    const rawImagesByUrl = new Map<string, HTMLImageElement>();
+    const makeOffDomImg = (url: string): HTMLImageElement =>
+      ({
+        src: url,
+        isConnected: false,
+        complete: true,
+        naturalWidth: 960,
+        naturalHeight: 1440,
+        dataset: {},
+        getAttribute: (attr: string) => (attr === 'src' ? url : null),
+      }) as unknown as HTMLImageElement;
+
+    for (const rawUrl of Object.values(urlByRelPath)) {
+      rawImagesByUrl.set(rawUrl, makeOffDomImg(rawUrl));
+    }
+
+    const loadRawSpy = vi
+      .mocked(sceneLightingBaker.loadRawImageElement)
+      .mockImplementation(async (url: string) => rawImagesByUrl.get(url) ?? null);
+    const bakeSpy = vi
+      .mocked(sceneLightingBaker.bakeLightingBitmap)
+      .mockImplementation(async (_img, opts) =>
+        opts.lightingActive ? 'blob:baked-f2-auto' : 'blob:baked-f2-off',
+      );
+
+    const vnState: VnRenderState = {
+      render_mode: 'vn_layered',
+      outfit_id: 'school',
+      pose_id: 'front',
+      variant_id: 'v1',
+      emotion: 'neutral',
+      intensity: 0.4,
+      motion: 'none',
+      blink: false,
+      idle_decay_seconds: 25,
+      canvas: { width: 960, height: 1440 },
+      eye_rect: { x: 240, y: 288, w: 480, h: 144 },
+      mouth_rect: { x: 384, y: 576, w: 192, h: 144 },
+      body_path: 'outfits/school/poses/front/body.png',
+      eye_paths: ['outfits/school/poses/front/eyes/open.png'],
+      mouth_paths: ['outfits/school/poses/front/mouths/closed.png'],
+    };
+
+    const loadVnAssetBlob = vi.fn(async (_characterId: string, relPath: string) => {
+      const blob = new Blob(['png'], { type: 'image/png' });
+      const mappedUrl = urlByRelPath[relPath];
+      if (mappedUrl) {
+        blobToUrl.set(blob, mappedUrl);
+      }
+      return blob;
+    });
+
+    const flushMicrotasks = async (steps = 6) => {
+      for (let i = 0; i < steps; i += 1) {
+        await act(async () => {
+          await Promise.resolve();
+        });
+      }
+    };
+
+    try {
+      const { container, rerender } = render(
+        <CompanionStage
+          characterId="miku_nakano"
+          characterName="Nakano Miku"
+          spriteUrl={null}
+          vnState={vnState}
+          preferVnLayered={true}
+          emotionLabel="Dịu dàng"
+          scene="default"
+          adaptiveLightingEnabled={false}
+          loadVnAssetBlob={loadVnAssetBlob}
+        />,
+      );
+
+      await flushMicrotasks();
+
+      expect(getImageData).not.toHaveBeenCalled();
+      const slot = container.querySelector('.character-stage-slot') as HTMLElement;
+      expect(slot.dataset.adaptiveLighting).toBe('off');
+      expect(slot.dataset.lightingStrength).toBe('0.00');
+
+      rerender(
+        <CompanionStage
+          characterId="miku_nakano"
+          characterName="Nakano Miku"
+          spriteUrl={null}
+          vnState={vnState}
+          preferVnLayered={true}
+          emotionLabel="Dịu dàng"
+          scene="default"
+          adaptiveLightingEnabled={true}
+          loadVnAssetBlob={loadVnAssetBlob}
+        />,
+      );
+
+      await flushMicrotasks();
+
+      expect(getImageData).toHaveBeenCalledTimes(1);
+      expect(slot.dataset.adaptiveLighting).toBe('auto');
+      expect(slot.dataset.outfitTone).toBe('dark');
+      expect(slot.dataset.lightingStrength).toBe('0.24');
+    } finally {
+      const actualBaker = await vi.importActual<typeof import('../lib/sceneLightingBaker')>(
+        '../lib/sceneLightingBaker',
+      );
+      loadRawSpy.mockImplementation(actualBaker.loadRawImageElement);
+      bakeSpy.mockImplementation(actualBaker.bakeLightingBitmap);
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalCreateObjectUrl,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalRevokeObjectUrl,
+      });
+    }
+  });
 });

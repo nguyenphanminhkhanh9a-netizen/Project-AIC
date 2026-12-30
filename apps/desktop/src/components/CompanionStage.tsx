@@ -255,7 +255,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
       return;
     }
     const last = lastLightingSourceRef.current;
-    if (last && last.img.isConnected && last.img.complete && last.img.naturalWidth > 0) {
+    if (last && last.img.complete && last.img.naturalWidth > 0) {
       const next = analyzeImageElementLuminance(last.img, last.cacheKey);
       updateMetricsIfChanged(next);
     }

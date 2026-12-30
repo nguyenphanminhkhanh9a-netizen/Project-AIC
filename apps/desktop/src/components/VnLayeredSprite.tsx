@@ -78,6 +78,22 @@ async function predecodeBlobUrl(url: string): Promise<void> {
 const MAX_BAKED_ENTRIES = 24;
 const MAX_RAW_IMAGE_CACHE_ENTRIES = 24;
 
+const isValidOffDomRawImg = (
+  img: HTMLImageElement | null | undefined,
+  rawUrl: string,
+  liveDomImg?: HTMLImageElement | null,
+): img is HTMLImageElement =>
+  Boolean(
+    img &&
+      img !== liveDomImg &&
+      !img.isConnected &&
+      img.complete &&
+      img.naturalWidth > 0 &&
+      img.dataset?.isBaked !== 'true' &&
+      (!img.getAttribute || img.getAttribute('src') === rawUrl) &&
+      (!rawUrl.startsWith('blob:') || img.src === rawUrl),
+  );
+
 export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   vnState,
   characterId,
@@ -220,8 +236,19 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       if (!map) {
         return;
       }
-      for (const url of map.values()) {
-        safeRevokeUrl(url);
+      for (const rawUrl of map.values()) {
+        rawImageCacheRef.current.delete(rawUrl);
+        if (rawBodyImgRef.current?.src === rawUrl) {
+          rawBodyImgRef.current = null;
+        }
+        const bakedPrefix = `${rawUrl}|`;
+        for (const [bakedKey, bakedUrl] of Array.from(bakedCacheRef.current.entries())) {
+          if (bakedKey.startsWith(bakedPrefix)) {
+            safeRevokeUrl(bakedUrl);
+            bakedCacheRef.current.delete(bakedKey);
+          }
+        }
+        safeRevokeUrl(rawUrl);
       }
       poseCacheRef.current.delete(targetPoseKey);
     },
@@ -686,30 +713,32 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       if (!activeBodySrc) {
         return null;
       }
-      if (rawBodyImgRef.current?.src === activeBodySrc) {
-        const stored = rawBodyImgRef.current.img;
-        if (stored.complete && stored.naturalWidth > 0) {
-          return stored;
-        }
+      if (
+        rawBodyImgRef.current?.src === activeBodySrc &&
+        isValidOffDomRawImg(rawBodyImgRef.current.img, activeBodySrc, currentBodyImgRef.current)
+      ) {
+        return rawBodyImgRef.current.img;
       }
       const cached = rawImageCacheRef.current.get(activeBodySrc);
-      if (cached && cached.complete && cached.naturalWidth > 0) {
+      if (isValidOffDomRawImg(cached, activeBodySrc, currentBodyImgRef.current)) {
         rawBodyImgRef.current = { src: activeBodySrc, img: cached };
         return cached;
       }
-      const candidate = fallbackEl ?? currentBodyImgRef.current;
-      if (
-        candidate &&
-        candidate.dataset.isBaked !== 'true' &&
-        candidate.getAttribute('src') === activeBodySrc &&
-        candidate.complete &&
-        candidate.naturalWidth > 0
-      ) {
-        return candidate;
+      if (!enableBakedLighting) {
+        const candidate = fallbackEl ?? currentBodyImgRef.current;
+        if (
+          candidate &&
+          candidate.dataset.isBaked !== 'true' &&
+          candidate.getAttribute('src') === activeBodySrc &&
+          candidate.complete &&
+          candidate.naturalWidth > 0
+        ) {
+          return candidate;
+        }
       }
       return null;
     },
-    [],
+    [enableBakedLighting],
   );
 
   const reportLightingSource = useCallback(
@@ -808,31 +837,23 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     };
 
     const resolveRawImage = async (rawUrl: string): Promise<HTMLImageElement | null> => {
-      if (rawBodyImgRef.current?.src === rawUrl) {
-        const existing = rawBodyImgRef.current.img;
-        if (existing.complete && existing.naturalWidth > 0) {
-          return existing;
-        }
+      if (
+        rawBodyImgRef.current?.src === rawUrl &&
+        isValidOffDomRawImg(rawBodyImgRef.current.img, rawUrl, currentBodyImgRef.current)
+      ) {
+        return rawBodyImgRef.current.img;
       }
       const cachedRaw = rawImageCacheRef.current.get(rawUrl);
-      if (cachedRaw && cachedRaw.complete && cachedRaw.naturalWidth > 0) {
+      if (isValidOffDomRawImg(cachedRaw, rawUrl, currentBodyImgRef.current)) {
         return cachedRaw;
       }
-      const domImg = currentBodyImgRef.current;
-      if (
-        rawUrl === currentBodySrc &&
-        domImg &&
-        domImg.dataset.isBaked !== 'true' &&
-        domImg.getAttribute('src') === rawUrl &&
-        domImg.complete &&
-        domImg.naturalWidth > 0
-      ) {
-        rawBodyImgRef.current = { src: rawUrl, img: domImg };
-        cacheRawImage(rawUrl, domImg);
-        return domImg;
-      }
       const loaded = await loadRawImageElement(rawUrl);
-      if (loaded && !cancelled && mountedRef.current) {
+      if (
+        loaded &&
+        !cancelled &&
+        mountedRef.current &&
+        isValidOffDomRawImg(loaded, rawUrl, currentBodyImgRef.current)
+      ) {
         cacheRawImage(rawUrl, loaded);
         if (rawUrl === currentBodySrc) {
           rawBodyImgRef.current = { src: rawUrl, img: loaded };
@@ -1072,21 +1093,9 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
                 isCurrent
                   ? (e) => {
                       const img = e.currentTarget;
-                      if (!useBaked && bodySrc) {
-                        rawBodyImgRef.current = { src: bodySrc, img };
-                        if (rawImageCacheRef.current.size >= MAX_RAW_IMAGE_CACHE_ENTRIES) {
-                          const oldest = rawImageCacheRef.current.keys().next().value;
-                          if (oldest !== undefined) {
-                            rawImageCacheRef.current.delete(oldest);
-                          }
-                        }
-                        rawImageCacheRef.current.set(bodySrc, img);
-                      }
-                      const rawImgForReady = !useBaked
-                        ? img
-                        : rawBodyImgRef.current?.src === bodySrc
-                          ? rawBodyImgRef.current.img
-                          : null;
+                      const rawImgForReady = getSafeRawBodyImg(
+                        !enableBakedLighting && !useBaked ? img : null,
+                      );
                       scheduleAtomicVisualReady(rawImgForReady);
                     }
                   : undefined
