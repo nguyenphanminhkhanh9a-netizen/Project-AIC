@@ -1502,8 +1502,8 @@
   z-index: 1;
 }
 
-.character-stage-slot.has-adaptive-lighting > .vn-layered-stage,
-.character-stage-slot.has-adaptive-lighting > .sprite-crossfade-shell {
+.character-stage-slot.has-adaptive-lighting > .vn-layered-stage .vn-layered-art,
+.character-stage-slot.has-adaptive-lighting > .sprite-crossfade-shell .sprite-crossfade-art {
   filter: var(--bh-stage-lighting-filter, none);
 }
 
@@ -1519,8 +1519,40 @@
 
 .stage-backdrop:not(.stage-backdrop--subpage)
   .character-stage-slot[data-adaptive-lighting='off']
-  > .vn-layered-stage {
+  > .vn-layered-stage
+  .vn-layered-art {
   filter: drop-shadow(0 10px 26px rgba(4, 8, 16, 0.36));
+}
+
+.character-stage-slot.has-adaptive-lighting
+  > .vn-layered-stage[data-lighting-baked='true']
+  .vn-layered-art,
+.character-stage-slot.has-adaptive-lighting
+  > .sprite-crossfade-shell[data-lighting-baked='true']
+  .sprite-crossfade-art,
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot[data-adaptive-lighting='off']
+  > .vn-layered-stage[data-lighting-baked='true']
+  .vn-layered-art,
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot[data-adaptive-lighting='off']
+  > .sprite-crossfade-shell[data-lighting-baked='true']
+  .sprite-crossfade-art,
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot[data-adaptive-lighting='off']
+  > .sprite-crossfade-shell[data-lighting-baked='true']
+  .character-sprite-img {
+  filter: none;
+}
+
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot
+  > .vn-layered-stage[data-lighting-baked='true'][data-bottom-mask-baked='true'],
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot
+  > .sprite-crossfade-shell[data-lighting-baked='true'][data-bottom-mask-baked='true'] {
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 .bh-lighting-control {
@@ -1778,7 +1810,8 @@
   bottom: 0;
 }
 
-.stage-backdrop:not(.stage-backdrop--subpage) .sprite-crossfade-shell {
+.stage-backdrop:not(.stage-backdrop--subpage) .sprite-crossfade-shell,
+.stage-backdrop:not(.stage-backdrop--subpage) .sprite-crossfade-art {
   align-items: flex-end;
 }
 

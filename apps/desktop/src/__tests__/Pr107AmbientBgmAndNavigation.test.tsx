@@ -10,7 +10,7 @@ import { ScenesPanel } from '../components/ScenesPanel';
 import { useAmbientBgm, type UseAmbientBgmResult } from '../hooks/useAmbientBgm';
 import { AmbientBgmPlayer } from '../lib/ambientBgmPlayer';
 import { SidecarApiClient } from '../lib/apiClient';
-import type { AmbientBgmTrack, CharacterSummary, SidecarConnectionInfo } from '../lib/types';
+import type { AmbientBgmTrack, CharacterSummary, CustomSceneEntry, SidecarConnectionInfo } from '../lib/types';
 
 const MOCK_CHARACTER: CharacterSummary = {
   character_id: 'miku_nakano',
@@ -1331,5 +1331,103 @@ describe('PR #107 — Ambient BGM & 6-Item Navigation', () => {
     expect(masterSwitchOff).toHaveAttribute('aria-checked', 'false');
     await user.click(masterSwitchOff);
     expect(onPlayPanelBgm).toHaveBeenCalledWith(TRACK_MUSIC.track_id);
+  });
+
+  it('PR #108: ScenesPanel live preview <video> integrates cleanly with PR #107 hide/show character, adaptive lighting, and dialogue styles', async () => {
+    const user = userEvent.setup();
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+
+    const customVideo: CustomSceneEntry = {
+      scene_id: 'builtin_rainy_highrise',
+      title: 'Đêm mưa cao tầng',
+      kind: 'video',
+      mime_type: 'video/mp4',
+      file_name: 'media.mp4',
+      thumb_file_name: 'thumb.webp',
+      has_thumbnail: true,
+      luminance: 0.18,
+      width: 1920,
+      height: 1080,
+      duration_s: 18,
+      file_size_bytes: 5_100_000,
+      created_at: '2026-12-30T00:00:00Z',
+      is_builtin: true,
+    };
+
+    const onToggleAdaptiveLighting = vi.fn();
+    const onChangeDialogueStyle = vi.fn();
+    const onChangeDialogueFont = vi.fn();
+
+    const baseProps = {
+      characterId: 'miku_nakano',
+      characterDisplayName: 'Nakano Miku',
+      characterShortName: 'Miku',
+      activeScene: 'default' as const,
+      customScenes: [customVideo],
+      activeCustomSceneId: customVideo.scene_id,
+      customSceneThumbUrls: { [customVideo.scene_id]: 'blob:thumb-highrise' },
+      activeCustomSceneMediaUrl: 'blob:video-highrise',
+      liveSceneMotionEnabled: true,
+      scrimOpacity: 0.15,
+      spriteUrl: 'blob:miku-sprite',
+      characterAvatarUrl: 'blob:miku-avatar',
+      onSelectScene: vi.fn(),
+      onSelectCustomScene: vi.fn(),
+      onUploadCustomScene: vi.fn(),
+      onDeleteCustomScene: vi.fn(async () => {}),
+      onToggleLiveSceneMotion: vi.fn(),
+      onChangeScrimOpacity: vi.fn(),
+      onToggleAdaptiveLighting,
+      onChangeDialogueStyle,
+      onChangeDialogueFont,
+      onBackToStage: vi.fn(),
+    };
+
+    const { container, rerender } = render(
+      <ScenesPanel
+        {...baseProps}
+        adaptiveLightingEnabled={true}
+        dialogueStyle="capsule_pill"
+        dialogueFont="be_vietnam"
+      />,
+    );
+
+    // Live preview video renders and starts playing alongside PR #107 hero controls
+    const previewVideo = container.querySelector('video.bh-preview-custom-bg') as HTMLVideoElement;
+    expect(previewVideo).not.toBeNull();
+    expect(previewVideo).toHaveAttribute('src', 'blob:video-highrise');
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-adaptive-lighting="auto"]')).not.toBeNull();
+    expect(container.querySelector('.bh-cap-wrap')).not.toBeNull();
+
+    // Hide/show character toggle leaves preview video intact
+    await user.click(screen.getByRole('button', { name: 'Ẩn nhân vật' }));
+    expect(screen.getByRole('button', { name: 'Hiện nhân vật' })).toBeInTheDocument();
+    expect(container.querySelector('video.bh-preview-custom-bg')).toBe(previewVideo);
+
+    await user.click(screen.getByRole('button', { name: 'Hiện nhân vật' }));
+    expect(screen.getByRole('button', { name: 'Ẩn nhân vật' })).toBeInTheDocument();
+    expect(container.querySelector('[data-adaptive-lighting="auto"]')).not.toBeNull();
+
+    // Adaptive lighting toggle & dialogue style switches coexist with preview video
+    await user.click(screen.getByRole('button', { name: 'Tắt' }));
+    expect(onToggleAdaptiveLighting).toHaveBeenCalledWith(false);
+    await user.click(screen.getByRole('button', { name: 'Khung kính' }));
+    expect(onChangeDialogueStyle).toHaveBeenCalledWith('glass_card');
+    await user.click(screen.getByRole('button', { name: 'Lora' }));
+    expect(onChangeDialogueFont).toHaveBeenCalledWith('lora');
+
+    rerender(
+      <ScenesPanel
+        {...baseProps}
+        adaptiveLightingEnabled={false}
+        dialogueStyle="live_stream"
+        dialogueFont="lora"
+      />,
+    );
+    expect(container.querySelector('video.bh-preview-custom-bg')).toBe(previewVideo);
+    expect(container.querySelector('[data-adaptive-lighting="off"]')).not.toBeNull();
+    expect(container.querySelector('.bh-live-stream-dock')).not.toBeNull();
   });
 });

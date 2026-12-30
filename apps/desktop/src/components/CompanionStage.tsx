@@ -145,23 +145,83 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
       !prefersReducedMotion &&
       customSceneMediaUrl,
   );
+  const shouldPlayCustomVideoRef = useRef(shouldPlayCustomVideo);
+  shouldPlayCustomVideoRef.current = shouldPlayCustomVideo;
+  const wakeupCleanupRef = useRef<(() => void) | null>(null);
+
+  const clearWakeupListeners = useCallback(() => {
+    if (wakeupCleanupRef.current) {
+      wakeupCleanupRef.current();
+      wakeupCleanupRef.current = null;
+    }
+  }, []);
+
+  const attachWakeupListeners = useCallback(
+    (videoEl: HTMLVideoElement) => {
+      clearWakeupListeners();
+      const handleWakeup = () => {
+        clearWakeupListeners();
+        if (shouldPlayCustomVideoRef.current && videoRef.current === videoEl) {
+          const retryPromise = videoEl.play?.();
+          if (retryPromise && typeof retryPromise.catch === 'function') {
+            retryPromise.catch(() => {});
+          }
+        }
+      };
+      window.addEventListener('pointerdown', handleWakeup, { once: true });
+      window.addEventListener('keydown', handleWakeup, { once: true });
+      wakeupCleanupRef.current = () => {
+        window.removeEventListener('pointerdown', handleWakeup);
+        window.removeEventListener('keydown', handleWakeup);
+      };
+    },
+    [clearWakeupListeners],
+  );
+
+  const tryPlayVideo = useCallback(
+    (videoEl: HTMLVideoElement) => {
+      const playPromise = videoEl.play?.();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.then(
+          () => {
+            clearWakeupListeners();
+          },
+          () => {
+            if (shouldPlayCustomVideoRef.current && videoRef.current === videoEl) {
+              attachWakeupListeners(videoEl);
+            }
+          },
+        );
+      }
+    },
+    [attachWakeupListeners, clearWakeupListeners],
+  );
 
   const activeCustomSceneId = activeCustomScene?.scene_id ?? null;
 
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl || !isCustomVideo) {
+      clearWakeupListeners();
       return;
     }
     if (shouldPlayCustomVideo) {
-      const playPromise = videoEl.play?.();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {});
-      }
+      tryPlayVideo(videoEl);
     } else {
+      clearWakeupListeners();
       videoEl.pause?.();
     }
-  }, [isCustomVideo, shouldPlayCustomVideo, customSceneMediaUrl, activeCustomSceneId]);
+    return () => {
+      clearWakeupListeners();
+    };
+  }, [
+    isCustomVideo,
+    shouldPlayCustomVideo,
+    customSceneMediaUrl,
+    activeCustomSceneId,
+    tryPlayVideo,
+    clearWakeupListeners,
+  ]);
 
   const updateMetricsIfChanged = useCallback((next: OutfitLuminanceMetrics) => {
     setOutfitMetrics((prev) => {
@@ -195,7 +255,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
       return;
     }
     const last = lastLightingSourceRef.current;
-    if (last && last.img.isConnected && last.img.complete && last.img.naturalWidth > 0) {
+    if (last && last.img.complete && last.img.naturalWidth > 0) {
       const next = analyzeImageElementLuminance(last.img, last.cacheKey);
       updateMetricsIfChanged(next);
     }
@@ -210,10 +270,14 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
 
   const lightingProfile = useMemo(
     () =>
-      computeAdaptiveLightingProfile(scene, outfitMetrics ?? DEFAULT_OUTFIT_METRICS, {
-        backdropLuminance: activeCustomScene ? activeCustomScene.luminance : backdropLuminance,
-        lightDirectionOverride: activeCustomScene ? 'ambient' : null,
-      }),
+      computeAdaptiveLightingProfile(
+        activeCustomScene ? 'default' : scene,
+        outfitMetrics ?? DEFAULT_OUTFIT_METRICS,
+        {
+          backdropLuminance: activeCustomScene ? activeCustomScene.luminance : backdropLuminance,
+          lightDirectionOverride: activeCustomScene ? 'ambient' : null,
+        },
+      ),
     [scene, outfitMetrics, activeCustomScene, backdropLuminance],
   );
 
@@ -228,20 +292,21 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
       aria-label="Sân khấu nhân vật"
     >
       <div className="stage-scene-layers" aria-hidden="true">
-        {SCENE_IDS.map((sceneId) => {
-          const isActive = !activeCustomScene && scene === sceneId;
-          return (
-            <div
-              key={sceneId}
-              className={`stage-scene-layer stage-scene-layer--${sceneId} ${
-                isActive ? 'is-active' : ''
-              }`}
-              data-scene-layer={sceneId}
-            >
-              <BlueHourSceneBackdrop sceneId={sceneId} />
-            </div>
-          );
-        })}
+        {!activeCustomScene &&
+          SCENE_IDS.map((sceneId) => {
+            const isActive = scene === sceneId;
+            return (
+              <div
+                key={sceneId}
+                className={`stage-scene-layer stage-scene-layer--${sceneId} ${
+                  isActive ? 'is-active' : ''
+                }`}
+                data-scene-layer={sceneId}
+              >
+                <BlueHourSceneBackdrop sceneId={sceneId} />
+              </div>
+            );
+          })}
         {activeCustomScene && (
           <div
             className="stage-scene-layer stage-scene-layer--custom is-active"
@@ -255,16 +320,19 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
                 className="bh-custom-scene-media"
                 src={customSceneMediaUrl ?? undefined}
                 poster={customSceneThumbUrl ?? undefined}
+                autoPlay={shouldPlayCustomVideo}
                 muted
                 loop
                 playsInline
                 preload={shouldPlayCustomVideo ? 'auto' : 'metadata'}
                 onLoadedData={(e) => {
-                  if (shouldPlayCustomVideo) {
-                    const playPromise = e.currentTarget.play?.();
-                    if (playPromise && typeof playPromise.catch === 'function') {
-                      playPromise.catch(() => {});
-                    }
+                  if (shouldPlayCustomVideo && e.currentTarget.paused) {
+                    tryPlayVideo(e.currentTarget);
+                  }
+                }}
+                onCanPlay={(e) => {
+                  if (shouldPlayCustomVideo && e.currentTarget.paused) {
+                    tryPlayVideo(e.currentTarget);
                   }
                 }}
               />
@@ -384,6 +452,10 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           mouthLevel={mouthLevel}
           className="character-sprite-img"
           transitionMs={transitionMs}
+          lightingProfile={isLightingActive ? lightingProfile : null}
+          adaptiveLightingActive={isLightingActive}
+          enableBakedLighting={!subpageActive}
+          bakedBottomMask={!subpageActive ? 'stage' : 'none'}
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={onPreviousUrlReleased}
           onVisualReady={onVisualReady}

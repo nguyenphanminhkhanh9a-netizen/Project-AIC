@@ -1,4 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { AdaptiveLightingProfile } from '../lib/sceneLighting';
+import {
+  type BakedBottomMaskMode,
+  bakeLightingBitmap,
+  buildLightingProfileKey,
+  loadRawImageElement,
+} from '../lib/sceneLightingBaker';
 import type { MouthLevel, VnRenderState } from '../lib/types';
 
 export interface VnLayeredSpriteProps {
@@ -11,6 +18,11 @@ export interface VnLayeredSpriteProps {
   loadVnAssetBlob: (characterId: string, relPath: string) => Promise<Blob>;
   className?: string;
   draggable?: boolean;
+  lightingProfile?: AdaptiveLightingProfile | null;
+  adaptiveLightingActive?: boolean;
+  enableBakedLighting?: boolean;
+  bakedBottomMask?: BakedBottomMaskMode;
+  animationsPaused?: boolean;
   onLoadError?: () => void;
   onIdleDecay?: () => void;
   onVisualReady?: (key: string) => void;
@@ -65,6 +77,25 @@ async function predecodeBlobUrl(url: string): Promise<void> {
   }
 }
 
+const MAX_BAKED_ENTRIES = 24;
+const MAX_RAW_IMAGE_CACHE_ENTRIES = 24;
+
+const isValidOffDomRawImg = (
+  img: HTMLImageElement | null | undefined,
+  rawUrl: string,
+  liveDomImg?: HTMLImageElement | null,
+): img is HTMLImageElement =>
+  Boolean(
+    img &&
+      img !== liveDomImg &&
+      !img.isConnected &&
+      img.complete &&
+      img.naturalWidth > 0 &&
+      img.dataset?.isBaked !== 'true' &&
+      (!img.getAttribute || img.getAttribute('src') === rawUrl) &&
+      (!rawUrl.startsWith('blob:') || img.src === rawUrl),
+  );
+
 export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   vnState,
   characterId,
@@ -75,6 +106,11 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   loadVnAssetBlob,
   className = '',
   draggable = false,
+  lightingProfile = null,
+  adaptiveLightingActive = false,
+  enableBakedLighting = false,
+  bakedBottomMask = 'none',
+  animationsPaused = false,
   onLoadError,
   onIdleDecay,
   onVisualReady,
@@ -95,8 +131,12 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   const [decayedToNeutral, setDecayedToNeutral] = useState(false);
   const [activeMotion, setActiveMotion] = useState<string>('');
   const [assetVersion, setAssetVersion] = useState(0);
+  const [bakeVersion, setBakeVersion] = useState(0);
 
   const poseCacheRef = useRef<Map<string, Map<string, string>>>(new Map());
+  const bakedCacheRef = useRef<Map<string, string>>(new Map());
+  const rawImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const rawBodyImgRef = useRef<{ src: string; img: HTMLImageElement } | null>(null);
   const currentShellRef = useRef<ShellSnapshot>(currentShell);
   const outgoingShellRef = useRef<ShellSnapshot | null>(null);
   const pendingNextShellRef = useRef<ShellSnapshot | null>(null);
@@ -127,14 +167,99 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     }
   }, []);
 
+  const lightingKey = buildLightingProfileKey(lightingProfile, adaptiveLightingActive);
+  const lightingKeyRef = useRef<string>(lightingKey);
+  lightingKeyRef.current = lightingKey;
+  const bakedBottomMaskRef = useRef<BakedBottomMaskMode>(bakedBottomMask);
+  bakedBottomMaskRef.current = bakedBottomMask;
+
+  const collectProtectedBakedKeys = useCallback(
+    (activeKey: string, activeBottomMask: BakedBottomMaskMode): Set<string> => {
+      const protectedKeys = new Set<string>();
+      const addShellKeys = (shell: ShellSnapshot | null) => {
+        if (!shell) {
+          return;
+        }
+        const poseMap = poseCacheRef.current.get(shell.poseKey);
+        if (!poseMap) {
+          return;
+        }
+        const bodyUrl = poseMap.get(shell.vnState.body_path);
+        if (bodyUrl) {
+          protectedKeys.add(`${bodyUrl}|${activeKey}|body|${activeBottomMask}`);
+        }
+        const faceRelPaths = [
+          ...shell.vnState.eye_paths,
+          ...shell.vnState.mouth_paths,
+          ...(shell.vnState.neutral_eye_paths ?? []),
+          ...(shell.vnState.neutral_mouth_paths ?? []),
+        ];
+        for (const rel of faceRelPaths) {
+          const faceUrl = poseMap.get(rel);
+          if (faceUrl) {
+            protectedKeys.add(`${faceUrl}|${activeKey}|face|none`);
+          }
+        }
+      };
+      addShellKeys(currentShellRef.current);
+      addShellKeys(outgoingShellRef.current);
+      return protectedKeys;
+    },
+    [],
+  );
+
+  const storeBakedUrl = useCallback(
+    (cacheKey: string, bakedUrl: string) => {
+      const cache = bakedCacheRef.current;
+      if (cache.has(cacheKey)) {
+        const existing = cache.get(cacheKey);
+        if (existing && existing !== bakedUrl) {
+          safeRevokeUrl(existing);
+        }
+        cache.delete(cacheKey);
+      } else if (cache.size >= MAX_BAKED_ENTRIES) {
+        const protectedKeys = collectProtectedBakedKeys(
+          lightingKeyRef.current,
+          bakedBottomMaskRef.current,
+        );
+        for (const oldKey of Array.from(cache.keys())) {
+          if (cache.size < MAX_BAKED_ENTRIES) {
+            break;
+          }
+          if (protectedKeys.has(oldKey)) {
+            continue;
+          }
+          const oldUrl = cache.get(oldKey);
+          cache.delete(oldKey);
+          if (oldUrl) {
+            safeRevokeUrl(oldUrl);
+          }
+        }
+      }
+      cache.set(cacheKey, bakedUrl);
+    },
+    [collectProtectedBakedKeys, safeRevokeUrl],
+  );
+
   const revokePoseUrls = useCallback(
     (targetPoseKey: string) => {
       const map = poseCacheRef.current.get(targetPoseKey);
       if (!map) {
         return;
       }
-      for (const url of map.values()) {
-        safeRevokeUrl(url);
+      for (const rawUrl of map.values()) {
+        rawImageCacheRef.current.delete(rawUrl);
+        if (rawBodyImgRef.current?.src === rawUrl) {
+          rawBodyImgRef.current = null;
+        }
+        const bakedPrefix = `${rawUrl}|`;
+        for (const [bakedKey, bakedUrl] of Array.from(bakedCacheRef.current.entries())) {
+          if (bakedKey.startsWith(bakedPrefix)) {
+            safeRevokeUrl(bakedUrl);
+            bakedCacheRef.current.delete(bakedKey);
+          }
+        }
+        safeRevokeUrl(rawUrl);
       }
       poseCacheRef.current.delete(targetPoseKey);
     },
@@ -426,7 +551,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   useEffect(() => {
     setBlinkFrameIndex(0);
     const eyeCount = effectiveEyePaths.length;
-    if (!effectiveBlink || eyeCount <= 1) {
+    if (animationsPaused || !effectiveBlink || eyeCount <= 1) {
       return;
     }
 
@@ -485,7 +610,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
         window.clearTimeout(id);
       }
     };
-  }, [effectiveBlink, effectiveEyePaths.length, vnIdentityKey, decayedToNeutral]);
+  }, [animationsPaused, effectiveBlink, effectiveEyePaths.length, vnIdentityKey, decayedToNeutral]);
 
   // Idle Decay after strong emotion when silent (keyed on stable idleDecayKey)
   useEffect(() => {
@@ -507,6 +632,8 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   useEffect(() => {
     mountedRef.current = true;
     const poseCache = poseCacheRef.current;
+    const bakedCache = bakedCacheRef.current;
+    const rawImageCache = rawImageCacheRef.current;
     return () => {
       mountedRef.current = false;
       pendingNextShellRef.current = null;
@@ -528,6 +655,12 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
         }
       }
       poseCache.clear();
+      for (const url of bakedCache.values()) {
+        safeRevokeUrl(url);
+      }
+      bakedCache.clear();
+      rawImageCache.clear();
+      rawBodyImgRef.current = null;
     };
   }, [safeRevokeUrl]);
 
@@ -549,6 +682,8 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
 
   const currentReadyKey = `${characterId}:${currentShell.vnState.outfit_id}:${currentShell.vnState.pose_id}:${currentShell.vnState.body_path}`;
   const currentBodySrc = resolveUrl(currentShell.poseKey, currentShell.vnState.body_path);
+  const currentBodySrcRef = useRef<string | undefined>(currentBodySrc);
+  currentBodySrcRef.current = currentBodySrc;
   const currentPoseBlobsReady = isPoseReady(currentShell.poseKey, currentShell.vnState);
 
   if (currentPoseBlobsReady) {
@@ -583,18 +718,53 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     visualReadyCbRef.current?.(currentReadyKey);
   }, [currentPoseBlobsReady, currentReadyKey]);
 
+  const getSafeRawBodyImg = useCallback(
+    (fallbackEl?: HTMLImageElement | null): HTMLImageElement | null => {
+      const activeBodySrc = currentBodySrcRef.current;
+      if (!activeBodySrc) {
+        return null;
+      }
+      if (
+        rawBodyImgRef.current?.src === activeBodySrc &&
+        isValidOffDomRawImg(rawBodyImgRef.current.img, activeBodySrc, currentBodyImgRef.current)
+      ) {
+        return rawBodyImgRef.current.img;
+      }
+      const cached = rawImageCacheRef.current.get(activeBodySrc);
+      if (isValidOffDomRawImg(cached, activeBodySrc, currentBodyImgRef.current)) {
+        rawBodyImgRef.current = { src: activeBodySrc, img: cached };
+        return cached;
+      }
+      if (!enableBakedLighting) {
+        const candidate = fallbackEl ?? currentBodyImgRef.current;
+        if (
+          candidate &&
+          candidate.dataset.isBaked !== 'true' &&
+          candidate.getAttribute('src') === activeBodySrc &&
+          candidate.complete &&
+          candidate.naturalWidth > 0
+        ) {
+          return candidate;
+        }
+      }
+      return null;
+    },
+    [enableBakedLighting],
+  );
+
   const reportLightingSource = useCallback(
     (imgEl: HTMLImageElement | null) => {
-      if (!imgEl || !imgEl.complete || imgEl.naturalWidth <= 0) {
+      const rawImg = getSafeRawBodyImg(imgEl);
+      if (!rawImg) {
         return;
       }
       if (lastReportedLightingKeyRef.current === currentReadyKey) {
         return;
       }
       lastReportedLightingKeyRef.current = currentReadyKey;
-      lightingSourceReadyCbRef.current?.(imgEl, currentReadyKey);
+      lightingSourceReadyCbRef.current?.(rawImg, currentReadyKey);
     },
-    [currentReadyKey],
+    [currentReadyKey, getSafeRawBodyImg],
   );
 
   const scheduleAtomicVisualReady = useCallback(
@@ -623,31 +793,238 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     if (!currentBodySrc) {
       return;
     }
-    const imgEl = currentBodyImgRef.current;
-    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
-      reportLightingSource(imgEl);
+    const rawImg = getSafeRawBodyImg();
+    if (rawImg) {
+      reportLightingSource(rawImg);
     }
-  }, [currentBodySrc, currentReadyKey, reportLightingSource]);
+  }, [currentBodySrc, currentReadyKey, getSafeRawBodyImg, reportLightingSource]);
 
   useEffect(() => {
     if (!currentPoseBlobsReady || !currentBodySrc) {
       return;
     }
     const imgEl = currentBodyImgRef.current;
+    const rawImg = getSafeRawBodyImg(imgEl);
     if ((imgEl && imgEl.complete && imgEl.naturalWidth > 0) || !supportsImageDecode()) {
-      scheduleAtomicVisualReady(imgEl);
+      scheduleAtomicVisualReady(rawImg);
       return () => {
         cancelReadyRafs();
       };
     }
     const fallbackTimer = window.setTimeout(() => {
-      scheduleAtomicVisualReady(currentBodyImgRef.current);
+      scheduleAtomicVisualReady(getSafeRawBodyImg());
     }, 1200);
     return () => {
       window.clearTimeout(fallbackTimer);
       cancelReadyRafs();
     };
-  }, [cancelReadyRafs, currentBodySrc, currentPoseBlobsReady, scheduleAtomicVisualReady]);
+  }, [
+    cancelReadyRafs,
+    currentBodySrc,
+    currentPoseBlobsReady,
+    getSafeRawBodyImg,
+    scheduleAtomicVisualReady,
+  ]);
+
+  // Pre-bake body (and all active pose eye/mouth frames when lighting is active) once per pose/profile
+  useEffect(() => {
+    if (!enableBakedLighting || !currentBodySrc) {
+      return;
+    }
+    let cancelled = false;
+    const cache = bakedCacheRef.current;
+
+    const cacheRawImage = (rawUrl: string, img: HTMLImageElement) => {
+      const rawCache = rawImageCacheRef.current;
+      if (rawCache.has(rawUrl)) {
+        rawCache.delete(rawUrl);
+      } else if (rawCache.size >= MAX_RAW_IMAGE_CACHE_ENTRIES) {
+        const oldest = rawCache.keys().next().value;
+        if (oldest !== undefined) {
+          rawCache.delete(oldest);
+        }
+      }
+      rawCache.set(rawUrl, img);
+    };
+
+    const resolveRawImage = async (rawUrl: string): Promise<HTMLImageElement | null> => {
+      if (
+        rawBodyImgRef.current?.src === rawUrl &&
+        isValidOffDomRawImg(rawBodyImgRef.current.img, rawUrl, currentBodyImgRef.current)
+      ) {
+        return rawBodyImgRef.current.img;
+      }
+      const cachedRaw = rawImageCacheRef.current.get(rawUrl);
+      if (isValidOffDomRawImg(cachedRaw, rawUrl, currentBodyImgRef.current)) {
+        return cachedRaw;
+      }
+      const loaded = await loadRawImageElement(rawUrl);
+      if (
+        loaded &&
+        !cancelled &&
+        mountedRef.current &&
+        isValidOffDomRawImg(loaded, rawUrl, currentBodyImgRef.current)
+      ) {
+        cacheRawImage(rawUrl, loaded);
+        if (rawUrl === currentBodySrc) {
+          rawBodyImgRef.current = { src: rawUrl, img: loaded };
+        }
+      }
+      return loaded;
+    };
+
+    interface BakeTarget {
+      rawUrl: string;
+      role: 'body' | 'face';
+      includeRimAndShadow: boolean;
+      bakeOffDropShadow: boolean;
+      cacheKey: string;
+    }
+
+    const targets: BakeTarget[] = [
+      {
+        rawUrl: currentBodySrc,
+        role: 'body',
+        includeRimAndShadow: true,
+        bakeOffDropShadow: true,
+        cacheKey: `${currentBodySrc}|${lightingKey}|body|${bakedBottomMask}`,
+      },
+    ];
+
+    if (adaptiveLightingActive && lightingProfile) {
+      const poseMap = poseCacheRef.current.get(currentShell.poseKey);
+      const seenFaceUrls = new Set<string>();
+      for (const rel of [...effectiveEyePaths, ...effectiveMouthPaths]) {
+        const faceUrl = poseMap?.get(rel);
+        if (faceUrl && !seenFaceUrls.has(faceUrl)) {
+          seenFaceUrls.add(faceUrl);
+          targets.push({
+            rawUrl: faceUrl,
+            role: 'face',
+            includeRimAndShadow: false,
+            bakeOffDropShadow: false,
+            cacheKey: `${faceUrl}|${lightingKey}|face|none`,
+          });
+        }
+      }
+    }
+
+    const missingTargets: BakeTarget[] = [];
+    for (const target of targets) {
+      const existing = cache.get(target.cacheKey);
+      if (existing) {
+        cache.delete(target.cacheKey);
+        cache.set(target.cacheKey, existing);
+      } else {
+        missingTargets.push(target);
+      }
+    }
+
+    if (missingTargets.length === 0) {
+      if (lastReportedLightingKeyRef.current !== currentReadyKey) {
+        void resolveRawImage(currentBodySrc).then((rawImg) => {
+          if (!cancelled && mountedRef.current && rawImg) {
+            reportLightingSource(rawImg);
+          }
+        });
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void Promise.all(
+      missingTargets.map(async (target) => {
+        const rawImg = await resolveRawImage(target.rawUrl);
+        if (cancelled || !mountedRef.current || !rawImg) {
+          return false;
+        }
+        if (target.role === 'body' && target.rawUrl === currentBodySrc) {
+          reportLightingSource(rawImg);
+        }
+        const bakedUrl = await bakeLightingBitmap(rawImg, {
+          profile: lightingProfile,
+          lightingActive: adaptiveLightingActive,
+          includeRimAndShadow: target.includeRimAndShadow,
+          bakeOffDropShadow: target.bakeOffDropShadow,
+          bottomMask: target.role === 'body' ? bakedBottomMask : 'none',
+        });
+        if (!bakedUrl) {
+          return false;
+        }
+        if (cancelled || !mountedRef.current) {
+          safeRevokeUrl(bakedUrl);
+          return false;
+        }
+        storeBakedUrl(target.cacheKey, bakedUrl);
+        return true;
+      }),
+    ).then((results) => {
+      if (!cancelled && mountedRef.current && results.some(Boolean)) {
+        setBakeVersion((v) => v + 1);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    enableBakedLighting,
+    bakedBottomMask,
+    lightingKey,
+    lightingProfile,
+    adaptiveLightingActive,
+    currentBodySrc,
+    effectiveEyePaths,
+    effectiveMouthPaths,
+    assetVersion,
+    currentShell.poseKey,
+    currentReadyKey,
+    safeRevokeUrl,
+    storeBakedUrl,
+    reportLightingSource,
+  ]);
+
+  const getBakedUrl = (rawUrl: string | undefined, role: 'body' | 'face'): string | undefined => {
+    void bakeVersion;
+    if (!enableBakedLighting || !rawUrl) {
+      return undefined;
+    }
+    const maskKey = role === 'body' ? bakedBottomMask : 'none';
+    return bakedCacheRef.current.get(`${rawUrl}|${lightingKey}|${role}|${maskKey}`);
+  };
+
+  const isShellBakedReady = (shell: ShellSnapshot, isCurrent: boolean): boolean => {
+    if (!enableBakedLighting) {
+      return false;
+    }
+    const state = shell.vnState;
+    const shellEyes = isCurrent ? effectiveEyePaths : state.eye_paths;
+    const shellMouths = isCurrent ? effectiveMouthPaths : state.mouth_paths;
+    const eyeIdx = isCurrent
+      ? Math.min(blinkFrameIndex, Math.max(0, shellEyes.length - 1))
+      : 0;
+    const mouthIdx = isCurrent ? activeMouthIndex : 0;
+
+    const bodySrc = resolveUrl(shell.poseKey, state.body_path);
+    const eyeSrc = resolveUrl(shell.poseKey, shellEyes[eyeIdx] ?? shellEyes[0]);
+    const mouthSrc = resolveUrl(shell.poseKey, shellMouths[mouthIdx] ?? shellMouths[0]);
+
+    if (!bodySrc || !getBakedUrl(bodySrc, 'body')) {
+      return false;
+    }
+    if (adaptiveLightingActive) {
+      if (eyeSrc && !getBakedUrl(eyeSrc, 'face')) {
+        return false;
+      }
+      if (mouthSrc && !getBakedUrl(mouthSrc, 'face')) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const currentShellBakedReady = isShellBakedReady(currentShell, true);
 
   const renderShell = (shell: ShellSnapshot, shellRole: 'current' | 'outgoing') => {
     const state = shell.vnState;
@@ -663,6 +1040,20 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     const bodySrc = resolveUrl(shell.poseKey, state.body_path);
     const eyeSrc = resolveUrl(shell.poseKey, shellEyes[eyeIdx] ?? shellEyes[0]);
     const mouthSrc = resolveUrl(shell.poseKey, shellMouths[mouthIdx] ?? shellMouths[0]);
+
+    const bakedBodySrc = getBakedUrl(bodySrc, 'body');
+    const bakedEyeSrc = adaptiveLightingActive ? getBakedUrl(eyeSrc, 'face') : undefined;
+    const bakedMouthSrc = adaptiveLightingActive ? getBakedUrl(mouthSrc, 'face') : undefined;
+
+    const shellBakedReady = isShellBakedReady(shell, isCurrent);
+    const useBaked = isCurrent
+      ? currentShellBakedReady
+      : currentShellBakedReady && shellBakedReady;
+
+    const displayBodySrc = useBaked && bakedBodySrc ? bakedBodySrc : bodySrc;
+    const displayEyeSrc = useBaked && adaptiveLightingActive && bakedEyeSrc ? bakedEyeSrc : eyeSrc;
+    const displayMouthSrc =
+      useBaked && adaptiveLightingActive && bakedMouthSrc ? bakedMouthSrc : mouthSrc;
 
     const motionClass =
       isCurrent && !decayedToNeutral && activeMotion ? `vn-motion--${activeMotion}` : '';
@@ -702,49 +1093,56 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
         data-vn-decayed={isCurrent && decayedToNeutral ? 'true' : 'false'}
         aria-hidden={!isCurrent}
       >
-        {bodySrc && (
-          <img
-            ref={isCurrent ? currentBodyImgRef : undefined}
-            src={bodySrc}
-            alt={isCurrent ? `${characterName} (${emotionLabel})` : ''}
-            draggable={draggable}
-            className="vn-layered-layer vn-layered-layer--body"
-            data-vn-layer="body"
-            onLoad={
-              isCurrent
-                ? (e) => {
-                    scheduleAtomicVisualReady(e.currentTarget);
-                  }
-                : undefined
-            }
-            onError={isCurrent ? reportCurrentVisualReady : undefined}
-            style={{ zIndex: 1 }}
-          />
-        )}
-        {eyeSrc && (
-          <img
-            src={eyeSrc}
-            alt=""
-            aria-hidden="true"
-            draggable={draggable}
-            className="vn-layered-layer vn-layered-layer--eye"
-            data-vn-layer="eye"
-            data-eye-frame={eyeIdx}
-            style={toPercentStyle(state.eye_rect, state.canvas, 2)}
-          />
-        )}
-        {mouthSrc && (
-          <img
-            src={mouthSrc}
-            alt=""
-            aria-hidden="true"
-            draggable={draggable}
-            className="vn-layered-layer vn-layered-layer--mouth"
-            data-vn-layer="mouth"
-            data-mouth-frame={mouthIdx}
-            style={toPercentStyle(state.mouth_rect, state.canvas, 3)}
-          />
-        )}
+        <div className="vn-layered-art">
+          {displayBodySrc && (
+            <img
+              ref={isCurrent ? currentBodyImgRef : undefined}
+              src={displayBodySrc}
+              alt={isCurrent ? `${characterName} (${emotionLabel})` : ''}
+              draggable={draggable}
+              className="vn-layered-layer vn-layered-layer--body"
+              data-vn-layer="body"
+              data-is-baked={useBaked ? 'true' : 'false'}
+              onLoad={
+                isCurrent
+                  ? (e) => {
+                      const img = e.currentTarget;
+                      const rawImgForReady = getSafeRawBodyImg(
+                        !enableBakedLighting && !useBaked ? img : null,
+                      );
+                      scheduleAtomicVisualReady(rawImgForReady);
+                    }
+                  : undefined
+              }
+              onError={isCurrent ? reportCurrentVisualReady : undefined}
+              style={{ zIndex: 1 }}
+            />
+          )}
+          {displayEyeSrc && (
+            <img
+              src={displayEyeSrc}
+              alt=""
+              aria-hidden="true"
+              draggable={draggable}
+              className="vn-layered-layer vn-layered-layer--eye"
+              data-vn-layer="eye"
+              data-eye-frame={eyeIdx}
+              style={toPercentStyle(state.eye_rect, state.canvas, 2)}
+            />
+          )}
+          {displayMouthSrc && (
+            <img
+              src={displayMouthSrc}
+              alt=""
+              aria-hidden="true"
+              draggable={draggable}
+              className="vn-layered-layer vn-layered-layer--mouth"
+              data-vn-layer="mouth"
+              data-mouth-frame={mouthIdx}
+              style={toPercentStyle(state.mouth_rect, state.canvas, 3)}
+            />
+          )}
+        </div>
       </div>
     );
   };
@@ -754,6 +1152,10 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       className={`vn-layered-stage ${className}`.trim()}
       data-testid="vn-layered-stage"
       data-vn-emotion={decayedToNeutral ? 'neutral' : currentShell.vnState.emotion}
+      data-lighting-baked={currentShellBakedReady ? 'true' : 'false'}
+      data-bottom-mask-baked={
+        currentShellBakedReady && bakedBottomMask !== 'none' ? 'true' : 'false'
+      }
       style={{
         aspectRatio: `${currentShell.vnState.canvas.width} / ${currentShell.vnState.canvas.height}`,
       }}

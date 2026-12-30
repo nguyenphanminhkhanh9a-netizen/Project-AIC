@@ -27,6 +27,7 @@ export interface ScenesPanelProps {
   customScenes: CustomSceneEntry[];
   activeCustomSceneId: string | null;
   customSceneThumbUrls: Record<string, string>;
+  activeCustomSceneMediaUrl?: string | null;
   liveSceneMotionEnabled: boolean;
   isUploadingScene?: boolean;
   scrimOpacity: number;
@@ -67,6 +68,7 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
   customScenes,
   activeCustomSceneId,
   customSceneThumbUrls,
+  activeCustomSceneMediaUrl = null,
   liveSceneMotionEnabled,
   isUploadingScene = false,
   scrimOpacity,
@@ -90,6 +92,14 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
   onBackToStage,
 }) => {
   const [showPreviewCharacter, setShowPreviewCharacter] = useState(true);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewWakeupCleanupRef = useRef<(() => void) | null>(null);
   const [outfitMetrics, setOutfitMetrics] = useState<OutfitLuminanceMetrics | null>(null);
   const lastLightingSourceRef = useRef<{ img: HTMLImageElement; cacheKey: string } | null>(null);
   const rawId = useId();
@@ -112,6 +122,97 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
   const activeCustomThumb = activeCustomEntry
     ? (customSceneThumbUrls[activeCustomEntry.scene_id] ?? null)
     : null;
+  const shouldPlayPreviewVideo = Boolean(
+    liveSceneMotionEnabled && !prefersReducedMotion && activeCustomSceneMediaUrl,
+  );
+  const shouldPlayPreviewVideoRef = useRef(shouldPlayPreviewVideo);
+  shouldPlayPreviewVideoRef.current = shouldPlayPreviewVideo;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = () => setPrefersReducedMotion(mq.matches);
+    mq.addEventListener?.('change', handleChange);
+    return () => mq.removeEventListener?.('change', handleChange);
+  }, []);
+
+  const clearPreviewWakeupListeners = useCallback(() => {
+    if (previewWakeupCleanupRef.current) {
+      previewWakeupCleanupRef.current();
+      previewWakeupCleanupRef.current = null;
+    }
+  }, []);
+
+  const attachPreviewWakeupListeners = useCallback(
+    (videoEl: HTMLVideoElement) => {
+      clearPreviewWakeupListeners();
+      const handleWakeup = () => {
+        clearPreviewWakeupListeners();
+        if (shouldPlayPreviewVideoRef.current && previewVideoRef.current === videoEl) {
+          const retryPromise = videoEl.play?.();
+          if (retryPromise && typeof retryPromise.catch === 'function') {
+            retryPromise.catch(() => {});
+          }
+        }
+      };
+      window.addEventListener('pointerdown', handleWakeup, { once: true });
+      window.addEventListener('keydown', handleWakeup, { once: true });
+      previewWakeupCleanupRef.current = () => {
+        window.removeEventListener('pointerdown', handleWakeup);
+        window.removeEventListener('keydown', handleWakeup);
+      };
+    },
+    [clearPreviewWakeupListeners],
+  );
+
+  const tryPlayPreviewVideo = useCallback(
+    (videoEl: HTMLVideoElement) => {
+      const playPromise = videoEl.play?.();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.then(
+          () => {
+            clearPreviewWakeupListeners();
+          },
+          () => {
+            if (shouldPlayPreviewVideoRef.current && previewVideoRef.current === videoEl) {
+              attachPreviewWakeupListeners(videoEl);
+            }
+          },
+        );
+      }
+    },
+    [attachPreviewWakeupListeners, clearPreviewWakeupListeners],
+  );
+
+  const activeCustomEntryKind = activeCustomEntry?.kind ?? null;
+  const activeCustomEntryId = activeCustomEntry?.scene_id ?? null;
+
+  useEffect(() => {
+    const videoEl = previewVideoRef.current;
+    if (activeCustomEntryKind !== 'video' || !videoEl) {
+      clearPreviewWakeupListeners();
+      return;
+    }
+    if (shouldPlayPreviewVideo) {
+      tryPlayPreviewVideo(videoEl);
+    } else {
+      clearPreviewWakeupListeners();
+      videoEl.pause?.();
+    }
+    return () => {
+      clearPreviewWakeupListeners();
+      videoEl.pause?.();
+    };
+  }, [
+    shouldPlayPreviewVideo,
+    activeCustomSceneMediaUrl,
+    activeCustomEntryId,
+    activeCustomEntryKind,
+    tryPlayPreviewVideo,
+    clearPreviewWakeupListeners,
+  ]);
   const presetLabel = PRESET_SCENES.find((p) => p.id === activeScene)?.label ?? 'Giờ xanh';
   const activeTitle = activeCustomEntry?.title ?? presetLabel;
   const activeKindLabel =
@@ -184,7 +285,7 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
       return;
     }
     const last = lastLightingSourceRef.current;
-    if (last && last.img.isConnected && last.img.complete && last.img.naturalWidth > 0) {
+    if (last && last.img.complete && last.img.naturalWidth > 0) {
       const next = analyzeImageElementLuminance(last.img, last.cacheKey);
       updateMetricsIfChanged(next);
     }
@@ -199,10 +300,14 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
 
   const lightingProfile = useMemo(
     () =>
-      computeAdaptiveLightingProfile(activeScene, outfitMetrics ?? DEFAULT_OUTFIT_METRICS, {
-        backdropLuminance: activeCustomEntry ? activeCustomEntry.luminance : null,
-        lightDirectionOverride: activeCustomEntry ? 'ambient' : null,
-      }),
+      computeAdaptiveLightingProfile(
+        activeCustomEntry ? 'default' : activeScene,
+        outfitMetrics ?? DEFAULT_OUTFIT_METRICS,
+        {
+          backdropLuminance: activeCustomEntry ? activeCustomEntry.luminance : null,
+          lightDirectionOverride: activeCustomEntry ? 'ambient' : null,
+        },
+      ),
     [activeScene, outfitMetrics, activeCustomEntry],
   );
   const isLightingActive = adaptiveLightingEnabled && lightingProfile.strength > 0.001;
@@ -361,6 +466,30 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
             <div className={`bh-preview-viewport stage-scene--${activeScene}`}>
               {!activeCustomEntry ? (
                 <BlueHourSceneBackdrop sceneId={activeScene} />
+              ) : activeCustomEntry.kind === 'video' && activeCustomSceneMediaUrl ? (
+                <video
+                  key={activeCustomEntry.scene_id}
+                  ref={previewVideoRef}
+                  className="bh-preview-custom-bg"
+                  src={activeCustomSceneMediaUrl}
+                  poster={activeCustomThumb ?? undefined}
+                  autoPlay={shouldPlayPreviewVideo}
+                  muted
+                  loop
+                  playsInline
+                  preload={shouldPlayPreviewVideo ? 'auto' : 'metadata'}
+                  aria-hidden="true"
+                  onLoadedData={(e) => {
+                    if (shouldPlayPreviewVideo && e.currentTarget.paused) {
+                      tryPlayPreviewVideo(e.currentTarget);
+                    }
+                  }}
+                  onCanPlay={(e) => {
+                    if (shouldPlayPreviewVideo && e.currentTarget.paused) {
+                      tryPlayPreviewVideo(e.currentTarget);
+                    }
+                  }}
+                />
               ) : (
                 activeCustomThumb && (
                   <img
@@ -489,6 +618,10 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
                         isSpeaking={false}
                         mouthLevel={0}
                         className="vn-live-preview-layered"
+                        lightingProfile={isLightingActive ? lightingProfile : null}
+                        adaptiveLightingActive={isLightingActive}
+                        enableBakedLighting={true}
+                        bakedBottomMask="preview"
                         loadVnAssetBlob={loadVnAssetBlob}
                         onLightingSourceReady={handleLightingSourceReady}
                       />
