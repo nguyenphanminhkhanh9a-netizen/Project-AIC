@@ -614,6 +614,9 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
                         isSpeaking={false}
                         mouthLevel={0}
                         className="vn-live-preview-layered"
+                        lightingProfile={isLightingActive ? lightingProfile : null}
+                        adaptiveLightingActive={isLightingActive}
+                        enableBakedLighting={true}
                         loadVnAssetBlob={loadVnAssetBlob}
                         onLightingSourceReady={handleLightingSourceReady}
                       />

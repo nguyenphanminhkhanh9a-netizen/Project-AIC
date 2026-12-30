@@ -2353,6 +2353,15 @@
   filter: drop-shadow(0 10px 24px rgba(4, 8, 16, 0.36));
 }
 
+.bh-scene-preview-wide-vn.has-adaptive-lighting
+  > .vn-layered-stage[data-lighting-baked='true']
+  .vn-layered-art,
+.bh-scene-preview-wide-vn[data-adaptive-lighting='off']
+  > .vn-layered-stage[data-lighting-baked='true']
+  .vn-layered-art {
+  filter: none;
+}
+
 .bh-scene-preview-sub {
   position: absolute;
   left: 16px;

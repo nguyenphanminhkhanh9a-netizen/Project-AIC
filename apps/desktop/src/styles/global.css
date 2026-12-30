@@ -3449,6 +3449,11 @@ body.overlay-mode #root {
   pointer-events: none;
 }
 
+.overlay-root--hidden .vn-breathe,
+.overlay-root--hidden .miku-breathe {
+  animation-play-state: paused !important;
+}
+
 .messenger-composer-actions {
   display: flex;
   align-items: center;

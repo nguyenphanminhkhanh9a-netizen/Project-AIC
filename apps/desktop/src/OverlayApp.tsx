@@ -38,6 +38,7 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
     enableAudioPlayback: false,
   });
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
+  const [overlayVisible, setOverlayVisible] = useState(false);
   const [subtitleVisible, setSubtitleVisible] = useState(false);
   const wasVisibleRef = useRef(false);
   const dialogueViRef = useRef(dialogueVi);
@@ -66,6 +67,7 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
     void getOverlayState()
       .then((state) => {
         setAlwaysOnTop(state.alwaysOnTop);
+        setOverlayVisible(Boolean(state.visible));
         wasVisibleRef.current = state.visible;
         if (state.visible) {
           requestStageSync();
@@ -74,6 +76,7 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
       .catch(() => {});
     void listenOverlayStateChanged((state) => {
       setAlwaysOnTop(state.alwaysOnTop);
+      setOverlayVisible(Boolean(state.visible));
       if (state.visible && !wasVisibleRef.current) {
         requestStageSync();
         if (dialogueViRef.current.trim().length > 0) {
@@ -111,6 +114,7 @@ export const OverlayApp: React.FC<OverlayAppProps> = ({ subtitleColorOverride })
       subtitleColor={subtitleColor}
       transitionMs={transitionMs}
       alwaysOnTop={alwaysOnTop}
+      isVisible={overlayVisible}
       loadVnAssetBlob={loadVnAssetBlob}
       onPreviousUrlReleased={releaseSpriteUrl}
       onFocusMainWindow={() => {

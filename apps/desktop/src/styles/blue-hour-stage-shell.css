@@ -1524,6 +1524,27 @@
   filter: drop-shadow(0 10px 26px rgba(4, 8, 16, 0.36));
 }
 
+.character-stage-slot.has-adaptive-lighting
+  > .vn-layered-stage[data-lighting-baked='true']
+  .vn-layered-art,
+.character-stage-slot.has-adaptive-lighting
+  > .sprite-crossfade-shell[data-lighting-baked='true']
+  .sprite-crossfade-art,
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot[data-adaptive-lighting='off']
+  > .vn-layered-stage[data-lighting-baked='true']
+  .vn-layered-art,
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot[data-adaptive-lighting='off']
+  > .sprite-crossfade-shell[data-lighting-baked='true']
+  .sprite-crossfade-art,
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot[data-adaptive-lighting='off']
+  > .sprite-crossfade-shell[data-lighting-baked='true']
+  .character-sprite-img {
+  filter: none;
+}
+
 .bh-lighting-control {
   margin-top: 12px;
   padding-top: 11px;

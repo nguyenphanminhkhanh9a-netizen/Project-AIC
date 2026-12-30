@@ -1,4 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { AdaptiveLightingProfile } from '../lib/sceneLighting';
+import {
+  bakeLightingBitmap,
+  buildLightingProfileKey,
+  loadRawImageElement,
+} from '../lib/sceneLightingBaker';
 
 export interface AnimatedCharacterSpriteProps {
   spriteUrl: string | null;
@@ -6,9 +12,20 @@ export interface AnimatedCharacterSpriteProps {
   className?: string;
   transitionMs?: number;
   draggable?: boolean;
+  lightingProfile?: AdaptiveLightingProfile | null;
+  adaptiveLightingActive?: boolean;
+  enableBakedLighting?: boolean;
   onPreviousUrlReleased?: (url: string) => void;
   onVisualReady?: (url: string) => void;
   onLightingSourceReady?: (img: HTMLImageElement, cacheKey: string) => void;
+}
+
+const MAX_BAKED_ENTRIES = 16;
+
+function safeRevokeUrl(url: string): void {
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(url);
+  }
 }
 
 export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = ({
@@ -17,6 +34,9 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   className = 'character-sprite-img',
   transitionMs = 260,
   draggable = false,
+  lightingProfile = null,
+  adaptiveLightingActive = false,
+  enableBakedLighting = false,
   onPreviousUrlReleased,
   onVisualReady,
   onLightingSourceReady,
@@ -24,6 +44,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   const [currentUrl, setCurrentUrl] = useState<string | null>(spriteUrl);
   const [previousUrl, setPreviousUrl] = useState<string | null>(null);
   const [fadingIn, setFadingIn] = useState(false);
+  const [bakeVersion, setBakeVersion] = useState(0);
 
   const currentUrlRef = useRef<string | null>(spriteUrl);
   const previousUrlRef = useRef<string | null>(null);
@@ -34,11 +55,55 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   const lightingSourceReadyCbRef = useRef(onLightingSourceReady);
   lightingSourceReadyCbRef.current = onLightingSourceReady;
   const incomingImgRef = useRef<HTMLImageElement | null>(null);
+  const rawImgRef = useRef<{ src: string; img: HTMLImageElement } | null>(null);
+  const bakedCacheRef = useRef<Map<string, string>>(new Map());
+  const mountedRef = useRef(true);
   const lastReportedUrlRef = useRef<string | null>(null);
   const lastReportedLightingUrlRef = useRef<string | null>(null);
 
   const timerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
+
+  const lightingKey = buildLightingProfileKey(
+    lightingProfile ?? null,
+    Boolean(adaptiveLightingActive),
+  );
+  const lightingKeyRef = useRef<string>(lightingKey);
+  lightingKeyRef.current = lightingKey;
+
+  const storeBakedUrl = useCallback((cacheKey: string, bakedUrl: string) => {
+    const cache = bakedCacheRef.current;
+    if (cache.has(cacheKey)) {
+      const existing = cache.get(cacheKey);
+      if (existing && existing !== bakedUrl) {
+        safeRevokeUrl(existing);
+      }
+      cache.delete(cacheKey);
+    } else if (cache.size >= MAX_BAKED_ENTRIES) {
+      const activeKey = lightingKeyRef.current;
+      const protectedKeys = new Set<string>();
+      if (currentUrlRef.current) {
+        protectedKeys.add(`${currentUrlRef.current}|${activeKey}|static`);
+      }
+      if (previousUrlRef.current) {
+        protectedKeys.add(`${previousUrlRef.current}|${activeKey}|static`);
+      }
+      for (const oldKey of Array.from(cache.keys())) {
+        if (cache.size < MAX_BAKED_ENTRIES) {
+          break;
+        }
+        if (protectedKeys.has(oldKey)) {
+          continue;
+        }
+        const oldUrl = cache.get(oldKey);
+        cache.delete(oldKey);
+        if (oldUrl) {
+          safeRevokeUrl(oldUrl);
+        }
+      }
+    }
+    cache.set(cacheKey, bakedUrl);
+  }, []);
 
   useEffect(() => {
     if (spriteUrl === currentUrlRef.current) {
@@ -95,13 +160,21 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   }, [spriteUrl, transitionMs]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    const bakedCache = bakedCacheRef.current;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
       }
+      for (const url of bakedCache.values()) {
+        safeRevokeUrl(url);
+      }
+      bakedCache.clear();
+      rawImgRef.current = null;
     };
   }, []);
 
@@ -117,11 +190,24 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
       visualReadyCbRef.current?.(currentUrl);
     };
     const imgEl = incomingImgRef.current;
+    const rawImg =
+      rawImgRef.current?.src === currentUrl
+        ? rawImgRef.current.img
+        : imgEl &&
+            imgEl.dataset.isBaked !== 'true' &&
+            imgEl.getAttribute('src') === currentUrl
+          ? imgEl
+          : null;
     if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
       reportReady();
-      if (lastReportedLightingUrlRef.current !== currentUrl) {
+      if (
+        rawImg &&
+        rawImg.complete &&
+        rawImg.naturalWidth > 0 &&
+        lastReportedLightingUrlRef.current !== currentUrl
+      ) {
         lastReportedLightingUrlRef.current = currentUrl;
-        lightingSourceReadyCbRef.current?.(imgEl, currentUrl);
+        lightingSourceReadyCbRef.current?.(rawImg, currentUrl);
       }
       return;
     }
@@ -131,20 +217,127 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
     };
   }, [currentUrl]);
 
+  useEffect(() => {
+    if (!enableBakedLighting || !currentUrl) {
+      return;
+    }
+    let cancelled = false;
+    const cache = bakedCacheRef.current;
+    const cacheKey = `${currentUrl}|${lightingKey}|static`;
+
+    const resolveRawImage = async (): Promise<HTMLImageElement | null> => {
+      if (rawImgRef.current?.src === currentUrl) {
+        const stored = rawImgRef.current.img;
+        if (stored.complete && stored.naturalWidth > 0) {
+          return stored;
+        }
+      }
+      const domImg = incomingImgRef.current;
+      if (
+        domImg &&
+        domImg.dataset.isBaked !== 'true' &&
+        domImg.getAttribute('src') === currentUrl &&
+        domImg.complete &&
+        domImg.naturalWidth > 0
+      ) {
+        rawImgRef.current = { src: currentUrl, img: domImg };
+        return domImg;
+      }
+      const loaded = await loadRawImageElement(currentUrl);
+      if (loaded && !cancelled && mountedRef.current) {
+        rawImgRef.current = { src: currentUrl, img: loaded };
+      }
+      return loaded;
+    };
+
+    const existing = cache.get(cacheKey);
+    if (existing) {
+      cache.delete(cacheKey);
+      cache.set(cacheKey, existing);
+      if (lastReportedLightingUrlRef.current !== currentUrl) {
+        void resolveRawImage().then((rawImg) => {
+          if (
+            !cancelled &&
+            mountedRef.current &&
+            rawImg &&
+            lastReportedLightingUrlRef.current !== currentUrl
+          ) {
+            lastReportedLightingUrlRef.current = currentUrl;
+            lightingSourceReadyCbRef.current?.(rawImg, currentUrl);
+          }
+        });
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void resolveRawImage().then(async (rawImg) => {
+      if (cancelled || !mountedRef.current || !rawImg) {
+        return;
+      }
+      if (lastReportedLightingUrlRef.current !== currentUrl) {
+        lastReportedLightingUrlRef.current = currentUrl;
+        lightingSourceReadyCbRef.current?.(rawImg, currentUrl);
+      }
+      const bakedUrl = await bakeLightingBitmap(rawImg, {
+        profile: lightingProfile ?? null,
+        lightingActive: Boolean(adaptiveLightingActive),
+        includeRimAndShadow: true,
+        bakeOffDropShadow: true,
+      });
+      if (!bakedUrl) {
+        return;
+      }
+      if (cancelled || !mountedRef.current) {
+        safeRevokeUrl(bakedUrl);
+        return;
+      }
+      storeBakedUrl(cacheKey, bakedUrl);
+      setBakeVersion((v) => v + 1);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    enableBakedLighting,
+    currentUrl,
+    lightingKey,
+    lightingProfile,
+    adaptiveLightingActive,
+    storeBakedUrl,
+  ]);
+
   if (!currentUrl && !previousUrl) {
     return null;
   }
+
+  void bakeVersion;
+  const bakedCurrentUrl =
+    enableBakedLighting && currentUrl
+      ? (bakedCacheRef.current.get(`${currentUrl}|${lightingKey}|static`) ?? null)
+      : null;
+  const bakedPreviousUrl =
+    enableBakedLighting && previousUrl
+      ? (bakedCacheRef.current.get(`${previousUrl}|${lightingKey}|static`) ?? null)
+      : null;
+  const outgoingSrc =
+    bakedCurrentUrl && bakedPreviousUrl ? bakedPreviousUrl : previousUrl;
 
   const durationStyle: React.CSSProperties = {
     transitionDuration: `${Math.max(120, Math.min(600, transitionMs))}ms`,
   };
 
   return (
-    <div className="sprite-crossfade-shell miku-breathe">
+    <div
+      className="sprite-crossfade-shell miku-breathe"
+      data-lighting-baked={bakedCurrentUrl ? 'true' : 'false'}
+    >
       <div className="sprite-crossfade-art">
-        {previousUrl && (
+        {outgoingSrc && (
           <img
-            src={previousUrl}
+            src={outgoingSrc}
             alt=""
             aria-hidden="true"
             draggable={draggable}
@@ -157,23 +350,24 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
         {currentUrl && (
           <img
             ref={incomingImgRef}
-            src={currentUrl}
+            src={bakedCurrentUrl ?? currentUrl}
             alt={alt}
             draggable={draggable}
             style={durationStyle}
+            data-is-baked={bakedCurrentUrl ? 'true' : 'false'}
             onLoad={(e) => {
               if (lastReportedUrlRef.current !== currentUrl) {
                 lastReportedUrlRef.current = currentUrl;
                 visualReadyCbRef.current?.(currentUrl);
               }
               const img = e.currentTarget;
-              if (
-                img.complete &&
-                img.naturalWidth > 0 &&
-                lastReportedLightingUrlRef.current !== currentUrl
-              ) {
-                lastReportedLightingUrlRef.current = currentUrl;
-                lightingSourceReadyCbRef.current?.(img, currentUrl);
+              const isBaked = Boolean(bakedCurrentUrl) || img.dataset.isBaked === 'true';
+              if (!isBaked && img.complete && img.naturalWidth > 0) {
+                rawImgRef.current = { src: currentUrl, img };
+                if (lastReportedLightingUrlRef.current !== currentUrl) {
+                  lastReportedLightingUrlRef.current = currentUrl;
+                  lightingSourceReadyCbRef.current?.(img, currentUrl);
+                }
               }
             }}
             onError={() => {

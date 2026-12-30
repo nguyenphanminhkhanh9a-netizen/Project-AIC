@@ -21,6 +21,7 @@ export interface CharacterOverlayProps {
   subtitleColor?: string;
   transitionMs?: number;
   alwaysOnTop: boolean;
+  isVisible?: boolean;
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onPreviousUrlReleased?: (url: string) => void;
   onFocusMainWindow: () => void;
@@ -88,6 +89,7 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
   subtitleColor,
   transitionMs = 260,
   alwaysOnTop,
+  isVisible = true,
   loadVnAssetBlob,
   onPreviousUrlReleased,
   onFocusMainWindow,
@@ -339,7 +341,8 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
     <div
       className={`overlay-root ${dismissArmed ? 'overlay-root--dismiss-armed' : ''} ${
         isResizing ? 'overlay-root--resizing' : ''
-      }`}
+      } ${!isVisible ? 'overlay-root--hidden' : ''}`}
+      data-overlay-visible={isVisible ? 'true' : 'false'}
       style={subtitleStyle}
       onPointerDown={handleRootPointerDown}
       onPointerMove={handleRootPointerMove}
@@ -360,6 +363,7 @@ export const CharacterOverlay: React.FC<CharacterOverlayProps> = ({
           className="overlay-sprite-img"
           transitionMs={transitionMs}
           draggable={false}
+          animationsPaused={!isVisible}
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={onPreviousUrlReleased}
           fallbackNode={

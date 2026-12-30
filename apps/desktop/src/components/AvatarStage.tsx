@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import type { AdaptiveLightingProfile } from '../lib/sceneLighting';
 import type { MouthLevel, VnRenderState } from '../lib/types';
 import { AnimatedCharacterSprite } from './AnimatedCharacterSprite';
 import { VnLayeredSprite } from './VnLayeredSprite';
@@ -15,6 +16,10 @@ export interface AvatarStageProps {
   transitionMs?: number;
   className?: string;
   draggable?: boolean;
+  lightingProfile?: AdaptiveLightingProfile | null;
+  adaptiveLightingActive?: boolean;
+  enableBakedLighting?: boolean;
+  animationsPaused?: boolean;
   fallbackNode?: React.ReactNode;
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
   onPreviousUrlReleased?: (url: string) => void;
@@ -41,6 +46,10 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   transitionMs = 260,
   className = 'character-sprite-img',
   draggable = false,
+  lightingProfile = null,
+  adaptiveLightingActive = false,
+  enableBakedLighting = false,
+  animationsPaused = false,
   fallbackNode = null,
   loadVnAssetBlob,
   onPreviousUrlReleased,
@@ -76,6 +85,10 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         mouthLevel={mouthLevel}
         loadVnAssetBlob={loadVnAssetBlob}
         draggable={draggable}
+        lightingProfile={lightingProfile}
+        adaptiveLightingActive={adaptiveLightingActive}
+        enableBakedLighting={enableBakedLighting}
+        animationsPaused={animationsPaused}
         onLoadError={() => {
           setVnFailedKey(vnStateKey);
           onVnLoadError?.();
@@ -99,6 +112,9 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         className={className}
         transitionMs={transitionMs}
         draggable={draggable}
+        lightingProfile={lightingProfile}
+        adaptiveLightingActive={adaptiveLightingActive}
+        enableBakedLighting={enableBakedLighting}
         onPreviousUrlReleased={onPreviousUrlReleased}
         onVisualReady={onVisualReady}
         onLightingSourceReady={onLightingSourceReady}

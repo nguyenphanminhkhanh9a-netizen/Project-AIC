@@ -288,20 +288,21 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
       aria-label="Sân khấu nhân vật"
     >
       <div className="stage-scene-layers" aria-hidden="true">
-        {SCENE_IDS.map((sceneId) => {
-          const isActive = !activeCustomScene && scene === sceneId;
-          return (
-            <div
-              key={sceneId}
-              className={`stage-scene-layer stage-scene-layer--${sceneId} ${
-                isActive ? 'is-active' : ''
-              }`}
-              data-scene-layer={sceneId}
-            >
-              <BlueHourSceneBackdrop sceneId={sceneId} />
-            </div>
-          );
-        })}
+        {!activeCustomScene &&
+          SCENE_IDS.map((sceneId) => {
+            const isActive = scene === sceneId;
+            return (
+              <div
+                key={sceneId}
+                className={`stage-scene-layer stage-scene-layer--${sceneId} ${
+                  isActive ? 'is-active' : ''
+                }`}
+                data-scene-layer={sceneId}
+              >
+                <BlueHourSceneBackdrop sceneId={sceneId} />
+              </div>
+            );
+          })}
         {activeCustomScene && (
           <div
             className="stage-scene-layer stage-scene-layer--custom is-active"
@@ -447,6 +448,9 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           mouthLevel={mouthLevel}
           className="character-sprite-img"
           transitionMs={transitionMs}
+          lightingProfile={isLightingActive ? lightingProfile : null}
+          adaptiveLightingActive={isLightingActive}
+          enableBakedLighting={!subpageActive}
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={onPreviousUrlReleased}
           onVisualReady={onVisualReady}
