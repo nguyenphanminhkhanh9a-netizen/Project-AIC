@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AdaptiveLightingProfile } from '../lib/sceneLighting';
 import {
+  type BakedBottomMaskMode,
   bakeLightingBitmap,
   buildLightingProfileKey,
   loadRawImageElement,
@@ -20,6 +21,7 @@ export interface VnLayeredSpriteProps {
   lightingProfile?: AdaptiveLightingProfile | null;
   adaptiveLightingActive?: boolean;
   enableBakedLighting?: boolean;
+  bakedBottomMask?: BakedBottomMaskMode;
   animationsPaused?: boolean;
   onLoadError?: () => void;
   onIdleDecay?: () => void;
@@ -107,6 +109,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   lightingProfile = null,
   adaptiveLightingActive = false,
   enableBakedLighting = false,
+  bakedBottomMask = 'none',
   animationsPaused = false,
   onLoadError,
   onIdleDecay,
@@ -167,38 +170,43 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
   const lightingKey = buildLightingProfileKey(lightingProfile, adaptiveLightingActive);
   const lightingKeyRef = useRef<string>(lightingKey);
   lightingKeyRef.current = lightingKey;
+  const bakedBottomMaskRef = useRef<BakedBottomMaskMode>(bakedBottomMask);
+  bakedBottomMaskRef.current = bakedBottomMask;
 
-  const collectProtectedBakedKeys = useCallback((activeKey: string): Set<string> => {
-    const protectedKeys = new Set<string>();
-    const addShellKeys = (shell: ShellSnapshot | null) => {
-      if (!shell) {
-        return;
-      }
-      const poseMap = poseCacheRef.current.get(shell.poseKey);
-      if (!poseMap) {
-        return;
-      }
-      const bodyUrl = poseMap.get(shell.vnState.body_path);
-      if (bodyUrl) {
-        protectedKeys.add(`${bodyUrl}|${activeKey}|body`);
-      }
-      const faceRelPaths = [
-        ...shell.vnState.eye_paths,
-        ...shell.vnState.mouth_paths,
-        ...(shell.vnState.neutral_eye_paths ?? []),
-        ...(shell.vnState.neutral_mouth_paths ?? []),
-      ];
-      for (const rel of faceRelPaths) {
-        const faceUrl = poseMap.get(rel);
-        if (faceUrl) {
-          protectedKeys.add(`${faceUrl}|${activeKey}|face`);
+  const collectProtectedBakedKeys = useCallback(
+    (activeKey: string, activeBottomMask: BakedBottomMaskMode): Set<string> => {
+      const protectedKeys = new Set<string>();
+      const addShellKeys = (shell: ShellSnapshot | null) => {
+        if (!shell) {
+          return;
         }
-      }
-    };
-    addShellKeys(currentShellRef.current);
-    addShellKeys(outgoingShellRef.current);
-    return protectedKeys;
-  }, []);
+        const poseMap = poseCacheRef.current.get(shell.poseKey);
+        if (!poseMap) {
+          return;
+        }
+        const bodyUrl = poseMap.get(shell.vnState.body_path);
+        if (bodyUrl) {
+          protectedKeys.add(`${bodyUrl}|${activeKey}|body|${activeBottomMask}`);
+        }
+        const faceRelPaths = [
+          ...shell.vnState.eye_paths,
+          ...shell.vnState.mouth_paths,
+          ...(shell.vnState.neutral_eye_paths ?? []),
+          ...(shell.vnState.neutral_mouth_paths ?? []),
+        ];
+        for (const rel of faceRelPaths) {
+          const faceUrl = poseMap.get(rel);
+          if (faceUrl) {
+            protectedKeys.add(`${faceUrl}|${activeKey}|face|none`);
+          }
+        }
+      };
+      addShellKeys(currentShellRef.current);
+      addShellKeys(outgoingShellRef.current);
+      return protectedKeys;
+    },
+    [],
+  );
 
   const storeBakedUrl = useCallback(
     (cacheKey: string, bakedUrl: string) => {
@@ -210,7 +218,10 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
         }
         cache.delete(cacheKey);
       } else if (cache.size >= MAX_BAKED_ENTRIES) {
-        const protectedKeys = collectProtectedBakedKeys(lightingKeyRef.current);
+        const protectedKeys = collectProtectedBakedKeys(
+          lightingKeyRef.current,
+          bakedBottomMaskRef.current,
+        );
         for (const oldKey of Array.from(cache.keys())) {
           if (cache.size < MAX_BAKED_ENTRIES) {
             break;
@@ -876,7 +887,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
         role: 'body',
         includeRimAndShadow: true,
         bakeOffDropShadow: true,
-        cacheKey: `${currentBodySrc}|${lightingKey}|body`,
+        cacheKey: `${currentBodySrc}|${lightingKey}|body|${bakedBottomMask}`,
       },
     ];
 
@@ -892,7 +903,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
             role: 'face',
             includeRimAndShadow: false,
             bakeOffDropShadow: false,
-            cacheKey: `${faceUrl}|${lightingKey}|face`,
+            cacheKey: `${faceUrl}|${lightingKey}|face|none`,
           });
         }
       }
@@ -936,6 +947,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
           lightingActive: adaptiveLightingActive,
           includeRimAndShadow: target.includeRimAndShadow,
           bakeOffDropShadow: target.bakeOffDropShadow,
+          bottomMask: target.role === 'body' ? bakedBottomMask : 'none',
         });
         if (!bakedUrl) {
           return false;
@@ -958,6 +970,7 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     };
   }, [
     enableBakedLighting,
+    bakedBottomMask,
     lightingKey,
     lightingProfile,
     adaptiveLightingActive,
@@ -977,7 +990,8 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
     if (!enableBakedLighting || !rawUrl) {
       return undefined;
     }
-    return bakedCacheRef.current.get(`${rawUrl}|${lightingKey}|${role}`);
+    const maskKey = role === 'body' ? bakedBottomMask : 'none';
+    return bakedCacheRef.current.get(`${rawUrl}|${lightingKey}|${role}|${maskKey}`);
   };
 
   const isShellBakedReady = (shell: ShellSnapshot, isCurrent: boolean): boolean => {
@@ -1139,6 +1153,9 @@ export const VnLayeredSprite: React.FC<VnLayeredSpriteProps> = ({
       data-testid="vn-layered-stage"
       data-vn-emotion={decayedToNeutral ? 'neutral' : currentShell.vnState.emotion}
       data-lighting-baked={currentShellBakedReady ? 'true' : 'false'}
+      data-bottom-mask-baked={
+        currentShellBakedReady && bakedBottomMask !== 'none' ? 'true' : 'false'
+      }
       style={{
         aspectRatio: `${currentShell.vnState.canvas.width} / ${currentShell.vnState.canvas.height}`,
       }}

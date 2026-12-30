@@ -1545,6 +1545,16 @@
   filter: none;
 }
 
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot
+  > .vn-layered-stage[data-lighting-baked='true'][data-bottom-mask-baked='true'],
+.stage-backdrop:not(.stage-backdrop--subpage)
+  .character-stage-slot
+  > .sprite-crossfade-shell[data-lighting-baked='true'][data-bottom-mask-baked='true'] {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
 .bh-lighting-control {
   margin-top: 12px;
   padding-top: 11px;

@@ -1,5 +1,7 @@
 import type { AdaptiveLightingProfile } from './sceneLighting';
 
+export type BakedBottomMaskMode = 'none' | 'stage' | 'preview';
+
 export interface BakeLightingOptions {
   profile: AdaptiveLightingProfile | null;
   lightingActive: boolean;
@@ -7,6 +9,43 @@ export interface BakeLightingOptions {
   includeRimAndShadow: boolean;
   /** true to pre-bake soft shadow when lightingActive=false (replaces 60fps CSS drop-shadow(26px)) */
   bakeOffDropShadow?: boolean;
+  /** 'stage' (84%->94%->100%) for Trang chủ, 'preview' (74%->90%->100%) for Khung cảnh, 'none' default */
+  bottomMask?: BakedBottomMaskMode;
+}
+
+function applyBottomFadeMask(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  mode: BakedBottomMaskMode,
+): boolean {
+  if (mode === 'none') {
+    return true;
+  }
+  if (typeof ctx.createLinearGradient !== 'function') {
+    return false;
+  }
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  if (!grad || typeof grad.addColorStop !== 'function') {
+    return false;
+  }
+  if (mode === 'stage') {
+    grad.addColorStop(0, 'rgba(0, 0, 0, 1)');
+    grad.addColorStop(0.84, 'rgba(0, 0, 0, 1)');
+    grad.addColorStop(0.94, 'rgba(0, 0, 0, 0.52)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  } else {
+    grad.addColorStop(0, 'rgba(0, 0, 0, 1)');
+    grad.addColorStop(0.74, 'rgba(0, 0, 0, 1)');
+    grad.addColorStop(0.9, 'rgba(0, 0, 0, 0.48)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+  return true;
 }
 
 export function buildLightingProfileKey(
@@ -128,7 +167,13 @@ export async function bakeLightingBitmap(
     return null;
   }
 
-  const { profile, lightingActive, includeRimAndShadow, bakeOffDropShadow = false } = options;
+  const {
+    profile,
+    lightingActive,
+    includeRimAndShadow,
+    bakeOffDropShadow = false,
+    bottomMask = 'none',
+  } = options;
   const isOn = Boolean(lightingActive && profile);
   if (!isOn && (!bakeOffDropShadow || !includeRimAndShadow)) {
     return null;
@@ -221,6 +266,10 @@ export async function bakeLightingBitmap(
       fCtx.drawImage(mergedCanvas, 0, 0);
       fCtx.restore();
 
+      if (!applyBottomFadeMask(fCtx, w, h, bottomMask)) {
+        return null;
+      }
+
       return await canvasToBlobUrl(finalCanvas);
     }
 
@@ -242,6 +291,9 @@ export async function bakeLightingBitmap(
       fCtx.shadowOffsetY = 6;
       fCtx.drawImage(sourceImg, 0, 0, w, h);
       fCtx.restore();
+      if (!applyBottomFadeMask(fCtx, w, h, bottomMask)) {
+        return null;
+      }
       return await canvasToBlobUrl(finalCanvas);
     }
 

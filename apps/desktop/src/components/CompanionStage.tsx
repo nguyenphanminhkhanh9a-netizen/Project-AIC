@@ -270,10 +270,14 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
 
   const lightingProfile = useMemo(
     () =>
-      computeAdaptiveLightingProfile(scene, outfitMetrics ?? DEFAULT_OUTFIT_METRICS, {
-        backdropLuminance: activeCustomScene ? activeCustomScene.luminance : backdropLuminance,
-        lightDirectionOverride: activeCustomScene ? 'ambient' : null,
-      }),
+      computeAdaptiveLightingProfile(
+        activeCustomScene ? 'default' : scene,
+        outfitMetrics ?? DEFAULT_OUTFIT_METRICS,
+        {
+          backdropLuminance: activeCustomScene ? activeCustomScene.luminance : backdropLuminance,
+          lightDirectionOverride: activeCustomScene ? 'ambient' : null,
+        },
+      ),
     [scene, outfitMetrics, activeCustomScene, backdropLuminance],
   );
 
@@ -451,6 +455,7 @@ export const CompanionStage: React.FC<CompanionStageProps> = ({
           lightingProfile={isLightingActive ? lightingProfile : null}
           adaptiveLightingActive={isLightingActive}
           enableBakedLighting={!subpageActive}
+          bakedBottomMask={!subpageActive ? 'stage' : 'none'}
           loadVnAssetBlob={loadVnAssetBlob}
           onPreviousUrlReleased={onPreviousUrlReleased}
           onVisualReady={onVisualReady}

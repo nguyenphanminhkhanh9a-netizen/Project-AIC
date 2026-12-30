@@ -300,10 +300,14 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
 
   const lightingProfile = useMemo(
     () =>
-      computeAdaptiveLightingProfile(activeScene, outfitMetrics ?? DEFAULT_OUTFIT_METRICS, {
-        backdropLuminance: activeCustomEntry ? activeCustomEntry.luminance : null,
-        lightDirectionOverride: activeCustomEntry ? 'ambient' : null,
-      }),
+      computeAdaptiveLightingProfile(
+        activeCustomEntry ? 'default' : activeScene,
+        outfitMetrics ?? DEFAULT_OUTFIT_METRICS,
+        {
+          backdropLuminance: activeCustomEntry ? activeCustomEntry.luminance : null,
+          lightDirectionOverride: activeCustomEntry ? 'ambient' : null,
+        },
+      ),
     [activeScene, outfitMetrics, activeCustomEntry],
   );
   const isLightingActive = adaptiveLightingEnabled && lightingProfile.strength > 0.001;
@@ -617,6 +621,7 @@ export const ScenesPanel: React.FC<ScenesPanelProps> = ({
                         lightingProfile={isLightingActive ? lightingProfile : null}
                         adaptiveLightingActive={isLightingActive}
                         enableBakedLighting={true}
+                        bakedBottomMask="preview"
                         loadVnAssetBlob={loadVnAssetBlob}
                         onLightingSourceReady={handleLightingSourceReady}
                       />

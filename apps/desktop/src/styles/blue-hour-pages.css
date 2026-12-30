@@ -2362,6 +2362,13 @@
   filter: none;
 }
 
+.bh-scene-preview-wide-vn:has(
+  > .vn-layered-stage[data-lighting-baked='true'][data-bottom-mask-baked='true']
+) {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
 .bh-scene-preview-sub {
   position: absolute;
   left: 16px;

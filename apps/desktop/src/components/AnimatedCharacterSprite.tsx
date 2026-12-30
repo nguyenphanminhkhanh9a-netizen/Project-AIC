@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdaptiveLightingProfile } from '../lib/sceneLighting';
 import {
+  type BakedBottomMaskMode,
   bakeLightingBitmap,
   buildLightingProfileKey,
   loadRawImageElement,
@@ -15,6 +16,7 @@ export interface AnimatedCharacterSpriteProps {
   lightingProfile?: AdaptiveLightingProfile | null;
   adaptiveLightingActive?: boolean;
   enableBakedLighting?: boolean;
+  bakedBottomMask?: BakedBottomMaskMode;
   onPreviousUrlReleased?: (url: string) => void;
   onVisualReady?: (url: string) => void;
   onLightingSourceReady?: (img: HTMLImageElement, cacheKey: string) => void;
@@ -53,6 +55,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   lightingProfile = null,
   adaptiveLightingActive = false,
   enableBakedLighting = false,
+  bakedBottomMask = 'none',
   onPreviousUrlReleased,
   onVisualReady,
   onLightingSourceReady,
@@ -86,6 +89,8 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   );
   const lightingKeyRef = useRef<string>(lightingKey);
   lightingKeyRef.current = lightingKey;
+  const bakedBottomMaskRef = useRef<BakedBottomMaskMode>(bakedBottomMask);
+  bakedBottomMaskRef.current = bakedBottomMask;
 
   const storeBakedUrl = useCallback((cacheKey: string, bakedUrl: string) => {
     const cache = bakedCacheRef.current;
@@ -97,12 +102,13 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
       cache.delete(cacheKey);
     } else if (cache.size >= MAX_BAKED_ENTRIES) {
       const activeKey = lightingKeyRef.current;
+      const activeMask = bakedBottomMaskRef.current;
       const protectedKeys = new Set<string>();
       if (currentUrlRef.current) {
-        protectedKeys.add(`${currentUrlRef.current}|${activeKey}|static`);
+        protectedKeys.add(`${currentUrlRef.current}|${activeKey}|static|${activeMask}`);
       }
       if (previousUrlRef.current) {
-        protectedKeys.add(`${previousUrlRef.current}|${activeKey}|static`);
+        protectedKeys.add(`${previousUrlRef.current}|${activeKey}|static|${activeMask}`);
       }
       for (const oldKey of Array.from(cache.keys())) {
         if (cache.size < MAX_BAKED_ENTRIES) {
@@ -244,7 +250,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
     }
     let cancelled = false;
     const cache = bakedCacheRef.current;
-    const cacheKey = `${currentUrl}|${lightingKey}|static`;
+    const cacheKey = `${currentUrl}|${lightingKey}|static|${bakedBottomMask}`;
 
     const resolveRawImage = async (): Promise<HTMLImageElement | null> => {
       if (
@@ -310,6 +316,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
         lightingActive: Boolean(adaptiveLightingActive),
         includeRimAndShadow: true,
         bakeOffDropShadow: true,
+        bottomMask: bakedBottomMask,
       });
       if (!bakedUrl) {
         return;
@@ -327,6 +334,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
     };
   }, [
     enableBakedLighting,
+    bakedBottomMask,
     currentUrl,
     lightingKey,
     lightingProfile,
@@ -341,11 +349,12 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
   void bakeVersion;
   const bakedCurrentUrl =
     enableBakedLighting && currentUrl
-      ? (bakedCacheRef.current.get(`${currentUrl}|${lightingKey}|static`) ?? null)
+      ? (bakedCacheRef.current.get(`${currentUrl}|${lightingKey}|static|${bakedBottomMask}`) ?? null)
       : null;
   const bakedPreviousUrl =
     enableBakedLighting && previousUrl
-      ? (bakedCacheRef.current.get(`${previousUrl}|${lightingKey}|static`) ?? null)
+      ? (bakedCacheRef.current.get(`${previousUrl}|${lightingKey}|static|${bakedBottomMask}`) ??
+        null)
       : null;
   const outgoingSrc =
     bakedCurrentUrl && bakedPreviousUrl ? bakedPreviousUrl : previousUrl;
@@ -358,6 +367,7 @@ export const AnimatedCharacterSprite: React.FC<AnimatedCharacterSpriteProps> = (
     <div
       className="sprite-crossfade-shell miku-breathe"
       data-lighting-baked={bakedCurrentUrl ? 'true' : 'false'}
+      data-bottom-mask-baked={bakedCurrentUrl && bakedBottomMask !== 'none' ? 'true' : 'false'}
     >
       <div className="sprite-crossfade-art">
         {outgoingSrc && (

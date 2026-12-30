@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { AdaptiveLightingProfile } from '../lib/sceneLighting';
+import type { BakedBottomMaskMode } from '../lib/sceneLightingBaker';
 import type { MouthLevel, VnRenderState } from '../lib/types';
 import { AnimatedCharacterSprite } from './AnimatedCharacterSprite';
 import { VnLayeredSprite } from './VnLayeredSprite';
@@ -19,6 +20,7 @@ export interface AvatarStageProps {
   lightingProfile?: AdaptiveLightingProfile | null;
   adaptiveLightingActive?: boolean;
   enableBakedLighting?: boolean;
+  bakedBottomMask?: BakedBottomMaskMode;
   animationsPaused?: boolean;
   fallbackNode?: React.ReactNode;
   loadVnAssetBlob?: (characterId: string, relPath: string) => Promise<Blob>;
@@ -49,6 +51,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
   lightingProfile = null,
   adaptiveLightingActive = false,
   enableBakedLighting = false,
+  bakedBottomMask = 'none',
   animationsPaused = false,
   fallbackNode = null,
   loadVnAssetBlob,
@@ -88,6 +91,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         lightingProfile={lightingProfile}
         adaptiveLightingActive={adaptiveLightingActive}
         enableBakedLighting={enableBakedLighting}
+        bakedBottomMask={bakedBottomMask}
         animationsPaused={animationsPaused}
         onLoadError={() => {
           setVnFailedKey(vnStateKey);
@@ -115,6 +119,7 @@ export const AvatarStage: React.FC<AvatarStageProps> = ({
         lightingProfile={lightingProfile}
         adaptiveLightingActive={adaptiveLightingActive}
         enableBakedLighting={enableBakedLighting}
+        bakedBottomMask={bakedBottomMask}
         onPreviousUrlReleased={onPreviousUrlReleased}
         onVisualReady={onVisualReady}
         onLightingSourceReady={onLightingSourceReady}

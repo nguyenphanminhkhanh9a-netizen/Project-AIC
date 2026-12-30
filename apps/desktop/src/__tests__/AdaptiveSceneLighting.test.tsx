@@ -1321,4 +1321,370 @@ describe('Adaptive Scene Lighting (PR #84)', () => {
       });
     }
   });
+
+  it('16. CompanionStage does not leak sunset_warm tint onto custom/video scenes and restores it on preset', () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+
+    const VIDEO_SCENE: CustomSceneEntry = {
+      scene_id: 'scene_rain_highrise',
+      title: 'Đêm mưa cao tầng',
+      kind: 'video',
+      mime_type: 'video/mp4',
+      file_name: 'media.mp4',
+      thumb_file_name: 'thumb.webp',
+      has_thumbnail: true,
+      luminance: 0.13,
+      width: 1920,
+      height: 1080,
+      duration_s: 18,
+      file_size_bytes: 2_447_485,
+      created_at: '2026-12-30T00:00:00Z',
+    };
+
+    const { container, rerender } = render(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:http://localhost/miku-test"
+        emotionLabel="Dịu dàng"
+        scene="sunset_warm"
+        activeCustomScene={VIDEO_SCENE}
+        customSceneMediaUrl="blob:http://localhost/rain-highrise.mp4"
+        adaptiveLightingEnabled={true}
+      />,
+    );
+
+    const customFlood = container.querySelector('.bh-lighting-svg-defs feFlood');
+    expect(customFlood).not.toBeNull();
+    expect(customFlood?.getAttribute('flood-color')).toBe('#cbe0ff');
+    expect(customFlood?.getAttribute('flood-color')).not.toBe('#f2c4b4');
+
+    const customHalo = container.querySelector('.bh-stage-character-halo') as HTMLElement;
+    expect(customHalo).not.toBeNull();
+    expect(customHalo.style.background).not.toContain('233, 183, 168');
+
+    rerender(
+      <CompanionStage
+        characterName="Nakano Miku"
+        spriteUrl="blob:http://localhost/miku-test"
+        emotionLabel="Dịu dàng"
+        scene="sunset_warm"
+        activeCustomScene={null}
+        adaptiveLightingEnabled={true}
+      />,
+    );
+
+    const presetFlood = container.querySelector('.bh-lighting-svg-defs feFlood');
+    expect(presetFlood).not.toBeNull();
+    expect(presetFlood?.getAttribute('flood-color')).toBe('#f2c4b4');
+
+    const presetHalo = container.querySelector('.bh-stage-character-halo') as HTMLElement;
+    expect(presetHalo.style.background).toContain('233, 183, 168');
+  });
+
+  it('17. bakeLightingBitmap applies destination-in bottom fade gradient for stage/preview and returns null when createLinearGradient is missing', async () => {
+    const { bakeLightingBitmap } = sceneLightingBaker;
+    const nightProfile = computeAdaptiveLightingProfile('default', DEFAULT_OUTFIT_METRICS);
+
+    const sourceImg = {
+      complete: true,
+      naturalWidth: 960,
+      naturalHeight: 1440,
+    } as HTMLImageElement;
+
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+    let blobIdx = 0;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => {
+        blobIdx += 1;
+        return `blob:baked-mask-${blobIdx}`;
+      }),
+    });
+    HTMLCanvasElement.prototype.toBlob = function mockToBlob(cb) {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    };
+
+    const recordedStops: Array<Array<[number, string]>> = [];
+    const compositeOps: string[] = [];
+    let supportLinearGradient = true;
+
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => {
+      const ctx: Record<string, unknown> = {
+        fillStyle: '',
+        shadowColor: '',
+        shadowBlur: 0,
+        shadowOffsetX: 0,
+        shadowOffsetY: 0,
+        filter: '',
+        drawImage: vi.fn(),
+        fillRect: vi.fn(),
+        save: vi.fn(),
+        restore: vi.fn(),
+        getImageData: vi.fn(() => ({ data: new Uint8ClampedArray([200, 200, 200, 255]) })),
+        putImageData: vi.fn(),
+      };
+      let currentOp = 'source-over';
+      Object.defineProperty(ctx, 'globalCompositeOperation', {
+        configurable: true,
+        get: () => currentOp,
+        set: (val: string) => {
+          currentOp = val;
+          compositeOps.push(val);
+        },
+      });
+      if (supportLinearGradient) {
+        ctx.createLinearGradient = vi.fn(() => {
+          const stops: Array<[number, string]> = [];
+          recordedStops.push(stops);
+          return {
+            addColorStop: (offset: number, color: string) => {
+              stops.push([offset, color]);
+            },
+          };
+        });
+      }
+      return ctx as unknown as CanvasRenderingContext2D;
+    });
+
+    try {
+      const stageResult = await bakeLightingBitmap(sourceImg, {
+        profile: nightProfile,
+        lightingActive: true,
+        includeRimAndShadow: true,
+        bottomMask: 'stage',
+      });
+      expect(stageResult).toBe('blob:baked-mask-1');
+      expect(compositeOps).toContain('destination-in');
+      expect(recordedStops[0]).toEqual([
+        [0, 'rgba(0, 0, 0, 1)'],
+        [0.84, 'rgba(0, 0, 0, 1)'],
+        [0.94, 'rgba(0, 0, 0, 0.52)'],
+        [1, 'rgba(0, 0, 0, 0)'],
+      ]);
+
+      const previewResult = await bakeLightingBitmap(sourceImg, {
+        profile: nightProfile,
+        lightingActive: true,
+        includeRimAndShadow: true,
+        bottomMask: 'preview',
+      });
+      expect(previewResult).toBe('blob:baked-mask-2');
+      expect(recordedStops[1]).toEqual([
+        [0, 'rgba(0, 0, 0, 1)'],
+        [0.74, 'rgba(0, 0, 0, 1)'],
+        [0.9, 'rgba(0, 0, 0, 0.48)'],
+        [1, 'rgba(0, 0, 0, 0)'],
+      ]);
+
+      // Missing createLinearGradient => return null safely for both lighting-on and off-drop-shadow branches
+      supportLinearGradient = false;
+      await expect(
+        bakeLightingBitmap(sourceImg, {
+          profile: nightProfile,
+          lightingActive: true,
+          includeRimAndShadow: true,
+          bottomMask: 'stage',
+        }),
+      ).resolves.toBeNull();
+      await expect(
+        bakeLightingBitmap(sourceImg, {
+          profile: null,
+          lightingActive: false,
+          includeRimAndShadow: true,
+          bakeOffDropShadow: true,
+          bottomMask: 'stage',
+        }),
+      ).resolves.toBeNull();
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalCreateObjectUrl,
+      });
+      HTMLCanvasElement.prototype.toBlob = originalToBlob;
+    }
+  });
+
+  it('18. VnLayeredSprite sets data-bottom-mask-baked and CSS removes blur/dynamic mask safely', async () => {
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    const blobToUrl = new WeakMap<Blob, string>();
+    const urlByRelPath: Record<string, string> = {
+      'outfits/school/poses/front/body.png': 'blob:raw-mask-body',
+      'outfits/school/poses/front/eyes/open.png': 'blob:raw-mask-eye',
+      'outfits/school/poses/front/mouths/closed.png': 'blob:raw-mask-mouth',
+    };
+    let extraIdx = 0;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((blob: Blob) => {
+        const mapped = blobToUrl.get(blob);
+        if (mapped) {
+          return mapped;
+        }
+        extraIdx += 1;
+        return `blob:raw-mask-extra-${extraIdx}`;
+      }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+
+    const rawImagesByUrl = new Map<string, HTMLImageElement>();
+    for (const rawUrl of Object.values(urlByRelPath)) {
+      rawImagesByUrl.set(
+        rawUrl,
+        ({
+          src: rawUrl,
+          isConnected: false,
+          complete: true,
+          naturalWidth: 960,
+          naturalHeight: 1440,
+          dataset: {},
+          getAttribute: (attr: string) => (attr === 'src' ? rawUrl : null),
+        }) as unknown as HTMLImageElement,
+      );
+    }
+
+    const loadRawSpy = vi
+      .mocked(sceneLightingBaker.loadRawImageElement)
+      .mockImplementation(async (url: string) => rawImagesByUrl.get(url) ?? null);
+    const bakeSpy = vi
+      .mocked(sceneLightingBaker.bakeLightingBitmap)
+      .mockImplementation(async (img, opts) => {
+        if (opts.includeRimAndShadow) {
+          return `blob:baked-body-${opts.bottomMask ?? 'none'}`;
+        }
+        if (img.src === 'blob:raw-mask-eye') {
+          return 'blob:baked-eye';
+        }
+        if (img.src === 'blob:raw-mask-mouth') {
+          return 'blob:baked-mouth';
+        }
+        return null;
+      });
+
+    const vnState: VnRenderState = {
+      render_mode: 'vn_layered',
+      outfit_id: 'school',
+      pose_id: 'front',
+      variant_id: 'v1',
+      emotion: 'neutral',
+      intensity: 0.4,
+      motion: 'none',
+      blink: false,
+      idle_decay_seconds: 25,
+      canvas: { width: 960, height: 1440 },
+      eye_rect: { x: 240, y: 288, w: 480, h: 144 },
+      mouth_rect: { x: 384, y: 576, w: 192, h: 144 },
+      body_path: 'outfits/school/poses/front/body.png',
+      eye_paths: ['outfits/school/poses/front/eyes/open.png'],
+      mouth_paths: ['outfits/school/poses/front/mouths/closed.png'],
+    };
+
+    const loadVnAssetBlob = vi.fn(async (_characterId: string, relPath: string) => {
+      const blob = new Blob(['png'], { type: 'image/png' });
+      const mapped = urlByRelPath[relPath];
+      if (mapped) {
+        blobToUrl.set(blob, mapped);
+      }
+      return blob;
+    });
+    const profile = computeAdaptiveLightingProfile('default', DEFAULT_OUTFIT_METRICS);
+
+    const flushMicrotasks = async (steps = 6) => {
+      for (let i = 0; i < steps; i += 1) {
+        await act(async () => {
+          await Promise.resolve();
+        });
+      }
+    };
+
+    try {
+      const { rerender, unmount } = render(
+        <VnLayeredSprite
+          vnState={vnState}
+          characterId="miku_nakano"
+          characterName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          isSpeaking={false}
+          mouthLevel={0}
+          loadVnAssetBlob={loadVnAssetBlob}
+          lightingProfile={profile}
+          adaptiveLightingActive={true}
+          enableBakedLighting={true}
+          bakedBottomMask="stage"
+        />,
+      );
+
+      await flushMicrotasks();
+      const stage = screen.getByTestId('vn-layered-stage');
+      expect(stage).toHaveAttribute('data-lighting-baked', 'true');
+      expect(stage).toHaveAttribute('data-bottom-mask-baked', 'true');
+
+      rerender(
+        <VnLayeredSprite
+          vnState={vnState}
+          characterId="miku_nakano"
+          characterName="Nakano Miku"
+          emotionLabel="Bình tĩnh"
+          isSpeaking={false}
+          mouthLevel={0}
+          loadVnAssetBlob={loadVnAssetBlob}
+          lightingProfile={profile}
+          adaptiveLightingActive={true}
+          enableBakedLighting={true}
+          bakedBottomMask="none"
+        />,
+      );
+
+      await flushMicrotasks();
+      expect(stage).toHaveAttribute('data-lighting-baked', 'true');
+      expect(stage).toHaveAttribute('data-bottom-mask-baked', 'false');
+
+      unmount();
+
+      const stylesDir = path.resolve(__dirname, '../styles');
+      const globalCss = fs.readFileSync(path.join(stylesDir, 'global.css'), 'utf-8');
+      const stageShellCss = fs.readFileSync(path.join(stylesDir, 'blue-hour-stage-shell.css'), 'utf-8');
+      const pagesCss = fs.readFileSync(path.join(stylesDir, 'blue-hour-pages.css'), 'utf-8');
+      const blueHourCss = fs.readFileSync(path.join(stylesDir, 'blue-hour.css'), 'utf-8');
+
+      for (const cls of ['.effect-blush-glow', '.effect-warm-glow', '.effect-gentle-aura']) {
+        const match = globalCss.match(new RegExp(`\\${cls}\\s*\\{[^}]*\\}`));
+        expect(match).not.toBeNull();
+        expect(match?.[0]).not.toContain('filter: blur(');
+      }
+
+      expect(stageShellCss).toMatch(
+        /\[data-lighting-baked='true'\]\[data-bottom-mask-baked='true'\][\s\S]{0,200}mask-image:\s*none;/,
+      );
+      expect(pagesCss).toMatch(
+        /\.bh-scene-preview-wide-vn:has\([\s\S]{0,120}\[data-lighting-baked='true'\]\[data-bottom-mask-baked='true'\][\s\S]{0,120}mask-image:\s*none;/,
+      );
+      expect(blueHourCss).toMatch(/\.vn-layered-stage[\s\S]{0,220}mask-image:[\s\S]{0,120}#000 84%/);
+    } finally {
+      const actualBaker = await vi.importActual<typeof import('../lib/sceneLightingBaker')>(
+        '../lib/sceneLightingBaker',
+      );
+      loadRawSpy.mockImplementation(actualBaker.loadRawImageElement);
+      bakeSpy.mockImplementation(actualBaker.bakeLightingBitmap);
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalCreateObjectUrl,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalRevokeObjectUrl,
+      });
+    }
+  });
 });
